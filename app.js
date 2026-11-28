@@ -1565,6 +1565,7 @@ function normalizeState(s) {
     'users', 'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
     'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
     'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
+    'adminCustodyTransactions', 'accountsManagerExpenses', 'workerRoster', 'workerTimesheetEntries',
     'auditLogs', 'chatMessages', 'deletedIds', 'undoHistory'
   ];
   for (const k of arrayKeys) {
@@ -1587,7 +1588,7 @@ function normalizeState(s) {
   }
 
   // Keep newest records first (index 0) so new orders, movements, and notifications always appear at the top
-  const descTimeKeys = ['productionOrders', 'warehouseMovements', 'salesReturns', 'financialTransactions', 'checksUnderCollection', 'palletMovements', 'auditLogs'];
+  const descTimeKeys = ['productionOrders', 'warehouseMovements', 'salesReturns', 'financialTransactions', 'checksUnderCollection', 'palletMovements', 'adminCustodyTransactions', 'accountsManagerExpenses', 'workerTimesheetEntries', 'auditLogs'];
   for (const tk of descTimeKeys) {
     s[tk].sort((a, b) => {
       const tA = new Date(a?.updatedAt || a?.timestamp || a?.createdAt || a?.date || a?.issueDate || 0).getTime() || 0;
@@ -2179,7 +2180,9 @@ function smartMergeClientState(current, incoming) {
     const listKeys = [
       'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
       'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
-      'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection', 'auditLogs', 'chatMessages', 'undoHistory'
+      'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
+      'adminCustodyTransactions', 'accountsManagerExpenses', 'workerRoster', 'workerTimesheetEntries',
+      'auditLogs', 'chatMessages', 'undoHistory'
     ];
     const cleanedIncoming = {
       ...incoming,
@@ -2198,7 +2201,9 @@ function smartMergeClientState(current, incoming) {
   const listKeys = [
     'users', 'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
     'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
-    'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection', 'auditLogs', 'chatMessages', 'undoHistory'
+    'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
+    'adminCustodyTransactions', 'accountsManagerExpenses', 'workerRoster', 'workerTimesheetEntries',
+    'auditLogs', 'chatMessages', 'undoHistory'
   ];
 
   const merged = {
@@ -2290,6 +2295,7 @@ function getDefaultInitialState() {
     ],
     pallets: [], rawMaterials: [], logContainers: [], logItems: [], scrapItems: [], spareParts: [], productionOrders: [],
     approvalRequests: [], warehouseMovements: [], salesReturns: [], partners: [], palletMovements: [], financialTransactions: [], checksUnderCollection: [],
+    adminCustodyTransactions: [], accountsManagerExpenses: [], workerRoster: [], workerTimesheetEntries: [],
     treasuryBalances: { cashVault: 0, bankAccount: 0, checksUnderCollection: 0 },
     auditLogs: [], chatMessages: [], deletedIds: []
   };
@@ -2585,6 +2591,10 @@ const UNDO_COLLECTION_KEYS = [
   'palletMovements',
   'financialTransactions',
   'checksUnderCollection',
+  'adminCustodyTransactions',
+  'accountsManagerExpenses',
+  'workerRoster',
+  'workerTimesheetEntries',
   'users'
 ];
 
@@ -2603,6 +2613,10 @@ const UNDO_COLLECTION_LABELS = {
   palletMovements: 'حركات البالتات الخشبية',
   financialTransactions: 'الفواتير والسندات والدفعات',
   checksUnderCollection: 'الشيكات تحت التحصيل',
+  adminCustodyTransactions: 'عهدة ومبيعات هوالك ومصروفات المدير الإداري',
+  accountsManagerExpenses: 'مصروفات مدير الحسابات وجاري الشركاء',
+  workerRoster: 'سجل عمال المصنع',
+  workerTimesheetEntries: 'التايم شيت والأجور اليومية والإضافي للعمال',
   users: 'حسابات وصلاحيات المستخدمين'
 };
 
@@ -4428,6 +4442,18 @@ function render() {
             <span>🚢 حاسبة تصافي وهالك الرسائل</span>
           </button>
 
+          ${canAccessAdminCustodyWindow(currentUser) ? `
+          <button class="nav-item" style="background:rgba(124,58,237,0.22);border:1.5px solid #a855f7;color:#e9d5ff;font-weight:900;margin-top:4px;" onclick="sidebarOpen=false; openAdminCustodyAndTimesheetWindowModal();">
+            <span>💼♻️ عهدة الإداري والهوالك والتايم شيت</span>
+          </button>
+          ` : ''}
+
+          ${canAccessAccountsManagerConfidentialWindow(currentUser) ? `
+          <button class="nav-item" style="background:rgba(5,150,105,0.24);border:1.5px solid #34d399;color:#a7f3d0;font-weight:900;margin-top:4px;" onclick="sidebarOpen=false; openAccountsManagerBreakEvenWindowModal();">
+            <span>🏦⚖️ مصروفات الحسابات ونقطة التعادل</span>
+          </button>
+          ` : ''}
+
           ${isExecRole ? `
           <button class="nav-item" style="background:rgba(245,158,11,0.18);border:1.5px solid #f59e0b;color:#fde68a;font-weight:900;margin-top:4px;" onclick="sidebarOpen=false; openExecutiveToolsWindowModal();">
             <span>👑 شباك أدوات الإدارة والتحكم ▾</span>
@@ -4473,6 +4499,18 @@ function render() {
             <button type="button" class="topbar-hub-btn" style="background:linear-gradient(135deg,#d97706,#b45309);color:#fff;border-color:#fbbf24;" onclick="openDailyFactorySummaryWindowModal()" title="فتح شباك تقفيلة وملخص اليوم للمصنع (الجذوع المشغلة + الإنتاج + السيارات المصروفة + التحصيلات)">
               📅 ملخص اليوم
             </button>
+
+            ${canAccessAdminCustodyWindow(currentUser) ? `
+              <button type="button" class="topbar-hub-btn" style="background:linear-gradient(135deg,#6d28d9,#7c3aed);color:#fff;border-color:#c084fc;" onclick="openAdminCustodyAndTimesheetWindowModal()" title="شباك عهدة المدير الإداري ومبيعات الهوالك وخشب الحريق والتايم شيت والأجور الإضافية">
+                💼♻️ عهدة الإداري والهوالك
+              </button>
+            ` : ''}
+
+            ${canAccessAccountsManagerConfidentialWindow(currentUser) ? `
+              <button type="button" class="topbar-hub-btn" style="background:linear-gradient(135deg,#047857,#059669);color:#fff;border-color:#34d399;" onclick="openAccountsManagerBreakEvenWindowModal()" title="خاص بمدير الحسابات والشركاء: المصروفات الـ 22 وجاري الشركاء ونقطة التعادل الشهرية (540,000 ج / 120م³ جذوع)">
+                🏦⚖️ نقطة التعادل والمصروفات
+              </button>
+            ` : ''}
 
             ${canSeeFinancialPrices() ? `
               <button type="button" class="topbar-hub-btn" style="background:linear-gradient(135deg,#0f3c78,#1d4ed8);color:#fff;border-color:#60a5fa;" onclick="openCibCurrencyExchangeWindowModal()" title="شباك أسعار الدولار الأمريكي واليورو الأوروبي لحظياً في بنك CIB المعتمد + حاسبة رسائل الحاويات">
@@ -6217,6 +6255,12 @@ function renderDashboard() {
             <button class="btn btn-outline" onclick="setTab('approvals')">✅ أذون الصرف وتحميل السيارات</button>
           ` : ''}
           <button class="btn" style="background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff;font-weight:900;" onclick="openContainerShipmentYieldWindowModal()">🚢 حاسبة تصافي وهالك الرسائل المجمعة</button>
+          ${canAccessAdminCustodyWindow(currentUser) ? `
+            <button class="btn" style="background:linear-gradient(135deg,#6d28d9,#7c3aed);color:#fff;font-weight:900;" onclick="openAdminCustodyAndTimesheetWindowModal()">💼♻️ عهدة المدير الإداري ومبيعات الهوالك والتايم شيت</button>
+          ` : ''}
+          ${canAccessAccountsManagerConfidentialWindow(currentUser) ? `
+            <button class="btn" style="background:linear-gradient(135deg,#047857,#059669);color:#fff;font-weight:900;" onclick="openAccountsManagerBreakEvenWindowModal()">🏦⚖️ مصروفات مدير الحسابات وجاري الشركاء ونقطة التعادل (540,000 ج)</button>
+          ` : ''}
           <button class="btn" style="background:linear-gradient(135deg,#d97706,#b45309);color:#fff;font-weight:900;" onclick="openDailyFactorySummaryWindowModal()">📅 شباك تقفيلة وملخص اليوم</button>
           <button class="btn" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:900;" onclick="openGlobalQuickSearchWindowModal()">🔍 بحث سريع شامل</button>
           <button class="btn btn-outline" onclick="setTab('warehouses')">🔍 أرصدة كميات المخازن الأربعة</button>
@@ -6225,6 +6269,38 @@ function renderDashboard() {
     </div>
 
     ${renderSmartFinancialAndPalletAlertsBannerHtml()}
+
+    ${canAccessAccountsManagerConfidentialWindow(currentUser) ? (() => {
+      const bm = computeAccountsManagerAndBreakEvenMetrics(getCurrentYearMonthStr());
+      return `
+        <div class="card" style="padding:14px 18px;margin-bottom:16px;border:2px solid #059669;background:linear-gradient(135deg,rgba(5,150,105,0.09),rgba(124,58,237,0.06));">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+            <div>
+              <div style="font-weight:900;font-size:1.02rem;color:#047857;">
+                🏦⚖️ منظومة نقطة التعادل الشهرية (${fmtMoney(bm.cfg.targetMonthlyExpenseEgp)} / ${bm.cfg.targetMonthlyRawLogsM3} م³ جذوع ⬅ ${bm.cfg.targetMonthlyVeneerM3} م³ قشرة) والمصروفات وجاري الشركاء
+              </div>
+              <div style="font-size:0.84rem;font-weight:800;margin-top:4px;display:flex;flex-wrap:wrap;gap:12px;">
+                <span style="color:#dc2626;">📤 إجمالي المصروفات (32 بنداً): ${fmtMoney(bm.grossMonthlyExpenses)}</span>
+                <span style="color:#16a34a;">♻️ يخصم مبيعات الهوالك: − ${fmtMoney(bm.scrapAndFirewoodDeducted)}</span>
+                <span style="color:#5b21b6;">🎯 صافي المصروفات الفعلي: ${fmtMoney(bm.netMonthlyExpensesAfterScrap)}</span>
+                <span style="color:#0284c7;">🌲 جذوع مشغلة بالشهر: ${fmtNum(bm.operatedLogsM3, 2)} م³ | قشرة منتجة: ${fmtNum(bm.actualProducedVeneerM3, 2)} م³</span>
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-sm" style="background:#059669;color:#fff;font-weight:900;" onclick="openAccountsManagerBreakEvenWindowModal('breakeven')">
+                ⚖️ فتح نقطة التعادل ومصروفات الحسابات (22 بنداً)
+              </button>
+              <button type="button" class="btn btn-sm" style="background:#d97706;color:#fff;font-weight:900;" onclick="openAccountsManagerBreakEvenWindowModal('partners')">
+                👑 جاري الشركاء
+              </button>
+              <button type="button" class="btn btn-sm" style="background:#7c3aed;color:#fff;font-weight:900;" onclick="openAdminCustodyAndTimesheetWindowModal()">
+                💼 عهدة وهوالك وتايم شيت الإداري
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    })() : ''}
     ${renderActiveShipmentBatchBannerHtml()}
 
     <!-- Interactive Wood Veneer Calculator -->
@@ -9332,6 +9408,38 @@ function renderAccounting() {
     </div>
 
     ${renderSmartFinancialAndPalletAlertsBannerHtml()}
+
+    ${canAccessAccountsManagerConfidentialWindow(currentUser) ? (() => {
+      const bm = computeAccountsManagerAndBreakEvenMetrics(getCurrentYearMonthStr());
+      return `
+        <div class="card" style="padding:14px 18px;margin-bottom:16px;border:2px solid #059669;background:linear-gradient(135deg,rgba(5,150,105,0.09),rgba(124,58,237,0.06));">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+            <div>
+              <div style="font-weight:900;font-size:1.02rem;color:#047857;">
+                🏦⚖️ منظومة نقطة التعادل الشهرية (${fmtMoney(bm.cfg.targetMonthlyExpenseEgp)} / ${bm.cfg.targetMonthlyRawLogsM3} م³ جذوع ⬅ ${bm.cfg.targetMonthlyVeneerM3} م³ قشرة) والمصروفات وجاري الشركاء
+              </div>
+              <div style="font-size:0.84rem;font-weight:800;margin-top:4px;display:flex;flex-wrap:wrap;gap:12px;">
+                <span style="color:#dc2626;">📤 إجمالي المصروفات (32 بنداً): ${fmtMoney(bm.grossMonthlyExpenses)}</span>
+                <span style="color:#16a34a;">♻️ يخصم مبيعات الهوالك: − ${fmtMoney(bm.scrapAndFirewoodDeducted)}</span>
+                <span style="color:#5b21b6;">🎯 صافي المصروفات الفعلي: ${fmtMoney(bm.netMonthlyExpensesAfterScrap)}</span>
+                <span style="color:#0284c7;">🌲 جذوع مشغلة بالشهر: ${fmtNum(bm.operatedLogsM3, 2)} م³ | قشرة منتجة: ${fmtNum(bm.actualProducedVeneerM3, 2)} م³</span>
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-sm" style="background:#059669;color:#fff;font-weight:900;" onclick="openAccountsManagerBreakEvenWindowModal('breakeven')">
+                ⚖️ فتح نقطة التعادل ومصروفات الحسابات (22 بنداً)
+              </button>
+              <button type="button" class="btn btn-sm" style="background:#d97706;color:#fff;font-weight:900;" onclick="openAccountsManagerBreakEvenWindowModal('partners')">
+                👑 جاري الشركاء
+              </button>
+              <button type="button" class="btn btn-sm" style="background:#7c3aed;color:#fff;font-weight:900;" onclick="openAdminCustodyAndTimesheetWindowModal()">
+                💼 عهدة وهوالك وتايم شيت الإداري
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    })() : ''}
 
     <!-- Main Clients Directory: Codes, Past Orders, Debts/Receivables, Checks & Pallets Ledger -->
     <div class="card">
@@ -30895,6 +31003,1886 @@ function clearManualCibRateOverride() {
 // Start live CIB exchange rate polling (on startup + every 3 minutes)
 setTimeout(() => fetchLiveCibExchangeRates(false), 1200);
 setInterval(() => fetchLiveCibExchangeRates(false), 180000);
+
+// ============================================================================
+// v102: ADMIN MANAGER CUSTODY, SCRAP SALES, WORKER TIMESHEET & ACCOUNTS MANAGER
+//       CONFIDENTIAL EXPENSES, PARTNERS CURRENT ACCOUNT & MONTHLY BREAK-EVEN (540,000 EGP / 120 m³ -> 72 m³)
+// ============================================================================
+
+const ADMIN_CUSTODY_INFLOW_CATEGORIES = [
+  { key: 'custody_feed', label: '💵 استلام دفعة عهدة نقدية (تمويل عهدة المدير الإداري)', isScrapOrFirewoodSale: false },
+  { key: 'scrap_sale', label: '♻️ إيراد بيع هوالك وقصاقيص قشرة (يُضاف للعهدة ويُخصم من المصروفات)', isScrapOrFirewoodSale: true },
+  { key: 'firewood_sale', label: '🪵 إيراد بيع خشب حريق (يُضاف للعهدة ويُخصم من المصروفات)', isScrapOrFirewoodSale: true }
+];
+
+const ADMIN_CUSTODY_EXPENSE_CATEGORIES = [
+  { key: 'firewood_buy', label: '1️⃣ شراء خشب حريق (بيع وشراء خشب الحريق)' },
+  { key: 'factory_electricity', label: '2️⃣ كهرباء المصنع' },
+  { key: 'overtime_timesheet', label: '3️⃣ أجور إضافية والتايم شيت (إضافي ويوميات العمال)' },
+  { key: 'solar_fuel', label: '4️⃣ سولار' },
+  { key: 'spare_parts_maint', label: '5️⃣ قطع غيار وصيانة ومستهلكات' },
+  { key: 'container_unloading', label: '6️⃣ تنزيل حاويات (إيجار كلارك)' },
+  { key: 'factory_oils', label: '7️⃣ زيوت للمصنع (للمكن)' },
+  { key: 'injuries_medical', label: '8️⃣ إصابات وعلاج' },
+  { key: 'tips_gratuities', label: '9️⃣ إكراميات' },
+  { key: 'road_tolls', label: '🔟 كارتات طريق' }
+];
+
+const ACCOUNTS_MANAGER_EXPENSE_CATEGORIES = [
+  { key: 'basic_wages', label: '1️⃣ الأجور الأساسية (المرتبات الشهرية)' },
+  { key: 'factory_rent', label: '2️⃣ الإيجار' },
+  { key: 'partners_current', label: '3️⃣ جاري الشركاء (المدير التنفيذي / مدير المشروعات)', isPartnersCurrent: true },
+  { key: 'insurance_policies', label: '4️⃣ وثائق التأمين' },
+  { key: 'loan_interest', label: '5️⃣ فوائد القروض' },
+  { key: 'partners_admin_exp', label: '6️⃣ مصروفات إدارية بمعرفة الشركاء', isPartnersCurrent: true },
+  { key: 'bank_charges', label: '7️⃣ مصروفات بنكية' },
+  { key: 'water_utility', label: '8️⃣ مياه' },
+  { key: 'service_car_rent', label: '9️⃣ إيجار سيارة خدمة المصنع' },
+  { key: 'fees_subscriptions', label: '🔟 رسوم واشتراكات' },
+  { key: 'donations_aid', label: '1️⃣1️⃣ تبرعات وإعانات' },
+  { key: 'social_insurance', label: '1️⃣2️⃣ تأمينات اجتماعية' },
+  { key: 'housing_subsistence', label: '1️⃣3️⃣ إقامة وإعاشة' },
+  { key: 'chartered_accountant', label: '1️⃣4️⃣ أتعاب محاسب قانوني' },
+  { key: 'marketing_ads', label: '1️⃣5️⃣ دعاية وتسويق' },
+  { key: 'guards_security', label: '1️⃣6️⃣ غفرة وحراسة' },
+  { key: 'telecom_internet', label: '1️⃣7️⃣ اتصالات وإنترنت' },
+  { key: 'buffet_hospitality_cleaning', label: '1️⃣8️⃣ بوفيه وضيافة ونظافة' },
+  { key: 'transportation', label: '1️⃣9️⃣ انتقالات' },
+  { key: 'stationery_prints', label: '2️⃣0️⃣ أدوات مكتبية ومطبوعات' },
+  { key: 'general_admin_exp', label: '2️⃣1️⃣ مصروفات إدارية' },
+  { key: 'agriculture_fees', label: '2️⃣2️⃣ رسوم للزراعة' }
+];
+
+function canAccessAdminCustodyWindow(user = currentUser) {
+  if (!user || isWarehouseKeeperOnly(user)) return false;
+  if (isFullAdmin(user)) return true; // الشركاء: المدير التنفيذي ومدير المشروعات
+  return ['admin_manager', 'accounts_manager', 'accounting_manager', 'accountant', 'reserve_user'].includes(user.roleKey);
+}
+
+function canEditAdminCustodyRecords(user = currentUser) {
+  if (!user || isWarehouseKeeperOnly(user) || isViewOnlyReserveUser(user)) return false;
+  if (isFullAdmin(user)) return true;
+  return ['admin_manager', 'accounts_manager', 'accounting_manager'].includes(user.roleKey);
+}
+
+// الحسابات السرية لمدير الحسابات والشركاء فقط — مخفية تماماً عن المدير الإداري!
+function canAccessAccountsManagerConfidentialWindow(user = currentUser) {
+  if (!user || isWarehouseKeeperOnly(user)) return false;
+  if (user.roleKey === 'admin_manager' || user.id === 'u-5') return false; // ممنوع نهائياً على المدير الإداري
+  if (isFullAdmin(user)) return true; // الشركاء: المدير التنفيذي ومدير المشروعات
+  return ['accounts_manager', 'accounting_manager', 'accountant', 'reserve_user'].includes(user.roleKey);
+}
+
+function canEditAccountsManagerConfidentialRecords(user = currentUser) {
+  if (!user || isWarehouseKeeperOnly(user) || isViewOnlyReserveUser(user)) return false;
+  if (user.roleKey === 'admin_manager' || user.id === 'u-5') return false;
+  if (isFullAdmin(user)) return true;
+  return ['accounts_manager', 'accounting_manager', 'accountant'].includes(user.roleKey);
+}
+
+function getBreakEvenConfig() {
+  const cfg = state?.factoryInfo?.breakEvenConfig || {};
+  return {
+    targetMonthlyExpenseEgp: Math.max(1, Number(cfg.targetMonthlyExpenseEgp || 540000)),
+    targetMonthlyRawLogsM3: Math.max(1, Number(cfg.targetMonthlyRawLogsM3 || 120)),
+    standardConversionYieldPct: Math.max(1, Number(cfg.standardConversionYieldPct || 60)),
+    targetMonthlyVeneerM3: +((Math.max(1, Number(cfg.targetMonthlyRawLogsM3 || 120)) * Math.max(1, Number(cfg.standardConversionYieldPct || 60))) / 100).toFixed(2)
+  };
+}
+
+let _adminCustodyModalSubTab = 'custody'; // 'custody' | 'scrap_sale' | 'timesheet'
+let _adminCustodySelectedMonth = '';
+let _acctExpModalSubTab = 'breakeven'; // 'breakeven' | 'expenses' | 'partners' | 'payroll' | 'admin_custody_view'
+let _acctExpSelectedMonth = '';
+
+function getCurrentYearMonthStr() {
+  return todayStr().slice(0, 7); // 'YYYY-MM'
+}
+
+function computeAdminCustodyAndTimesheetMetrics(monthFilter = '') {
+  const allTxs = Array.isArray(state?.adminCustodyTransactions) ? state.adminCustodyTransactions : [];
+  const allTs = Array.isArray(state?.workerTimesheetEntries) ? state.workerTimesheetEntries : [];
+  const workers = Array.isArray(state?.workerRoster) ? state.workerRoster : [];
+
+  // Cumulative custody balance across all time
+  let allTimeCustodyFeeds = 0;
+  let allTimeScrapAndFirewoodSales = 0;
+  let allTimeCustodyExpenses = 0;
+
+  for (const tx of allTxs) {
+    if (!tx) continue;
+    const amt = Math.max(0, Number(tx.amount || 0));
+    if (tx.direction === 'in') {
+      if (tx.categoryKey === 'scrap_sale' || tx.categoryKey === 'firewood_sale') {
+        allTimeScrapAndFirewoodSales += amt;
+      } else {
+        allTimeCustodyFeeds += amt;
+      }
+    } else {
+      allTimeCustodyExpenses += amt;
+    }
+  }
+
+  const currentCustodyBalance = +(allTimeCustodyFeeds + allTimeScrapAndFirewoodSales - allTimeCustodyExpenses).toFixed(2);
+
+  // Filtered by selected month (or all if monthFilter === 'all')
+  const scopedTxs = allTxs.filter(tx => {
+    if (!tx) return false;
+    if (!monthFilter || monthFilter === 'all') return true;
+    return String(tx.date || '').slice(0, 7) === monthFilter;
+  });
+
+  const scopedTs = allTs.filter(ts => {
+    if (!ts) return false;
+    if (!monthFilter || monthFilter === 'all') return true;
+    return String(ts.date || '').slice(0, 7) === monthFilter;
+  });
+
+  let monthCustodyFeeds = 0;
+  let monthScrapSalesEgp = 0;
+  let monthScrapSalesTon = 0;
+  let monthFirewoodSalesEgp = 0;
+  let monthTotalExpenses = 0;
+  const expensesByCategory = new Map();
+  for (const cat of ADMIN_CUSTODY_EXPENSE_CATEGORIES) {
+    expensesByCategory.set(cat.key, { ...cat, totalAmount: 0, count: 0 });
+  }
+
+  for (const tx of scopedTxs) {
+    const amt = Math.max(0, Number(tx.amount || 0));
+    if (tx.direction === 'in') {
+      if (tx.categoryKey === 'scrap_sale') {
+        monthScrapSalesEgp += amt;
+        monthScrapSalesTon += Math.max(0, Number(tx.quantityTon || 0));
+      } else if (tx.categoryKey === 'firewood_sale') {
+        monthFirewoodSalesEgp += amt;
+      } else {
+        monthCustodyFeeds += amt;
+      }
+    } else {
+      monthTotalExpenses += amt;
+      const catEntry = expensesByCategory.get(tx.categoryKey) || expensesByCategory.get('overtime_timesheet');
+      if (catEntry) {
+        catEntry.totalAmount = +(catEntry.totalAmount + amt).toFixed(2);
+        catEntry.count += 1;
+      }
+    }
+  }
+
+  // Worker timesheet aggregation for the scoped month
+  const workerSummaryMap = new Map();
+  for (const w of workers) {
+    if (!w) continue;
+    workerSummaryMap.set(w.id, {
+      workerId: w.id,
+      workerName: w.name,
+      jobTitle: w.jobTitle || 'عامل إنتاج',
+      dailyRate: Number(w.dailyRate || 0),
+      hourlyOvertimeRate: Number(w.hourlyOvertimeRate || 0),
+      daysWorked: 0,
+      totalDailyWages: 0,
+      totalOvertimeHours: 0,
+      totalOvertimeAmount: 0,
+      totalBonus: 0,
+      totalDeductions: 0,
+      paidFromAdminCustody: 0,
+      netPayableByAccounts: 0
+    });
+  }
+
+  for (const ts of scopedTs) {
+    let wSum = workerSummaryMap.get(ts.workerId);
+    if (!wSum) {
+      wSum = {
+        workerId: ts.workerId || ts.workerName,
+        workerName: ts.workerName || 'عامل',
+        jobTitle: ts.jobTitle || 'عامل',
+        dailyRate: Number(ts.dailyWageAmount || 0),
+        hourlyOvertimeRate: 0,
+        daysWorked: 0,
+        totalDailyWages: 0,
+        totalOvertimeHours: 0,
+        totalOvertimeAmount: 0,
+        totalBonus: 0,
+        totalDeductions: 0,
+        paidFromAdminCustody: 0,
+        netPayableByAccounts: 0
+      };
+      workerSummaryMap.set(wSum.workerId, wSum);
+    }
+    const dCount = Number(ts.daysCount ?? 1);
+    const dWage = Number(ts.dailyWageAmount || 0);
+    const otHrs = Number(ts.overtimeHours || 0);
+    const otAmt = Number(ts.overtimeAmount || 0);
+    const bon = Number(ts.bonusAmount || 0);
+    const ded = Number(ts.deductionAmount || 0);
+    const netDay = +(dWage + otAmt + bon - ded).toFixed(2);
+
+    wSum.daysWorked = +(wSum.daysWorked + dCount).toFixed(2);
+    wSum.totalDailyWages = +(wSum.totalDailyWages + dWage).toFixed(2);
+    wSum.totalOvertimeHours = +(wSum.totalOvertimeHours + otHrs).toFixed(2);
+    wSum.totalOvertimeAmount = +(wSum.totalOvertimeAmount + otAmt).toFixed(2);
+    wSum.totalBonus = +(wSum.totalBonus + bon).toFixed(2);
+    wSum.totalDeductions = +(wSum.totalDeductions + ded).toFixed(2);
+    if (ts.paidFromCustody) {
+      wSum.paidFromAdminCustody = +(wSum.paidFromAdminCustody + (ts.paidCustodyAmount !== undefined ? Number(ts.paidCustodyAmount) : otAmt)).toFixed(2);
+    }
+    wSum.netPayableByAccounts = +Math.max(0, wSum.totalDailyWages + wSum.totalOvertimeAmount + wSum.totalBonus - wSum.totalDeductions - wSum.paidFromAdminCustody).toFixed(2);
+  }
+
+  return {
+    allTimeCustodyFeeds: +allTimeCustodyFeeds.toFixed(2),
+    allTimeScrapAndFirewoodSales: +allTimeScrapAndFirewoodSales.toFixed(2),
+    allTimeCustodyExpenses: +allTimeCustodyExpenses.toFixed(2),
+    currentCustodyBalance,
+    monthCustodyFeeds: +monthCustodyFeeds.toFixed(2),
+    monthScrapSalesEgp: +monthScrapSalesEgp.toFixed(2),
+    monthScrapSalesTon: +monthScrapSalesTon.toFixed(3),
+    monthFirewoodSalesEgp: +monthFirewoodSalesEgp.toFixed(2),
+    monthTotalScrapAndFirewoodRevenue: +(monthScrapSalesEgp + monthFirewoodSalesEgp).toFixed(2),
+    monthTotalExpenses: +monthTotalExpenses.toFixed(2),
+    monthNetAdminExpenseAfterScrap: +(monthTotalExpenses - (monthScrapSalesEgp + monthFirewoodSalesEgp)).toFixed(2),
+    expensesByCategory: Array.from(expensesByCategory.values()),
+    scopedTxs,
+    scopedTs,
+    workerSummaries: Array.from(workerSummaryMap.values())
+  };
+}
+
+function computeAccountsManagerAndBreakEvenMetrics(monthFilter = '') {
+  const mStr = monthFilter || getCurrentYearMonthStr();
+  const cfg = getBreakEvenConfig();
+  const adminMetrics = computeAdminCustodyAndTimesheetMetrics(mStr);
+
+  const allAcctExps = Array.isArray(state?.accountsManagerExpenses) ? state.accountsManagerExpenses : [];
+  const scopedAcctExps = allAcctExps.filter(e => {
+    if (!e) return false;
+    if (mStr === 'all') return true;
+    return String(e.date || '').slice(0, 7) === mStr;
+  });
+
+  const acctCategoryMap = new Map();
+  for (const cat of ACCOUNTS_MANAGER_EXPENSE_CATEGORIES) {
+    acctCategoryMap.set(cat.key, { ...cat, totalAmount: 0, count: 0 });
+  }
+
+  let totalAcctOperatingExpenses = 0;
+  let totalPartnersCurrentWithdrawals = 0;
+  let totalPartnersCurrentDeposits = 0;
+  const partnersBreakdown = {
+    ceo: { name: 'المدير التنفيذي (شريك)', withdrawals: 0, deposits: 0, adminExp: 0 },
+    projects_manager: { name: 'مدير المشروعات (شريك)', withdrawals: 0, deposits: 0, adminExp: 0 }
+  };
+
+  for (const e of scopedAcctExps) {
+    const amt = Math.max(0, Number(e.amount || 0));
+    const catEntry = acctCategoryMap.get(e.categoryKey);
+    if (catEntry) {
+      catEntry.totalAmount = +(catEntry.totalAmount + amt).toFixed(2);
+      catEntry.count += 1;
+    }
+    if (e.categoryKey === 'partners_current' && e.partnerTxType === 'deposit') {
+      totalPartnersCurrentDeposits += amt;
+      const pKey = e.partnerRoleKey === 'projects_manager' ? 'projects_manager' : 'ceo';
+      partnersBreakdown[pKey].deposits = +(partnersBreakdown[pKey].deposits + amt).toFixed(2);
+    } else {
+      totalAcctOperatingExpenses += amt;
+      if (e.categoryKey === 'partners_current') {
+        totalPartnersCurrentWithdrawals += amt;
+        const pKey = e.partnerRoleKey === 'projects_manager' ? 'projects_manager' : 'ceo';
+        partnersBreakdown[pKey].withdrawals = +(partnersBreakdown[pKey].withdrawals + amt).toFixed(2);
+      } else if (e.categoryKey === 'partners_admin_exp') {
+        const pKey = e.partnerRoleKey === 'projects_manager' ? 'projects_manager' : 'ceo';
+        partnersBreakdown[pKey].adminExp = +(partnersBreakdown[pKey].adminExp + amt).toFixed(2);
+      }
+    }
+  }
+
+  // Combined Monthly Expenses (Admin Manager 10 items + Accounts Manager 22 items)
+  const grossMonthlyExpenses = +(adminMetrics.monthTotalExpenses + totalAcctOperatingExpenses).toFixed(2);
+  const scrapAndFirewoodDeducted = adminMetrics.monthTotalScrapAndFirewoodRevenue;
+  // Net Monthly Expenses after deducting Scrap & Firewood Sales
+  const netMonthlyExpensesAfterScrap = +Math.max(0, grossMonthlyExpenses - scrapAndFirewoodDeducted).toFixed(2);
+  const varianceFromBreakEvenTarget = +(cfg.targetMonthlyExpenseEgp - netMonthlyExpensesAfterScrap).toFixed(2); // positive = savings below 540,000
+
+  // Production & Logs Operated in the selected month
+  const operatedLogsInMonth = (state?.logItems || []).filter(l => {
+    if (!l || l.status !== 'processed') return false;
+    if (mStr === 'all') return true;
+    return String(l.processedAt || l.updatedAt || '').slice(0, 7) === mStr;
+  });
+  const operatedLogsM3 = +operatedLogsInMonth.reduce((s, l) => s + Number(l.volumeM3 || 0), 0).toFixed(4);
+  const expectedVeneerFromLogsAt60PctM3 = +(operatedLogsM3 * (cfg.standardConversionYieldPct / 100)).toFixed(4);
+
+  // Actual Veneer Produced in the selected month
+  const prodMovsInMonth = (state?.warehouseMovements || []).filter(m => {
+    if (!m || m.warehouseType !== 'finished_veneers' || m.direction !== 'in') return false;
+    if (m.movementCategory === 'sales_return_in') return false;
+    if (mStr === 'all') return true;
+    return String(m.operationDate || m.date || m.updatedAt || '').slice(0, 7) === mStr;
+  });
+  let actualProducedVeneerM3 = 0;
+  let actualProducedSheets = 0;
+  for (const m of prodMovsInMonth) {
+    const det = extractProductionEntryDetails(m);
+    if (det) {
+      actualProducedVeneerM3 += Number(det.volumeM3 || 0);
+      actualProducedSheets += Number(det.sheetsCount || 0);
+    }
+  }
+  actualProducedVeneerM3 = +actualProducedVeneerM3.toFixed(4);
+
+  // Actual Veneer Sold in the selected month
+  const ordersInMonth = (state?.productionOrders || []).filter(o => {
+    if (!o) return false;
+    if (mStr === 'all') return true;
+    const dStr = String(o.carDispatchVoucher?.dispatchDate || o.date || '').slice(0, 7);
+    return dStr === mStr;
+  });
+  let totalSoldVeneerM3 = 0;
+  let totalSoldSheets = 0;
+  let totalSalesRevenueEgp = 0;
+  for (const o of ordersInMonth) {
+    totalSalesRevenueEgp += Number(o.netTotalAmount || 0);
+    totalSoldSheets += Number(o.totalSheetsCount || 0);
+    for (const it of (o.items || [])) {
+      const m = calculateVeneerMetrics(it.lengthCm || 250, it.widthCm || 125, it.thicknessMm || 1.5, it.sheetsCount || 0);
+      totalSoldVeneerM3 += m.totalVolumeM3;
+    }
+  }
+  totalSoldVeneerM3 = +totalSoldVeneerM3.toFixed(4);
+  totalSalesRevenueEgp = +totalSalesRevenueEgp.toFixed(2);
+
+  const logsBreakEvenPct = +Math.min(100, (operatedLogsM3 / cfg.targetMonthlyRawLogsM3) * 100).toFixed(1);
+  const veneerProdBreakEvenPct = +Math.min(100, (actualProducedVeneerM3 / cfg.targetMonthlyVeneerM3) * 100).toFixed(1);
+  const veneerSoldBreakEvenPct = +Math.min(100, (totalSoldVeneerM3 / cfg.targetMonthlyVeneerM3) * 100).toFixed(1);
+
+  const surplusLogsAboveBreakEvenM3 = +Math.max(0, operatedLogsM3 - cfg.targetMonthlyRawLogsM3).toFixed(4);
+  const surplusVeneerAboveBreakEvenM3 = +Math.max(0, actualProducedVeneerM3 - cfg.targetMonthlyVeneerM3).toFixed(4);
+
+  // Effective cost benchmark to compare sales against: actual net expenses if recorded, or 540,000 target
+  const netProfitOverActualExpenses = +(totalSalesRevenueEgp - netMonthlyExpensesAfterScrap).toFixed(2);
+  const netProfitOverTargetBreakEven = +(totalSalesRevenueEgp - cfg.targetMonthlyExpenseEgp).toFixed(2);
+
+  return {
+    monthStr: mStr,
+    cfg,
+    adminMetrics,
+    scopedAcctExps,
+    acctCategories: Array.from(acctCategoryMap.values()),
+    totalAcctOperatingExpenses: +totalAcctOperatingExpenses.toFixed(2),
+    totalPartnersCurrentWithdrawals: +totalPartnersCurrentWithdrawals.toFixed(2),
+    totalPartnersCurrentDeposits: +totalPartnersCurrentDeposits.toFixed(2),
+    partnersBreakdown,
+    grossMonthlyExpenses,
+    scrapAndFirewoodDeducted,
+    netMonthlyExpensesAfterScrap,
+    varianceFromBreakEvenTarget,
+    operatedLogsCount: operatedLogsInMonth.length,
+    operatedLogsM3,
+    expectedVeneerFromLogsAt60PctM3,
+    actualProducedVeneerM3,
+    actualProducedSheets,
+    totalSoldVeneerM3,
+    totalSoldSheets,
+    totalSalesRevenueEgp,
+    logsBreakEvenPct,
+    veneerProdBreakEvenPct,
+    veneerSoldBreakEvenPct,
+    surplusLogsAboveBreakEvenM3,
+    surplusVeneerAboveBreakEvenM3,
+    netProfitOverActualExpenses,
+    netProfitOverTargetBreakEven
+  };
+}
+
+// ============================================================================
+// 1. WINDOW FOR ADMIN MANAGER CUSTODY, SCRAP SALES & WORKER TIMESHEET
+// ============================================================================
+function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = '') {
+  if (!canAccessAdminCustodyWindow(currentUser)) {
+    alert('⛔ عفواً، هذا الشباك خاص بالمدير الإداري ومدير الحسابات والشركاء فقط.');
+    return;
+  }
+  if (subTab) _adminCustodyModalSubTab = subTab;
+  if (monthOverride) _adminCustodySelectedMonth = monthOverride;
+  if (!_adminCustodySelectedMonth) _adminCustodySelectedMonth = getCurrentYearMonthStr();
+
+  const modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) return;
+
+  const canEdit = canEditAdminCustodyRecords(currentUser);
+  const canSeeConfidentialAcct = canAccessAccountsManagerConfidentialWindow(currentUser);
+  const m = computeAdminCustodyAndTimesheetMetrics(_adminCustodySelectedMonth);
+  const scrapStockItems = state?.scrapItems || [];
+
+  modalRoot.innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+      <div class="modal-box" style="max-width:1050px;">
+        <div class="card-header" style="border-bottom:2.5px solid #7c3aed;padding-bottom:12px;">
+          <div>
+            <div class="card-title" style="color:#5b21b6;font-size:1.12rem;">
+              💼♻️ عهدة المدير الإداري ومبيعات الهوالك والتايم شيت (الأجور اليومية والإضافي للعمال)
+            </div>
+            <small style="color:var(--text-muted);font-weight:700;">
+              تسجيل استلام العهدة، بيع الهوالك وخشب الحريق (تُضاف للعهدة وتُخصم من إجمالي المصروفات)، ومصروفات التشغيل الـ 10، والتايم شيت اليومي للعمال
+            </small>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            ${canSeeConfidentialAcct ? `
+              <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#059669,#047857);color:#fff;font-weight:900;" onclick="openAccountsManagerBreakEvenWindowModal('breakeven', '${_adminCustodySelectedMonth}')">
+                🏦 فتح شباك مدير الحسابات ونقطة التعادل (540,000 ج)
+              </button>
+            ` : ''}
+            <button type="button" class="btn btn-sm btn-primary" onclick="printAdminCustodyAndTimesheetReportPdf('${_adminCustodySelectedMonth}')">
+              🖨️ طباعة كشف العهدة والهوالك PDF
+            </button>
+            <button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;font-weight:800;" onclick="sendReportViaWhatsAppImage(() => printAdminCustodyAndTimesheetReportPdf('${_adminCustodySelectedMonth}'))">
+              🖼️ واتساب صورة
+            </button>
+            <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕</button>
+          </div>
+        </div>
+
+        <!-- Month Filter & Live Custody Balance Banner -->
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;background:var(--bg-elevated);padding:10px 14px;border-radius:12px;margin:12px 0;border:1px solid var(--border-color);">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <label style="font-weight:900;color:#5b21b6;font-size:0.88rem;">📅 شهر المتابعة والتقفيل:</label>
+            <input type="month" class="form-control" style="max-width:170px;font-weight:900;border-color:#7c3aed;" value="${_adminCustodySelectedMonth === 'all' ? getCurrentYearMonthStr() : _adminCustodySelectedMonth}" onchange="openAdminCustodyAndTimesheetWindowModal('', this.value)" />
+            <button type="button" class="btn btn-sm ${_adminCustodySelectedMonth === 'all' ? 'btn-primary' : 'btn-outline'}" onclick="openAdminCustodyAndTimesheetWindowModal('', 'all')">كل الشهور</button>
+            <button type="button" class="btn btn-sm ${_adminCustodySelectedMonth === getCurrentYearMonthStr() ? 'btn-primary' : 'btn-outline'}" onclick="openAdminCustodyAndTimesheetWindowModal('', '${getCurrentYearMonthStr()}')">الشهر الحالي</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="badge" style="background:${m.currentCustodyBalance >= 0 ? '#16a34a' : '#dc2626'};color:#fff;font-size:0.88rem;padding:6px 12px;font-weight:900;">
+              💰 الرصيد الفعلي المتبقي في عهدة المدير الإداري الآن: ${fmtMoney(m.currentCustodyBalance)}
+            </span>
+          </div>
+        </div>
+
+        <!-- KPI Summary Cards -->
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:10px;margin-bottom:14px;">
+          <div style="background:var(--bg-card);padding:12px;border-radius:10px;border-right:4px solid #0284c7;border:1px solid var(--border-color);">
+            <small style="color:var(--text-muted);font-weight:700;">💵 دفعات العهدة المستلمة (الشهر)</small>
+            <div style="font-weight:900;font-size:1.12rem;color:#0284c7;margin-top:2px;">${fmtMoney(m.monthCustodyFeeds)}</div>
+            <small style="color:var(--text-muted);">إجمالي العهد التراكمي: ${fmtMoney(m.allTimeCustodyFeeds)}</small>
+          </div>
+          <div style="background:var(--bg-card);padding:12px;border-radius:10px;border-right:4px solid #16a34a;border:1px solid var(--border-color);">
+            <small style="color:var(--text-muted);font-weight:700;">♻️ مبيعات الهوالك وخشب الحريق (داخلة للعهدة)</small>
+            <div style="font-weight:900;font-size:1.12rem;color:#16a34a;margin-top:2px;">+ ${fmtMoney(m.monthTotalScrapAndFirewoodRevenue)}</div>
+            <small style="color:#16a34a;font-weight:800;">تُخصم من إجمالي المصروفات (${fmtNum(m.monthScrapSalesTon, 3)} طن هالك)</small>
+          </div>
+          <div style="background:var(--bg-card);padding:12px;border-radius:10px;border-right:4px solid #dc2626;border:1px solid var(--border-color);">
+            <small style="color:var(--text-muted);font-weight:700;">📤 إجمالي مصروفات المدير الإداري (الـ 10 بنود)</small>
+            <div style="font-weight:900;font-size:1.12rem;color:#dc2626;margin-top:2px;">${fmtMoney(m.monthTotalExpenses)}</div>
+            <small style="color:var(--text-muted);">عدد الحركات بالشهر: ${m.scopedTxs.filter(x => x.direction === 'out').length} حركة</small>
+          </div>
+          <div style="background:var(--bg-card);padding:12px;border-radius:10px;border-right:4px solid #7c3aed;border:1px solid var(--border-color);">
+            <small style="color:var(--text-muted);font-weight:700;">⚖️ صافي مصروفات الإداري بعد خصم بيع الهوالك</small>
+            <div style="font-weight:900;font-size:1.12rem;color:#5b21b6;margin-top:2px;">${fmtMoney(m.monthNetAdminExpenseAfterScrap)}</div>
+            <small style="color:#5b21b6;font-weight:700;">يُرحّل لحساب نقطة التعادل الشهرية</small>
+          </div>
+        </div>
+
+        <!-- Sub-navigation Tabs -->
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;border-bottom:1px solid var(--border-color);padding-bottom:10px;">
+          <button type="button" class="btn ${_adminCustodyModalSubTab === 'custody' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openAdminCustodyAndTimesheetWindowModal('custody')">
+            💼 1️⃣ تسجيل مصروفات العهدة (الـ 10 بنود) واستلام العهدة
+          </button>
+          <button type="button" class="btn ${_adminCustodyModalSubTab === 'scrap_sale' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openAdminCustodyAndTimesheetWindowModal('scrap_sale')">
+            ♻️🪵 2️⃣ بيع الهوالك وبيع/شراء خشب الحريق
+          </button>
+          <button type="button" class="btn ${_adminCustodyModalSubTab === 'timesheet' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openAdminCustodyAndTimesheetWindowModal('timesheet')">
+            👷⏱️ 3️⃣ التايم شيت والأجور اليومية والإضافي للعمال (${m.scopedTs.length})
+          </button>
+        </div>
+
+        ${_adminCustodyModalSubTab === 'custody' ? `
+          ${canEdit ? `
+            <form onsubmit="submitAdminCustodyTransactionForm(event)" style="background:rgba(124,58,237,0.06);border:1.5px solid #7c3aed;border-radius:12px;padding:12px 14px;margin-bottom:14px;">
+              <div style="font-weight:900;color:#5b21b6;font-size:0.92rem;margin-bottom:10px;">
+                ➕ تسجيل حركة جديدة في عهدة المدير الإداري (صرف بند من البنود الـ 10 أو استلام دفعة عهدة):
+              </div>
+              <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;align-items:end;">
+                <div class="form-group" style="margin:0;">
+                  <label style="font-weight:800;">نوع الحركة</label>
+                  <select id="adm-cust-dir" class="form-control" style="font-weight:900;border-color:#7c3aed;" onchange="toggleAdminCustodyCategoryOptions()">
+                    <option value="out">📤 منصرف من العهدة (مصروفات التشغيل الـ 10)</option>
+                    <option value="in">📥 وارد إلى العهدة (استلام عهدة نقدية / بيع هالك)</option>
+                  </select>
+                </div>
+                <div class="form-group" style="margin:0;">
+                  <label style="font-weight:800;">البند المعتمد</label>
+                  <select id="adm-cust-cat" class="form-control" style="font-weight:800;" required>
+                    ${ADMIN_CUSTODY_EXPENSE_CATEGORIES.map(c => `<option value="${c.key}">${c.label}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="form-group" style="margin:0;">
+                  <label style="font-weight:800;color:var(--primary);">💰 المبلغ (ج.م)</label>
+                  <input id="adm-cust-amt" type="number" step="0.01" min="0.01" class="form-control" placeholder="اكتب المبلغ..." required style="font-weight:900;font-size:0.95rem;" />
+                </div>
+                <div class="form-group" style="margin:0;">
+                  <label style="font-weight:800;">📅 التاريخ</label>
+                  <input id="adm-cust-date" type="date" class="form-control" value="${todayStr()}" required style="font-weight:800;" />
+                </div>
+                <div class="form-group" style="margin:0;grid-column: span 2;">
+                  <label style="font-weight:800;">📝 البيان / التفاصيل (اختياري)</label>
+                  <input id="adm-cust-notes" class="form-control" placeholder="مثال: فاتورة سولار كلارك / تنزيل حاويتين / كارتات طريق..." />
+                </div>
+                <div>
+                  <button type="submit" class="btn btn-primary" style="width:100%;background:#7c3aed;border-color:#7c3aed;font-weight:900;padding:10px;">
+                    💾 حفظ في دفتر العهدة
+                  </button>
+                </div>
+              </div>
+            </form>
+          ` : ''}
+
+          <!-- Summary of the 10 Admin Expense Categories -->
+          <div style="margin-bottom:14px;">
+            <div style="font-weight:900;font-size:0.9rem;color:var(--primary);margin-bottom:8px;">
+              📊 تجميع بنود مصروفات عهدة المدير الإداري الـ 10 خلال الفترة (${_adminCustodySelectedMonth}):
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;">
+              ${m.expensesByCategory.map(c => `
+                <div style="background:var(--bg-card);padding:8px 11px;border-radius:9px;border:1px solid ${c.totalAmount > 0 ? '#7c3aed' : 'var(--border-color)'};display:flex;justify-content:space-between;align-items:center;">
+                  <span style="font-size:0.78rem;font-weight:800;">${c.label}</span>
+                  <strong style="color:${c.totalAmount > 0 ? '#dc2626' : 'var(--text-muted)'};font-size:0.86rem;">${fmtMoney(c.totalAmount)}</strong>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          <!-- Detailed Custody Ledger Table -->
+          <div class="table-responsive" style="max-height:340px;overflow-y:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>التاريخ</th>
+                  <th>النوع</th>
+                  <th>البند</th>
+                  <th>البيان والتفاصيل</th>
+                  <th>وارد للعهدة (+)</th>
+                  <th>منصرف من العهدة (-)</th>
+                  <th>بواسطة</th>
+                  ${canEdit ? '<th>حذف</th>' : ''}
+                </tr>
+              </thead>
+              <tbody>
+                ${m.scopedTxs.length === 0 ? `<tr><td colspan="9" style="text-align:center;padding:18px;color:var(--text-muted);">لا توجد حركات مسجلة في عهدة المدير الإداري خلال هذه الفترة.</td></tr>` : m.scopedTxs.map((tx, idx) => `
+                  <tr style="${tx.direction === 'in' ? 'background:rgba(22,163,74,0.06);' : ''}">
+                    <td>${idx + 1}</td>
+                    <td><strong>${tx.date}</strong></td>
+                    <td>
+                      <span class="badge ${tx.direction === 'in' ? 'badge-success' : 'badge-danger'}">
+                        ${tx.direction === 'in' ? '📥 وارد للعهدة' : '📤 منصرف عهدة'}
+                      </span>
+                    </td>
+                    <td><strong>${tx.categoryLabel || '-'}</strong></td>
+                    <td>${tx.notes || '-'} ${tx.quantityTon ? `<span class="badge badge-info">الكمية: ${fmtNum(tx.quantityTon, 3)} ${tx.unitLabel || 'طن'}</span>` : ''}</td>
+                    <td><strong style="color:#16a34a;">${tx.direction === 'in' ? '+ ' + fmtMoney(tx.amount) : '-'}</strong></td>
+                    <td><strong style="color:#dc2626;">${tx.direction === 'out' ? '- ' + fmtMoney(tx.amount) : '-'}</strong></td>
+                    <td><small>${tx.createdBy || 'المدير الإداري'}</small></td>
+                    ${canEdit ? `<td><button type="button" class="btn btn-sm btn-danger" style="padding:2px 7px;" onclick="deleteAdminCustodyTransaction('${tx.id}')">🗑️</button></td>` : ''}
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        ` : _adminCustodyModalSubTab === 'scrap_sale' ? `
+          <div style="background:rgba(22,163,74,0.07);border:1.5px solid #16a34a;border-radius:12px;padding:12px 14px;margin-bottom:14px;">
+            <div style="font-weight:900;color:#15803d;font-size:0.94rem;margin-bottom:4px;">
+              ♻️🪵 منظومة بيع الهوالك والقصاقيص وبيع/شراء خشب الحريق (بمعرفة المدير الإداري):
+            </div>
+            <small style="color:var(--text-main);font-weight:700;display:block;margin-bottom:10px;">
+              • أي مبلغ يدخل من <strong>بيع الهوالك</strong> أو <strong>بيع خشب الحريق</strong> يدخل فوراً في رصيد عهدة المدير الإداري، وفي نفس الوقت <strong>يُخصم تلقائياً من إجمالي المصروفات الشهرية (الـ 540,000 ج.م)</strong> لتخفيض التكلفة والوصول لنقطة التعادل أسرع!
+            </small>
+
+            ${canEdit ? `
+              <form onsubmit="submitAdminScrapOrFirewoodForm(event)">
+                <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;align-items:end;">
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-weight:800;">نوع العملية</label>
+                    <select id="adm-scr-type" class="form-control" style="font-weight:900;border-color:#16a34a;">
+                      <option value="scrap_sale">♻️ بيع هوالك وقصاقيص قشرة (إيراد يدخل العهدة ويُخصم من المصروفات)</option>
+                      <option value="firewood_sale">🪵 بيع خشب حريق (إيراد يدخل العهدة ويُخصم من المصروفات)</option>
+                      <option value="firewood_buy">🔥 شراء خشب حريق للمصنع (مصروف يُخصم من العهدة)</option>
+                    </select>
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-weight:800;">خصم الكمية من مخزن الهالك (اختياري)</label>
+                    <select id="adm-scr-item-id" class="form-control" style="font-weight:700;">
+                      <option value="">-- بدون خصم من صنف محدد / بيع مباشر --</option>
+                      ${scrapStockItems.map(sc => `<option value="${sc.id}">${sc.name} (المتاح: ${fmtNum(sc.quantity, 3)} ${sc.unit || 'طن'})</option>`).join('')}
+                    </select>
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-weight:800;">⚖️ الوزن / الكمية (بالطن أو المقطوعية)</label>
+                    <input id="adm-scr-qty" type="number" step="0.001" min="0" class="form-control" placeholder="مثال: 2.5 طن" oninput="recalcAdminScrapSaleTotalLive()" style="font-weight:800;" />
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-weight:800;">💲 سعر الطن / الوحدة (اختياري)</label>
+                    <input id="adm-scr-price" type="number" step="0.01" min="0" class="form-control" placeholder="سعر الطن..." oninput="recalcAdminScrapSaleTotalLive()" style="font-weight:800;" />
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-weight:900;color:#16a34a;">💰 إجمالي المبلغ (ج.م)</label>
+                    <input id="adm-scr-total" type="number" step="0.01" min="0.01" class="form-control" placeholder="الإجمالي بالجنيه..." required style="font-weight:900;border:2px solid #16a34a;" />
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-weight:800;">📅 التاريخ</label>
+                    <input id="adm-scr-date" type="date" class="form-control" value="${todayStr()}" required style="font-weight:800;" />
+                  </div>
+                  <div class="form-group" style="margin:0;grid-column: span 2;">
+                    <label style="font-weight:800;">👤 اسم المشتري / المورد والبيان</label>
+                    <input id="adm-scr-notes" class="form-control" placeholder="مثال: بيع نقلة هالك تقشير للتاجر..." />
+                  </div>
+                  <div>
+                    <button type="submit" class="btn btn-success" style="width:100%;font-weight:900;padding:10px;">
+                      ✅ تسجيل العملية وتحديث العهدة
+                    </button>
+                  </div>
+                </div>
+              </form>
+            ` : ''}
+          </div>
+
+          <div class="table-responsive" style="max-height:320px;overflow-y:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>التاريخ</th>
+                  <th>نوع العملية</th>
+                  <th>الكمية / الوزن</th>
+                  <th>إجمالي المبلغ</th>
+                  <th>التأثير على العهدة والمصروفات</th>
+                  <th>البيان</th>
+                  <th>بواسطة</th>
+                  ${canEdit ? '<th>حذف</th>' : ''}
+                </tr>
+              </thead>
+              <tbody>
+                ${m.scopedTxs.filter(x => ['scrap_sale', 'firewood_sale', 'firewood_buy'].includes(x.categoryKey)).map((tx, idx) => `
+                  <tr>
+                    <td>${idx + 1}</td>
+                    <td><strong>${tx.date}</strong></td>
+                    <td><strong>${tx.categoryLabel}</strong></td>
+                    <td>${tx.quantityTon ? `${fmtNum(tx.quantityTon, 3)} طن` : '-'}</td>
+                    <td><strong style="color:${tx.direction === 'in' ? '#16a34a' : '#dc2626'};">${fmtMoney(tx.amount)}</strong></td>
+                    <td>
+                      ${tx.direction === 'in'
+                        ? `<span class="badge badge-success">➕ دخل العهدة وخُصم من مصروفات الـ 540,000 ج</span>`
+                        : `<span class="badge badge-danger">➖ مصروف خُصم من العهدة</span>`}
+                    </td>
+                    <td>${tx.notes || '-'}</td>
+                    <td>${tx.createdBy || '-'}</td>
+                    ${canEdit ? `<td><button type="button" class="btn btn-sm btn-danger" style="padding:2px 7px;" onclick="deleteAdminCustodyTransaction('${tx.id}')">🗑️</button></td>` : ''}
+                  </tr>
+                `).join('') || `<tr><td colspan="9" style="text-align:center;padding:16px;color:var(--text-muted);">لا توجد عمليات بيع هوالك أو خشب حريق مسجلة في هذه الفترة.</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        ` : `
+          <!-- Tab 3: Worker Timesheet & Overtime Recorded by Admin Manager -> Auto-Calculates Payroll for Accounts Manager -->
+          <div style="background:rgba(2,132,199,0.07);border:1.5px solid #0284c7;border-radius:12px;padding:12px 14px;margin-bottom:14px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+              <div>
+                <div style="font-weight:900;color:#0369a1;font-size:0.95rem;">
+                  👷⏱️ التايم شيت اليومي للعمال (يسجله المدير الإداري ويسمّع تلقائياً في شيت المرتبات عند مدير الحسابات):
+                </div>
+                <small style="color:var(--text-muted);font-weight:700;">
+                  سجل يومية العامل وساعات الإضافي وأي سلفة أو خصم؛ وإذا تم صرف الإضافي أو اليومية نقداً من عهدة المدير الإداري علّم على خيار (صُرف من العهدة) ليُخصم من العهدة فوراً.
+                </small>
+              </div>
+            </div>
+
+            ${canEdit ? `
+              <!-- Quick Add Worker to Roster -->
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:var(--bg-card);padding:8px 12px;border-radius:10px;border:1px dashed #0284c7;margin-bottom:10px;">
+                <strong style="font-size:0.8rem;color:#0369a1;">➕ تكويد عامل جديد في قائمة العمال:</strong>
+                <input id="ts-new-worker-name" class="form-control" style="max-width:180px;padding:4px 8px;font-size:0.8rem;" placeholder="اسم العامل..." />
+                <input id="ts-new-worker-job" class="form-control" style="max-width:150px;padding:4px 8px;font-size:0.8rem;" placeholder="المهنة (مثال: فني مقشرة)" />
+                <input id="ts-new-worker-daily" type="number" step="1" min="0" class="form-control" style="max-width:130px;padding:4px 8px;font-size:0.8rem;" placeholder="اليومية (ج.م)" />
+                <input id="ts-new-worker-otrate" type="number" step="1" min="0" class="form-control" style="max-width:130px;padding:4px 8px;font-size:0.8rem;" placeholder="ساعة الإضافي (ج.م)" />
+                <button type="button" class="btn btn-sm btn-primary" onclick="addNewWorkerToRosterFromTimesheet()">+ إضافة العامل</button>
+              </div>
+
+              <!-- Record Daily Timesheet / Overtime Entry -->
+              <form onsubmit="submitWorkerTimesheetEntryForm(event)">
+                <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;align-items:end;">
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-weight:800;font-size:0.78rem;">👷 اختر العامل أو اكتب اسمه</label>
+                    <input id="ts-worker-name-input" list="ts-workers-datalist" class="form-control" placeholder="اسم العامل..." required oninput="onTimesheetWorkerInputChanged()" style="font-weight:800;" />
+                    <datalist id="ts-workers-datalist">
+                      ${(state?.workerRoster || []).map(w => `<option value="${w.name}">${w.jobTitle || ''} — يومية: ${w.dailyRate || 0} ج</option>`).join('')}
+                    </datalist>
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-weight:800;font-size:0.78rem;">📅 التاريخ</label>
+                    <input id="ts-entry-date" type="date" class="form-control" value="${todayStr()}" required style="font-weight:800;" />
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-weight:800;font-size:0.78rem;">📆 عدد الأيام</label>
+                    <input id="ts-days-count" type="number" step="0.5" min="0" class="form-control" value="1" oninput="recalcTimesheetFormLive()" style="font-weight:800;" />
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-weight:800;font-size:0.78rem;color:var(--primary);">💵 أجر اليومية الأساسي (ج)</label>
+                    <input id="ts-daily-wage" type="number" step="1" min="0" class="form-control" value="0" placeholder="اليومية..." style="font-weight:800;" />
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-weight:800;font-size:0.78rem;color:#0284c7;">⏱️ ساعات الإضافي</label>
+                    <input id="ts-ot-hours" type="number" step="0.5" min="0" class="form-control" value="0" oninput="recalcTimesheetFormLive()" style="font-weight:800;" />
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-weight:800;font-size:0.78rem;color:#0284c7;">💰 قيمة الإضافي (ج.م)</label>
+                    <input id="ts-ot-amount" type="number" step="1" min="0" class="form-control" value="0" style="font-weight:900;border-color:#0284c7;" />
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-weight:800;font-size:0.78rem;color:#dc2626;">➖ سلفة / خصم (ج)</label>
+                    <input id="ts-deduction" type="number" step="1" min="0" class="form-control" value="0" style="font-weight:800;" />
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-weight:800;font-size:0.78rem;">📝 ملاحظات</label>
+                    <input id="ts-notes" class="form-control" placeholder="ساعات سهر / وردية..." />
+                  </div>
+                  <div class="form-group" style="margin:0;grid-column: span 2;">
+                    <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:800;font-size:0.8rem;color:#5b21b6;padding-top:6px;">
+                      <input id="ts-paid-from-custody" type="checkbox" checked />
+                      <span>💼 خصم قيمة الإضافي فوراً من عهدة المدير الإداري (بند أجور إضافية وتايم شيت)</span>
+                    </label>
+                  </div>
+                  <div>
+                    <button type="submit" class="btn btn-primary" style="width:100%;font-weight:900;padding:9px;">
+                      💾 تسجيل في التايم شيت
+                    </button>
+                  </div>
+                </div>
+              </form>
+            ` : ''}
+          </div>
+
+          <!-- Monthly Payroll Aggregation per Worker -->
+          <div style="margin-bottom:12px;">
+            <div style="font-weight:900;color:var(--primary);font-size:0.9rem;margin-bottom:6px;">
+              📋 شيت تجميع مستحقات ومرتبات العمال من التايم شيت عن شهر (${_adminCustodySelectedMonth}):
+            </div>
+            <div class="table-responsive" style="max-height:220px;overflow-y:auto;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>اسم العامل</th>
+                    <th>المهنة</th>
+                    <th>إجمالي أيام الحضور</th>
+                    <th>إجمالي الأجر الأساسي</th>
+                    <th>ساعات الإضافي</th>
+                    <th>إجمالي قيمة الإضافي</th>
+                    <th>السلف والخصومات</th>
+                    <th>المصروف من عهدة الإداري</th>
+                    <th>صافي المستحق للصرف (عند مدير الحسابات)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${m.workerSummaries.filter(w => w.daysWorked > 0 || w.totalOvertimeAmount > 0 || w.totalDailyWages > 0).map(w => `
+                    <tr>
+                      <td><strong>${w.workerName}</strong></td>
+                      <td>${w.jobTitle}</td>
+                      <td><strong>${fmtNum(w.daysWorked, 1)} يوم</strong></td>
+                      <td>${fmtMoney(w.totalDailyWages)}</td>
+                      <td><strong>${fmtNum(w.totalOvertimeHours, 1)} ساعة</strong></td>
+                      <td style="color:#0284c7;font-weight:800;">${fmtMoney(w.totalOvertimeAmount)}</td>
+                      <td style="color:#dc2626;">${fmtMoney(w.totalDeductions)}</td>
+                      <td style="color:#5b21b6;font-weight:800;">${fmtMoney(w.paidFromAdminCustody)}</td>
+                      <td><strong style="color:#16a34a;font-size:0.95rem;">${fmtMoney(w.netPayableByAccounts)}</strong></td>
+                    </tr>
+                  `).join('') || `<tr><td colspan="9" style="text-align:center;padding:12px;color:var(--text-muted);">لم يتم تسجيل أيام حضور أو إضافي للعمال في هذا الشهر بعد.</td></tr>`}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Daily Timesheet Log -->
+          <div class="table-responsive" style="max-height:240px;overflow-y:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>التاريخ</th>
+                  <th>العامل</th>
+                  <th>الأيام واليومية</th>
+                  <th>الإضافي (ساعات ومبلغ)</th>
+                  <th>سلفة / خصم</th>
+                  <th>صُرف من العهدة؟</th>
+                  <th>ملاحظات</th>
+                  ${canEdit ? '<th>حذف</th>' : ''}
+                </tr>
+              </thead>
+              <tbody>
+                ${m.scopedTs.map((ts, idx) => `
+                  <tr>
+                    <td>${idx + 1}</td>
+                    <td><strong>${ts.date}</strong></td>
+                    <td><strong>${ts.workerName}</strong></td>
+                    <td>${ts.daysCount} يوم (${fmtMoney(ts.dailyWageAmount)})</td>
+                    <td><strong style="color:#0284c7;">${ts.overtimeHours || 0} س = ${fmtMoney(ts.overtimeAmount || 0)}</strong></td>
+                    <td style="color:#dc2626;">${ts.deductionAmount ? fmtMoney(ts.deductionAmount) : '-'}</td>
+                    <td>${ts.paidFromCustody ? `<span class="badge badge-info">✅ من عهدة الإداري (${fmtMoney(ts.paidCustodyAmount || ts.overtimeAmount || 0)})</span>` : `<span class="badge">يُصرف مع المرتب الشهري</span>`}</td>
+                    <td>${ts.notes || '-'}</td>
+                    ${canEdit ? `<td><button type="button" class="btn btn-sm btn-danger" style="padding:2px 7px;" onclick="deleteWorkerTimesheetEntry('${ts.id}')">🗑️</button></td>` : ''}
+                  </tr>
+                `).join('') || `<tr><td colspan="9" style="text-align:center;padding:12px;color:var(--text-muted);">لا توجد سجلات تايم شيت يومية.</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        `}
+      </div>
+    </div>
+  `;
+}
+
+function toggleAdminCustodyCategoryOptions() {
+  const dirEl = document.getElementById('adm-cust-dir');
+  const catEl = document.getElementById('adm-cust-cat');
+  if (!dirEl || !catEl) return;
+  if (dirEl.value === 'in') {
+    catEl.innerHTML = ADMIN_CUSTODY_INFLOW_CATEGORIES.map(c => `<option value="${c.key}">${c.label}</option>`).join('');
+  } else {
+    catEl.innerHTML = ADMIN_CUSTODY_EXPENSE_CATEGORIES.map(c => `<option value="${c.key}">${c.label}</option>`).join('');
+  }
+}
+
+function submitAdminCustodyTransactionForm(e) {
+  if (e) e.preventDefault();
+  if (!canEditAdminCustodyRecords(currentUser)) return;
+  const direction = document.getElementById('adm-cust-dir')?.value || 'out';
+  const categoryKey = document.getElementById('adm-cust-cat')?.value || 'overtime_timesheet';
+  const amount = Math.max(0, Number(document.getElementById('adm-cust-amt')?.value || 0));
+  const date = document.getElementById('adm-cust-date')?.value || todayStr();
+  const notes = (document.getElementById('adm-cust-notes')?.value || '').trim();
+  if (amount <= 0) return;
+
+  const allCats = [...ADMIN_CUSTODY_INFLOW_CATEGORIES, ...ADMIN_CUSTODY_EXPENSE_CATEGORIES];
+  const catObj = allCats.find(c => c.key === categoryKey);
+  const categoryLabel = catObj ? catObj.label : categoryKey;
+  const now = getMonotonicIso();
+
+  state.adminCustodyTransactions = state.adminCustodyTransactions || [];
+  state.adminCustodyTransactions.unshift({
+    id: uid('admcust'),
+    date,
+    direction,
+    categoryKey,
+    categoryLabel,
+    amount: +amount.toFixed(2),
+    notes,
+    createdBy: currentUser?.name || 'المدير الإداري',
+    createdById: currentUser?.id || '',
+    createdAt: now,
+    updatedAt: now
+  });
+
+  saveState(`💼 ${direction === 'in' ? 'إضافة وارد لعهدة المدير الإداري' : 'صرف من عهدة المدير الإداري'}: (${categoryLabel}) بمبلغ ${fmtMoney(amount)}${notes ? ' — ' + notes : ''}`);
+  openAdminCustodyAndTimesheetWindowModal('custody', date.slice(0, 7));
+}
+
+function recalcAdminScrapSaleTotalLive() {
+  const qty = Math.max(0, Number(document.getElementById('adm-scr-qty')?.value || 0));
+  const price = Math.max(0, Number(document.getElementById('adm-scr-price')?.value || 0));
+  const totEl = document.getElementById('adm-scr-total');
+  if (totEl && qty > 0 && price > 0) {
+    totEl.value = +(qty * price).toFixed(2);
+  }
+}
+
+function submitAdminScrapOrFirewoodForm(e) {
+  if (e) e.preventDefault();
+  if (!canEditAdminCustodyRecords(currentUser)) return;
+  const opType = document.getElementById('adm-scr-type')?.value || 'scrap_sale';
+  const scrapItemId = document.getElementById('adm-scr-item-id')?.value || '';
+  const qtyTon = Math.max(0, Number(document.getElementById('adm-scr-qty')?.value || 0));
+  const unitPrice = Math.max(0, Number(document.getElementById('adm-scr-price')?.value || 0));
+  const totalAmount = Math.max(0, Number(document.getElementById('adm-scr-total')?.value || 0));
+  const date = document.getElementById('adm-scr-date')?.value || todayStr();
+  const notes = (document.getElementById('adm-scr-notes')?.value || '').trim();
+  if (totalAmount <= 0) return;
+
+  const isBuy = opType === 'firewood_buy';
+  const direction = isBuy ? 'out' : 'in';
+  const categoryLabel = opType === 'scrap_sale'
+    ? '♻️ إيراد بيع هوالك وقصاقيص قشرة'
+    : opType === 'firewood_sale'
+      ? '🪵 إيراد بيع خشب حريق'
+      : '1️⃣ شراء خشب حريق';
+  const now = getMonotonicIso();
+
+  // Deduct from scrap warehouse if scrapItemId selected
+  if (!isBuy && scrapItemId && qtyTon > 0) {
+    const scItem = (state?.scrapItems || []).find(s => s.id === scrapItemId);
+    if (scItem) {
+      scItem.quantity = +Math.max(0, Number(scItem.quantity || 0) - qtyTon).toFixed(3);
+      scItem.updatedAt = now;
+    }
+  }
+
+  state.adminCustodyTransactions = state.adminCustodyTransactions || [];
+  state.adminCustodyTransactions.unshift({
+    id: uid('admcust'),
+    date,
+    direction,
+    categoryKey: opType,
+    categoryLabel,
+    quantityTon: qtyTon,
+    unitPrice,
+    unitLabel: 'طن',
+    scrapItemId,
+    amount: +totalAmount.toFixed(2),
+    notes,
+    createdBy: currentUser?.name || 'المدير الإداري',
+    createdById: currentUser?.id || '',
+    createdAt: now,
+    updatedAt: now
+  });
+
+  saveState(`${categoryLabel} بمبلغ ${fmtMoney(totalAmount)}${qtyTon > 0 ? ' (الوزن: ' + fmtNum(qtyTon, 3) + ' طن)' : ''} بواسطة ${currentUser?.name}`);
+  openAdminCustodyAndTimesheetWindowModal('scrap_sale', date.slice(0, 7));
+}
+
+function deleteAdminCustodyTransaction(txId) {
+  if (!canEditAdminCustodyRecords(currentUser)) return;
+  const tx = (state?.adminCustodyTransactions || []).find(x => x.id === txId);
+  if (!tx) return;
+  if (!confirm(`هل أنت متأكد من حذف حركة العهدة (${tx.categoryLabel} — ${fmtMoney(tx.amount)})؟`)) return;
+  state.deletedIds = state.deletedIds || [];
+  state.deletedIds.push(txId);
+  state.adminCustodyTransactions = (state.adminCustodyTransactions || []).filter(x => x.id !== txId);
+  saveState(`🗑️ حذف حركة من عهدة المدير الإداري (${tx.categoryLabel})`);
+  openAdminCustodyAndTimesheetWindowModal();
+}
+
+function addNewWorkerToRosterFromTimesheet() {
+  if (!canEditAdminCustodyRecords(currentUser)) return;
+  const name = (document.getElementById('ts-new-worker-name')?.value || '').trim();
+  const jobTitle = (document.getElementById('ts-new-worker-job')?.value || 'عامل إنتاج').trim();
+  const dailyRate = Math.max(0, Number(document.getElementById('ts-new-worker-daily')?.value || 0));
+  const hourlyOvertimeRate = Math.max(0, Number(document.getElementById('ts-new-worker-otrate')?.value || 0));
+  if (!name) {
+    alert('يرجى كتابة اسم العامل أولاً!');
+    return;
+  }
+  const now = getMonotonicIso();
+  state.workerRoster = state.workerRoster || [];
+  let existing = state.workerRoster.find(w => w.name.trim() === name);
+  if (existing) {
+    existing.jobTitle = jobTitle;
+    existing.dailyRate = dailyRate;
+    existing.hourlyOvertimeRate = hourlyOvertimeRate;
+    existing.updatedAt = now;
+  } else {
+    state.workerRoster.push({
+      id: uid('wrk'),
+      name,
+      jobTitle,
+      dailyRate,
+      hourlyOvertimeRate,
+      createdAt: now,
+      updatedAt: now
+    });
+  }
+  saveState(`👷 تكويد / تحديث بيانات العامل (${name} — اليومية: ${dailyRate} ج)`);
+  openAdminCustodyAndTimesheetWindowModal('timesheet');
+}
+
+function onTimesheetWorkerInputChanged() {
+  const val = (document.getElementById('ts-worker-name-input')?.value || '').trim();
+  const w = (state?.workerRoster || []).find(x => x.name.trim() === val);
+  if (w) {
+    const days = Math.max(0, Number(document.getElementById('ts-days-count')?.value || 1));
+    const wageEl = document.getElementById('ts-daily-wage');
+    if (wageEl && w.dailyRate > 0) wageEl.value = +(days * w.dailyRate).toFixed(2);
+    recalcTimesheetFormLive();
+  }
+}
+
+function recalcTimesheetFormLive() {
+  const val = (document.getElementById('ts-worker-name-input')?.value || '').trim();
+  const w = (state?.workerRoster || []).find(x => x.name.trim() === val);
+  if (!w) return;
+  const days = Math.max(0, Number(document.getElementById('ts-days-count')?.value || 1));
+  const wageEl = document.getElementById('ts-daily-wage');
+  if (wageEl && w.dailyRate > 0) {
+    wageEl.value = +(days * w.dailyRate).toFixed(2);
+  }
+  const otHours = Math.max(0, Number(document.getElementById('ts-ot-hours')?.value || 0));
+  const otAmtEl = document.getElementById('ts-ot-amount');
+  if (otAmtEl && w.hourlyOvertimeRate > 0 && otHours > 0) {
+    otAmtEl.value = +(otHours * w.hourlyOvertimeRate).toFixed(2);
+  }
+}
+
+function submitWorkerTimesheetEntryForm(e) {
+  if (e) e.preventDefault();
+  if (!canEditAdminCustodyRecords(currentUser)) return;
+  const workerName = (document.getElementById('ts-worker-name-input')?.value || '').trim();
+  if (!workerName) return;
+  const date = document.getElementById('ts-entry-date')?.value || todayStr();
+  const daysCount = Math.max(0, Number(document.getElementById('ts-days-count')?.value || 1));
+  const dailyWageAmount = Math.max(0, Number(document.getElementById('ts-daily-wage')?.value || 0));
+  const overtimeHours = Math.max(0, Number(document.getElementById('ts-ot-hours')?.value || 0));
+  const overtimeAmount = Math.max(0, Number(document.getElementById('ts-ot-amount')?.value || 0));
+  const deductionAmount = Math.max(0, Number(document.getElementById('ts-deduction')?.value || 0));
+  const notes = (document.getElementById('ts-notes')?.value || '').trim();
+  const paidFromCustody = Boolean(document.getElementById('ts-paid-from-custody')?.checked);
+  const now = getMonotonicIso();
+
+  state.workerRoster = state.workerRoster || [];
+  let workerObj = state.workerRoster.find(w => w.name.trim() === workerName);
+  if (!workerObj) {
+    workerObj = {
+      id: uid('wrk'),
+      name: workerName,
+      jobTitle: 'عامل إنتاج',
+      dailyRate: daysCount > 0 ? +(dailyWageAmount / daysCount).toFixed(2) : dailyWageAmount,
+      hourlyOvertimeRate: overtimeHours > 0 ? +(overtimeAmount / overtimeHours).toFixed(2) : 0,
+      createdAt: now,
+      updatedAt: now
+    };
+    state.workerRoster.push(workerObj);
+  }
+
+  const paidCustodyAmount = paidFromCustody ? (overtimeAmount > 0 ? overtimeAmount : dailyWageAmount) : 0;
+  const tsId = uid('ts');
+
+  state.workerTimesheetEntries = state.workerTimesheetEntries || [];
+  state.workerTimesheetEntries.unshift({
+    id: tsId,
+    date,
+    workerId: workerObj.id,
+    workerName: workerObj.name,
+    jobTitle: workerObj.jobTitle,
+    daysCount,
+    dailyWageAmount,
+    overtimeHours,
+    overtimeAmount,
+    deductionAmount,
+    paidFromCustody,
+    paidCustodyAmount,
+    notes,
+    createdBy: currentUser?.name || 'المدير الإداري',
+    createdAt: now,
+    updatedAt: now
+  });
+
+  if (paidFromCustody && paidCustodyAmount > 0) {
+    state.adminCustodyTransactions = state.adminCustodyTransactions || [];
+    state.adminCustodyTransactions.unshift({
+      id: uid('admcust'),
+      linkedTimesheetId: tsId,
+      date,
+      direction: 'out',
+      categoryKey: 'overtime_timesheet',
+      categoryLabel: '3️⃣ أجور إضافية والتايم شيت (إضافي ويوميات العمال)',
+      amount: +paidCustodyAmount.toFixed(2),
+      notes: `تايم شيت العامل (${workerObj.name}): ${overtimeHours > 0 ? overtimeHours + ' ساعة إضافي' : daysCount + ' يومية'}${notes ? ' — ' + notes : ''}`,
+      createdBy: currentUser?.name || 'المدير الإداري',
+      createdAt: now,
+      updatedAt: now
+    });
+  }
+
+  saveState(`👷⏱️ تسجيل تايم شيت للعامل (${workerObj.name}) بتاريخ ${date}: يومية ${fmtMoney(dailyWageAmount)} + إضافي ${fmtMoney(overtimeAmount)}`);
+  openAdminCustodyAndTimesheetWindowModal('timesheet', date.slice(0, 7));
+}
+
+function deleteWorkerTimesheetEntry(tsId) {
+  if (!canEditAdminCustodyRecords(currentUser)) return;
+  const ts = (state?.workerTimesheetEntries || []).find(x => x.id === tsId);
+  if (!ts) return;
+  if (!confirm(`هل أنت متأكد من حذف سجل التايم شيت للعامل (${ts.workerName}) بتاريخ ${ts.date}؟`)) return;
+  state.deletedIds = state.deletedIds || [];
+  state.deletedIds.push(tsId);
+  state.workerTimesheetEntries = (state.workerTimesheetEntries || []).filter(x => x.id !== tsId);
+
+  // Also remove linked custody transaction if any
+  const linkedTx = (state?.adminCustodyTransactions || []).find(x => x.linkedTimesheetId === tsId);
+  if (linkedTx) {
+    state.deletedIds.push(linkedTx.id);
+    state.adminCustodyTransactions = state.adminCustodyTransactions.filter(x => x.id !== linkedTx.id);
+  }
+  saveState(`🗑️ حذف سجل تايم شيت للعامل (${ts.workerName})`);
+  openAdminCustodyAndTimesheetWindowModal('timesheet');
+}
+
+function printAdminCustodyAndTimesheetReportPdf(monthStr = '') {
+  const mStr = monthStr || _adminCustodySelectedMonth || getCurrentYearMonthStr();
+  _lastActiveReportGeneratorFn = () => printAdminCustodyAndTimesheetReportPdf(mStr);
+  const m = computeAdminCustodyAndTimesheetMetrics(mStr);
+
+  const catRowsHtml = m.expensesByCategory.map((c, i) => `
+    <tr>
+      <td>${i + 1}</td>
+      <td><strong>${c.label}</strong></td>
+      <td>${c.count} حركة</td>
+      <td><strong>${fmtMoney(c.totalAmount)}</strong></td>
+    </tr>
+  `).join('');
+
+  const txRowsHtml = m.scopedTxs.map((tx, i) => `
+    <tr>
+      <td>${i + 1}</td>
+      <td>${tx.date}</td>
+      <td>${tx.direction === 'in' ? '📥 وارد للعهدة' : '📤 منصرف عهدة'}</td>
+      <td><strong>${tx.categoryLabel}</strong></td>
+      <td>${tx.notes || '-'} ${tx.quantityTon ? `(${fmtNum(tx.quantityTon, 3)} طن)` : ''}</td>
+      <td>${tx.direction === 'in' ? '+ ' + fmtMoney(tx.amount) : '-'}</td>
+      <td>${tx.direction === 'out' ? '- ' + fmtMoney(tx.amount) : '-'}</td>
+    </tr>
+  `).join('');
+
+  const workerRowsHtml = m.workerSummaries
+    .filter(w => w.daysWorked > 0 || w.totalOvertimeAmount > 0 || w.totalDailyWages > 0)
+    .map((w, i) => `
+      <tr>
+        <td>${i + 1}</td>
+        <td><strong>${w.workerName}</strong> (${w.jobTitle})</td>
+        <td>${fmtNum(w.daysWorked, 1)} يوم</td>
+        <td>${fmtMoney(w.totalDailyWages)}</td>
+        <td>${fmtNum(w.totalOvertimeHours, 1)} س (${fmtMoney(w.totalOvertimeAmount)})</td>
+        <td>${fmtMoney(w.totalDeductions)}</td>
+        <td>${fmtMoney(w.paidFromAdminCustody)}</td>
+        <td><strong>${fmtMoney(w.netPayableByAccounts)}</strong></td>
+      </tr>
+    `).join('');
+
+  triggerOfficialReportPdf(
+    `💼♻️ تقرير عهدة المدير الإداري ومبيعات الهوالك والتايم شيت — شهر (${mStr})`,
+    `الرصيد الفعلي المتبقي بالعهدة: ${fmtMoney(m.currentCustodyBalance)} | إجمالي مبيعات الهوالك وخشب الحريق: ${fmtMoney(m.monthTotalScrapAndFirewoodRevenue)} | إجمالي مصروفات الإداري: ${fmtMoney(m.monthTotalExpenses)}`,
+    `
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px;">
+        <div style="border:1.5px solid #0284c7;padding:8px;border-radius:8px;text-align:center;">
+          <small>دفعات العهدة المستلمة</small>
+          <div style="font-weight:900;font-size:15px;color:#0284c7;">${fmtMoney(m.monthCustodyFeeds)}</div>
+        </div>
+        <div style="border:1.5px solid #16a34a;padding:8px;border-radius:8px;text-align:center;">
+          <small>مبيعات الهوالك وخشب الحريق</small>
+          <div style="font-weight:900;font-size:15px;color:#16a34a;">+ ${fmtMoney(m.monthTotalScrapAndFirewoodRevenue)}</div>
+        </div>
+        <div style="border:1.5px solid #dc2626;padding:8px;border-radius:8px;text-align:center;">
+          <small>إجمالي مصروفات الإداري (10 بنود)</small>
+          <div style="font-weight:900;font-size:15px;color:#dc2626;">${fmtMoney(m.monthTotalExpenses)}</div>
+        </div>
+        <div style="border:2px solid #0f172a;padding:8px;border-radius:8px;text-align:center;background:#f8fafc;">
+          <small>صافي المصروف بعد خصم الهوالك</small>
+          <div style="font-weight:900;font-size:15px;color:#5b21b6;">${fmtMoney(m.monthNetAdminExpenseAfterScrap)}</div>
+        </div>
+      </div>
+
+      <h3 style="margin:10px 0 6px 0;">1️⃣ ملخص بنود مصروفات المدير الإداري الـ 10:</h3>
+      <table class="pdf-report-table">
+        <thead><tr><th>#</th><th>البند</th><th>عدد الحركات</th><th>إجمالي المبلغ</th></tr></thead>
+        <tbody>${catRowsHtml}</tbody>
+      </table>
+
+      <h3 style="margin:14px 0 6px 0;">2️⃣ ملخص التايم شيت ومستحقات العمال عن شهر (${mStr}):</h3>
+      <table class="pdf-report-table">
+        <thead><tr><th>#</th><th>العامل</th><th>أيام الحضور</th><th>الأجر الأساسي</th><th>الإضافي</th><th>سلف/خصم</th><th>مصروف من العهدة</th><th>صافي المستحق</th></tr></thead>
+        <tbody>${workerRowsHtml || '<tr><td colspan="8">لا توجد سجلات تايم شيت في هذه الفترة</td></tr>'}</tbody>
+      </table>
+
+      <h3 style="margin:14px 0 6px 0;">3️⃣ سجل حركات العهدة ومبيعات الهوالك بالتفصيل:</h3>
+      <table class="pdf-report-table">
+        <thead><tr><th>#</th><th>التاريخ</th><th>النوع</th><th>البند</th><th>البيان</th><th>وارد (+)</th><th>منصرف (-)</th></tr></thead>
+        <tbody>${txRowsHtml || '<tr><td colspan="7">لا توجد حركات مسجلة</td></tr>'}</tbody>
+      </table>
+    `,
+    false
+  );
+}
+
+// ============================================================================
+// 2. CONFIDENTIAL WINDOW FOR ACCOUNTS MANAGER & PARTNERS (CEO & PROJECTS MANAGER)
+//    (22 EXPENSES + PARTNERS CURRENT ACCOUNT + ADMIN CUSTODY OVERSIGHT + 540,000 BREAK-EVEN)
+// ============================================================================
+function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = '') {
+  if (!canAccessAccountsManagerConfidentialWindow(currentUser)) {
+    alert('⛔ عفواً، هذا الشباك خاص وسري لمدير الحسابات والشركاء (المدير التنفيذي ومدير المشروعات) فقط — ولا يظهر للمدير الإداري.');
+    return;
+  }
+  if (subTab) _acctExpModalSubTab = subTab;
+  if (monthOverride) _acctExpSelectedMonth = monthOverride;
+  if (!_acctExpSelectedMonth) _acctExpSelectedMonth = getCurrentYearMonthStr();
+
+  const modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) return;
+
+  const canEdit = canEditAccountsManagerConfidentialRecords(currentUser);
+  const bm = computeAccountsManagerAndBreakEvenMetrics(_acctExpSelectedMonth);
+  const am = bm.adminMetrics;
+
+  modalRoot.innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+      <div class="modal-box" style="max-width:1100px;">
+        <div class="card-header" style="border-bottom:2.5px solid #059669;padding-bottom:12px;">
+          <div>
+            <div class="card-title" style="color:#047857;font-size:1.12rem;">
+              🏦⚖️ منظومة التكاليف ونقطة التعادل الشهرية (540,000 ج / 120 م³ جذوع ⬅ 72 م³ قشرة) وجاري الشركاء
+            </div>
+            <small style="color:var(--text-muted);font-weight:700;">
+              🔒 <strong style="color:#dc2626;">خاص وسري لمدير الحسابات والشركاء (المدير التنفيذي ومدير المشروعات) فقط</strong> — يشمل الـ 22 بنداً + الاطلاع الكامل على عهدة وهوالك وتايم شيت المدير الإداري
+            </small>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm" style="background:#7c3aed;color:#fff;font-weight:800;" onclick="openAdminCustodyAndTimesheetWindowModal('custody', '${_acctExpSelectedMonth}')">
+              💼 فتح دفتر عهدة المدير الإداري
+            </button>
+            <button type="button" class="btn btn-sm btn-primary" onclick="printBreakEvenAndAllExpensesReportPdf('${_acctExpSelectedMonth}')">
+              🖨️ طباعة تقرير التعادل والمصروفات PDF
+            </button>
+            <button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;font-weight:800;" onclick="sendReportViaWhatsAppImage(() => printBreakEvenAndAllExpensesReportPdf('${_acctExpSelectedMonth}'))">
+              🖼️ واتساب صورة
+            </button>
+            <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕</button>
+          </div>
+        </div>
+
+        <!-- Month Selector & Editable Break-Even Settings Bar -->
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;background:var(--bg-elevated);padding:10px 14px;border-radius:12px;margin:12px 0;border:1px solid var(--border-color);">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <label style="font-weight:900;color:#047857;font-size:0.88rem;">📅 شهر الميزانية ونقطة التعادل:</label>
+            <input type="month" class="form-control" style="max-width:170px;font-weight:900;border-color:#059669;" value="${_acctExpSelectedMonth === 'all' ? getCurrentYearMonthStr() : _acctExpSelectedMonth}" onchange="openAccountsManagerBreakEvenWindowModal('', this.value)" />
+            <button type="button" class="btn btn-sm ${_acctExpSelectedMonth === getCurrentYearMonthStr() ? 'btn-primary' : 'btn-outline'}" onclick="openAccountsManagerBreakEvenWindowModal('', '${getCurrentYearMonthStr()}')">الشهر الحالي</button>
+            <button type="button" class="btn btn-sm ${_acctExpSelectedMonth === 'all' ? 'btn-primary' : 'btn-outline'}" onclick="openAccountsManagerBreakEvenWindowModal('', 'all')">كل الشهور</button>
+          </div>
+
+          ${canEdit ? `
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <span style="font-size:0.78rem;font-weight:800;color:var(--text-muted);">⚙️ سقف مصروفات التعادل الشهري (ج.م):</span>
+              <input id="be-target-exp-input" type="number" step="1000" min="1000" class="form-control" style="max-width:135px;padding:4px 8px;font-weight:900;border-color:#059669;" value="${bm.cfg.targetMonthlyExpenseEgp}" />
+              <span style="font-size:0.78rem;font-weight:800;color:var(--text-muted);">جذوع التعادل (م³):</span>
+              <input id="be-target-logs-input" type="number" step="5" min="10" class="form-control" style="max-width:85px;padding:4px 8px;font-weight:900;" value="${bm.cfg.targetMonthlyRawLogsM3}" />
+              <button type="button" class="btn btn-sm btn-success" style="font-weight:900;" onclick="saveBreakEvenConfigSettings()">
+                💾 حفظ سقف التعادل
+              </button>
+            </div>
+          ` : ''}
+        </div>
+
+        <!-- Top Executive Summary Cards: 540,000 Target vs Net Expenses (After Deducting Scrap Sales) & 120m3 -> 72m3 Production -->
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-bottom:14px;">
+          <div style="background:var(--bg-card);padding:12px;border-radius:10px;border-right:4px solid #dc2626;border:1px solid var(--border-color);">
+            <small style="color:var(--text-muted);font-weight:700;">📊 إجمالي المصروفات الكلي (الحسابات + الإداري)</small>
+            <div style="font-weight:900;font-size:1.12rem;color:#dc2626;margin-top:2px;">${fmtMoney(bm.grossMonthlyExpenses)}</div>
+            <small style="color:var(--text-muted);">مدير الحسابات: ${fmtMoney(bm.totalAcctOperatingExpenses)} | الإداري: ${fmtMoney(am.monthTotalExpenses)}</small>
+          </div>
+
+          <div style="background:var(--bg-card);padding:12px;border-radius:10px;border-right:4px solid #16a34a;border:1px solid var(--border-color);">
+            <small style="color:var(--text-muted);font-weight:700;">♻️ يُخصم: إيراد بيع الهوالك وخشب الحريق</small>
+            <div style="font-weight:900;font-size:1.12rem;color:#16a34a;margin-top:2px;">− ${fmtMoney(bm.scrapAndFirewoodDeducted)}</div>
+            <small style="color:#16a34a;font-weight:800;">فلوس داخلة تُخصم من إجمالي المصروفات</small>
+          </div>
+
+          <div style="background:var(--bg-card);padding:12px;border-radius:10px;border-right:4px solid #7c3aed;border:2px solid #7c3aed;">
+            <small style="color:#5b21b6;font-weight:900;">🎯 صافي المصروفات الفعلي مقارنةً بـ (${fmtNum(bm.cfg.targetMonthlyExpenseEgp, 0)} ج)</small>
+            <div style="font-weight:900;font-size:1.18rem;color:#5b21b6;margin-top:2px;">${fmtMoney(bm.netMonthlyExpensesAfterScrap)}</div>
+            <small style="font-weight:900;color:${bm.varianceFromBreakEvenTarget >= 0 ? '#16a34a' : '#dc2626'};">
+              ${bm.varianceFromBreakEvenTarget >= 0
+                ? `✅ ممتاز! أقل من سقف التعادل بـ ${fmtMoney(bm.varianceFromBreakEvenTarget)}`
+                : `⚠️ تجاوز سقف التعادل بـ ${fmtMoney(Math.abs(bm.varianceFromBreakEvenTarget))}`}
+            </small>
+          </div>
+
+          <div style="background:var(--bg-card);padding:12px;border-radius:10px;border-right:4px solid #0284c7;border:1px solid var(--border-color);">
+            <small style="color:var(--text-muted);font-weight:700;">🌲 نقطة التعادل في الجذوع (${bm.cfg.targetMonthlyRawLogsM3} م³ ⬅ ${bm.cfg.targetMonthlyVeneerM3} م³ قشرة)</small>
+            <div style="font-weight:900;font-size:1.05rem;color:#0284c7;margin-top:2px;">
+              مشغل: ${fmtNum(bm.operatedLogsM3, 2)} م³ جذوع | منتج: ${fmtNum(bm.actualProducedVeneerM3, 2)} م³ قشرة
+            </div>
+            <small style="font-weight:800;color:${bm.actualProducedVeneerM3 >= bm.cfg.targetMonthlyVeneerM3 ? '#16a34a' : '#d97706'};">
+              المباع: ${fmtNum(bm.totalSoldVeneerM3, 2)} م³ (${fmtMoney(bm.totalSalesRevenueEgp)})
+            </small>
+          </div>
+        </div>
+
+        <!-- Sub-navigation Tabs -->
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;border-bottom:1px solid var(--border-color);padding-bottom:10px;">
+          <button type="button" class="btn ${_acctExpModalSubTab === 'breakeven' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openAccountsManagerBreakEvenWindowModal('breakeven')">
+            ⚖️📊 1️⃣ مؤشر نقطة التعادل الشهرية والأرباح (120م³ جذوع / 72م³ قشرة / 540,000 ج)
+          </button>
+          <button type="button" class="btn ${_acctExpModalSubTab === 'expenses' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openAccountsManagerBreakEvenWindowModal('expenses')">
+            🔒📋 2️⃣ مصروفات مدير الحسابات السرية (الـ 22 بنداً)
+          </button>
+          <button type="button" class="btn ${_acctExpModalSubTab === 'partners' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openAccountsManagerBreakEvenWindowModal('partners')">
+            🤝👑 3️⃣ جاري الشركاء (المدير التنفيذي ومدير المشروعات)
+          </button>
+          <button type="button" class="btn ${_acctExpModalSubTab === 'payroll' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openAccountsManagerBreakEvenWindowModal('payroll')">
+            👷💵 4️⃣ اعتماد وصرف مرتبات العمال (من تايم شيت الإداري)
+          </button>
+          <button type="button" class="btn ${_acctExpModalSubTab === 'admin_custody_view' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openAccountsManagerBreakEvenWindowModal('admin_custody_view')">
+            👁️💼 5️⃣ مراجعة حسابات وعهدة ومبيعات هوالك المدير الإداري
+          </button>
+        </div>
+
+        ${_acctExpModalSubTab === 'breakeven' ? `
+          <!-- Tab 1: Break-Even Dashboard (Production 120m3 -> 72m3 @ 60% & Financial 540,000 EGP) -->
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-bottom:14px;">
+            <!-- Production Break-Even Box -->
+            <div style="background:var(--bg-card);padding:14px 16px;border-radius:12px;border:2px solid #0284c7;">
+              <div style="font-weight:900;color:#0369a1;font-size:0.98rem;margin-bottom:8px;">
+                🌲 أولاً: معادلة نقطة التعادل الإنتاجية في الجذوع والقشرة (نسبة التحويل ${bm.cfg.standardConversionYieldPct}%):
+              </div>
+              <div style="font-size:0.84rem;line-height:1.7;background:var(--bg-elevated);padding:10px 12px;border-radius:10px;margin-bottom:10px;">
+                • <strong>قاعدة التعادل المعتمدة:</strong> تشغيل <strong>${bm.cfg.targetMonthlyRawLogsM3} م³ جذوع شجر</strong> ينتج <strong>${bm.cfg.targetMonthlyVeneerM3} م³ قشرة تامة</strong> (وعند تشغيل 150 م³ جذوع ينتج 90 م³ قشرة).<br/>
+                • عند إنتاج وبيع <strong>${bm.cfg.targetMonthlyVeneerM3} م³ قشرة</strong> نكون وصلنا لنقطة التعادل (لا ربح ولا خسارة)، وما يزيد عن ذلك يدخل في صافي الربح.
+              </div>
+
+              <div style="margin-bottom:10px;">
+                <div style="display:flex;justify-content:space-between;font-weight:800;font-size:0.82rem;margin-bottom:4px;">
+                  <span>1. الجذوع المشغلة هذا الشهر (${bm.operatedLogsCount} جذع):</span>
+                  <span style="color:#0284c7;">${fmtNum(bm.operatedLogsM3, 3)} م³ / من هدف ${bm.cfg.targetMonthlyRawLogsM3} م³ (${bm.logsBreakEvenPct}%)</span>
+                </div>
+                <div style="height:10px;background:#e2e8f0;border-radius:99px;overflow:hidden;">
+                  <div style="width:${bm.logsBreakEvenPct}%;height:100%;background:#0284c7;"></div>
+                </div>
+              </div>
+
+              <div style="margin-bottom:10px;">
+                <div style="display:flex;justify-content:space-between;font-weight:800;font-size:0.82rem;margin-bottom:4px;">
+                  <span>2. القشرة التامة المنتجة فعلياً (${fmtNum(bm.actualProducedSheets, 0)} قطعة):</span>
+                  <span style="color:#0f766e;">${fmtNum(bm.actualProducedVeneerM3, 3)} م³ / من هدف ${bm.cfg.targetMonthlyVeneerM3} م³ (${bm.veneerProdBreakEvenPct}%)</span>
+                </div>
+                <div style="height:10px;background:#e2e8f0;border-radius:99px;overflow:hidden;">
+                  <div style="width:${bm.veneerProdBreakEvenPct}%;height:100%;background:#0f766e;"></div>
+                </div>
+              </div>
+
+              <div>
+                <div style="display:flex;justify-content:space-between;font-weight:800;font-size:0.82rem;margin-bottom:4px;">
+                  <span>3. القشرة المباعة للعملاء (${fmtNum(bm.totalSoldSheets, 0)} قطعة):</span>
+                  <span style="color:#16a34a;">${fmtNum(bm.totalSoldVeneerM3, 3)} م³ / من هدف ${bm.cfg.targetMonthlyVeneerM3} م³ (${bm.veneerSoldBreakEvenPct}%)</span>
+                </div>
+                <div style="height:10px;background:#e2e8f0;border-radius:99px;overflow:hidden;">
+                  <div style="width:${bm.veneerSoldBreakEvenPct}%;height:100%;background:#16a34a;"></div>
+                </div>
+              </div>
+
+              <div style="margin-top:10px;padding:8px 12px;border-radius:8px;background:${bm.actualProducedVeneerM3 >= bm.cfg.targetMonthlyVeneerM3 ? 'rgba(22,163,74,0.12)' : 'rgba(217,119,6,0.12)'};font-weight:900;font-size:0.84rem;color:${bm.actualProducedVeneerM3 >= bm.cfg.targetMonthlyVeneerM3 ? '#15803d' : '#b45309'};">
+                ${bm.actualProducedVeneerM3 >= bm.cfg.targetMonthlyVeneerM3
+                  ? `✅ تم تخطي نقطة التعادل الإنتاجية بـ (+${fmtNum(bm.surplusVeneerAboveBreakEvenM3, 3)} م³ قشرة ربح فوق الـ ${bm.cfg.targetMonthlyVeneerM3} م³)!`
+                  : `⏳ متبقي لإنتاج نقطة التعادل: (${fmtNum(Math.max(0, bm.cfg.targetMonthlyVeneerM3 - bm.actualProducedVeneerM3), 3)} م³ قشرة) أي تشغيل حوالي (${fmtNum(Math.max(0, bm.cfg.targetMonthlyRawLogsM3 - bm.operatedLogsM3), 3)} م³ جذوع).`}
+              </div>
+            </div>
+
+            <!-- Financial Break-Even Box (540,000 EGP - Scrap Sales) -->
+            <div style="background:var(--bg-card);padding:14px 16px;border-radius:12px;border:2px solid #059669;">
+              <div style="font-weight:900;color:#047857;font-size:0.98rem;margin-bottom:8px;">
+                💰 ثانياً: معادلة نقطة التعادل المالية (${fmtMoney(bm.cfg.targetMonthlyExpenseEgp)}) بعد خصم مبيعات الهوالك:
+              </div>
+              <div style="display:flex;flex-direction:column;gap:8px;font-size:0.86rem;">
+                <div style="display:flex;justify-content:space-between;padding:7px 10px;background:var(--bg-elevated);border-radius:8px;">
+                  <span>1. مصروفات مدير الحسابات (الـ 22 بنداً):</span>
+                  <strong style="color:#dc2626;">${fmtMoney(bm.totalAcctOperatingExpenses)}</strong>
+                </div>
+                <div style="display:flex;justify-content:space-between;padding:7px 10px;background:var(--bg-elevated);border-radius:8px;">
+                  <span>2. مصروفات عهدة المدير الإداري (الـ 10 بنود):</span>
+                  <strong style="color:#dc2626;">+ ${fmtMoney(am.monthTotalExpenses)}</strong>
+                </div>
+                <div style="display:flex;justify-content:space-between;padding:7px 10px;background:rgba(220,38,38,0.08);border-radius:8px;font-weight:900;">
+                  <span>= إجمالي المصروفات قبل خصم الهوالك:</span>
+                  <strong style="color:#dc2626;">${fmtMoney(bm.grossMonthlyExpenses)}</strong>
+                </div>
+                <div style="display:flex;justify-content:space-between;padding:7px 10px;background:rgba(22,163,74,0.12);border-radius:8px;font-weight:900;">
+                  <span>3. يُخصم: إيراد بيع الهوالك وخشب الحريق (فلوس داخلة):</span>
+                  <strong style="color:#16a34a;">− ${fmtMoney(bm.scrapAndFirewoodDeducted)}</strong>
+                </div>
+                <div style="display:flex;justify-content:space-between;padding:9px 12px;background:rgba(124,58,237,0.12);border:1.5px solid #7c3aed;border-radius:8px;font-weight:900;font-size:0.94rem;">
+                  <span>= صافي المصروفات الفعلي المطلوب تغطيته:</span>
+                  <strong style="color:#5b21b6;">${fmtMoney(bm.netMonthlyExpensesAfterScrap)}</strong>
+                </div>
+                <div style="display:flex;justify-content:space-between;padding:8px 12px;background:var(--bg-elevated);border-radius:8px;font-weight:800;">
+                  <span>مقارنةً بسقف نقطة التعادل المحدد (${fmtMoney(bm.cfg.targetMonthlyExpenseEgp)}):</span>
+                  <strong style="color:${bm.varianceFromBreakEvenTarget >= 0 ? '#16a34a' : '#dc2626'};">
+                    ${bm.varianceFromBreakEvenTarget >= 0 ? `وفر تحت السقف: +${fmtMoney(bm.varianceFromBreakEvenTarget)}` : `زيادة فوق السقف: -${fmtMoney(Math.abs(bm.varianceFromBreakEvenTarget))}`}
+                  </strong>
+                </div>
+                <div style="display:flex;justify-content:space-between;padding:10px 12px;background:${bm.netProfitOverActualExpenses >= 0 ? 'rgba(22,163,74,0.15)' : 'rgba(245,158,11,0.15)'};border:2px solid ${bm.netProfitOverActualExpenses >= 0 ? '#16a34a' : '#d97706'};border-radius:10px;font-weight:900;font-size:0.96rem;">
+                  <span>💎 صافي الربح التشغيلي (إجمالي المبيعات − صافي المصروفات):</span>
+                  <strong style="color:${bm.netProfitOverActualExpenses >= 0 ? '#15803d' : '#b45309'};">${fmtMoney(bm.netProfitOverActualExpenses)}</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+        ` : _acctExpModalSubTab === 'expenses' ? `
+          <!-- Tab 2: Accounts Manager 22 Confidential Categories -->
+          ${canEdit ? `
+            <form onsubmit="submitAccountsManagerExpenseForm(event)" style="background:rgba(5,150,105,0.06);border:1.5px solid #059669;border-radius:12px;padding:12px 14px;margin-bottom:14px;">
+              <div style="font-weight:900;color:#047857;font-size:0.92rem;margin-bottom:10px;">
+                ➕ تسجيل بند مصروفات جديد (خاص بمدير الحسابات والشركاء — مخفي عن المدير الإداري):
+              </div>
+              <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;align-items:end;">
+                <div class="form-group" style="margin:0;grid-column: span 2;">
+                  <label style="font-weight:800;">اختر البند من الـ 22 بنداً المعتمدة لمدير الحسابات</label>
+                  <select id="acct-exp-cat" class="form-control" style="font-weight:900;border-color:#059669;" required>
+                    ${ACCOUNTS_MANAGER_EXPENSE_CATEGORIES.map(c => `<option value="${c.key}">${c.label}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="form-group" style="margin:0;">
+                  <label style="font-weight:800;color:#047857;">💰 المبلغ (ج.م)</label>
+                  <input id="acct-exp-amt" type="number" step="0.01" min="0.01" class="form-control" placeholder="المبلغ..." required style="font-weight:900;font-size:0.95rem;" />
+                </div>
+                <div class="form-group" style="margin:0;">
+                  <label style="font-weight:800;">📅 التاريخ</label>
+                  <input id="acct-exp-date" type="date" class="form-control" value="${todayStr()}" required style="font-weight:800;" />
+                </div>
+                <div class="form-group" style="margin:0;">
+                  <label style="font-weight:800;">👑 الشريك (لبنود الشركاء)</label>
+                  <select id="acct-exp-partner" class="form-control" style="font-weight:800;">
+                    <option value="">-- عام للمصنع --</option>
+                    <option value="ceo">👑 المدير التنفيذي (شريك)</option>
+                    <option value="projects_manager">👑 مدير المشروعات (شريك)</option>
+                  </select>
+                </div>
+                <div class="form-group" style="margin:0;grid-column: span 2;">
+                  <label style="font-weight:800;">📝 البيان والتفاصيل</label>
+                  <input id="acct-exp-notes" class="form-control" placeholder="تفاصيل المصروف / رقم المستند..." />
+                </div>
+                <div>
+                  <button type="submit" class="btn btn-success" style="width:100%;font-weight:900;padding:10px;">
+                    💾 حفظ البند
+                  </button>
+                </div>
+              </div>
+            </form>
+          ` : ''}
+
+          <!-- Grid of all 22 Categories totals -->
+          <div style="margin-bottom:14px;">
+            <div style="font-weight:900;font-size:0.9rem;color:#047857;margin-bottom:8px;">
+              📊 تجميع الـ 22 بنداً الخاصة بمدير الحسابات عن شهر (${_acctExpSelectedMonth}):
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:7px;">
+              ${bm.acctCategories.map(c => `
+                <div style="background:var(--bg-card);padding:7px 10px;border-radius:8px;border:1px solid ${c.totalAmount > 0 ? '#059669' : 'var(--border-color)'};display:flex;justify-content:space-between;align-items:center;">
+                  <span style="font-size:0.76rem;font-weight:800;">${c.label}</span>
+                  <strong style="color:${c.totalAmount > 0 ? '#047857' : 'var(--text-muted)'};font-size:0.84rem;">${fmtMoney(c.totalAmount)}</strong>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="table-responsive" style="max-height:300px;overflow-y:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>التاريخ</th>
+                  <th>البند</th>
+                  <th>الشريك (إن وجد)</th>
+                  <th>المبلغ</th>
+                  <th>البيان</th>
+                  <th>بواسطة</th>
+                  ${canEdit ? '<th>حذف</th>' : ''}
+                </tr>
+              </thead>
+              <tbody>
+                ${bm.scopedAcctExps.map((e, idx) => `
+                  <tr>
+                    <td>${idx + 1}</td>
+                    <td><strong>${e.date}</strong></td>
+                    <td><strong>${e.categoryLabel}</strong></td>
+                    <td>${e.partnerRoleKey === 'ceo' ? '👑 المدير التنفيذي' : e.partnerRoleKey === 'projects_manager' ? '👑 مدير المشروعات' : '-'}</td>
+                    <td><strong style="color:#dc2626;">${fmtMoney(e.amount)}</strong></td>
+                    <td>${e.notes || '-'}</td>
+                    <td><small>${e.createdBy || 'مدير الحسابات'}</small></td>
+                    ${canEdit ? `<td><button type="button" class="btn btn-sm btn-danger" style="padding:2px 7px;" onclick="deleteAccountsManagerExpense('${e.id}')">🗑️</button></td>` : ''}
+                  </tr>
+                `).join('') || `<tr><td colspan="8" style="text-align:center;padding:16px;color:var(--text-muted);">لا توجد مصروفات مسجلة في هذا الشهر.</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        ` : _acctExpModalSubTab === 'partners' ? `
+          <!-- Tab 3: Partners Current Account (جاري الشركاء: المدير التنفيذي ومدير المشروعات) -->
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin-bottom:14px;">
+            <div style="background:var(--bg-card);padding:14px;border-radius:12px;border:2px solid #d97706;">
+              <div style="font-weight:900;color:#b45309;font-size:1rem;margin-bottom:6px;">👑 الشريك الأول: المدير التنفيذي</div>
+              <div style="font-size:0.86rem;line-height:1.8;">
+                • مسحوبات جاري الشركاء: <strong style="color:#dc2626;">${fmtMoney(bm.partnersBreakdown.ceo.withdrawals)}</strong><br/>
+                • مصروفات إدارية بمعرفة الشريك: <strong style="color:#d97706;">${fmtMoney(bm.partnersBreakdown.ceo.adminExp)}</strong><br/>
+                • إيداعات / تمويل من الشريك: <strong style="color:#16a34a;">${fmtMoney(bm.partnersBreakdown.ceo.deposits)}</strong>
+              </div>
+            </div>
+            <div style="background:var(--bg-card);padding:14px;border-radius:12px;border:2px solid #2563eb;">
+              <div style="font-weight:900;color:#1d4ed8;font-size:1rem;margin-bottom:6px;">👑 الشريك الثاني: مدير المشروعات</div>
+              <div style="font-size:0.86rem;line-height:1.8;">
+                • مسحوبات جاري الشركاء: <strong style="color:#dc2626;">${fmtMoney(bm.partnersBreakdown.projects_manager.withdrawals)}</strong><br/>
+                • مصروفات إدارية بمعرفة الشريك: <strong style="color:#2563eb;">${fmtMoney(bm.partnersBreakdown.projects_manager.adminExp)}</strong><br/>
+                • إيداعات / تمويل من الشريك: <strong style="color:#16a34a;">${fmtMoney(bm.partnersBreakdown.projects_manager.deposits)}</strong>
+              </div>
+            </div>
+          </div>
+
+          ${canEdit ? `
+            <form onsubmit="submitPartnerCurrentAccountForm(event)" style="background:rgba(217,119,6,0.07);border:1.5px solid #d97706;border-radius:12px;padding:12px 14px;margin-bottom:14px;">
+              <div style="font-weight:900;color:#b45309;font-size:0.92rem;margin-bottom:8px;">
+                ➕ تسجيل حركة في جاري الشركاء أو مصروفات إدارية بمعرفة الشركاء:
+              </div>
+              <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;align-items:end;">
+                <div class="form-group" style="margin:0;">
+                  <label style="font-weight:800;">👑 اختر الشريك</label>
+                  <select id="pt-cur-partner" class="form-control" style="font-weight:900;" required>
+                    <option value="ceo">👑 المدير التنفيذي (شريك)</option>
+                    <option value="projects_manager">👑 مدير المشروعات (شريك)</option>
+                  </select>
+                </div>
+                <div class="form-group" style="margin:0;">
+                  <label style="font-weight:800;">نوع الحركة</label>
+                  <select id="pt-cur-type" class="form-control" style="font-weight:800;">
+                    <option value="partners_current_withdrawal">📤 مسحوبات جاري الشركاء</option>
+                    <option value="partners_admin_exp">📋 مصروفات إدارية بمعرفة الشركاء</option>
+                    <option value="partners_current_deposit">📥 إيداع / تمويل من الشريك</option>
+                  </select>
+                </div>
+                <div class="form-group" style="margin:0;">
+                  <label style="font-weight:800;">💰 المبلغ (ج.م)</label>
+                  <input id="pt-cur-amt" type="number" step="0.01" min="0.01" class="form-control" required style="font-weight:900;" />
+                </div>
+                <div class="form-group" style="margin:0;">
+                  <label style="font-weight:800;">📅 التاريخ</label>
+                  <input id="pt-cur-date" type="date" class="form-control" value="${todayStr()}" required style="font-weight:800;" />
+                </div>
+                <div class="form-group" style="margin:0;">
+                  <label style="font-weight:800;">📝 البيان</label>
+                  <input id="pt-cur-notes" class="form-control" placeholder="تفاصيل الحركة..." />
+                </div>
+                <div>
+                  <button type="submit" class="btn btn-primary" style="width:100%;background:#d97706;border-color:#d97706;font-weight:900;padding:10px;">
+                    💾 تسجيل في جاري الشركاء
+                  </button>
+                </div>
+              </div>
+            </form>
+          ` : ''}
+
+          <div class="table-responsive" style="max-height:280px;overflow-y:auto;">
+            <table>
+              <thead>
+                <tr><th>#</th><th>التاريخ</th><th>الشريك</th><th>البند</th><th>المبلغ</th><th>البيان</th><th>بواسطة</th>${canEdit ? '<th>حذف</th>' : ''}</tr>
+              </thead>
+              <tbody>
+                ${bm.scopedAcctExps.filter(e => e.categoryKey === 'partners_current' || e.categoryKey === 'partners_admin_exp').map((e, idx) => `
+                  <tr>
+                    <td>${idx + 1}</td>
+                    <td><strong>${e.date}</strong></td>
+                    <td><strong>${e.partnerRoleKey === 'projects_manager' ? '👑 مدير المشروعات' : '👑 المدير التنفيذي'}</strong></td>
+                    <td>${e.categoryLabel} ${e.partnerTxType === 'deposit' ? '(إيداع)' : ''}</td>
+                    <td><strong style="color:${e.partnerTxType === 'deposit' ? '#16a34a' : '#dc2626'};">${fmtMoney(e.amount)}</strong></td>
+                    <td>${e.notes || '-'}</td>
+                    <td>${e.createdBy || '-'}</td>
+                    ${canEdit ? `<td><button type="button" class="btn btn-sm btn-danger" style="padding:2px 7px;" onclick="deleteAccountsManagerExpense('${e.id}')">🗑️</button></td>` : ''}
+                  </tr>
+                `).join('') || `<tr><td colspan="8" style="text-align:center;padding:14px;color:var(--text-muted);">لا توجد حركات مسجلة في جاري الشركاء خلال هذه الفترة.</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        ` : _acctExpModalSubTab === 'payroll' ? `
+          <!-- Tab 4: Payroll Settlement from Admin Manager's Timesheet -->
+          <div style="background:rgba(2,132,199,0.08);border:1.5px solid #0284c7;border-radius:12px;padding:12px 14px;margin-bottom:14px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+              <div>
+                <div style="font-weight:900;color:#0369a1;font-size:0.96rem;">
+                  👷💵 شيت المرتبات المجمّع تلقائياً من (التايم شيت اليومي والإضافي) المسجل بواسطة المدير الإداري:
+                </div>
+                <small style="color:var(--text-muted);font-weight:700;">
+                  يمكن لمدير الحسابات مراجعة أيام الحضور والإضافي لكل عامل، واعتماد صرف صافي المرتبات المتبقية لتُسجل تلقائياً في بند (1️⃣ الأجور الأساسية).
+                </small>
+              </div>
+              ${canEdit ? `
+                <button type="button" class="btn btn-success" style="font-weight:900;" onclick="approveAndPostMonthlyPayrollFromTimesheet('${_acctExpSelectedMonth}')">
+                  ✅ اعتماد وترحيل صافي المرتبات (${fmtMoney(am.workerSummaries.reduce((s, w) => s + w.netPayableByAccounts, 0))}) لبند الأجور الأساسية
+                </button>
+              ` : ''}
+            </div>
+          </div>
+
+          <div class="table-responsive" style="max-height:360px;overflow-y:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>اسم العامل</th>
+                  <th>المهنة</th>
+                  <th>أيام الحضور</th>
+                  <th>إجمالي الأجر الأساسي</th>
+                  <th>ساعات وقيمة الإضافي</th>
+                  <th>السلف والخصومات</th>
+                  <th>ما صُرف من عهدة الإداري</th>
+                  <th>صافي المرتب المتبقي للصرف</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${am.workerSummaries.map((w, idx) => `
+                  <tr>
+                    <td>${idx + 1}</td>
+                    <td><strong>${w.workerName}</strong></td>
+                    <td>${w.jobTitle}</td>
+                    <td><strong>${fmtNum(w.daysWorked, 1)} يوم</strong></td>
+                    <td>${fmtMoney(w.totalDailyWages)}</td>
+                    <td style="color:#0284c7;font-weight:800;">${fmtNum(w.totalOvertimeHours, 1)} ساعة (${fmtMoney(w.totalOvertimeAmount)})</td>
+                    <td style="color:#dc2626;">${fmtMoney(w.totalDeductions)}</td>
+                    <td style="color:#5b21b6;font-weight:800;">${fmtMoney(w.paidFromAdminCustody)}</td>
+                    <td><strong style="color:#16a34a;font-size:0.96rem;">${fmtMoney(w.netPayableByAccounts)}</strong></td>
+                  </tr>
+                `).join('') || `<tr><td colspan="9" style="text-align:center;padding:16px;color:var(--text-muted);">لا توجد سجلات عمال في التايم شيت.</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        ` : `
+          <!-- Tab 5: Full Oversight on Admin Manager's Custody & Scrap Sales -->
+          <div style="background:rgba(124,58,237,0.08);border:1.5px solid #7c3aed;border-radius:12px;padding:12px 14px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+            <div>
+              <strong style="color:#5b21b6;font-size:0.95rem;">👁️ اطلاع مدير الحسابات والشركاء على حسابات وعهدة ومبيعات هوالك المدير الإداري:</strong>
+              <div style="font-size:0.82rem;margin-top:3px;">
+                الرصيد المتبقي بعهدة المدير الإداري: <strong>${fmtMoney(am.currentCustodyBalance)}</strong> | مبيعات الهوالك وخشب الحريق بالشهر: <strong style="color:#16a34a;">${fmtMoney(am.monthTotalScrapAndFirewoodRevenue)}</strong> | مصروفات الإداري بالشهر: <strong style="color:#dc2626;">${fmtMoney(am.monthTotalExpenses)}</strong>
+              </div>
+            </div>
+            <button type="button" class="btn btn-sm btn-primary" style="background:#7c3aed;border-color:#7c3aed;font-weight:900;" onclick="openAdminCustodyAndTimesheetWindowModal('custody', '${_acctExpSelectedMonth}')">
+              💼 فتح شباك عهدة المدير الإداري للتعديل أو تغذية العهدة
+            </button>
+          </div>
+
+          <div class="table-responsive" style="max-height:340px;overflow-y:auto;">
+            <table>
+              <thead>
+                <tr><th>#</th><th>التاريخ</th><th>النوع</th><th>البند</th><th>البيان</th><th>وارد (+)</th><th>منصرف (-)</th><th>بواسطة</th></tr>
+              </thead>
+              <tbody>
+                ${am.scopedTxs.map((tx, idx) => `
+                  <tr>
+                    <td>${idx + 1}</td>
+                    <td><strong>${tx.date}</strong></td>
+                    <td><span class="badge ${tx.direction === 'in' ? 'badge-success' : 'badge-danger'}">${tx.direction === 'in' ? 'وارد للعهدة' : 'منصرف عهدة'}</span></td>
+                    <td><strong>${tx.categoryLabel}</strong></td>
+                    <td>${tx.notes || '-'}</td>
+                    <td style="color:#16a34a;font-weight:800;">${tx.direction === 'in' ? '+ ' + fmtMoney(tx.amount) : '-'}</td>
+                    <td style="color:#dc2626;font-weight:800;">${tx.direction === 'out' ? '- ' + fmtMoney(tx.amount) : '-'}</td>
+                    <td>${tx.createdBy || '-'}</td>
+                  </tr>
+                `).join('') || `<tr><td colspan="8" style="text-align:center;padding:14px;color:var(--text-muted);">لا توجد حركات مسجلة في عهدة المدير الإداري خلال هذا الشهر.</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        `}
+      </div>
+    </div>
+  `;
+}
+
+function saveBreakEvenConfigSettings() {
+  if (!canEditAccountsManagerConfidentialRecords(currentUser)) return;
+  const targetMonthlyExpenseEgp = Math.max(1000, Number(document.getElementById('be-target-exp-input')?.value || 540000));
+  const targetMonthlyRawLogsM3 = Math.max(10, Number(document.getElementById('be-target-logs-input')?.value || 120));
+  const now = getMonotonicIso();
+
+  state.factoryInfo = state.factoryInfo || {};
+  state.factoryInfo.breakEvenConfig = {
+    targetMonthlyExpenseEgp: +targetMonthlyExpenseEgp.toFixed(2),
+    targetMonthlyRawLogsM3: +targetMonthlyRawLogsM3.toFixed(2),
+    standardConversionYieldPct: 60,
+    updatedAt: now,
+    updatedBy: currentUser?.name || 'الإدارة'
+  };
+  state.factoryInfo.updatedAt = now;
+  saveState(`⚖️ تحديث سقف نقطة التعادل الشهرية إلى (${fmtMoney(targetMonthlyExpenseEgp)}) وكمية الجذوع (${targetMonthlyRawLogsM3} م³ ⬅ ${+(targetMonthlyRawLogsM3 * 0.6).toFixed(1)} م³ قشرة)`);
+  openAccountsManagerBreakEvenWindowModal('breakeven');
+}
+
+function submitAccountsManagerExpenseForm(e) {
+  if (e) e.preventDefault();
+  if (!canEditAccountsManagerConfidentialRecords(currentUser)) return;
+  const categoryKey = document.getElementById('acct-exp-cat')?.value || 'basic_wages';
+  const amount = Math.max(0, Number(document.getElementById('acct-exp-amt')?.value || 0));
+  const date = document.getElementById('acct-exp-date')?.value || todayStr();
+  const partnerRoleKey = document.getElementById('acct-exp-partner')?.value || '';
+  const notes = (document.getElementById('acct-exp-notes')?.value || '').trim();
+  if (amount <= 0) return;
+
+  const catObj = ACCOUNTS_MANAGER_EXPENSE_CATEGORIES.find(c => c.key === categoryKey);
+  const categoryLabel = catObj ? catObj.label : categoryKey;
+  const now = getMonotonicIso();
+
+  state.accountsManagerExpenses = state.accountsManagerExpenses || [];
+  state.accountsManagerExpenses.unshift({
+    id: uid('acctexp'),
+    date,
+    categoryKey,
+    categoryLabel,
+    partnerRoleKey,
+    partnerTxType: 'withdrawal',
+    amount: +amount.toFixed(2),
+    notes,
+    createdBy: currentUser?.name || 'مدير الحسابات',
+    createdById: currentUser?.id || '',
+    createdAt: now,
+    updatedAt: now
+  });
+
+  // Add silent or restricted audit log hidden from admin_manager and warehouse_keeper
+  addAuditLog(
+    `🏦 تسجيل بند مصروفات (${categoryLabel}) بمبلغ ${fmtMoney(amount)} بتاريخ ${date}`,
+    ['salesAccounting'],
+    'accounting',
+    'all',
+    ['admin_manager', 'warehouse_keeper', 'operations_manager']
+  );
+  saveState('');
+  openAccountsManagerBreakEvenWindowModal('expenses', date.slice(0, 7));
+}
+
+function submitPartnerCurrentAccountForm(e) {
+  if (e) e.preventDefault();
+  if (!canEditAccountsManagerConfidentialRecords(currentUser)) return;
+  const partnerRoleKey = document.getElementById('pt-cur-partner')?.value || 'ceo';
+  const rawType = document.getElementById('pt-cur-type')?.value || 'partners_current_withdrawal';
+  const amount = Math.max(0, Number(document.getElementById('pt-cur-amt')?.value || 0));
+  const date = document.getElementById('pt-cur-date')?.value || todayStr();
+  const notes = (document.getElementById('pt-cur-notes')?.value || '').trim();
+  if (amount <= 0) return;
+
+  const categoryKey = rawType === 'partners_admin_exp' ? 'partners_admin_exp' : 'partners_current';
+  const partnerTxType = rawType === 'partners_current_deposit' ? 'deposit' : 'withdrawal';
+  const catObj = ACCOUNTS_MANAGER_EXPENSE_CATEGORIES.find(c => c.key === categoryKey);
+  const categoryLabel = catObj ? catObj.label : 'جاري الشركاء';
+  const partnerName = partnerRoleKey === 'projects_manager' ? 'مدير المشروعات' : 'المدير التنفيذي';
+  const now = getMonotonicIso();
+
+  state.accountsManagerExpenses = state.accountsManagerExpenses || [];
+  state.accountsManagerExpenses.unshift({
+    id: uid('acctexp'),
+    date,
+    categoryKey,
+    categoryLabel,
+    partnerRoleKey,
+    partnerTxType,
+    amount: +amount.toFixed(2),
+    notes: `${partnerName}${notes ? ' — ' + notes : ''}`,
+    createdBy: currentUser?.name || 'مدير الحسابات',
+    createdById: currentUser?.id || '',
+    createdAt: now,
+    updatedAt: now
+  });
+
+  addAuditLog(
+    `👑 تسجيل حركة جاري الشركاء (${partnerName} — ${categoryLabel}) بمبلغ ${fmtMoney(amount)}`,
+    ['salesAccounting'],
+    'accounting',
+    'all',
+    ['admin_manager', 'warehouse_keeper', 'operations_manager']
+  );
+  saveState('');
+  openAccountsManagerBreakEvenWindowModal('partners', date.slice(0, 7));
+}
+
+function deleteAccountsManagerExpense(expId) {
+  if (!canEditAccountsManagerConfidentialRecords(currentUser)) return;
+  const exp = (state?.accountsManagerExpenses || []).find(x => x.id === expId);
+  if (!exp) return;
+  if (!confirm(`هل أنت متأكد من حذف البند (${exp.categoryLabel} — ${fmtMoney(exp.amount)})؟`)) return;
+  state.deletedIds = state.deletedIds || [];
+  state.deletedIds.push(expId);
+  state.accountsManagerExpenses = (state.accountsManagerExpenses || []).filter(x => x.id !== expId);
+  saveState('');
+  openAccountsManagerBreakEvenWindowModal();
+}
+
+function approveAndPostMonthlyPayrollFromTimesheet(monthStr = '') {
+  if (!canEditAccountsManagerConfidentialRecords(currentUser)) return;
+  const mStr = monthStr || _acctExpSelectedMonth || getCurrentYearMonthStr();
+  const am = computeAdminCustodyAndTimesheetMetrics(mStr);
+  const totalNetPayroll = +am.workerSummaries.reduce((s, w) => s + Number(w.netPayableByAccounts || 0), 0).toFixed(2);
+  if (totalNetPayroll <= 0) {
+    alert('لا توجد مبالغ مرتبات متبقية للصرف من التايم شيت في هذا الشهر!');
+    return;
+  }
+  if (!confirm(`هل تريد اعتماد وترحيل صافي مرتبات العمال عن شهر (${mStr}) بإجمالي (${fmtMoney(totalNetPayroll)}) إلى بند (1️⃣ الأجور الأساسية)؟`)) return;
+
+  const now = getMonotonicIso();
+  state.accountsManagerExpenses = state.accountsManagerExpenses || [];
+  state.accountsManagerExpenses.unshift({
+    id: uid('acctexp'),
+    date: todayStr(),
+    categoryKey: 'basic_wages',
+    categoryLabel: '1️⃣ الأجور الأساسية (المرتبات الشهرية)',
+    amount: totalNetPayroll,
+    notes: `صرف صافي مرتبات العمال المجمعة من التايم شيت عن شهر (${mStr})`,
+    createdBy: currentUser?.name || 'مدير الحسابات',
+    createdAt: now,
+    updatedAt: now
+  });
+
+  saveState('');
+  alert(`✅ تم ترحيل صافي مرتبات العمال (${fmtMoney(totalNetPayroll)}) إلى بند الأجور الأساسية بنجاح!`);
+  openAccountsManagerBreakEvenWindowModal('expenses', mStr);
+}
+
+function printBreakEvenAndAllExpensesReportPdf(monthStr = '') {
+  if (!canAccessAccountsManagerConfidentialWindow(currentUser)) return;
+  const mStr = monthStr || _acctExpSelectedMonth || getCurrentYearMonthStr();
+  _lastActiveReportGeneratorFn = () => printBreakEvenAndAllExpensesReportPdf(mStr);
+  const bm = computeAccountsManagerAndBreakEvenMetrics(mStr);
+  const am = bm.adminMetrics;
+
+  const acctCatRows = bm.acctCategories.map((c, i) => `
+    <tr>
+      <td>${i + 1}</td>
+      <td><strong>${c.label}</strong></td>
+      <td>${c.count} حركة</td>
+      <td><strong>${fmtMoney(c.totalAmount)}</strong></td>
+    </tr>
+  `).join('');
+
+  const adminCatRows = am.expensesByCategory.map((c, i) => `
+    <tr>
+      <td>${i + 1}</td>
+      <td><strong>${c.label}</strong></td>
+      <td>${c.count} حركة</td>
+      <td><strong>${fmtMoney(c.totalAmount)}</strong></td>
+    </tr>
+  `).join('');
+
+  triggerOfficialReportPdf(
+    `🏦⚖️ تقرير نقطة التعادل الشهرية والمصروفات الشاملة (الحسابات + الإداري) — شهر (${mStr})`,
+    `سقف التعادل المحدد: ${fmtMoney(bm.cfg.targetMonthlyExpenseEgp)} | إجمالي المصروفات: ${fmtMoney(bm.grossMonthlyExpenses)} | مبيعات الهوالك المخصومة: ${fmtMoney(bm.scrapAndFirewoodDeducted)} | صافي المصروفات: ${fmtMoney(bm.netMonthlyExpensesAfterScrap)}`,
+    `
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px;">
+        <div style="border:1.5px solid #dc2626;padding:8px;border-radius:8px;text-align:center;">
+          <small>إجمالي المصروفات (32 بنداً)</small>
+          <div style="font-weight:900;font-size:15px;color:#dc2626;">${fmtMoney(bm.grossMonthlyExpenses)}</div>
+        </div>
+        <div style="border:1.5px solid #16a34a;padding:8px;border-radius:8px;text-align:center;">
+          <small>يُخصم: مبيعات الهوالك وخشب الحريق</small>
+          <div style="font-weight:900;font-size:15px;color:#16a34a;">− ${fmtMoney(bm.scrapAndFirewoodDeducted)}</div>
+        </div>
+        <div style="border:2px solid #7c3aed;padding:8px;border-radius:8px;text-align:center;background:#f8fafc;">
+          <small>صافي المصروفات الفعلي</small>
+          <div style="font-weight:900;font-size:15px;color:#5b21b6;">${fmtMoney(bm.netMonthlyExpensesAfterScrap)}</div>
+        </div>
+        <div style="border:1.5px solid #0284c7;padding:8px;border-radius:8px;text-align:center;">
+          <small>التعادل الإنتاجي (${bm.cfg.targetMonthlyRawLogsM3}م³ جذوع ⬅ ${bm.cfg.targetMonthlyVeneerM3}م³ قشرة)</small>
+          <div style="font-weight:900;font-size:13px;color:#0284c7;">جذوع: ${fmtNum(bm.operatedLogsM3, 2)} م³ | قشرة: ${fmtNum(bm.actualProducedVeneerM3, 2)} م³</div>
+        </div>
+      </div>
+
+      <h3 style="margin:10px 0 6px 0;">1️⃣ بنود مصروفات مدير الحسابات والشركاء (22 بنداً = ${fmtMoney(bm.totalAcctOperatingExpenses)}):</h3>
+      <table class="pdf-report-table">
+        <thead><tr><th>#</th><th>البند</th><th>عدد الحركات</th><th>الإجمالي</th></tr></thead>
+        <tbody>${acctCatRows}</tbody>
+      </table>
+
+      <h3 style="margin:14px 0 6px 0;">2️⃣ بنود مصروفات عهدة المدير الإداري (10 بنود = ${fmtMoney(am.monthTotalExpenses)}):</h3>
+      <table class="pdf-report-table">
+        <thead><tr><th>#</th><th>البند</th><th>عدد الحركات</th><th>الإجمالي</th></tr></thead>
+        <tbody>${adminCatRows}</tbody>
+      </table>
+    `,
+    false
+  );
+}
 
 // Initialize
 initTheme();
