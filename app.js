@@ -935,9 +935,14 @@ function clearPendingOfflineQueue() {
 
 async function syncUserContextToServiceWorker() {
   if (!currentUser) return;
+  const seenNotifs = getSeenNotifIds();
+  const seenChats = getSeenChatIds();
+  const combinedSeen = new Set([...seenNotifs, ...seenChats]);
   const payload = {
     user: currentUser,
-    seenIds: Array.from(getSeenNotifIds()),
+    seenIds: Array.from(combinedSeen).slice(-2500),
+    seenChatIds: Array.from(seenChats).slice(-1500),
+    lastChatSeenTs: getLastChatSeenTimestampMs(currentUser.id),
     firebaseUrl: FIREBASE_CLOUD_URL,
     updatedAt: Date.now()
   };
@@ -1056,11 +1061,115 @@ function getSeenNotifIds() {
   }
 }
 
+function getSeenChatIds(userId = '') {
+  const uidKey = userId || (currentUser ? currentUser.id : '');
+  if (!uidKey) return new Set();
+  try {
+    const raw = localStorage.getItem(`al_asimah_seen_chats_${uidKey}`);
+    return new Set(raw ? JSON.parse(raw) : []);
+  } catch (_) {
+    return new Set();
+  }
+}
+
+function getLastChatSeenTimestampMs(userId = '') {
+  const uidKey = userId || (currentUser ? currentUser.id : '');
+  if (!uidKey) return 0;
+  try {
+    return Number(localStorage.getItem(`al_asimah_last_chat_seen_ts_${uidKey}`) || 0);
+  } catch (_) {
+    return 0;
+  }
+}
+
+function setLastChatSeenTimestampMs(tsMs, userId = '') {
+  const uidKey = userId || (currentUser ? currentUser.id : '');
+  if (!uidKey) return;
+  try {
+    const cur = getLastChatSeenTimestampMs(uidKey);
+    const nextTs = Math.max(cur, Number(tsMs || 0));
+    if (nextTs > 0) {
+      localStorage.setItem(`al_asimah_last_chat_seen_ts_${uidKey}`, String(nextTs));
+    }
+  } catch (_) {}
+}
+
+function getChatMsgTimestampMs(msg) {
+  if (!msg) return 0;
+  return new Date(msg.createdAt || msg.updatedAt || 0).getTime() || 0;
+}
+
+function isChatMsgSeenByUser(msg, user = currentUser) {
+  if (!msg || !user) return true;
+  if (msg.senderId === user.id) return true;
+  if (Array.isArray(msg.readBy) && msg.readBy.includes(user.id)) return true;
+  if (msg.readBy && typeof msg.readBy === 'object' && !Array.isArray(msg.readBy) && msg.readBy[user.id]) return true;
+  const seenChats = getSeenChatIds(user.id);
+  if (seenChats.has(msg.id)) return true;
+  const seenNotifs = getSeenNotifIds();
+  if (user.id === currentUser?.id && seenNotifs.has(msg.id)) return true;
+  const lastTs = getLastChatSeenTimestampMs(user.id);
+  const msgTs = getChatMsgTimestampMs(msg);
+  if (lastTs > 0 && msgTs > 0 && msgTs <= lastTs) return true;
+  return false;
+}
+
+function markChatMessagesSeen(messagesOrIds = [], updateTimestamp = true) {
+  if (!currentUser) return;
+  const chatSet = getSeenChatIds(currentUser.id);
+  const notifSet = getSeenNotifIds();
+  let maxTs = getLastChatSeenTimestampMs(currentUser.id);
+
+  for (const item of (messagesOrIds || [])) {
+    if (!item) continue;
+    const id = typeof item === 'string' ? item : item.id;
+    if (id) {
+      chatSet.add(id);
+      notifSet.add(id);
+    }
+    const msgObj = typeof item === 'object' ? item : (state?.chatMessages || []).find(c => c && c.id === id);
+    if (msgObj) {
+      if (!Array.isArray(msgObj.readBy)) {
+        msgObj.readBy = (msgObj.readBy && typeof msgObj.readBy === 'object') ? Object.keys(msgObj.readBy) : [];
+      }
+      if (!msgObj.readBy.includes(currentUser.id)) {
+        msgObj.readBy.push(currentUser.id);
+      }
+      const mTs = getChatMsgTimestampMs(msgObj);
+      if (mTs > maxTs) maxTs = mTs;
+    }
+  }
+
+  if (updateTimestamp && maxTs > 0) {
+    setLastChatSeenTimestampMs(maxTs, currentUser.id);
+  }
+  localStorage.setItem(`al_asimah_seen_chats_${currentUser.id}`, JSON.stringify(Array.from(chatSet).slice(-1500)));
+  localStorage.setItem(`al_asimah_seen_notifs_${currentUser.id}`, JSON.stringify(Array.from(notifSet).slice(-1500)));
+  syncUserContextToServiceWorker();
+}
+
 function markNotifIdsSeen(ids) {
   if (!currentUser) return;
   const set = getSeenNotifIds();
-  for (const id of ids) set.add(id);
-  const arr = Array.from(set).slice(-300);
+  const chatSet = getSeenChatIds(currentUser.id);
+  let maxChatTs = getLastChatSeenTimestampMs(currentUser.id);
+  for (const id of (ids || [])) {
+    if (!id) continue;
+    set.add(id);
+    if (String(id).startsWith('chat')) {
+      chatSet.add(id);
+      const msgObj = (state?.chatMessages || []).find(c => c && c.id === id);
+      if (msgObj) {
+        const mTs = getChatMsgTimestampMs(msgObj);
+        if (mTs > maxChatTs) maxChatTs = mTs;
+      }
+    }
+  }
+  if (maxChatTs > 0) {
+    setLastChatSeenTimestampMs(maxChatTs, currentUser.id);
+  }
+  localStorage.setItem(`al_asimah_seen_chats_${currentUser.id}`, JSON.stringify(Array.from(chatSet).slice(-1500)));
+  const arr = Array.from(set).slice(-1500);
   localStorage.setItem(`al_asimah_seen_notifs_${currentUser.id}`, JSON.stringify(arr));
   syncUserContextToServiceWorker();
 }
@@ -1265,7 +1374,8 @@ function checkIncomingNotifications(prevLogs = [], newLogs = [], prevChats = [],
 
   const prevChatIds = new Set((prevChats || []).map(c => c.id));
   const freshAuthorizedChats = (newChats || []).filter(c =>
-    c && c.id && !prevChatIds.has(c.id) && !seen.has(c.id) &&
+    c && c.id && !prevChatIds.has(c.id) &&
+    !isChatMsgSeenByUser(c, currentUser) &&
     c.senderId !== currentUser.id &&
     canUserSeeChatMessage(currentUser, c)
   );
@@ -1290,7 +1400,7 @@ function checkIncomingNotifications(prevLogs = [], newLogs = [], prevChats = [],
       targetChatChannel
     });
     triggerNativeOsNotification(chatTitle, latestChat.text, 'chat', latestChat.id, targetChatChannel);
-    markNotifIdsSeen(freshAuthorizedChats.map(c => c.id));
+    markChatMessagesSeen(freshAuthorizedChats, true);
     return;
   }
 
@@ -2215,12 +2325,22 @@ async function fetchRemoteState() {
 }
 
 async function loadData() {
+  window._initialDataLoadCompleted = false;
   refreshServerUrls();
   const cached = localStorage.getItem(STORAGE_KEY);
   if (cached) {
     try {
       state = normalizeState(JSON.parse(cached));
     } catch (_) {}
+  }
+  const hadPreExistingCachedChats = Array.isArray(state?.chatMessages) && state.chatMessages.length > 0;
+  const cachedChatIdsSet = new Set((state?.chatMessages || []).map(c => c && c.id).filter(Boolean));
+  const savedUserIdEarly = localStorage.getItem(SESSION_USER_KEY);
+  if (savedUserIdEarly && state?.users) {
+    currentUser = state.users.find(u => u.id === savedUserIdEarly) || null;
+    if (currentUser && hadPreExistingCachedChats) {
+      markChatMessagesSeen(state.chatMessages, true);
+    }
   }
 
   try {
@@ -2274,6 +2394,46 @@ async function loadData() {
       currentUser = state.users.find(u => u.id === savedUserId) || null;
     }
     if (currentUser) {
+      const lastChatSeenTs = getLastChatSeenTimestampMs(currentUser.id);
+      const seenChatSet = getSeenChatIds(currentUser.id);
+      const isFirstInitForChat = lastChatSeenTs === 0 && seenChatSet.size === 0 && !hadPreExistingCachedChats;
+
+      if (isFirstInitForChat) {
+        // First time initializing chat seen tracking on this device/version: silently baseline all historical messages so old messages never fire notifications!
+        markChatMessagesSeen(state.chatMessages || [], true);
+      } else {
+        // Check if any truly new unseen messages arrived while the app was closed (newer than lastChatSeenTs and not in cachedChatIdsSet)
+        const unseenOfflineChats = (state.chatMessages || []).filter(c =>
+          c && c.id &&
+          !cachedChatIdsSet.has(c.id) &&
+          !isChatMsgSeenByUser(c, currentUser) &&
+          c.senderId !== currentUser.id &&
+          canUserSeeChatMessage(currentUser, c) &&
+          (lastChatSeenTs === 0 || getChatMsgTimestampMs(c) > lastChatSeenTs)
+        );
+        // Baseline all historical messages first so they never repeat
+        markChatMessagesSeen(state.chatMessages || [], true);
+
+        if (unseenOfflineChats.length > 0) {
+          const latestOfflineChat = unseenOfflineChats[unseenOfflineChats.length - 1];
+          const isUrgent = latestOfflineChat.msgType === 'urgent' || latestOfflineChat.msgType === 'task';
+          const isDirectToMe =
+            (latestOfflineChat.channel && latestOfflineChat.channel.startsWith('dm_')) ||
+            latestOfflineChat.recipientUserId === currentUser.id ||
+            latestOfflineChat.assignedToUserId === currentUser.id;
+          const targetChatChannel = isDirectToMe ? `dm_${latestOfflineChat.senderId}` : (latestOfflineChat.channel || 'general');
+          playLongAlertSound(isUrgent);
+          showLiveBannerAlert({
+            id: latestOfflineChat.id,
+            userName: latestOfflineChat.senderName,
+            roleTitle: latestOfflineChat.senderRoleTitle,
+            action: `${unseenOfflineChats.length > 1 ? `💬 (${unseenOfflineChats.length} رسائل جديدة لم ترها): ` : '💬 رسالة لم ترها: '}${latestOfflineChat.text}`,
+            targetTab: 'chat',
+            targetChatChannel
+          });
+        }
+      }
+
       markNotifIdsSeen([
         ...(state.auditLogs || []).map(l => l.id),
         ...(state.chatMessages || []).map(c => c.id),
@@ -2283,6 +2443,7 @@ async function loadData() {
       syncUserContextToServiceWorker();
     }
   }
+  window._initialDataLoadCompleted = true;
   updateUndoBaselineSnapshot(state);
   render();
   if (isOnline && getPendingOfflineQueue().length > 0) {
@@ -2345,7 +2506,7 @@ function isSafeToAutoRenderFromPoll() {
 // Live Polling (every 2.5s via both main thread & unthrottled background Web Worker) so any order preparation, approval, warehouse update, or chat triggers immediate long sound alert & OS notification
 let _isPollingTickRunning = false;
 async function runLiveCloudPollTick() {
-  if (_isPollingTickRunning || window._isSavingState || window._isPrintingActive) return;
+  if (!window._initialDataLoadCompleted || _isPollingTickRunning || window._isSavingState || window._isPrintingActive) return;
   _isPollingTickRunning = true;
   try {
     const fresh = await fetchRemoteState();
@@ -3454,6 +3615,7 @@ function activateLoggedInUserContext(user) {
   if (!user) return;
   currentUser = user;
   localStorage.setItem(SESSION_USER_KEY, user.id);
+  markChatMessagesSeen(state?.chatMessages || [], true);
   markNotifIdsSeen([
     ...(state?.auditLogs || []).map(l => l.id),
     ...(state?.chatMessages || []).map(c => c.id),
@@ -5536,11 +5698,13 @@ function sendChatMessage(e) {
     completedAt: '',
     linkedTab,
     createdAt: now,
-    updatedAt: now
+    updatedAt: now,
+    readBy: [currentUser.id]
   };
 
   state.chatMessages = state.chatMessages || [];
   state.chatMessages.push(newMsg);
+  markChatMessagesSeen([newMsg], true);
   markNotifIdsSeen([newMsg.id]);
   if (inputEl) inputEl.value = '';
 
@@ -5594,6 +5758,10 @@ function renderChatAndTasksTab() {
     }
     return m.channel === activeChatChannel;
   });
+
+  if (currentUser && filteredMsgs.length > 0) {
+    markChatMessagesSeen(filteredMsgs, true);
+  }
 
   const pendingTasksCount = allMsgs.filter(m => m.msgType === 'task' && m.taskStatus !== 'completed' && canUserSeeChatMessage(currentUser, m)).length;
   const completedTasksCount = allMsgs.filter(m => m.msgType === 'task' && m.taskStatus === 'completed' && canUserSeeChatMessage(currentUser, m)).length;

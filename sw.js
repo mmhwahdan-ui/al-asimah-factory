@@ -1,4 +1,4 @@
-const CACHE_NAME = 'al-asimah-factory-v99';
+const CACHE_NAME = 'al-asimah-factory-v100';
 const META_CACHE_NAME = 'al-asimah-sw-meta-v1';
 const FIREBASE_DEFAULT_URL = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean.json';
 
@@ -6,8 +6,8 @@ const ASSETS = [
   './',
   './index.html',
   './print.html',
-  './styles.css?v=99',
-  './app.js?v=99',
+  './styles.css?v=100',
+  './app.js?v=100',
   './manifest.webmanifest',
   './icons/logo.svg',
   './icons/icon-192.png',
@@ -225,7 +225,12 @@ async function checkCloudForBackgroundNotifications() {
     const ctx = await readSwUserContext();
     if (!ctx || !ctx.user) return;
     const user = ctx.user;
-    const seenSet = new Set(Array.isArray(ctx.seenIds) ? ctx.seenIds : []);
+    const seenSet = new Set([
+      ...(Array.isArray(ctx.seenIds) ? ctx.seenIds : []),
+      ...(Array.isArray(ctx.seenChatIds) ? ctx.seenChatIds : [])
+    ]);
+    const seenChatSet = new Set(Array.isArray(ctx.seenChatIds) ? ctx.seenChatIds : []);
+    let lastChatSeenTs = Number(ctx.lastChatSeenTs || 0);
     const fbUrl = ctx.firebaseUrl || FIREBASE_DEFAULT_URL;
 
     const fbRes = await fetch(fbUrl, { cache: 'no-store' });
@@ -317,9 +322,22 @@ async function checkCloudForBackgroundNotifications() {
       const chatList = Array.isArray(remote.chatMessages) ? remote.chatMessages.slice(-20) : [];
       for (let i = chatList.length - 1; i >= 0; i--) {
         const c = chatList[i];
-        if (!c || !c.id || seenSet.has(c.id)) continue;
+        if (!c || !c.id || seenSet.has(c.id) || seenChatSet.has(c.id)) continue;
+        if (Array.isArray(c.readBy) && c.readBy.includes(user.id)) {
+          seenSet.add(c.id);
+          seenChatSet.add(c.id);
+          continue;
+        }
+        const msgTs = new Date(c.createdAt || c.updatedAt || 0).getTime() || 0;
+        if (lastChatSeenTs > 0 && msgTs > 0 && msgTs <= lastChatSeenTs) {
+          seenSet.add(c.id);
+          seenChatSet.add(c.id);
+          continue;
+        }
         if (c.senderId === user.id) {
           seenSet.add(c.id);
+          seenChatSet.add(c.id);
+          if (msgTs > lastChatSeenTs) lastChatSeenTs = msgTs;
           continue;
         }
         if (canUserSeeChatMessageSw(user, c)) {
@@ -342,6 +360,8 @@ async function checkCloudForBackgroundNotifications() {
             data: { targetTab: 'chat', targetChatChannel }
           });
           seenSet.add(c.id);
+          seenChatSet.add(c.id);
+          if (msgTs > lastChatSeenTs) lastChatSeenTs = msgTs;
           notified = true;
           break;
         }
@@ -379,7 +399,9 @@ async function checkCloudForBackgroundNotifications() {
       }
     }
 
-    ctx.seenIds = Array.from(seenSet).slice(-350);
+    ctx.seenIds = Array.from(seenSet).slice(-2500);
+    ctx.seenChatIds = Array.from(seenChatSet).slice(-1500);
+    ctx.lastChatSeenTs = lastChatSeenTs;
     await writeSwUserContext(ctx);
   } catch (_) {}
 }
