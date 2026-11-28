@@ -24700,6 +24700,7 @@ function getContainerMetrics(container) {
     totalLogsCount: logs.length,
     processedLogsCount: processedLogs.length,
     remainingLogsCount: remainingLogs.length,
+    isCompleted: logs.length > 0 && remainingLogs.length === 0,
     totalVolumeM3,
     processedVolumeM3,
     remainingVolumeM3,
@@ -24749,6 +24750,7 @@ function renderLogContainersAndSerialsSection() {
   const canOperateLogs = canManageLogSerialsAndProduction(currentUser);
 
   const totalContainers = containers.length;
+  let completedContainersCount = 0;
   const totalLogs = allLogs.length;
   const processedLogs = allLogs.filter(l => l.status === 'processed');
   const remainingLogs = allLogs.filter(l => l.status !== 'processed');
@@ -24761,6 +24763,7 @@ function renderLogContainersAndSerialsSection() {
   let totalExpectedFinishedM3 = 0;
   for (const c of containers) {
     const cm = getContainerMetrics(c);
+    if (cm.isCompleted) completedContainersCount++;
     totalExpectedScrapTon += cm.expectedScrapTon;
     totalExpectedVanishedTon += cm.expectedVanishedTon;
     totalExpectedFinishedM3 += cm.expectedFinishedM3;
@@ -24826,6 +24829,7 @@ function renderLogContainersAndSerialsSection() {
           <small style="color:var(--text-muted);">🚢 إجمالي الحاويات والجذوع المسجلة</small>
           <div style="font-weight:900;font-size:1.05rem;">${totalContainers} حاوية (${fmtNum(totalLogs, 0)} جذع)</div>
           <small style="color:var(--primary);font-weight:700;">إجمالي التكعيب: ${fmtNum(totalVolM3, 4)} م³</small>
+          ${completedContainersCount > 0 ? `<div style="margin-top:4px;"><span class="container-finished-red-badge"><span class="container-red-light-dot" style="width:10px;height:10px;"></span> منتهية بالكامل: ${completedContainersCount} حاوية</span></div>` : ''}
         </div>
         <div style="background:var(--bg-card);padding:12px;border-radius:10px;border-right:4px solid var(--success);box-shadow:0 2px 5px rgba(0,0,0,0.04);">
           <small style="color:var(--text-muted);">🌲 جذوع متبقية بالمخزن (لم يتم تشغيلها)</small>
@@ -24897,11 +24901,16 @@ function renderLogContainersAndSerialsSection() {
               <tbody>
                 ${containers.map(c => {
                   const cm = getContainerMetrics(c);
+                  const isFinishedCont = cm.isCompleted;
                   return `
-                    <tr style="${activeLogContainerFilter === c.id ? 'background:rgba(15,118,110,0.08);' : ''}">
+                    <tr class="${isFinishedCont ? 'container-finished-red-row' : ''}" style="${activeLogContainerFilter === c.id ? 'background:rgba(15,118,110,0.08);' : ''}">
                       <td>
-                        <strong>${c.containerNumber || c.code}</strong><br/>
-                        <small style="color:var(--text-muted);">📅 ${c.arrivalDate || '-'}</small>
+                        <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+                          ${isFinishedCont ? `<span class="container-red-light-dot" title="انتهى تشغيل جميع جذوع هذه الحاوية بالكامل"></span>` : ''}
+                          <strong style="${isFinishedCont ? 'color:#dc2626;' : ''}">${c.containerNumber || c.code}</strong>
+                        </div>
+                        ${isFinishedCont ? `<div style="margin-top:3px;"><span class="container-finished-red-badge">🔴 انتهى تشغيل الحاوية بالكامل</span></div>` : ''}
+                        <small style="color:var(--text-muted);display:block;margin-top:2px;">📅 ${c.arrivalDate || '-'}</small>
                       </td>
                       <td>
                         <strong>${c.supplierName || 'مورد أخشاب'}</strong><br/>
@@ -24912,12 +24921,17 @@ function renderLogContainersAndSerialsSection() {
                         <span style="color:var(--primary);font-weight:800;">${fmtNum(cm.totalVolumeM3, 4)} م³</span>
                       </td>
                       <td>
-                        <span class="badge" style="background:#0284c7;color:#fff;">${cm.processedLogsCount} جذع</span><br/>
+                        <span class="badge" style="background:${isFinishedCont ? '#dc2626' : '#0284c7'};color:#fff;">${cm.processedLogsCount} جذع</span><br/>
                         <small style="font-weight:700;">${fmtNum(cm.processedVolumeM3, 4)} م³</small>
                       </td>
                       <td>
-                        <span class="badge ${cm.remainingLogsCount > 0 ? 'badge-success' : 'badge-warning'}">${cm.remainingLogsCount} جذع متبقي</span><br/>
-                        <strong style="color:var(--success);">${fmtNum(cm.remainingVolumeM3, 4)} م³</strong>
+                        ${isFinishedCont ? `
+                          <span class="container-finished-red-badge"><span class="container-red-light-dot" style="width:10px;height:10px;"></span> 0 جذع متبقي (خَلَصت تشغيل)</span><br/>
+                          <strong style="color:#dc2626;">0 م³</strong>
+                        ` : `
+                          <span class="badge badge-success">${cm.remainingLogsCount} جذع متبقي</span><br/>
+                          <strong style="color:var(--success);">${fmtNum(cm.remainingVolumeM3, 4)} م³</strong>
+                        `}
                       </td>
                       <td>
                         <strong>${fmtNum(cm.densityTonPerM3, 3)} طن/م³</strong><br/>
@@ -24977,7 +24991,10 @@ function renderLogContainersAndSerialsSection() {
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
             <select class="form-control" style="max-width:190px;padding:4px 8px;font-size:0.8rem;font-weight:700;" onchange="activeLogContainerFilter=this.value; render();">
               <option value="all" ${activeLogContainerFilter === 'all' ? 'selected' : ''}>🚢 كل الحاويات (${allLogs.length} جذع)</option>
-              ${containers.map(c => `<option value="${c.id}" ${activeLogContainerFilter === c.id ? 'selected' : ''}>حاوية: ${c.containerNumber}</option>`).join('')}
+              ${containers.map(c => {
+                const cm = getContainerMetrics(c);
+                return `<option value="${c.id}" ${activeLogContainerFilter === c.id ? 'selected' : ''}>${cm.isCompleted ? '🔴 [خَلَصت تشغيل] ' : '🚢 '}حاوية: ${c.containerNumber} (متبقي: ${cm.remainingLogsCount} من ${cm.totalLogsCount})</option>`;
+              }).join('')}
             </select>
             <select class="form-control" style="max-width:195px;padding:4px 8px;font-size:0.8rem;font-weight:700;" onchange="activeLogStatusFilter=this.value; render();">
               <option value="all" ${activeLogStatusFilter === 'all' ? 'selected' : ''}>📋 الكل (المُشغّل + المتبقي)</option>
@@ -25024,13 +25041,20 @@ function renderLogContainersAndSerialsSection() {
                 ${filteredLogs.map((l, idx) => {
                   const isProc = l.status === 'processed';
                   const parentCont = containers.find(c => c.id === l.containerId);
+                  const parentCm = parentCont ? getContainerMetrics(parentCont) : null;
+                  const isParentContFinished = Boolean(parentCm && parentCm.isCompleted);
                   const dens = Number(parentCont?.densityTonPerM3 || 0.75);
                   const weightTon = +(Number(l.volumeM3 || 0) * dens).toFixed(3);
                   return `
                     <tr style="${isProc ? 'background:rgba(2,132,199,0.06);' : ''}">
                       <td>${idx + 1}</td>
                       <td><strong style="font-size:0.95rem;color:var(--primary);">${l.serialNumber}</strong></td>
-                      <td><strong>${l.containerNumber || '-'}</strong></td>
+                      <td>
+                        <div style="display:inline-flex;align-items:center;gap:5px;">
+                          ${isParentContFinished ? '<span class="container-red-light-dot" style="width:10px;height:10px;" title="هذه الحاوية انتهى تشغيل جميع جذوعها بالكامل"></span>' : ''}
+                          <strong style="${isParentContFinished ? 'color:#dc2626;' : ''}">${l.containerNumber || '-'}</strong>
+                        </div>
+                      </td>
                       <td>
                         ${l.lengthM || l.diameterCm ? `الطول: <strong>${l.lengthM || '-'}</strong> | القطر: <strong>${l.diameterCm || '-'} سم</strong>` : (l.dimensionsText || '-')}
                       </td>
@@ -27106,7 +27130,10 @@ function openLogSerialsPrintAndShareWindowModal() {
             <select id="log-print-cont-sel" class="form-control" style="font-weight:800;border-color:var(--primary);" onchange="activeLogContainerFilter = (this.value.startsWith('grp:') ? 'all' : this.value); updateLogPrintModalLiveCounts();">
               <option value="all" ${curCont === 'all' ? 'selected' : ''}>🚢 جميع الحاويات والرسائل (${allLogs.length} جذع)</option>
               ${groups.map(g => `<option value="grp:${g.key}">📦 رسالة مجمعة: ${g.supplierName} (${g.containerIds.length} حاوية — ${g.arrivalDate || '-'})</option>`).join('')}
-              ${containers.map(c => `<option value="${c.id}" ${curCont === c.id ? 'selected' : ''}>🚢 حاوية: ${c.containerNumber} (${c.supplierName || ''})</option>`).join('')}
+              ${containers.map(c => {
+                const cm = getContainerMetrics(c);
+                return `<option value="${c.id}" ${curCont === c.id ? 'selected' : ''}>${cm.isCompleted ? '🔴 [خَلَصت تشغيل بالكامل] ' : '🚢 '}حاوية: ${c.containerNumber} (${c.supplierName || ''} — متبقي: ${cm.remainingLogsCount}/${cm.totalLogsCount})</option>`;
+              }).join('')}
             </select>
           </div>
 
@@ -27291,13 +27318,17 @@ function printLogContainersAndSerialsReportPdf(statusFilterOverride = null, cont
 
   const containersSummaryHtml = scopedContainers.map(c => {
     const cm = getContainerMetrics(c);
+    const isFin = cm.isCompleted;
     return `
-      <tr>
-        <td><strong>${c.containerNumber}</strong></td>
+      <tr style="${isFin ? 'background:#fee2e2;' : ''}">
+        <td>
+          <strong>${isFin ? '🔴 ' : ''}${c.containerNumber}</strong>
+          ${isFin ? '<br/><small style="color:#dc2626;font-weight:900;">🔴 انتهى تشغيل الحاوية بالكامل</small>' : ''}
+        </td>
         <td>${c.supplierName || '-'} (${c.woodTypeName || ''})</td>
         <td>${cm.totalLogsCount} جذع (${fmtNum(cm.totalVolumeM3, 4)} م³)</td>
         <td>${cm.processedLogsCount} جذع (${fmtNum(cm.processedVolumeM3, 4)} م³)</td>
-        <td><strong>${cm.remainingLogsCount} جذع (${fmtNum(cm.remainingVolumeM3, 4)} م³)</strong></td>
+        <td><strong style="${isFin ? 'color:#dc2626;' : ''}">${isFin ? '🔴 0 جذع (خَلَصت تشغيل)' : `${cm.remainingLogsCount} جذع (${fmtNum(cm.remainingVolumeM3, 4)} م³)`}</strong></td>
         <td>${cm.densityTonPerM3} طن/م³ (${fmtNum(cm.totalWeightTon, 3)} طن)</td>
         <td>${cm.expectedYieldPct}% (${fmtNum(cm.expectedFinishedM3, 3)} م³)</td>
         <td>
@@ -27470,10 +27501,12 @@ function openContainerShipmentYieldWindowModal(preselectContainerId = '') {
             ${containers.length === 0 ? `<span style="color:var(--text-muted);font-size:0.84rem;">لا توجد حاويات مسجلة حالياً.</span>` : containers.map(c => {
               const cm = getContainerMetrics(c);
               const isChecked = shipmentYieldSelectedContainerIds.includes(c.id);
+              const isFin = cm.isCompleted;
               return `
-                <label style="display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:8px;border:1.5px solid ${isChecked ? '#0f766e' : 'var(--border-color)'};background:${isChecked ? 'rgba(15,118,110,0.1)' : 'var(--bg-surface)'};cursor:pointer;font-size:0.78rem;font-weight:800;">
+                <label style="display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:8px;border:1.5px solid ${isFin ? '#dc2626' : (isChecked ? '#0f766e' : 'var(--border-color)')};background:${isFin ? 'rgba(220,38,38,0.12)' : (isChecked ? 'rgba(15,118,110,0.1)' : 'var(--bg-surface)')};cursor:pointer;font-size:0.78rem;font-weight:800;">
                   <input type="checkbox" ${isChecked ? 'checked' : ''} onchange="toggleShipmentYieldContainerId('${c.id}', this.checked)" />
-                  <span>${c.containerNumber} (${cm.totalLogsCount} جذع = ${fmtNum(cm.totalVolumeM3, 3)} م³ | مشغل: ${cm.processedLogsCount})</span>
+                  ${isFin ? '<span class="container-red-light-dot" style="width:10px;height:10px;" title="انتهى تشغيل جميع جذوع الحاوية بالكامل"></span>' : ''}
+                  <span style="${isFin ? 'color:#dc2626;' : ''}">${c.containerNumber} (${cm.totalLogsCount} جذع = ${fmtNum(cm.totalVolumeM3, 3)} م³ | مشغل: ${cm.processedLogsCount}${isFin ? ' 🔴 خَلَصت' : ''})</span>
                 </label>
               `;
             }).join('')}
@@ -28498,7 +28531,10 @@ function openAiLogToMultiPalletProductionModal(preselectedLogs = '', prefilledPa
               <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
                 <select id="ailog-cnt-filter" class="form-control" style="max-width:210px;padding:4px 8px;font-size:0.78rem;font-weight:800;" onchange="draftAiLogProdContainerFilter=this.value; renderAiLogSelectionArea();">
                   <option value="all">🚢 كل الحاويات (${containers.length} حاوية)</option>
-                  ${containers.map(c => `<option value="${c.id}" ${draftAiLogProdContainerFilter === c.id ? 'selected' : ''}>حاوية: ${c.containerNumber}</option>`).join('')}
+                  ${containers.map(c => {
+                    const cm = getContainerMetrics(c);
+                    return `<option value="${c.id}" ${draftAiLogProdContainerFilter === c.id ? 'selected' : ''}>${cm.isCompleted ? '🔴 [خَلَصت تشغيل] ' : '🚢 '}حاوية: ${c.containerNumber} (متبقي: ${cm.remainingLogsCount}/${cm.totalLogsCount})</option>`;
+                  }).join('')}
                 </select>
                 <input id="ailog-serial-search" class="form-control" style="max-width:190px;padding:4px 10px;font-size:0.78rem;font-weight:800;" placeholder="🔍 ابحث برقم السيريال..." value="${draftAiLogProdSearchQuery}" oninput="draftAiLogProdSearchQuery=this.value; renderAiLogSelectionArea();" />
                 <button type="button" class="btn btn-sm btn-outline" style="font-size:0.74rem;padding:3px 8px;" onclick="draftAiLogProdSelectedIds=[]; renderAiLogSelectionArea(); recalcAiLogMultiPalletSummary();">
@@ -29196,16 +29232,26 @@ function openDailyFactorySummaryWindowModal(selectedDate = '') {
                     </tr>
                   </thead>
                   <tbody>
-                    ${s.processedLogs.map((l, idx) => `
+                    ${s.processedLogs.map((l, idx) => {
+                      const pCont = (state?.logContainers || []).find(c => c.id === l.containerId);
+                      const pCm = pCont ? getContainerMetrics(pCont) : null;
+                      const isFin = Boolean(pCm && pCm.isCompleted);
+                      return `
                       <tr>
                         <td><strong>${idx + 1}</strong></td>
                         <td><strong style="color:#5b21b6;font-size:0.95rem;">${l.serialNumber}</strong></td>
-                        <td><strong>${l.containerNumber || '-'}</strong></td>
+                        <td>
+                          <div style="display:inline-flex;align-items:center;gap:5px;">
+                            ${isFin ? '<span class="container-red-light-dot" style="width:10px;height:10px;" title="انتهى تشغيل هذه الحاوية بالكامل"></span>' : ''}
+                            <strong style="${isFin ? 'color:#dc2626;' : ''}">${l.containerNumber || '-'}</strong>
+                          </div>
+                        </td>
                         <td>${l.lengthM || l.diameterCm ? `الطول: ${l.lengthM || '-'} م × القطر: ${l.diameterCm || '-'} سم` : '-'}</td>
                         <td><strong style="color:var(--primary);">${fmtNum(l.volumeM3, 4)} م³</strong></td>
                         <td>${l.processedBy || 'الإدارة'}</td>
                       </tr>
-                    `).join('')}
+                    `;
+                    }).join('')}
                   </tbody>
                   <tfoot>
                     <tr style="background:rgba(124,58,237,0.08);font-weight:900;">
@@ -29882,10 +29928,12 @@ function openActiveShipmentBatchSelectorModal() {
               ${containers.map(c => {
                 const cm = getContainerMetrics(c);
                 const isChk = draftActiveBatchContainerIds.includes(c.id);
+                const isFin = cm.isCompleted;
                 return `
-                  <label style="display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:8px;border:1.5px solid ${isChk ? '#7c3aed' : 'var(--border-color)'};background:${isChk ? 'rgba(124,58,237,0.1)' : 'var(--bg-card)'};cursor:pointer;font-size:0.78rem;font-weight:800;">
+                  <label style="display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:8px;border:1.5px solid ${isFin ? '#dc2626' : (isChk ? '#7c3aed' : 'var(--border-color)')};background:${isFin ? 'rgba(220,38,38,0.12)' : (isChk ? 'rgba(124,58,237,0.1)' : 'var(--bg-card)')};cursor:pointer;font-size:0.78rem;font-weight:800;">
                     <input type="checkbox" value="${c.id}" ${isChk ? 'checked' : ''} onchange="toggleDraftActiveBatchCont('${c.id}', this.checked)" />
-                    <span>${c.containerNumber} (${cm.totalLogsCount} جذع = ${fmtNum(cm.totalVolumeM3, 3)} م³)</span>
+                    ${isFin ? '<span class="container-red-light-dot" style="width:10px;height:10px;" title="انتهى تشغيل جميع جذوع الحاوية بالكامل"></span>' : ''}
+                    <span style="${isFin ? 'color:#dc2626;' : ''}">${c.containerNumber} (${cm.totalLogsCount} جذع = ${fmtNum(cm.totalVolumeM3, 3)} م³${isFin ? ' 🔴 خَلَصت' : ''})</span>
                   </label>
                 `;
               }).join('')}

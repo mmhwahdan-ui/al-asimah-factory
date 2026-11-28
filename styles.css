@@ -1526,3 +1526,49 @@ body.is-printing-mode #print-area {
   transform: translateY(-1px);
   box-shadow: var(--shadow-sm);
 }
+
+/* Red Glowing Light for Finished Log Containers (الحاوية التي انتهى تشغيل جميع جذوعها) */
+@keyframes containerRedLightPulse {
+  0%, 100% {
+    box-shadow: 0 0 4px 1px rgba(239, 68, 68, 0.75), 0 0 12px 3px rgba(220, 38, 38, 0.45);
+    transform: scale(1);
+    background: radial-gradient(circle at 35% 35%, #fca5a5, #ef4444 55%, #991b1b 100%);
+  }
+  50% {
+    box-shadow: 0 0 10px 4px rgba(239, 68, 68, 0.98), 0 0 22px 7px rgba(220, 38, 38, 0.75);
+    transform: scale(1.14);
+    background: radial-gradient(circle at 35% 35%, #ffffff, #ff2a2a 55%, #b91c1c 100%);
+  }
+}
+
+.container-red-light-dot {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #fca5a5, #ef4444 55%, #991b1b 100%);
+  border: 1.5px solid #fee2e2;
+  box-shadow: 0 0 8px 2px rgba(239, 68, 68, 0.85);
+  animation: containerRedLightPulse 1.3s infinite ease-in-out;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+.container-finished-red-row {
+  background: linear-gradient(90deg, rgba(220, 38, 38, 0.14), rgba(239, 68, 68, 0.06)) !important;
+  border-right: 5px solid #dc2626 !important;
+}
+
+.container-finished-red-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: linear-gradient(135deg, #dc2626, #991b1b);
+  color: #ffffff;
+  font-weight: 900;
+  font-size: 0.75rem;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid #fca5a5;
+  box-shadow: 0 0 10px rgba(220, 38, 38, 0.45);
+}
