@@ -31434,11 +31434,14 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                 🏦 فتح شباك مدير الحسابات ونقطة التعادل (540,000 ج)
               </button>
             ` : ''}
-            <button type="button" class="btn btn-sm btn-primary" onclick="printAdminCustodyAndTimesheetReportPdf('${_adminCustodySelectedMonth}')">
-              🖨️ طباعة كشف العهدة والهوالك PDF
+            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#b45309,#d97706);color:#fff;font-weight:900;" onclick="printAdminCustodySettlementVoucherPdf('${_adminCustodySelectedMonth}')">
+              ⚖️🖨️ طباعة تسوية العهدة (الهوالك × المصروفات) PDF
             </button>
-            <button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;font-weight:800;" onclick="sendReportViaWhatsAppImage(() => printAdminCustodyAndTimesheetReportPdf('${_adminCustodySelectedMonth}'))">
-              🖼️ واتساب صورة
+            <button type="button" class="btn btn-sm btn-primary" onclick="printAdminCustodyAndTimesheetReportPdf('${_adminCustodySelectedMonth}')">
+              🖨️ التقرير الشامل PDF
+            </button>
+            <button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;font-weight:800;" onclick="sendReportViaWhatsAppImage(() => printAdminCustodySettlementVoucherPdf('${_adminCustodySelectedMonth}'))">
+              🖼️ واتساب صورة للتسوية
             </button>
             <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕</button>
           </div>
@@ -31493,6 +31496,9 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
           </button>
           <button type="button" class="btn ${_adminCustodyModalSubTab === 'timesheet' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openAdminCustodyAndTimesheetWindowModal('timesheet')">
             👷⏱️ 3️⃣ التايم شيت والأجور اليومية والإضافي للعمال (${m.scopedTs.length})
+          </button>
+          <button type="button" class="btn ${_adminCustodyModalSubTab === 'settlement' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;border-color:#d97706;${_adminCustodyModalSubTab === 'settlement' ? 'background:#d97706;' : 'color:#b45309;'}" onclick="openAdminCustodyAndTimesheetWindowModal('settlement')">
+            ⚖️🖨️ 4️⃣ تسوية عهدة المدير الإداري (مبيعات الهوالك × المصروفات) والطباعة
           </button>
         </div>
 
@@ -31682,7 +31688,7 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
               </tbody>
             </table>
           </div>
-        ` : `
+        ` : _adminCustodyModalSubTab === 'timesheet' ? `
           <!-- Tab 3: Worker Timesheet & Overtime Recorded by Admin Manager -> Auto-Calculates Payroll for Accounts Manager -->
           <div style="background:rgba(2,132,199,0.07);border:1.5px solid #0284c7;border-radius:12px;padding:12px 14px;margin-bottom:14px;">
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
@@ -31832,6 +31838,136 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                 `).join('') || `<tr><td colspan="9" style="text-align:center;padding:12px;color:var(--text-muted);">لا توجد سجلات تايم شيت يومية.</td></tr>`}
               </tbody>
             </table>
+          </div>
+        ` : `
+          <!-- Tab 4: Formal Custody Settlement Between Scrap Sales, Custody Feeds & Expenses (Printable) -->
+          <div style="background:linear-gradient(135deg,rgba(217,119,6,0.08),rgba(124,58,237,0.06));border:2px solid #d97706;border-radius:14px;padding:14px 16px;margin-bottom:14px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+              <div>
+                <div style="font-weight:900;color:#b45309;font-size:1.02rem;">
+                  ⚖️📄 محضر وكشف تسوية عهدة المدير الإداري (المقاصة بين مبيعات الهوالك والعهد المستلمة وبين المصروفات) — فترة (${_adminCustodySelectedMonth}):
+                </div>
+                <small style="color:var(--text-muted);font-weight:700;">
+                  مقارنة تفصيلية بين كل ما دخل عهدة المدير الإداري من (بيع الهوالك والقصاقيص + بيع خشب الحريق + دفعات العهدة) مقابل إجمالي ما صرفه في البنود الـ 10
+                </small>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-primary" style="background:#b45309;border-color:#b45309;font-weight:900;" onclick="printAdminCustodySettlementVoucherPdf('${_adminCustodySelectedMonth}')">
+                  🖨️ طباعة محضر تسوية العهدة رسمي (PDF)
+                </button>
+                <button type="button" class="btn" style="background:#0284c7;color:#fff;font-weight:900;" onclick="sendReportViaWhatsAppImage(() => printAdminCustodySettlementVoucherPdf('${_adminCustodySelectedMonth}'))">
+                  🖼️ إرسال التسوية واتساب صورة
+                </button>
+                <button type="button" class="btn" style="background:#25D366;color:#fff;font-weight:900;" onclick="sendReportViaWhatsApp(() => printAdminCustodySettlementVoucherPdf('${_adminCustodySelectedMonth}'))">
+                  📄 إرسال التسوية واتساب PDF
+                </button>
+              </div>
+            </div>
+
+            <!-- Two-Column Side-by-Side Comparison: Inflows (Scrap Sales + Custody Feeds) vs Outflows (10 Expense Categories) -->
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-bottom:14px;">
+              <!-- Right Column: Inflows (Scrap Sales + Firewood Sales + Custody Feeds) -->
+              <div style="background:var(--bg-card);padding:12px 14px;border-radius:12px;border:2px solid #16a34a;">
+                <div style="font-weight:900;color:#15803d;font-size:0.94rem;margin-bottom:8px;border-bottom:1px solid var(--border-color);padding-bottom:6px;">
+                  📥 أولاً: إجمالي الوارد لعهدة المدير الإداري (مبيعات الهوالك + دفعات العهدة)
+                </div>
+                <div style="display:flex;flex-direction:column;gap:7px;font-size:0.86rem;">
+                  <div style="display:flex;justify-content:space-between;padding:7px 10px;background:rgba(22,163,74,0.08);border-radius:8px;">
+                    <span>♻️ إيراد بيع الهوالك والقصاقيص (${fmtNum(m.monthScrapSalesTon, 3)} طن):</span>
+                    <strong style="color:#15803d;">+ ${fmtMoney(m.monthScrapSalesEgp)}</strong>
+                  </div>
+                  <div style="display:flex;justify-content:space-between;padding:7px 10px;background:rgba(22,163,74,0.08);border-radius:8px;">
+                    <span>🪵 إيراد بيع خشب الحريق:</span>
+                    <strong style="color:#15803d;">+ ${fmtMoney(m.monthFirewoodSalesEgp)}</strong>
+                  </div>
+                  <div style="display:flex;justify-content:space-between;padding:7px 10px;background:rgba(22,163,74,0.16);border-radius:8px;font-weight:900;">
+                    <span>= إجمالي حصيلة بيع الهوالك وخشب الحريق:</span>
+                    <strong style="color:#15803d;">${fmtMoney(m.monthTotalScrapAndFirewoodRevenue)}</strong>
+                  </div>
+                  <div style="display:flex;justify-content:space-between;padding:7px 10px;background:var(--bg-elevated);border-radius:8px;">
+                    <span>💵 دفعات العهدة النقدية المستلمة من الإدارة/الحسابات:</span>
+                    <strong style="color:#0284c7;">+ ${fmtMoney(m.monthCustodyFeeds)}</strong>
+                  </div>
+                  <div style="display:flex;justify-content:space-between;padding:9px 12px;background:#16a34a;color:#fff;border-radius:8px;font-weight:900;font-size:0.94rem;">
+                    <span>📥 إجمالي الوارد للعهدة في الفترة:</span>
+                    <strong>${fmtMoney(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds)}</strong>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Left Column: Outflows & Net Settlement Result -->
+              <div style="background:var(--bg-card);padding:12px 14px;border-radius:12px;border:2px solid #dc2626;">
+                <div style="font-weight:900;color:#b91c1c;font-size:0.94rem;margin-bottom:8px;border-bottom:1px solid var(--border-color);padding-bottom:6px;">
+                  📤 ثانياً: إجمالي المنصرف من العهدة وصافي التسوية النهائية
+                </div>
+                <div style="display:flex;flex-direction:column;gap:7px;font-size:0.86rem;">
+                  <div style="display:flex;justify-content:space-between;padding:7px 10px;background:rgba(220,38,38,0.08);border-radius:8px;font-weight:900;">
+                    <span>📤 إجمالي مصروفات المدير الإداري (الـ 10 بنود):</span>
+                    <strong style="color:#dc2626;">− ${fmtMoney(m.monthTotalExpenses)}</strong>
+                  </div>
+                  <div style="display:flex;justify-content:space-between;padding:7px 10px;background:var(--bg-elevated);border-radius:8px;font-weight:800;">
+                    <span>⚖️ صافي المقاصة (مبيعات الهوالك − المصروفات):</span>
+                    <strong style="color:${(m.monthTotalScrapAndFirewoodRevenue - m.monthTotalExpenses) >= 0 ? '#16a34a' : '#dc2626'};">
+                      ${(m.monthTotalScrapAndFirewoodRevenue - m.monthTotalExpenses) >= 0
+                        ? `فائض هوالك فوق المصروفات: +${fmtMoney(m.monthTotalScrapAndFirewoodRevenue - m.monthTotalExpenses)}`
+                        : `صافي مصروفات بعد خصم الهوالك: ${fmtMoney(m.monthNetAdminExpenseAfterScrap)}`}
+                    </strong>
+                  </div>
+                  <div style="display:flex;justify-content:space-between;padding:9px 12px;background:${(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds - m.monthTotalExpenses) >= 0 ? 'rgba(22,163,74,0.14)' : 'rgba(220,38,38,0.14)'};border:1.5px solid ${(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds - m.monthTotalExpenses) >= 0 ? '#16a34a' : '#dc2626'};border-radius:8px;font-weight:900;">
+                    <span>📌 صافي تسوية الفترة (الوارد + الهوالك − المصروفات):</span>
+                    <strong style="color:${(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds - m.monthTotalExpenses) >= 0 ? '#15803d' : '#b91c1c'};">
+                      ${(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds - m.monthTotalExpenses) >= 0
+                        ? `متبقي طرف المدير الإداري: ${fmtMoney(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds - m.monthTotalExpenses)}`
+                        : `مستحق للمدير الإداري (عجز عهدة): ${fmtMoney(Math.abs(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds - m.monthTotalExpenses))}`}
+                    </strong>
+                  </div>
+                  <div style="display:flex;justify-content:space-between;padding:9px 12px;background:#5b21b6;color:#fff;border-radius:8px;font-weight:900;font-size:0.94rem;">
+                    <span>💰 الرصيد التراكمي النهائي للعهدة حتى اليوم:</span>
+                    <strong>${fmtMoney(m.currentCustodyBalance)} (${m.currentCustodyBalance >= 0 ? 'بطرف الإداري' : 'مستحق للإداري'})</strong>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Side-by-Side Tables: Scrap Sales vs 10 Expense Categories -->
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;">
+              <div>
+                <div style="font-weight:900;color:#15803d;font-size:0.86rem;margin-bottom:6px;">♻️ بيان مبيعات الهوالك وخشب الحريق والعهد المستلمة:</div>
+                <div class="table-responsive" style="max-height:230px;overflow-y:auto;">
+                  <table>
+                    <thead><tr><th>التاريخ</th><th>البيان</th><th>الوزن</th><th>المبلغ (+)</th></tr></thead>
+                    <tbody>
+                      ${m.scopedTxs.filter(x => x.direction === 'in').map(tx => `
+                        <tr>
+                          <td><strong>${tx.date}</strong></td>
+                          <td>${tx.categoryLabel}${tx.notes ? ' — ' + tx.notes : ''}</td>
+                          <td>${tx.quantityTon ? fmtNum(tx.quantityTon, 3) + ' طن' : '-'}</td>
+                          <td><strong style="color:#16a34a;">+ ${fmtMoney(tx.amount)}</strong></td>
+                        </tr>
+                      `).join('') || `<tr><td colspan="4" style="text-align:center;color:var(--text-muted);">لا توجد مبيعات هوالك أو دفعات عهدة في هذه الفترة</td></tr>`}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div>
+                <div style="font-weight:900;color:#b91c1c;font-size:0.86rem;margin-bottom:6px;">📤 بيان بنود المصروفات الـ 10 المنصرفة من العهدة:</div>
+                <div class="table-responsive" style="max-height:230px;overflow-y:auto;">
+                  <table>
+                    <thead><tr><th>البند</th><th>الحركات</th><th>الإجمالي (-)</th></tr></thead>
+                    <tbody>
+                      ${m.expensesByCategory.map(c => `
+                        <tr>
+                          <td><strong>${c.label}</strong></td>
+                          <td>${c.count}</td>
+                          <td><strong style="color:${c.totalAmount > 0 ? '#dc2626' : 'var(--text-muted)'};">${fmtMoney(c.totalAmount)}</strong></td>
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
           </div>
         `}
       </div>
@@ -32192,6 +32328,148 @@ function printAdminCustodyAndTimesheetReportPdf(monthStr = '') {
         <thead><tr><th>#</th><th>التاريخ</th><th>النوع</th><th>البند</th><th>البيان</th><th>وارد (+)</th><th>منصرف (-)</th></tr></thead>
         <tbody>${txRowsHtml || '<tr><td colspan="7">لا توجد حركات مسجلة</td></tr>'}</tbody>
       </table>
+    `,
+    false
+  );
+}
+
+function printAdminCustodySettlementVoucherPdf(monthStr = '') {
+  const mStr = monthStr || _adminCustodySelectedMonth || getCurrentYearMonthStr();
+  _lastActiveReportGeneratorFn = () => printAdminCustodySettlementVoucherPdf(mStr);
+  const m = computeAdminCustodyAndTimesheetMetrics(mStr);
+
+  const totalInflows = +(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds).toFixed(2);
+  const periodNetBalance = +(totalInflows - m.monthTotalExpenses).toFixed(2);
+  const scrapMinusExpenses = +(m.monthTotalScrapAndFirewoodRevenue - m.monthTotalExpenses).toFixed(2);
+
+  const inflowTxs = m.scopedTxs.filter(x => x.direction === 'in');
+  const outflowTxs = m.scopedTxs.filter(x => x.direction === 'out');
+
+  const inflowRowsHtml = inflowTxs.map((tx, i) => `
+    <tr>
+      <td>${i + 1}</td>
+      <td><strong>${tx.date}</strong></td>
+      <td><strong>${tx.categoryLabel}</strong></td>
+      <td>${tx.quantityTon ? `${fmtNum(tx.quantityTon, 3)} طن` : '-'}</td>
+      <td>${tx.notes || '-'}</td>
+      <td style="color:#15803d;font-weight:900;">+ ${fmtMoney(tx.amount)}</td>
+    </tr>
+  `).join('');
+
+  const catSummaryRowsHtml = m.expensesByCategory.map((c, i) => `
+    <tr>
+      <td>${i + 1}</td>
+      <td><strong>${c.label}</strong></td>
+      <td>${c.count} حركة</td>
+      <td style="color:${c.totalAmount > 0 ? '#b91c1c' : '#64748b'};font-weight:900;">${fmtMoney(c.totalAmount)}</td>
+    </tr>
+  `).join('');
+
+  const outflowRowsHtml = outflowTxs.map((tx, i) => `
+    <tr>
+      <td>${i + 1}</td>
+      <td><strong>${tx.date}</strong></td>
+      <td><strong>${tx.categoryLabel}</strong></td>
+      <td>${tx.notes || '-'}</td>
+      <td style="color:#b91c1c;font-weight:900;">− ${fmtMoney(tx.amount)}</td>
+    </tr>
+  `).join('');
+
+  triggerOfficialReportPdf(
+    `⚖️📄 محضر وكشف تسوية عهدة المدير الإداري (مبيعات الهوالك × المصروفات) — شهر (${mStr === 'all' ? 'شامل كل الفترات' : mStr})`,
+    `إجمالي مبيعات الهوالك وخشب الحريق: ${fmtMoney(m.monthTotalScrapAndFirewoodRevenue)} | دفعات العهدة: ${fmtMoney(m.monthCustodyFeeds)} | إجمالي المصروفات: ${fmtMoney(m.monthTotalExpenses)} | الرصيد المتبقي بالعهدة: ${fmtMoney(m.currentCustodyBalance)}`,
+    `
+      <!-- Top Settlement Reconciliation Box -->
+      <div style="border:2px solid #0f172a;border-radius:10px;padding:12px;margin-bottom:14px;background:#f8fafc;">
+        <h3 style="margin:0 0 10px 0;color:#0f172a;text-align:center;border-bottom:1.5px solid #cbd5e1;padding-bottom:6px;">
+          ⚖️ ملخص المقاصة وتسوية عهدة المدير الإداري بين مبيعات الهوالك والمصروفات
+        </h3>
+        <table class="pdf-report-table" style="margin-bottom:0;">
+          <thead>
+            <tr>
+              <th>بيان التسوية</th>
+              <th>القيمة (ج.م)</th>
+              <th>التوضيح المحاسبي</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>1️⃣ إجمالي إيراد مبيعات الهوالك والقصاقيص (${fmtNum(m.monthScrapSalesTon, 3)} طن)</strong></td>
+              <td style="color:#15803d;font-weight:900;">+ ${fmtMoney(m.monthScrapSalesEgp)}</td>
+              <td>فلوس داخلة للعهدة وتُخصم من إجمالي المصروفات</td>
+            </tr>
+            <tr>
+              <td><strong>2️⃣ إجمالي إيراد مبيعات خشب الحريق</strong></td>
+              <td style="color:#15803d;font-weight:900;">+ ${fmtMoney(m.monthFirewoodSalesEgp)}</td>
+              <td>فلوس داخلة للعهدة وتُخصم من إجمالي المصروفات</td>
+            </tr>
+            <tr style="background:#dcfce7;">
+              <td><strong>= إجمالي حصيلة بيع الهوالك وخشب الحريق (أ)</strong></td>
+              <td style="color:#15803d;font-weight:900;font-size:14px;">${fmtMoney(m.monthTotalScrapAndFirewoodRevenue)}</td>
+              <td>إجمالي المبيعات الداخلة لعهدة المدير الإداري</td>
+            </tr>
+            <tr>
+              <td><strong>3️⃣ دفعات تمويل العهدة النقدية المستلمة (ب)</strong></td>
+              <td style="color:#0369a1;font-weight:900;">+ ${fmtMoney(m.monthCustodyFeeds)}</td>
+              <td>دفعات نقدية مستلمة لتمويل العهدة</td>
+            </tr>
+            <tr style="background:#e0f2fe;">
+              <td><strong>= إجمالي الوارد لعهدة المدير الإداري (أ + ب)</strong></td>
+              <td style="color:#0369a1;font-weight:900;font-size:14px;">${fmtMoney(totalInflows)}</td>
+              <td>مجموع الهوالك المباعة + العهد النقدية المستلمة</td>
+            </tr>
+            <tr style="background:#fee2e2;">
+              <td><strong>4️⃣ يخصم: إجمالي مصروفات المدير الإداري في الـ 10 بنود (ج)</strong></td>
+              <td style="color:#b91c1c;font-weight:900;font-size:14px;">− ${fmtMoney(m.monthTotalExpenses)}</td>
+              <td>إجمالي المنصرف الفعلي من العهدة خلال الفترة</td>
+            </tr>
+            <tr>
+              <td><strong>⚖️ صافي المقاصة بين (مبيعات الهوالك فقط − المصروفات)</strong></td>
+              <td style="font-weight:900;color:${scrapMinusExpenses >= 0 ? '#15803d' : '#b91c1c'};">
+                ${scrapMinusExpenses >= 0 ? '+ ' + fmtMoney(scrapMinusExpenses) + ' (فائض هوالك)' : fmtMoney(m.monthNetAdminExpenseAfterScrap) + ' (صافي مصروف بعد الهوالك)'}
+              </td>
+              <td>المبلغ المرحّل لحساب نقطة التعادل الشهرية (540,000 ج)</td>
+            </tr>
+            <tr style="background:#fef3c7;font-size:14px;">
+              <td><strong>📌 صافي تسوية عهدة الفترة (الوارد الكلي − المصروفات)</strong></td>
+              <td style="font-weight:900;color:${periodNetBalance >= 0 ? '#15803d' : '#b91c1c'};">
+                ${fmtMoney(Math.abs(periodNetBalance))} (${periodNetBalance >= 0 ? 'رصيد متبقي طرف المدير الإداري' : 'رصيد مستحق للمدير الإداري'})
+              </td>
+              <td>الرصيد التراكمي الكلي للعهدة حتى تاريخه: <strong>${fmtMoney(m.currentCustodyBalance)}</strong></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3 style="margin:12px 0 6px 0;">أولاً: بيان مبيعات الهوالك وخشب الحريق ودفعات العهدة الواردة (${inflowTxs.length} حركة = ${fmtMoney(totalInflows)}):</h3>
+      <table class="pdf-report-table">
+        <thead>
+          <tr><th>#</th><th>التاريخ</th><th>نوع الوارد</th><th>الوزن / الكمية</th><th>البيان والتفاصيل</th><th>المبلغ (+)</th></tr>
+        </thead>
+        <tbody>${inflowRowsHtml || '<tr><td colspan="6">لا توجد مبيعات هوالك أو دفعات عهدة مسجلة في هذه الفترة</td></tr>'}</tbody>
+      </table>
+
+      <h3 style="margin:12px 0 6px 0;">ثانياً: ملخص مصروفات المدير الإداري حسب البنود الـ 10 (${fmtMoney(m.monthTotalExpenses)}):</h3>
+      <table class="pdf-report-table">
+        <thead>
+          <tr><th>#</th><th>بند المصروف</th><th>عدد الحركات</th><th>إجمالي المنصرف (-)</th></tr>
+        </thead>
+        <tbody>${catSummaryRowsHtml}</tbody>
+      </table>
+
+      <h3 style="margin:12px 0 6px 0;">ثالثاً: الكشف التفصيلي للمصروفات المنصرفة من العهدة (${outflowTxs.length} حركة):</h3>
+      <table class="pdf-report-table">
+        <thead>
+          <tr><th>#</th><th>التاريخ</th><th>البند</th><th>البيان والتفاصيل</th><th>المبلغ (-)</th></tr>
+        </thead>
+        <tbody>${outflowRowsHtml || '<tr><td colspan="5">لا توجد مصروفات مسجلة في هذه الفترة</td></tr>'}</tbody>
+      </table>
+
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:24px;text-align:center;font-weight:900;font-size:13px;">
+        <div style="border-top:1.5px solid #0f172a;padding-top:8px;">توقيع المدير الإداري (صاحب العهدة)</div>
+        <div style="border-top:1.5px solid #0f172a;padding-top:8px;">مراجعة واعتماد مدير الحسابات</div>
+        <div style="border-top:1.5px solid #0f172a;padding-top:8px;">اعتماد الشركاء (المدير التنفيذي / مدير المشروعات)</div>
+      </div>
     `,
     false
   );
