@@ -9163,7 +9163,7 @@ function renderProduction() {
 
                         <div style="display:flex;gap:4px;flex-wrap:wrap;">
                           <button class="btn btn-sm btn-outline" style="flex:1;border-color:var(--primary);color:var(--primary);font-weight:800;" onclick="openClientOrderStatementModal('${ord.id}')">
-                            ${canSeeFinancialPrices() ? (canEditExistingOrderStatement(currentUser, ord) ? '📄 البيان / تعديل' : '👁️ عرض البيان') : '📄 بيان الكميات'}
+                            ${canSeeFinancialPrices() ? ((isExec || canEditFinancialAndClientRecords(currentUser)) ? '📄 البيان / تعديل وإضافة زيادة' : (canEditExistingOrderStatement(currentUser, ord) ? '📄 البيان / تعديل' : '👁️ عرض البيان')) : '📄 بيان الكميات'}
                           </button>
                           ${canSeeFinancialPrices() ? renderPrintShareHubButtonHtml(`ord_stmt_${ord.id}`, `بيان الطلبية (${ord.orderNumber}) — ${ord.clientName || ''}`, () => printClientOrderStatement(ord.id), ord.clientPhone || '', ord.clientName || '', '📤 طباعة وواتساب ▾', 'btn btn-sm btn-accent') : ''}
                         </div>
@@ -9409,7 +9409,9 @@ function renderApprovals() {
                           `;
                         })() : ''}
 
-                        <button type="button" class="btn btn-sm btn-outline" onclick="openClientOrderStatementModal('${ord.id}')">${canSeeFinancialPrices() ? '📄 بيان العميل' : '📄 بيان الكميات'}</button>
+                        <button type="button" class="btn btn-sm btn-outline" style="border-color:var(--primary);color:var(--primary);font-weight:800;" onclick="openClientOrderStatementModal('${ord.id}')">
+                          ${canSeeFinancialPrices() ? ((isExec || canEditFinancialAndClientRecords(currentUser)) ? '📄 البيان / تعديل وإضافة زيادة' : '📄 بيان العميل') : '📄 بيان الكميات'}
+                        </button>
 
                         ${car ? `
                           ${renderPrintShareHubButtonHtml(`app_car_${ord.id}`, `إذن صرف السيارة (${car.carPlateNumber}) — طلبية ${ord.orderNumber}`, () => printVehicleDispatchVoucher(ord.id), ord.clientPhone || '', ord.clientName || '', `🚚 إذن السيارة (${car.carPlateNumber}) ▾`, 'btn btn-sm btn-success')}
@@ -12392,8 +12394,121 @@ function submitNewClientOrderPrep(e, andPrintPdf = false, explicitExitMode = '')
 function openClientOrderStatementModal(orderId) {
   const ord = (state.productionOrders || []).find(o => o.id === orderId);
   if (!ord) return;
+  window._stmtWorkingItems = (Array.isArray(ord.items) ? ord.items : []).map(it => ({ ...it }));
+  renderClientOrderStatementModalDOM(orderId);
+}
+
+function captureCurrentStmtItemsFromDOM(ord) {
+  const list = Array.isArray(window._stmtWorkingItems) ? window._stmtWorkingItems : (ord.items || []).map(it => ({ ...it }));
+  const grades = state.catalog?.grades || [];
+  list.forEach((it, idx) => {
+    const descInput = document.getElementById(`stmt-desc-${idx}`);
+    const thkMmInput = document.getElementById(`stmt-thk-mm-${idx}`);
+    const thkDirInput = document.getElementById(`stmt-thk-dir-${idx}`);
+    const grdSel = document.getElementById(`stmt-grd-${idx}`);
+    const lenInput = document.getElementById(`stmt-len-${idx}`);
+    const widInput = document.getElementById(`stmt-wid-${idx}`);
+    const shInput = document.getElementById(`stmt-sheets-${idx}`);
+    const prInput = document.getElementById(`stmt-price-${idx}`);
+
+    if (descInput) it.itemDescription = descInput.value.trim() || it.woodTypeName || 'قشرة خشبية طبيعية';
+    if (thkMmInput) it.thicknessMm = Math.max(0.1, Number(thkMmInput.value || it.thicknessMm || 1.5));
+    if (thkDirInput) {
+      it.direction = thkDirInput.value || 'qas';
+      it.directionLabel = it.direction === 'sada' ? 'اتجاه سدا' : 'اتجاه قص';
+    }
+    if (grdSel) {
+      const gObj = grades.find(g => g.id === grdSel.value);
+      if (gObj) {
+        it.gradeId = gObj.id;
+        it.gradeName = gObj.code;
+      }
+    }
+    it.thicknessId = `th-${it.thicknessMm}-${it.direction || 'qas'}`;
+    if (lenInput) it.lengthCm = Math.max(10, Number(lenInput.value || 250));
+    if (widInput) it.widthCm = Math.max(10, Number(widInput.value || 125));
+    if (shInput) it.sheetsCount = Math.max(Number(it.dispatchedSheetsCount || 0), Number(shInput.value ?? it.sheetsCount ?? 0));
+    if (prInput) it.unitPrice = Math.max(0, Number(prInput.value ?? it.unitPrice ?? 0));
+    const m = calculateVeneerMetrics(it.lengthCm || 250, it.widthCm || 125, it.thicknessMm || 1.5, it.sheetsCount || 0);
+    it.areaM2 = m.totalAreaM2;
+    it.volumeM3 = m.totalVolumeM3;
+    it.totalItemAmount = +((it.sheetsCount || 0) * (it.unitPrice || 0)).toFixed(2);
+  });
+  window._stmtWorkingItems = list;
+  return list;
+}
+
+function addNewItemRowToStatementModal(orderId) {
+  const ord = (state.productionOrders || []).find(o => o.id === orderId);
+  if (!ord) return;
+  const list = captureCurrentStmtItemsFromDOM(ord);
+  const thicknesses = getSortedThicknesses();
+  const grades = state.catalog?.grades || [];
+  const lastIt = list[list.length - 1] || {};
+  const defThkMm = Number(lastIt.thicknessMm || thicknesses[0]?.mm || 1.5);
+  const defDir = lastIt.direction || thicknesses[0]?.direction || 'qas';
+  const defThkId = `th-${defThkMm}-${defDir}`;
+  const defGrd = grades.find(g => g.id === lastIt.gradeId) || grades[0] || { id: 'g-a', code: 'A' };
+  const defPrice = getCellUnitPrice(defThkId, defGrd.id, defThkMm, defDir) || Number(lastIt.unitPrice || 0);
+  const defLen = Number(lastIt.lengthCm || 250);
+  const defWid = Number(lastIt.widthCm || 125);
+  const defSheets = 100;
+  const m = calculateVeneerMetrics(defLen, defWid, defThkMm, defSheets);
+
+  list.push({
+    woodTypeId: lastIt.woodTypeId || state.catalog?.woodTypes?.[0]?.id || 'wt-general',
+    woodTypeName: lastIt.woodTypeName || state.catalog?.woodTypes?.[0]?.name || 'قشرة خشبية طبيعية',
+    itemDescription: lastIt.itemDescription || lastIt.woodTypeName || 'قشرة خشبية طبيعية',
+    thicknessId: defThkId,
+    thicknessMm: defThkMm,
+    direction: defDir,
+    directionLabel: defDir === 'sada' ? 'اتجاه سدا' : 'اتجاه قص',
+    gradeId: defGrd.id,
+    gradeName: defGrd.code,
+    lengthCm: defLen,
+    widthCm: defWid,
+    sheetsCount: defSheets,
+    dispatchedSheetsCount: 0,
+    remainingUndispatchedSheets: defSheets,
+    unitPrice: defPrice,
+    areaM2: m.totalAreaM2,
+    volumeM3: m.totalVolumeM3,
+    totalItemAmount: +(defSheets * defPrice).toFixed(2),
+    isExtraAddedBeforeLoad: true
+  });
+  window._stmtWorkingItems = list;
+  renderClientOrderStatementModalDOM(orderId, true);
+}
+
+function removeAddedItemRowFromStatementModal(orderId, rowIdx) {
+  const ord = (state.productionOrders || []).find(o => o.id === orderId);
+  if (!ord) return;
+  const list = captureCurrentStmtItemsFromDOM(ord);
+  if (list.length <= 1) {
+    alert('⚠️ يجب أن يحتوي البيان على بند واحد على الأقل.');
+    return;
+  }
+  const target = list[rowIdx];
+  if (target && Number(target.dispatchedSheetsCount || 0) > 0) {
+    alert(`⛔ لا يمكن حذف هذا البند لأنه تم تحميل (${target.dispatchedSheetsCount} قطعة) منه بالفعل على السيارة.`);
+    return;
+  }
+  list.splice(rowIdx, 1);
+  window._stmtWorkingItems = list;
+  renderClientOrderStatementModalDOM(orderId, true);
+}
+
+function renderClientOrderStatementModalDOM(orderId, preserveFormFields = false) {
+  const ord = (state.productionOrders || []).find(o => o.id === orderId);
+  if (!ord) return;
   const modalRoot = document.getElementById('modal-root');
-  const items = Array.isArray(ord.items) ? ord.items : [];
+  if (!Array.isArray(window._stmtWorkingItems) || window._stmtWorkingItems.length === 0) {
+    window._stmtWorkingItems = (Array.isArray(ord.items) ? ord.items : []).map(it => ({ ...it }));
+  }
+  const items = window._stmtWorkingItems;
+  const savedDiscType = preserveFormFields ? (document.getElementById('stmt-disc-type')?.value || ord.discountType || 'amount') : (ord.discountType || 'amount');
+  const savedDiscVal = preserveFormFields ? Number(document.getElementById('stmt-disc-val')?.value ?? ord.discountValue ?? 0) : Number(ord.discountValue || 0);
+  const savedNotes = preserveFormFields ? (document.getElementById('stmt-notes')?.value ?? ord.notes ?? '') : (ord.notes || '');
   const isExec = canApproveExecutiveStage(currentUser);
   const isWarehouseOrAdmin = canApproveWarehouseStage(currentUser);
   const canEditQuantities = canEditExistingOrderStatement(currentUser, ord);
@@ -12516,6 +12631,18 @@ function openClientOrderStatementModal(orderId) {
             `;
           })() : ''}
 
+          ${canEditPricesAndTerms ? `
+            <div style="background:linear-gradient(135deg,rgba(15,118,110,0.08),rgba(217,119,6,0.10));border:1.5px dashed #0f766e;padding:10px 14px;border-radius:10px;margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+              <div style="font-size:0.82rem;">
+                ➕ <strong>طلب العميل شغل زيادة على البيان قبل أو أثناء التحميل؟</strong><br/>
+                <span style="color:var(--text-muted);">يمكن للمحاسب أو الشركاء (المدير التنفيذي / مدير المشروعات) زيادة كمية أي صنف موجود بالجدول أو إضافة بند/صنف جديد وتحديد السعر ونسبة الخصم، وسيتم التحديث تلقائياً في حسابات العميل وعند أمين المخزن للتحميل.</span>
+              </div>
+              <button type="button" class="btn btn-sm btn-primary" style="font-weight:900;background:#0f766e;" onclick="addNewItemRowToStatementModal('${ord.id}')">
+                ➕ إضافة بند / صنف زيادة على البيان
+              </button>
+            </div>
+          ` : ''}
+
           <div class="table-responsive" style="margin-bottom:10px;">
             <table>
               <thead>
@@ -12527,6 +12654,7 @@ function openClientOrderStatementModal(orderId) {
                   <th>الجودة</th>
                   <th>الكمية (قطعة)</th>
                   ${canSeeFinancialPrices() ? '<th>💰 السعر</th><th>الإجمالي</th>' : ''}
+                  ${canEditPricesAndTerms ? '<th style="width:45px;">حذف</th>' : ''}
                 </tr>
               </thead>
               <tbody>
@@ -12535,9 +12663,13 @@ function openClientOrderStatementModal(orderId) {
                   const len = Number(it.lengthCm || 250);
                   const wid = Number(it.widthCm || 125);
                   const descVal = it.itemDescription || it.woodTypeName || 'قشرة خشبية طبيعية';
+                  const minAllowedSheets = Math.max(0, Number(it.dispatchedSheetsCount || 0));
                   return `
-                  <tr>
-                    <td><strong>${idx + 1}</strong></td>
+                  <tr style="${it.isExtraAddedBeforeLoad ? 'background:rgba(16,185,129,0.06);' : ''}">
+                    <td>
+                      <strong>${idx + 1}</strong>
+                      ${it.isExtraAddedBeforeLoad ? `<br/><span class="badge badge-success" style="font-size:0.58rem;padding:1px 4px;">➕ زيادة</span>` : ''}
+                    </td>
                     <td>
                       ${canEditPricesAndTerms ? `
                         <input id="stmt-desc-${idx}" type="text" class="form-control" style="min-width:110px;padding:3px 6px;font-size:0.75rem;font-weight:700;" value="${descVal}" />
@@ -12570,14 +12702,15 @@ function openClientOrderStatementModal(orderId) {
                       `}
                     </td>
                     <td>
-                      ${isExec ? `
+                      ${canEditPricesAndTerms ? `
                         <select id="stmt-grd-${idx}" class="form-control" style="min-width:85px;padding:4px 6px;font-size:0.76rem;font-weight:700;" onchange="recalcStatementModalLive('${ord.id}', ${idx})">
                           ${grades.map(g => `<option value="${g.id}" ${g.id === it.gradeId ? 'selected' : ''}>${g.code}</option>`).join('')}
                         </select>
                       ` : `<strong>${it.gradeName}</strong>`}
                     </td>
                     <td>
-                      <input id="stmt-sheets-${idx}" type="number" min="0" class="form-control" style="width:80px;padding:4px 6px;font-weight:800;" value="${it.sheetsCount}" oninput="recalcStatementModalLive('${ord.id}')" ${canEditQuantities ? '' : 'readonly disabled'} required />
+                      <input id="stmt-sheets-${idx}" type="number" min="${minAllowedSheets}" class="form-control" style="width:85px;padding:4px 6px;font-weight:800;" value="${it.sheetsCount}" oninput="recalcStatementModalLive('${ord.id}')" ${canEditQuantities ? '' : 'readonly disabled'} required />
+                      ${minAllowedSheets > 0 ? `<small style="display:block;font-size:0.63rem;color:#16a34a;font-weight:800;">🚚 محمّل منه: ${minAllowedSheets} ق</small>` : ''}
                     </td>
                     ${canSeeFinancialPrices() ? `
                     <td>
@@ -12592,6 +12725,13 @@ function openClientOrderStatementModal(orderId) {
                       <strong id="stmt-rowtotal-${idx}" style="color:var(--primary);font-size:0.8rem;">${fmtMoney(it.totalItemAmount)}</strong>
                     </td>
                     ` : `<input id="stmt-price-${idx}" type="hidden" value="${it.unitPrice}" />`}
+                    ${canEditPricesAndTerms ? `
+                      <td style="text-align:center;">
+                        ${items.length > 1 && minAllowedSheets === 0 ? `
+                          <button type="button" class="btn btn-sm btn-danger" style="padding:2px 6px;font-size:0.7rem;" onclick="removeAddedItemRowFromStatementModal('${ord.id}', ${idx})" title="حذف هذا البند">🗑️</button>
+                        ` : '<span style="color:var(--text-muted);font-size:0.7rem;">—</span>'}
+                      </td>
+                    ` : ''}
                   </tr>
                 `;}).join('')}
               </tbody>
@@ -12603,13 +12743,13 @@ function openClientOrderStatementModal(orderId) {
             <div class="form-group">
               <label>نوع الخصم في بيان العميل</label>
               <select id="stmt-disc-type" class="form-control" onchange="recalcStatementModalLive('${ord.id}')" ${canEditPricesAndTerms ? '' : 'disabled'}>
-                <option value="amount" ${ord.discountType !== 'percent' ? 'selected' : ''}>💵 خصم مبلغ نقدي (ج.م)</option>
-                <option value="percent" ${ord.discountType === 'percent' ? 'selected' : ''}>📉 خصم نسبة مئوية (%)</option>
+                <option value="amount" ${savedDiscType !== 'percent' ? 'selected' : ''}>💵 خصم مبلغ نقدي (ج.م)</option>
+                <option value="percent" ${savedDiscType === 'percent' ? 'selected' : ''}>📉 خصم نسبة مئوية (%)</option>
               </select>
             </div>
             <div class="form-group">
               <label>قيمة / نسبة الخصم</label>
-              <input id="stmt-disc-val" type="number" step="0.5" min="0" class="form-control" value="${ord.discountValue || 0}" oninput="recalcStatementModalLive('${ord.id}')" ${canEditPricesAndTerms ? '' : 'readonly disabled'} />
+              <input id="stmt-disc-val" type="number" step="0.5" min="0" class="form-control" value="${savedDiscVal}" oninput="recalcStatementModalLive('${ord.id}')" ${canEditPricesAndTerms ? '' : 'readonly disabled'} />
             </div>
 
             <div class="form-group">
@@ -12670,7 +12810,7 @@ function openClientOrderStatementModal(orderId) {
 
             <div class="form-group" style="grid-column: 1 / -1;">
               <label>ملاحظات البيان للعميل</label>
-              <input id="stmt-notes" class="form-control" value="${ord.notes || ''}" placeholder="شروط التسليم أو ملاحظات البيان..." ${canEditPricesAndTerms ? '' : 'readonly disabled'} />
+              <input id="stmt-notes" class="form-control" value="${savedNotes}" placeholder="شروط التسليم أو ملاحظات البيان..." ${canEditPricesAndTerms ? '' : 'readonly disabled'} />
             </div>
           </div>
           ` : `
@@ -12740,7 +12880,9 @@ function openClientOrderStatementModal(orderId) {
 function recalcStatementModalLive(orderId, changedRowIdx = null, triggerSource = '') {
   const ord = (state.productionOrders || []).find(o => o.id === orderId);
   if (!ord) return;
-  const items = Array.isArray(ord.items) ? ord.items : [];
+  const items = Array.isArray(window._stmtWorkingItems) && window._stmtWorkingItems.length > 0
+    ? window._stmtWorkingItems
+    : (Array.isArray(ord.items) ? ord.items : []);
   let subtotal = 0;
   let totalSheets = 0;
   let totalVol = 0;
@@ -12932,7 +13074,8 @@ function saveClientOrderStatementChanges(e, orderId, alsoApproveExecutive = fals
 
   // 1) If order stock was ACTUALLY DEDUCTED from warehouse previously (and NOT partially dispatched with live trip tracking), RESTORE old items to warehouse first!
   const isPartialLiveOrder = Boolean(ord.hasPartialDispatchTracking && (ord.stage || ord.status) !== 'completed');
-  const wasActuallyDeducted = !ord.skipWarehouseDeduction && !isPartialLiveOrder && Boolean(ord.stockDeducted || ord.stage === 'completed' || ord.status === 'completed');
+  const wasCompletedMultiTrip = Boolean(ord.hasPartialDispatchTracking && (ord.stage === 'completed' || ord.status === 'completed'));
+  const wasActuallyDeducted = !ord.skipWarehouseDeduction && !isPartialLiveOrder && !wasCompletedMultiTrip && Boolean(ord.stockDeducted || ord.stage === 'completed' || ord.status === 'completed');
   if (wasActuallyDeducted) {
     for (const oldIt of (ord.items || [])) {
       const oldSh = Number(oldIt.sheetsCount || 0);
@@ -12970,8 +13113,11 @@ function saveClientOrderStatementChanges(e, orderId, alsoApproveExecutive = fals
   let totalArea = 0;
   let totalVol = 0;
   const updatedItems = [];
+  const sourceItemsList = Array.isArray(window._stmtWorkingItems) && window._stmtWorkingItems.length > 0
+    ? window._stmtWorkingItems
+    : (ord.items || []);
 
-  (ord.items || []).forEach((it, idx) => {
+  sourceItemsList.forEach((it, idx) => {
     const descInput = document.getElementById(`stmt-desc-${idx}`);
     const thkMmInput = document.getElementById(`stmt-thk-mm-${idx}`);
     const thkDirInput = document.getElementById(`stmt-thk-dir-${idx}`);
@@ -12983,7 +13129,8 @@ function saveClientOrderStatementChanges(e, orderId, alsoApproveExecutive = fals
       it.itemDescription = descInput.value.trim() || it.woodTypeName || 'قشرة خشبية طبيعية';
     }
 
-    const sh = Math.max(0, Number(document.getElementById(`stmt-sheets-${idx}`)?.value ?? it.sheetsCount ?? 0));
+    const minAllowedSh = Math.max(0, Number(it.dispatchedSheetsCount || 0));
+    const sh = Math.max(minAllowedSh, Number(document.getElementById(`stmt-sheets-${idx}`)?.value ?? it.sheetsCount ?? 0));
     const pr = Math.max(0, Number(document.getElementById(`stmt-price-${idx}`)?.value ?? it.unitPrice ?? 0));
 
     if (grdSel) {
@@ -13013,10 +13160,12 @@ function saveClientOrderStatementChanges(e, orderId, alsoApproveExecutive = fals
     }
 
     const m = calculateVeneerMetrics(len, wid, it.thicknessMm, sh);
+    const oldShBeforeEdit = Number(it.sheetsCount || 0);
     it.sheetsCount = sh;
     if (ord.hasPartialDispatchTracking) {
-      const prevDisp = Math.max(0, Number(it.dispatchedSheetsCount || 0));
-      it.remainingUndispatchedSheets = Math.max(0, sh - prevDisp);
+      const prevDisp = Math.max(0, Number(it.dispatchedSheetsCount || (wasCompletedMultiTrip ? oldShBeforeEdit : 0)));
+      it.dispatchedSheetsCount = Math.min(sh, prevDisp);
+      it.remainingUndispatchedSheets = Math.max(0, sh - it.dispatchedSheetsCount);
     }
     it.unitPrice = pr;
     it.areaM2 = m.totalAreaM2;
@@ -13032,6 +13181,7 @@ function saveClientOrderStatementChanges(e, orderId, alsoApproveExecutive = fals
   });
 
   ord.items = updatedItems;
+  window._stmtWorkingItems = null;
 
   const discType = document.getElementById('stmt-disc-type')?.value || 'amount';
   const discVal = Number(document.getElementById('stmt-disc-val')?.value || 0);
@@ -13175,8 +13325,18 @@ function saveClientOrderStatementChanges(e, orderId, alsoApproveExecutive = fals
     }
   }
 
-  // 2) If order should be deducted from warehouse (ONLY when it is fully completed or an old executed order, and NOT an active partially-loaded order), deduct the NEW edited quantities!
-  const shouldBeDeductedNow = !ord.skipWarehouseDeduction && !isPartialLiveOrder && Boolean((ord.carDispatchVoucher && !ord.hasPartialDispatchTracking) || ord.isOldExecutedOrder || ord.stage === 'completed' || ord.status === 'completed');
+  // 2) If order had partial dispatch tracking and new items/quantities were added so remaining > 0, reopen it for loading the extra sheets!
+  if (ord.hasPartialDispatchTracking) {
+    const newLoadSum = getOrderLoadingSummary(ord);
+    if (newLoadSum.totalRemainingSheets > 0 && (ord.stage === 'completed' || ord.status === 'completed')) {
+      ord.stage = 'ready_for_car_dispatch';
+      ord.status = 'ready_for_car_dispatch';
+      ord.stockDeducted = false;
+    }
+  }
+
+  // If order should be deducted from warehouse as a single non-multi-trip completed order, deduct the NEW edited quantities!
+  const shouldBeDeductedNow = !ord.skipWarehouseDeduction && !isPartialLiveOrder && !ord.hasPartialDispatchTracking && Boolean(ord.carDispatchVoucher || ord.isOldExecutedOrder || ord.stage === 'completed' || ord.status === 'completed');
   const stockRestoredAndUpdated = wasActuallyDeducted || shouldBeDeductedNow;
   if (shouldBeDeductedNow) {
     const carPlate = ord.carDispatchVoucher?.carPlateNumber || '-';
@@ -13888,8 +14048,14 @@ function openVehicleDispatchVoucherModal(orderId) {
                 </div>
                 <small style="color:var(--text-muted);font-weight:700;">
                   سيتم خصم الكمية المحمّلة الآن فقط من رصيد المخزن الفعلي فوراً، وما يتبقى يُسجّل تلقائياً كـ <strong style="color:#d97706;">(باقي طلبية للعميل)</strong> ليُحمّل في سيارة تالية!
+                  <br/>💡 <span style="color:#0f766e;">في حال طلب العميل شغل زيادة عن البيان أثناء التحميل: يقوم المحاسب أو الشركاء (المدير التنفيذي / مدير المشروعات) بتعديل البيان وإضافة البند/الكمية الزيادة والسعر والخصم قبل التحميل.</span>
                 </small>
               </div>
+              ${(canApproveExecutiveStage(currentUser) || canEditFinancialAndClientRecords(currentUser)) ? `
+                <button type="button" class="btn btn-sm btn-outline" style="border-color:#0f766e;color:#0f766e;font-weight:900;" onclick="openClientOrderStatementModal('${ord.id}')">
+                  ➕ تعديل البيان وإضافة شغل زيادة قبل التحميل
+                </button>
+              ` : ''}
             </div>
 
             <div class="table-responsive">
