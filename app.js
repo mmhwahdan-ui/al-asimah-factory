@@ -225,12 +225,27 @@ function canApproveExecutiveStage(user = currentUser) {
   return Boolean(user.permissions && user.permissions.approveExecutive);
 }
 
-// 9) صلاحية تعديل بيان طلبية قائم بعد إصداره (غير مسموح للمستخدم "الاطلاع الكامل" بتعديل بيان قائم؛ مسموح له الاطلاع والطباعة وإرسال الواتساب فقط، إلا إذا مُنح صلاحية التعديل مستقبلاً)
+// 9) صلاحية تعديل بيان طلبية قائم بعد إصداره:
+// - قبل اكتمال التحميل: مسموح للشركاء (المدير التنفيذي ومدير المشروعات) والمحاسب ومدير الحسابات (ولأمين المخزن/المدير الإداري في مرحلة التجهيز).
+// - بعد اكتمال تحميل السيارة (completed): التعديل مقصور حصرياً على الشركاء فقط (المدير التنفيذي ومدير المشروعات)!
 function canEditExistingOrderStatement(user = currentUser, ord = null) {
   if (!user) return false;
-  if (isFullAdmin(user) || canApproveExecutiveStage(user) || canEditFinancialAndClientRecords(user)) return true;
+  if (isFullAdmin(user) || canApproveExecutiveStage(user)) return true;
+  if (ord) {
+    const st = ord.stage || ord.status;
+    if (st === 'completed' || ord.isOldExecutedOrder) {
+      return false;
+    }
+  }
+  if (canEditFinancialAndClientRecords(user)) return true;
   if (canApproveWarehouseStage(user) && ord && (ord.stage || ord.status) === 'pending_warehouse_prep') return true;
   return false;
+}
+
+// 10) صلاحية تعديل بيان تحميل السيارة بعد تحميلها وخروجها (حصرياً عند الشركاء فقط: المدير التنفيذي ومدير المشروعات)
+function canEditLoadedCarDispatchStatement(user = currentUser) {
+  if (!user) return false;
+  return isFullAdmin(user) || canApproveExecutiveStage(user);
 }
 
 // المرتجع يدخل المخزن مرة أخرى بعد موافقة المدير التنفيذي أو مدير المشروعات أو المحاسب فقط (أو من يُمنح صلاحية التعديل المالي/التنفيذي)
@@ -9163,13 +9178,18 @@ function renderProduction() {
 
                         <div style="display:flex;gap:4px;flex-wrap:wrap;">
                           <button class="btn btn-sm btn-outline" style="flex:1;border-color:var(--primary);color:var(--primary);font-weight:800;" onclick="openClientOrderStatementModal('${ord.id}')">
-                            ${canSeeFinancialPrices() ? ((isExec || canEditFinancialAndClientRecords(currentUser)) ? '📄 البيان / تعديل وإضافة زيادة' : (canEditExistingOrderStatement(currentUser, ord) ? '📄 البيان / تعديل' : '👁️ عرض البيان')) : '📄 بيان الكميات'}
+                            ${canSeeFinancialPrices() ? (canEditExistingOrderStatement(currentUser, ord) ? '📄 البيان / تعديل' : '👁️ عرض البيان') : '📄 بيان الكميات'}
                           </button>
                           ${canSeeFinancialPrices() ? renderPrintShareHubButtonHtml(`ord_stmt_${ord.id}`, `بيان الطلبية (${ord.orderNumber}) — ${ord.clientName || ''}`, () => printClientOrderStatement(ord.id), ord.clientPhone || '', ord.clientName || '', '📤 طباعة وواتساب ▾', 'btn btn-sm btn-accent') : ''}
                         </div>
 
                         ${ord.carDispatchVoucher ? `
                           ${renderPrintShareHubButtonHtml(`ord_car_${ord.id}`, `إذن صرف السيارة (${ord.carDispatchVoucher.carPlateNumber}) — طلبية ${ord.orderNumber}`, () => printVehicleDispatchVoucher(ord.id), ord.clientPhone || '', ord.clientName || '', `🚚 إذن السيارة (${ord.carDispatchVoucher.carPlateNumber}) ▾`, 'btn btn-sm btn-success')}
+                          ${canEditLoadedCarDispatchStatement(currentUser) ? `
+                            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:900;padding:3px 8px;font-size:0.71rem;" onclick="openEditLoadedVehicleDispatchModal('${ord.id}')">
+                              👑✏️ تعديل بيان التحميل بعد السيارة (الشركاء)
+                            </button>
+                          ` : ''}
                         ` : ''}
 
                         ${isExec ? `
@@ -9374,7 +9394,12 @@ function renderApprovals() {
                                   ${d.loadedSheetsCount ? `<span style="color:#15803d;font-weight:800;">(${fmtNum(d.loadedSheetsCount, 0)} ق)</span>` : ''}
                                   <br/><small style="color:var(--text-muted);">${d.driverName || ''} | 📅 ${d.dispatchDate || ord.date}</small>
                                 </div>
-                                <button type="button" class="btn btn-sm btn-outline" style="padding:1px 5px;font-size:0.66rem;" onclick="printVehicleDispatchVoucher('${ord.id}', null, ${dIdx})" title="طباعة إذن هذه النقلة">🖨️</button>
+                                <div style="display:flex;gap:3px;">
+                                  <button type="button" class="btn btn-sm btn-outline" style="padding:1px 5px;font-size:0.66rem;" onclick="printVehicleDispatchVoucher('${ord.id}', null, ${dIdx})" title="طباعة إذن هذه النقلة">🖨️</button>
+                                  ${canEditLoadedCarDispatchStatement(currentUser) ? `
+                                    <button type="button" class="btn btn-sm" style="background:#0284c7;color:#fff;padding:1px 5px;font-size:0.66rem;font-weight:900;" onclick="openEditLoadedVehicleDispatchModal('${ord.id}', ${dIdx})" title="تعديل بيان تحميل هذه النقلة (للشركاء فقط)">✏️</button>
+                                  ` : ''}
+                                </div>
                               </div>
                             `).join('')}
                             <div>
@@ -9410,11 +9435,16 @@ function renderApprovals() {
                         })() : ''}
 
                         <button type="button" class="btn btn-sm btn-outline" style="border-color:var(--primary);color:var(--primary);font-weight:800;" onclick="openClientOrderStatementModal('${ord.id}')">
-                          ${canSeeFinancialPrices() ? ((isExec || canEditFinancialAndClientRecords(currentUser)) ? '📄 البيان / تعديل وإضافة زيادة' : '📄 بيان العميل') : '📄 بيان الكميات'}
+                          ${canSeeFinancialPrices() ? (canEditExistingOrderStatement(currentUser, ord) ? '📄 البيان / تعديل' : '👁️ عرض البيان') : '📄 بيان الكميات'}
                         </button>
 
                         ${car ? `
                           ${renderPrintShareHubButtonHtml(`app_car_${ord.id}`, `إذن صرف السيارة (${car.carPlateNumber}) — طلبية ${ord.orderNumber}`, () => printVehicleDispatchVoucher(ord.id), ord.clientPhone || '', ord.clientName || '', `🚚 إذن السيارة (${car.carPlateNumber}) ▾`, 'btn btn-sm btn-success')}
+                          ${canEditLoadedCarDispatchStatement(currentUser) ? `
+                            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:900;padding:3px 7px;font-size:0.7rem;" onclick="openEditLoadedVehicleDispatchModal('${ord.id}')">
+                              👑✏️ تعديل بيان التحميل (الشركاء)
+                            </button>
+                          ` : ''}
                         ` : ''}
 
                         ${isExec ? `
@@ -12512,7 +12542,7 @@ function renderClientOrderStatementModalDOM(orderId, preserveFormFields = false)
   const isExec = canApproveExecutiveStage(currentUser);
   const isWarehouseOrAdmin = canApproveWarehouseStage(currentUser);
   const canEditQuantities = canEditExistingOrderStatement(currentUser, ord);
-  const canEditPricesAndTerms = isExec || canEditFinancialAndClientRecords(currentUser);
+  const canEditPricesAndTerms = canEditQuantities && (isExec || canEditFinancialAndClientRecords(currentUser));
   const thicknesses = getSortedThicknesses();
   const grades = state.catalog?.grades || [];
   const clientObj = (state.partners || []).find(p => p.id === ord.clientId || p.name === ord.clientName);
@@ -12557,9 +12587,16 @@ function renderClientOrderStatementModalDOM(orderId, preserveFormFields = false)
               🚚 <strong>تم إصدار إذن صرف وتحميل السيارة (${ord.carDispatchVoucher.voucherNo || 'CAR-' + ord.orderNumber}):</strong>
               سيارة رقم <strong>(${ord.carDispatchVoucher.carPlateNumber || '-'})</strong> — السائق: <strong>${ord.carDispatchVoucher.driverName || '-'}</strong>
             </div>
-            <button type="button" class="btn btn-sm btn-success" style="font-weight:800;" onclick="printVehicleDispatchVoucher('${ord.id}')">
-              🚚 طباعة إذن صرف السيارة (${ord.carDispatchVoucher.carPlateNumber || ord.orderNumber})
-            </button>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              ${canEditLoadedCarDispatchStatement(currentUser) ? `
+                <button type="button" class="btn btn-sm" style="background:#0284c7;color:#fff;font-weight:900;" onclick="openEditLoadedVehicleDispatchModal('${ord.id}')">
+                  👑✏️ تعديل بيان التحميل وإذن السيارة (للشركاء فقط)
+                </button>
+              ` : ''}
+              <button type="button" class="btn btn-sm btn-success" style="font-weight:800;" onclick="printVehicleDispatchVoucher('${ord.id}')">
+                🚚 طباعة إذن صرف السيارة (${ord.carDispatchVoucher.carPlateNumber || ord.orderNumber})
+              </button>
+            </div>
           </div>
         ` : ''}
 
@@ -12663,7 +12700,7 @@ function renderClientOrderStatementModalDOM(orderId, preserveFormFields = false)
                   const len = Number(it.lengthCm || 250);
                   const wid = Number(it.widthCm || 125);
                   const descVal = it.itemDescription || it.woodTypeName || 'قشرة خشبية طبيعية';
-                  const minAllowedSheets = Math.max(0, Number(it.dispatchedSheetsCount || 0));
+                  const minAllowedSheets = isExec ? 0 : Math.max(0, Number(it.dispatchedSheetsCount || 0));
                   return `
                   <tr style="${it.isExtraAddedBeforeLoad ? 'background:rgba(16,185,129,0.06);' : ''}">
                     <td>
@@ -13075,10 +13112,12 @@ function saveClientOrderStatementChanges(e, orderId, alsoApproveExecutive = fals
   // 1) If order stock was ACTUALLY DEDUCTED from warehouse previously (and NOT partially dispatched with live trip tracking), RESTORE old items to warehouse first!
   const isPartialLiveOrder = Boolean(ord.hasPartialDispatchTracking && (ord.stage || ord.status) !== 'completed');
   const wasCompletedMultiTrip = Boolean(ord.hasPartialDispatchTracking && (ord.stage === 'completed' || ord.status === 'completed'));
-  const wasActuallyDeducted = !ord.skipWarehouseDeduction && !isPartialLiveOrder && !wasCompletedMultiTrip && Boolean(ord.stockDeducted || ord.stage === 'completed' || ord.status === 'completed');
+  const wasActuallyDeducted = !ord.skipWarehouseDeduction && !isPartialLiveOrder && Boolean(ord.stockDeducted || ord.stage === 'completed' || ord.status === 'completed');
   if (wasActuallyDeducted) {
     for (const oldIt of (ord.items || [])) {
-      const oldSh = Number(oldIt.sheetsCount || 0);
+      const oldSh = wasCompletedMultiTrip
+        ? Math.max(0, Number(oldIt.dispatchedSheetsCount || oldIt.sheetsCount || 0))
+        : Number(oldIt.sheetsCount || 0);
       if (oldSh > 0) {
         const oldThkId = oldIt.thicknessId || `th-${oldIt.thicknessMm}-${oldIt.direction || 'qas'}`;
         addSheetsToCellPallets(
@@ -13095,12 +13134,20 @@ function saveClientOrderStatementChanges(e, orderId, alsoApproveExecutive = fals
       }
     }
     const carVoucherNo = ord.carDispatchVoucher?.voucherNo || `CAR-${oldOrderNumber}`;
+    const allOldCarVouchers = new Set([carVoucherNo, `CAR-${ord.orderNumber}`, `CAR-${oldOrderNumber}`]);
+    if (Array.isArray(ord.carDispatches)) {
+      ord.carDispatches.forEach(d => { if (d && d.voucherNo) allOldCarVouchers.add(d.voucherNo); });
+    }
     state.deletedIds = state.deletedIds || [];
-    const oldMovs = (state.warehouseMovements || []).filter(m => m.voucherNumber === carVoucherNo || m.voucherNumber === `CAR-${ord.orderNumber}`);
+    const oldMovs = (state.warehouseMovements || []).filter(m =>
+      m && (allOldCarVouchers.has(m.voucherNumber) || (m.voucherNumber && m.voucherNumber.startsWith(`CAR-${oldOrderNumber}-`)))
+    );
     oldMovs.forEach(m => {
       if (!state.deletedIds.includes(m.id)) state.deletedIds.push(m.id);
     });
-    state.warehouseMovements = (state.warehouseMovements || []).filter(m => m.voucherNumber !== carVoucherNo && m.voucherNumber !== `CAR-${ord.orderNumber}`);
+    state.warehouseMovements = (state.warehouseMovements || []).filter(m =>
+      !(m && (allOldCarVouchers.has(m.voucherNumber) || (m.voucherNumber && m.voucherNumber.startsWith(`CAR-${oldOrderNumber}-`))))
+    );
     ord.stockDeducted = false;
   }
 
@@ -13129,7 +13176,7 @@ function saveClientOrderStatementChanges(e, orderId, alsoApproveExecutive = fals
       it.itemDescription = descInput.value.trim() || it.woodTypeName || 'قشرة خشبية طبيعية';
     }
 
-    const minAllowedSh = Math.max(0, Number(it.dispatchedSheetsCount || 0));
+    const minAllowedSh = isExec ? 0 : Math.max(0, Number(it.dispatchedSheetsCount || 0));
     const sh = Math.max(minAllowedSh, Number(document.getElementById(`stmt-sheets-${idx}`)?.value ?? it.sheetsCount ?? 0));
     const pr = Math.max(0, Number(document.getElementById(`stmt-price-${idx}`)?.value ?? it.unitPrice ?? 0));
 
@@ -13160,12 +13207,16 @@ function saveClientOrderStatementChanges(e, orderId, alsoApproveExecutive = fals
     }
 
     const m = calculateVeneerMetrics(len, wid, it.thicknessMm, sh);
-    const oldShBeforeEdit = Number(it.sheetsCount || 0);
     it.sheetsCount = sh;
     if (ord.hasPartialDispatchTracking) {
-      const prevDisp = Math.max(0, Number(it.dispatchedSheetsCount || (wasCompletedMultiTrip ? oldShBeforeEdit : 0)));
-      it.dispatchedSheetsCount = Math.min(sh, prevDisp);
-      it.remainingUndispatchedSheets = Math.max(0, sh - it.dispatchedSheetsCount);
+      if (wasCompletedMultiTrip) {
+        it.dispatchedSheetsCount = sh;
+        it.remainingUndispatchedSheets = 0;
+      } else {
+        const prevDisp = Math.max(0, Number(it.dispatchedSheetsCount || 0));
+        it.dispatchedSheetsCount = Math.min(sh, prevDisp);
+        it.remainingUndispatchedSheets = Math.max(0, sh - it.dispatchedSheetsCount);
+      }
     }
     it.unitPrice = pr;
     it.areaM2 = m.totalAreaM2;
@@ -13325,18 +13376,8 @@ function saveClientOrderStatementChanges(e, orderId, alsoApproveExecutive = fals
     }
   }
 
-  // 2) If order had partial dispatch tracking and new items/quantities were added so remaining > 0, reopen it for loading the extra sheets!
-  if (ord.hasPartialDispatchTracking) {
-    const newLoadSum = getOrderLoadingSummary(ord);
-    if (newLoadSum.totalRemainingSheets > 0 && (ord.stage === 'completed' || ord.status === 'completed')) {
-      ord.stage = 'ready_for_car_dispatch';
-      ord.status = 'ready_for_car_dispatch';
-      ord.stockDeducted = false;
-    }
-  }
-
-  // If order should be deducted from warehouse as a single non-multi-trip completed order, deduct the NEW edited quantities!
-  const shouldBeDeductedNow = !ord.skipWarehouseDeduction && !isPartialLiveOrder && !ord.hasPartialDispatchTracking && Boolean(ord.carDispatchVoucher || ord.isOldExecutedOrder || ord.stage === 'completed' || ord.status === 'completed');
+  // 2) If order should be deducted from warehouse (completed order or single-trip order with carDispatchVoucher), deduct the NEW edited quantities!
+  const shouldBeDeductedNow = !ord.skipWarehouseDeduction && !isPartialLiveOrder && Boolean(ord.carDispatchVoucher || ord.isOldExecutedOrder || ord.stage === 'completed' || ord.status === 'completed');
   const stockRestoredAndUpdated = wasActuallyDeducted || shouldBeDeductedNow;
   if (shouldBeDeductedNow) {
     const carPlate = ord.carDispatchVoucher?.carPlateNumber || '-';
@@ -13369,6 +13410,29 @@ function saveClientOrderStatementChanges(e, orderId, alsoApproveExecutive = fals
         approvedBy: currentUser.name,
         updatedAt: now
       });
+    }
+    if (ord.carDispatchVoucher) {
+      ord.carDispatchVoucher.loadedSheetsCount = totalSheets;
+      ord.carDispatchVoucher.loadedItems = ord.items.map(it => ({
+        thicknessId: it.thicknessId || `th-${it.thicknessMm}-${it.direction || 'qas'}`,
+        thicknessMm: it.thicknessMm,
+        direction: it.direction,
+        gradeId: it.gradeId,
+        gradeName: it.gradeName,
+        woodTypeId: it.woodTypeId || 'wt-general',
+        lengthCm: Number(it.lengthCm || 250),
+        widthCm: Number(it.widthCm || 125),
+        orderedSheetsCount: Number(it.sheetsCount || 0),
+        sheetsCount: Number(it.sheetsCount || 0),
+        remainingAfterTripSheets: 0,
+        areaM2: it.areaM2,
+        volumeM3: it.volumeM3,
+        unitPrice: Number(it.unitPrice || 0),
+        totalItemAmount: Number(it.totalItemAmount || 0)
+      }));
+      if (Array.isArray(ord.carDispatches) && ord.carDispatches.length === 1) {
+        ord.carDispatches[0] = ord.carDispatchVoucher;
+      }
     }
     ord.stockDeducted = true;
     ord.stockDeductedAt = now;
@@ -14032,6 +14096,11 @@ function openVehicleDispatchVoucherModal(orderId) {
                     <button type="button" class="btn btn-sm btn-success" style="padding:2px 8px;font-size:0.74rem;" onclick="printVehicleDispatchVoucher('${ord.id}', null, ${dIdx})">
                       🖨️ طباعة إذن النقلة (${dIdx + 1})
                     </button>
+                    ${canEditLoadedCarDispatchStatement(currentUser) ? `
+                      <button type="button" class="btn btn-sm" style="background:#0284c7;color:#fff;padding:2px 8px;font-size:0.74rem;font-weight:900;" onclick="openEditLoadedVehicleDispatchModal('${ord.id}', ${dIdx})">
+                        👑✏️ تعديل النقلة (${dIdx + 1})
+                      </button>
+                    ` : ''}
                   </div>
                 </div>
               `).join('')}
@@ -14412,6 +14481,585 @@ function submitVehicleDispatchVoucher(e, orderId) {
     updatedLoadSum.totalRemainingSheets > 0
       ? `🚚⏳ تم تحميل دفعة (نقلة ${tripNumber} = ${fmtNum(tripTotalLoadedSheets, 0)} قطعة) من الطلبية (${ord.orderNumber}) للعميل ${ord.clientName} على السيارة (${carPlateNumber}) وخصمها من المخزن — وتبقى للعميل باقي طلبية (${fmtNum(updatedLoadSum.totalRemainingSheets, 0)} قطعة)`
       : `🚚✅ تم تحميل كامل الكمية المتبقية (${fmtNum(tripTotalLoadedSheets, 0)} قطعة) من الطلبية (${ord.orderNumber}) للعميل ${ord.clientName} على السيارة (${carPlateNumber}) واكتمال صرف الطلبية بالكامل`
+  );
+}
+
+// ============================================================================
+// PARTNERS-ONLY: EDIT EXISTING LOADED VEHICLE DISPATCH STATEMENT AFTER LOADING
+// (تعديل بيان تحميل السيارة بعد تحميلها — حصرياً للشركاء فقط: المدير التنفيذي ومدير المشروعات)
+// Automatically updates: Warehouse Stock + Warehouse Movements + Pallet Ledger + Order Statement & Client Accounting
+// ============================================================================
+function openEditLoadedVehicleDispatchModal(orderId, tripIndex = null) {
+  if (!canEditLoadedCarDispatchStatement(currentUser)) {
+    alert('⛔ هذه الصلاحية مقصورة حصرياً على الشركاء فقط (المدير التنفيذي ومدير المشروعات) لتعديل بيان التحميل بعد خروج السيارة!');
+    return;
+  }
+  const ord = (state.productionOrders || []).find(o => o.id === orderId);
+  if (!ord) return;
+  const dispatchesList = Array.isArray(ord.carDispatches) && ord.carDispatches.length > 0
+    ? ord.carDispatches
+    : (ord.carDispatchVoucher ? [ord.carDispatchVoucher] : []);
+  if (dispatchesList.length === 0) {
+    openClientOrderStatementModal(orderId);
+    return;
+  }
+
+  const selIdx = (tripIndex !== null && tripIndex !== undefined && dispatchesList[tripIndex])
+    ? Number(tripIndex)
+    : (dispatchesList.length - 1);
+  const targetCar = dispatchesList[selIdx];
+  const tripNumber = targetCar.tripNumber || (selIdx + 1);
+  const clientObj = (state.partners || []).find(p => p.id === ord.clientId || p.name === ord.clientName);
+  const grades = state.catalog?.grades || [];
+
+  // Build per-item current loaded count on this specific trip and loaded on other trips
+  const itemRows = (ord.items || []).map((it, idx) => {
+    const req = Math.max(0, Number(it.sheetsCount || 0));
+    let loadedOnThisTrip = 0;
+    let loadedOnOtherTrips = 0;
+
+    if (Array.isArray(ord.carDispatches) && ord.carDispatches.length > 0) {
+      ord.carDispatches.forEach((d, dIdx) => {
+        const matchIt = (d.loadedItems || []).find((li, liIdx) =>
+          (li.thicknessMm === it.thicknessMm && (li.direction || 'qas') === (it.direction || 'qas') && li.gradeId === it.gradeId && Number(li.lengthCm || 250) === Number(it.lengthCm || 250) && Number(li.widthCm || 125) === Number(it.widthCm || 125)) ||
+          (d.loadedItems.length === ord.items.length && liIdx === idx)
+        );
+        const shCnt = matchIt ? Math.max(0, Number(matchIt.sheetsCount || 0)) : (ord.carDispatches.length === 1 ? req : 0);
+        if (dIdx === selIdx) loadedOnThisTrip += shCnt;
+        else loadedOnOtherTrips += shCnt;
+      });
+    } else {
+      loadedOnThisTrip = req;
+    }
+
+    return {
+      it,
+      idx,
+      req,
+      loadedOnThisTrip,
+      loadedOnOtherTrips
+    };
+  });
+
+  const modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) return;
+
+  modalRoot.innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+      <div class="modal-box" style="max-width:940px;">
+        <div class="card-header" style="border-bottom:2px solid #0284c7;padding-bottom:10px;">
+          <div>
+            <div class="card-title" style="color:#0369a1;">
+              👑✏️ تعديل بيان تحميل السيارة بعد التحميل (${ord.orderNumber} — نقلة رقم ${tripNumber}) — صلاحية الشركاء فقط
+            </div>
+            <small style="color:var(--text-muted);font-weight:700;">
+              العميل: <strong>${ord.clientName} (${ord.clientCode || 'CL'})</strong> | أي تعديل هنا يقوم <strong>تلقائياً</strong> بتصحيح أرصدة المخزن وحركات الخروج وحساب البالتات وفاتورة وكشف حساب العميل!
+            </small>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕</button>
+        </div>
+
+        ${dispatchesList.length > 1 ? `
+          <div style="background:var(--bg-elevated);padding:8px 12px;border-radius:8px;margin:10px 0;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span style="font-weight:800;font-size:0.82rem;">🚛 اختر النقلة / السيارة المراد تعديل بيان تحميلها:</span>
+            ${dispatchesList.map((d, dIdx) => `
+              <button type="button" class="btn btn-sm ${dIdx === selIdx ? 'btn-primary' : 'btn-outline'}" onclick="openEditLoadedVehicleDispatchModal('${ord.id}', ${dIdx})">
+                نقلة (${dIdx + 1}): ${d.carPlateNumber || '-'} (${fmtNum(d.loadedSheetsCount || 0, 0)} ق)
+              </button>
+            `).join('')}
+          </div>
+        ` : ''}
+
+        <form onsubmit="submitEditLoadedVehicleDispatchModal(event, '${ord.id}', ${selIdx})">
+          <div style="background:rgba(2,132,199,0.07);border:1.5px solid #0284c7;padding:12px 14px;border-radius:10px;margin-bottom:14px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+              <div>
+                <div style="font-weight:900;color:#0369a1;font-size:0.9rem;">
+                  📦 1️⃣ تصحيح الأصناف والكميات المحمّلة على هذه السيارة والبيان المالي:
+                </div>
+                <small style="color:var(--text-muted);font-weight:700;">
+                  يمكنك تعديل التخانة أو الاتجاه أو الجودة أو المقاس أو السعر أو الكمية المحمّلة على السيارة، وتحديد ما إذا كان التعديل يُحدّث إجمالي بيان وفاتورة العميل تلقائياً.
+                </small>
+              </div>
+              <label style="display:flex;align-items:center;gap:6px;background:var(--bg-surface);padding:6px 10px;border-radius:8px;border:1.5px solid #0f766e;font-size:0.8rem;font-weight:900;color:#0f766e;cursor:pointer;">
+                <input id="edit-car-sync-order-stmt" type="checkbox" checked onchange="recalcEditLoadedCarLive()" />
+                <span>🔄 تحديث إجمالي بيان الطلبية وفاتورة وحسابات العميل تلقائياً مع الكمية المعدلة</span>
+              </label>
+            </div>
+
+            <div class="table-responsive">
+              <table>
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>التخانة والاتجاه</th>
+                    <th>الجودة</th>
+                    <th>المقاس (عرض×طول)</th>
+                    <th>سعر القطعة (ج.م)</th>
+                    <th>إجمالي البيان الحالي</th>
+                    ${dispatchesList.length > 1 ? '<th>محمّل في نقلات أخرى</th>' : ''}
+                    <th style="background:rgba(2,132,199,0.14);color:#0369a1;">🚚 الكمية الصحيحة المحمّلة على السيارة</th>
+                    <th>حالة البند بعد التعديل</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${itemRows.map(row => {
+                    const { it, idx, req, loadedOnThisTrip, loadedOnOtherTrips } = row;
+                    return `
+                      <tr>
+                        <td><strong>${idx + 1}</strong></td>
+                        <td>
+                          <div style="display:flex;gap:3px;align-items:center;">
+                            <input id="edit-car-thk-${idx}" type="number" step="0.05" min="0.1" class="form-control" style="width:62px;padding:3px 5px;font-weight:800;" value="${it.thicknessMm}" />
+                            <select id="edit-car-dir-${idx}" class="form-control" style="padding:3px 5px;font-size:0.75rem;font-weight:800;">
+                              <option value="qas" ${it.direction !== 'sada' ? 'selected' : ''}>قص</option>
+                              <option value="sada" ${it.direction === 'sada' ? 'selected' : ''}>سدا</option>
+                            </select>
+                          </div>
+                        </td>
+                        <td>
+                          <select id="edit-car-grd-${idx}" class="form-control" style="min-width:80px;padding:3px 5px;font-size:0.76rem;font-weight:800;">
+                            ${grades.map(g => `<option value="${g.id}" ${g.id === it.gradeId ? 'selected' : ''}>${g.code}</option>`).join('')}
+                          </select>
+                        </td>
+                        <td>
+                          <div style="display:flex;align-items:center;gap:2px;">
+                            <input id="edit-car-wid-${idx}" type="number" step="0.5" min="10" class="form-control" style="width:54px;padding:3px;text-align:center;font-weight:800;" value="${Number(it.widthCm || 125)}" />
+                            <span>×</span>
+                            <input id="edit-car-len-${idx}" type="number" step="0.5" min="10" class="form-control" style="width:54px;padding:3px;text-align:center;font-weight:800;" value="${Number(it.lengthCm || 250)}" />
+                          </div>
+                        </td>
+                        <td>
+                          <input id="edit-car-price-${idx}" type="number" step="0.5" min="0" class="form-control" style="width:82px;padding:3px 5px;font-weight:800;border-color:var(--primary);" value="${Number(it.unitPrice || 0)}" oninput="recalcEditLoadedCarLive()" />
+                        </td>
+                        <td><strong>${fmtNum(req, 0)} ق</strong></td>
+                        ${dispatchesList.length > 1 ? `<td><span class="badge badge-info">${fmtNum(loadedOnOtherTrips, 0)} ق</span></td>` : ''}
+                        <td style="background:rgba(2,132,199,0.06);">
+                          <input id="edit-car-loaded-${idx}" type="number" min="0" step="1" class="form-control" value="${loadedOnThisTrip}" data-req="${req}" data-other="${loadedOnOtherTrips}" data-old-loaded="${loadedOnThisTrip}" oninput="recalcEditLoadedCarLive()" style="font-weight:900;border:2px solid #0284c7;max-width:115px;text-align:center;" required />
+                        </td>
+                        <td>
+                          <small id="edit-car-status-${idx}" style="font-weight:800;"></small>
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+            <div id="edit-car-live-banner" style="margin-top:8px;padding:8px 12px;border-radius:8px;background:rgba(2,132,199,0.12);font-weight:900;font-size:0.84rem;color:#0369a1;"></div>
+          </div>
+
+          <div class="form-grid">
+            <div class="form-group">
+              <label>تاريخ التحميل وإذن السيارة</label>
+              <input id="edit-car-date" type="date" class="form-control" value="${targetCar.dispatchDate || ord.date || todayStr()}" required />
+            </div>
+            <div class="form-group">
+              <label>🚚 رقم السيارة / اللوحة المعدنية</label>
+              <input id="edit-car-plate" class="form-control" value="${targetCar.carPlateNumber || ''}" required style="font-weight:800;border-color:var(--primary);" />
+            </div>
+            <div class="form-group">
+              <label>👤 اسم سائق السيارة</label>
+              <input id="edit-car-driver" class="form-control" value="${targetCar.driverName || ''}" required />
+            </div>
+            <div class="form-group">
+              <label>📞 رقم تليفون السائق</label>
+              <input id="edit-car-phone" class="form-control" value="${targetCar.driverPhone || ''}" />
+            </div>
+            <div class="form-group">
+              <label style="color:var(--accent);font-weight:800;">🪵 عدد البالتات المسلمة للعميل مع هذه السيارة</label>
+              <input id="edit-car-pallets-out" type="number" min="0" class="form-control" value="${Number(targetCar.palletsDeliveredCount || 0)}" required style="font-weight:800;border-color:var(--accent);" />
+            </div>
+            <div class="form-group">
+              <label style="color:var(--success);font-weight:800;">🪵 عدد البالتات المستلمة/المرتجعة من العميل مع هذه السيارة</label>
+              <input id="edit-car-pallets-in" type="number" min="0" class="form-control" value="${Number(targetCar.palletsReceivedCount || 0)}" required />
+            </div>
+            <div class="form-group">
+              <label style="color:#b45309;font-weight:800;">💰 قيمة البالتة الواحدة (ج.م)</label>
+              <input id="edit-car-pallet-price" type="number" step="0.5" min="0" class="form-control" value="${Number(targetCar.palletUnitPrice || getWoodenPalletUnitPrice(clientObj, targetCar))}" style="font-weight:800;" />
+            </div>
+            <div class="form-group">
+              <label>ملاحظات التحميل</label>
+              <input id="edit-car-notes" class="form-control" value="${targetCar.notes || ''}" />
+            </div>
+          </div>
+
+          <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-top:16px;">
+            <button type="button" class="btn btn-outline" style="border-color:var(--primary);color:var(--primary);font-weight:800;" onclick="openClientOrderStatementModal('${ord.id}')">
+              📄 فتح شاشة تعديل بيان الطلبية الكامل (إضافة/حذف بنود وخصومات)
+            </button>
+            <div style="display:flex;gap:10px;">
+              <button type="button" class="btn btn-outline" onclick="closeModal()">إلغاء</button>
+              <button type="submit" class="btn btn-primary" style="font-weight:900;background:#0284c7;">
+                💾 حفظ تعديل بيان التحميل وتحديث المخازن والحسابات أوتوماتيكياً
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  `;
+
+  recalcEditLoadedCarLive();
+}
+
+function recalcEditLoadedCarLive() {
+  const syncStmt = Boolean(document.getElementById('edit-car-sync-order-stmt')?.checked);
+  let totalTripNow = 0;
+  let totalOldTrip = 0;
+  let totalRemAfter = 0;
+  let idx = 0;
+  while (true) {
+    const inp = document.getElementById(`edit-car-loaded-${idx}`);
+    if (!inp) break;
+    const req = Math.max(0, Number(inp.dataset.req || 0));
+    const other = Math.max(0, Number(inp.dataset.other || 0));
+    const oldLoaded = Math.max(0, Number(inp.dataset.oldLoaded || 0));
+    const newLoaded = Math.max(0, Number(inp.value || 0));
+    const totalDispatched = other + newLoaded;
+    const newOrderReq = syncStmt ? totalDispatched : Math.max(req, totalDispatched);
+    const rem = Math.max(0, newOrderReq - totalDispatched);
+
+    totalTripNow += newLoaded;
+    totalOldTrip += oldLoaded;
+    totalRemAfter += rem;
+
+    const stEl = document.getElementById(`edit-car-status-${idx}`);
+    if (stEl) {
+      const diff = newLoaded - oldLoaded;
+      const diffTxt = diff > 0 ? `(+${diff} ق خصم إضافي من المخزن)` : diff < 0 ? `(${diff} ق ترجع للمخزن)` : '(بدون تغيير بالكمية)';
+      stEl.innerHTML = `${diffTxt}${rem > 0 ? ` | <span style="color:#d97706;">باقي: ${rem} ق</span>` : ` | <span style="color:#16a34a;">مكتمل (${newOrderReq} ق)</span>`}`;
+      stEl.style.color = diff !== 0 ? '#0369a1' : '#64748b';
+    }
+    idx++;
+  }
+  const banner = document.getElementById('edit-car-live-banner');
+  if (banner) {
+    const netDiff = totalTripNow - totalOldTrip;
+    banner.innerHTML = `🔄 إجمالي المحمّل في هذه السيارة بعد التعديل: <strong>${fmtNum(totalTripNow, 0)} قطعة</strong> (كان: ${fmtNum(totalOldTrip, 0)} قطعة — الفرق: <strong style="direction:ltr;display:inline-block;">${netDiff > 0 ? '+' + netDiff : netDiff} قطعة</strong> سيتم تسويته أوتوماتيكياً في المخزن${syncStmt ? ' وتحديث فاتورة وحسابات العميل فوراً' : ''}).`;
+  }
+}
+
+function submitEditLoadedVehicleDispatchModal(e, orderId, tripIndex = 0) {
+  if (e) e.preventDefault();
+  if (!canEditLoadedCarDispatchStatement(currentUser)) {
+    alert('⛔ هذه الصلاحية مقصورة حصرياً على الشركاء فقط (المدير التنفيذي ومدير المشروعات)!');
+    return;
+  }
+  const ord = (state.productionOrders || []).find(o => o.id === orderId);
+  if (!ord) return;
+
+  if (!Array.isArray(ord.carDispatches) || ord.carDispatches.length === 0) {
+    ord.carDispatches = ord.carDispatchVoucher ? [ord.carDispatchVoucher] : [];
+  }
+  const selIdx = (tripIndex >= 0 && tripIndex < ord.carDispatches.length) ? tripIndex : (ord.carDispatches.length - 1);
+  const oldTripObj = ord.carDispatches[selIdx];
+  if (!oldTripObj) return;
+
+  const tripNumber = oldTripObj.tripNumber || (selIdx + 1);
+  const carVoucherNo = oldTripObj.voucherNo || (tripNumber === 1 ? `CAR-${ord.orderNumber}` : `CAR-${ord.orderNumber}-${tripNumber}`);
+  const syncStmt = Boolean(document.getElementById('edit-car-sync-order-stmt')?.checked);
+  const now = getMonotonicIso(ord.updatedAt);
+
+  // 1) RESTORE old stock that was deducted by this specific vehicle trip back to the warehouse!
+  if (!ord.skipWarehouseDeduction) {
+    const oldLoadedItems = Array.isArray(oldTripObj.loadedItems) && oldTripObj.loadedItems.length > 0
+      ? oldTripObj.loadedItems
+      : (ord.items || []).map(it => ({
+          thicknessId: it.thicknessId || `th-${it.thicknessMm}-${it.direction || 'qas'}`,
+          thicknessMm: it.thicknessMm,
+          direction: it.direction,
+          gradeId: it.gradeId,
+          woodTypeId: it.woodTypeId || 'wt-general',
+          lengthCm: Number(it.lengthCm || 250),
+          widthCm: Number(it.widthCm || 125),
+          sheetsCount: Number(it.sheetsCount || 0),
+          unitPrice: Number(it.unitPrice || 0)
+        }));
+
+    for (const oldLi of oldLoadedItems) {
+      const oldSh = Math.max(0, Number(oldLi.sheetsCount || 0));
+      if (oldSh > 0) {
+        const oldThkId = oldLi.thicknessId || `th-${oldLi.thicknessMm}-${oldLi.direction || 'qas'}`;
+        addSheetsToCellPallets(
+          oldThkId,
+          oldLi.gradeId,
+          oldLi.woodTypeId || 'wt-general',
+          oldSh,
+          `إرجاع رصيد لتعديل بيان تحميل السيارة (${carVoucherNo}) للطلبية ${ord.orderNumber}`,
+          oldTripObj.dispatchDate || ord.date || todayStr(),
+          Number(oldLi.unitPrice || 0),
+          Number(oldLi.lengthCm || 250),
+          Number(oldLi.widthCm || 125)
+        );
+      }
+    }
+
+    // Remove old warehouse exit movements for this trip voucher
+    (state.warehouseMovements || []).forEach(m => {
+      if (m && m.voucherNumber === carVoucherNo) {
+        markRecordIdDeleted(m.id);
+      }
+    });
+    state.warehouseMovements = (state.warehouseMovements || []).filter(m => !(m && m.voucherNumber === carVoucherNo));
+  }
+
+  // 2) Read new edited item details & quantities for this trip
+  const dispatchDate = document.getElementById('edit-car-date')?.value || todayStr();
+  const carPlateNumber = (document.getElementById('edit-car-plate')?.value || '').trim();
+  const driverName = (document.getElementById('edit-car-driver')?.value || '').trim();
+  const driverPhone = (document.getElementById('edit-car-phone')?.value || '').trim();
+  const palletsDeliveredCount = Math.max(0, Number(document.getElementById('edit-car-pallets-out')?.value || 0));
+  const palletsReceivedCount = Math.max(0, Number(document.getElementById('edit-car-pallets-in')?.value || 0));
+  const clientObj = (state.partners || []).find(p => p.id === ord.clientId || p.name === ord.clientName);
+  const palletUnitPrice = Math.max(0, Number(document.getElementById('edit-car-pallet-price')?.value ?? getWoodenPalletUnitPrice(clientObj, oldTripObj)));
+  const palletsDeliveredValue = +(palletsDeliveredCount * palletUnitPrice).toFixed(2);
+  const palletsReceivedValue = +(palletsReceivedCount * palletUnitPrice).toFixed(2);
+  const carNotes = (document.getElementById('edit-car-notes')?.value || '').trim();
+  const grades = state.catalog?.grades || [];
+
+  const newTripLoadedItems = [];
+  let newTripTotalLoadedSheets = 0;
+  let newOrderSubtotal = 0;
+  let newOrderTotalSheets = 0;
+  let newOrderTotalArea = 0;
+  let newOrderTotalVol = 0;
+
+  (ord.items || []).forEach((it, idx) => {
+    const thkMm = Math.max(0.1, Number(document.getElementById(`edit-car-thk-${idx}`)?.value || it.thicknessMm || 1.5));
+    const dir = document.getElementById(`edit-car-dir-${idx}`)?.value || it.direction || 'qas';
+    const grdId = document.getElementById(`edit-car-grd-${idx}`)?.value || it.gradeId;
+    const grdObj = grades.find(g => g.id === grdId);
+    const len = Math.max(10, Number(document.getElementById(`edit-car-len-${idx}`)?.value || it.lengthCm || 250));
+    const wid = Math.max(10, Number(document.getElementById(`edit-car-wid-${idx}`)?.value || it.widthCm || 125));
+    const pr = Math.max(0, Number(document.getElementById(`edit-car-price-${idx}`)?.value ?? it.unitPrice ?? 0));
+    const inp = document.getElementById(`edit-car-loaded-${idx}`);
+    const otherLoaded = Math.max(0, Number(inp?.dataset?.other || 0));
+    const newLoadedOnThisTrip = Math.max(0, Number(inp?.value || 0));
+
+    const tObj = ensureCatalogThicknessExists(thkMm, dir, pr, grdId);
+    it.thicknessMm = thkMm;
+    it.direction = dir;
+    it.directionLabel = dir === 'sada' ? 'اتجاه سدا' : 'اتجاه قص';
+    it.thicknessId = tObj ? tObj.id : `th-${thkMm}-${dir}`;
+    it.gradeId = grdId;
+    if (grdObj) it.gradeName = grdObj.code;
+    it.lengthCm = len;
+    it.widthCm = wid;
+    it.unitPrice = pr;
+
+    const totalDispatchedForItem = otherLoaded + newLoadedOnThisTrip;
+    const updatedOrderSheets = syncStmt
+      ? Math.max(1, totalDispatchedForItem)
+      : Math.max(Number(it.sheetsCount || 0), totalDispatchedForItem);
+
+    it.sheetsCount = updatedOrderSheets;
+    it.dispatchedSheetsCount = totalDispatchedForItem;
+    it.remainingUndispatchedSheets = Math.max(0, updatedOrderSheets - totalDispatchedForItem);
+
+    const ordMetrics = calculateVeneerMetrics(len, wid, thkMm, updatedOrderSheets);
+    it.areaM2 = ordMetrics.totalAreaM2;
+    it.volumeM3 = ordMetrics.totalVolumeM3;
+    it.totalItemAmount = +(updatedOrderSheets * pr).toFixed(2);
+
+    newOrderSubtotal += it.totalItemAmount;
+    newOrderTotalSheets += updatedOrderSheets;
+    newOrderTotalArea += ordMetrics.totalAreaM2;
+    newOrderTotalVol += ordMetrics.totalVolumeM3;
+
+    if (newLoadedOnThisTrip > 0) {
+      newTripTotalLoadedSheets += newLoadedOnThisTrip;
+      const tripMetrics = calculateVeneerMetrics(len, wid, thkMm, newLoadedOnThisTrip);
+      newTripLoadedItems.push({
+        thicknessId: it.thicknessId,
+        thicknessMm: it.thicknessMm,
+        direction: it.direction,
+        gradeId: it.gradeId,
+        gradeName: it.gradeName,
+        woodTypeId: it.woodTypeId || 'wt-general',
+        lengthCm: len,
+        widthCm: wid,
+        orderedSheetsCount: updatedOrderSheets,
+        PreviouslyLoadedSheets: otherLoaded,
+        sheetsCount: newLoadedOnThisTrip,
+        remainingAfterTripSheets: it.remainingUndispatchedSheets,
+        areaM2: tripMetrics.totalAreaM2,
+        volumeM3: tripMetrics.totalVolumeM3,
+        unitPrice: pr,
+        totalItemAmount: +(newLoadedOnThisTrip * pr).toFixed(2)
+      });
+    }
+  });
+
+  if (newTripTotalLoadedSheets <= 0) {
+    alert('⚠️ يجب أن تكون الكمية المحمّلة على السيارة أكبر من صفر لصنف واحد على الأقل (أو يمكنك حذف الطلبية/إرجاعها لمرحلة التجهيز).');
+    return;
+  }
+
+  // 3) Deduct the NEW corrected loaded quantities from warehouse & record updated movement
+  if (!ord.skipWarehouseDeduction) {
+    for (const tIt of newTripLoadedItems) {
+      deductSheetsFromCellPallets(
+        tIt.thicknessId,
+        tIt.gradeId,
+        tIt.woodTypeId,
+        tIt.sheetsCount,
+        tIt.unitPrice,
+        tIt.lengthCm,
+        tIt.widthCm,
+        true,
+        `تعديل بيان تحميل السيارة (${carVoucherNo}) للطلبية (${ord.orderNumber}) — العميل: ${ord.clientName}`
+      );
+
+      state.warehouseMovements.unshift({
+        id: uid('mov'),
+        voucherNumber: carVoucherNo,
+        date: dispatchDate,
+        warehouseType: 'finished_veneers',
+        warehouseLabel: `إذن صرف وتحميل سيارة مبيعات (نقلة ${tripNumber} — معدل)`,
+        direction: 'out',
+        directionLabel: 'صرف طلبية للسيارة',
+        movementCategory: 'sales_exit',
+        cellKey: getCellPriceKey(tIt.thicknessId, tIt.gradeId),
+        lengthCm: tIt.lengthCm,
+        widthCm: tIt.widthCm,
+        sheetsCount: tIt.sheetsCount,
+        unitSheetPrice: tIt.unitPrice,
+        totalSaleAmount: tIt.totalItemAmount,
+        itemSummary: `صرف طلبية (${ord.orderNumber} — نقلة ${tripNumber} معدل) للعميل ${ord.clientName} — مقاس (${formatVeneerDimensions(tIt.lengthCm, tIt.widthCm, true)}) تخانة ${tIt.thicknessMm} مم (${tIt.direction === 'sada' ? 'سدا' : 'قص'}) × ${tIt.gradeName} — المحمل: (${tIt.sheetsCount} ق) والباقي للعميل: (${tIt.remainingAfterTripSheets} ق) — سيارة رقم (${carPlateNumber}) سائق (${driverName})`,
+        referenceCode: carPlateNumber,
+        quantitySummary: `${tIt.sheetsCount} قطعة (${formatVeneerDimensions(tIt.lengthCm, tIt.widthCm, false)}) | ${tIt.volumeM3} م³`,
+        performedBy: currentUser.name,
+        approvedBy: currentUser.name,
+        updatedAt: now
+      });
+    }
+  }
+
+  // 4) Update linked pallet movement & recalculate client's net wooden pallets
+  state.palletMovements = state.palletMovements || [];
+  const detPmId = tripNumber === 1 ? `plm-car-${ord.id}` : `plm-car-${ord.id}-${tripNumber}`;
+  const existingPmIdx = state.palletMovements.findIndex(pm => pm && (pm.id === detPmId || pm.voucherNo === carVoucherNo));
+  if (palletsDeliveredCount > 0 || palletsReceivedCount > 0) {
+    const pmRecord = {
+      id: existingPmIdx >= 0 ? state.palletMovements[existingPmIdx].id : detPmId,
+      voucherNo: carVoucherNo,
+      date: dispatchDate,
+      clientId: ord.clientId || clientObj?.id || '',
+      clientCode: ord.clientCode || clientObj?.code || 'CL',
+      clientName: ord.clientName || clientObj?.name || '',
+      orderId: ord.id,
+      orderNumber: ord.orderNumber,
+      deliveredCount: palletsDeliveredCount,
+      receivedCount: palletsReceivedCount,
+      palletUnitPrice,
+      totalDeliveredValue: palletsDeliveredValue,
+      totalReceivedValue: palletsReceivedValue,
+      carPlateNumber,
+      driverName,
+      notes: `مع تحميل وصرف الطلبية ${ord.orderNumber} (نقلة ${tripNumber} — معدل) — سيارة رقم (${carPlateNumber || '-'})${carNotes ? ' (' + carNotes + ')' : ''}`,
+      createdBy: currentUser.name,
+      updatedAt: now
+    };
+    if (existingPmIdx >= 0) {
+      state.palletMovements[existingPmIdx] = pmRecord;
+    } else {
+      state.palletMovements.unshift(pmRecord);
+    }
+  } else if (existingPmIdx >= 0) {
+    markRecordIdDeleted(state.palletMovements[existingPmIdx].id);
+    state.palletMovements.splice(existingPmIdx, 1);
+  }
+
+  if (clientObj) {
+    const clientPms = (state.palletMovements || []).filter(
+      pm => pm && ((pm.clientId && pm.clientId === clientObj.id) || (!pm.clientId && pm.clientName && clientObj.name && pm.clientName.trim() === clientObj.name.trim()))
+    );
+    const delSum = Number(clientObj.openingPalletsDelivered || 0) + clientPms.reduce((acc, pm) => acc + Number(pm.deliveredCount || 0), 0);
+    const recSum = Number(clientObj.openingPalletsReceived || 0) + clientPms.reduce((acc, pm) => acc + Number(pm.receivedCount || 0), 0);
+    clientObj.finalNetPallets = Math.max(0, delSum - recSum);
+    clientObj.updatedAt = now;
+  }
+
+  // 5) Update order totals, discount, invoice, and client account chain automatically
+  ord.hasPartialDispatchTracking = true;
+  ord.totalSheetsCount = newOrderTotalSheets;
+  ord.totalAreaM2 = +newOrderTotalArea.toFixed(4);
+  ord.totalVolumeM3 = +newOrderTotalVol.toFixed(4);
+  ord.subtotalAmount = +newOrderSubtotal.toFixed(2);
+
+  let discAmt = Number(ord.discountAmount || 0);
+  if (ord.discountType === 'percent') {
+    const pct = Math.min(100, Math.max(0, Number(ord.discountValue || ord.discountPercent || 0)));
+    discAmt = +((ord.subtotalAmount * pct) / 100).toFixed(2);
+    ord.discountPercent = pct;
+    ord.discountAmount = discAmt;
+  } else {
+    discAmt = Math.min(ord.subtotalAmount, Math.max(0, Number(ord.discountValue || ord.discountAmount || 0)));
+    ord.discountAmount = discAmt;
+    ord.discountPercent = ord.subtotalAmount > 0 ? +((discAmt / ord.subtotalAmount) * 100).toFixed(2) : 0;
+  }
+
+  const afterDiscount = Math.max(0, +(ord.subtotalAmount - discAmt).toFixed(2));
+  const delivCost = ord.deliveryMode === 'paid_delivery' ? Math.max(0, Number(ord.deliveryCost || 0)) : 0;
+  const net = Math.max(0, +(afterDiscount + delivCost).toFixed(2));
+  ord.netTotalAmount = net;
+  const paidTowardOrd = Number(ord.paidTowardOrderAmount || ord.financialSettlement?.paidAmount || 0);
+  if (ord.financialSettlement) {
+    ord.financialSettlement.netTotal = net;
+    ord.financialSettlement.remainingDebt = Math.max(0, +(net - paidTowardOrd).toFixed(2));
+  }
+  const oldDebt = Number(ord.previousDebtAmount || 0);
+  const retPltDed = Number(ord.returnedPalletsDeduction || 0);
+  ord.totalRequiredAmount = +(net + oldDebt - retPltDed - paidTowardOrd).toFixed(2);
+  ord.totalRequiredInWords = numberToArabicTafqeet(Math.max(0, ord.totalRequiredAmount));
+
+  const updatedLoadSum = getOrderLoadingSummary(ord);
+  const updatedTripObj = {
+    ...oldTripObj,
+    tripNumber,
+    voucherNo: carVoucherNo,
+    dispatchDate,
+    carPlateNumber,
+    driverName,
+    driverPhone,
+    loadedSheetsCount: newTripTotalLoadedSheets,
+    remainingOrderSheetsAfterTrip: updatedLoadSum.totalRemainingSheets,
+    loadedItems: newTripLoadedItems,
+    palletsDeliveredCount,
+    palletsReceivedCount,
+    palletUnitPrice,
+    palletsDeliveredValue,
+    palletsReceivedValue,
+    notes: carNotes,
+    editedBy: currentUser.name,
+    editedAt: now
+  };
+
+  ord.carDispatches[selIdx] = updatedTripObj;
+  ord.carDispatchVoucher = ord.carDispatches[ord.carDispatches.length - 1];
+
+  if (updatedLoadSum.totalRemainingSheets === 0) {
+    ord.stage = 'completed';
+    ord.status = 'completed';
+    ord.stockDeducted = true;
+    ord.stockDeductedAt = now;
+  } else {
+    ord.stage = 'ready_for_car_dispatch';
+    ord.status = 'ready_for_car_dispatch';
+    ord.stockDeducted = false;
+  }
+  ord.updatedAt = now;
+
+  // Sync linked financial invoice & recalculate client's account chain from Opening Balance
+  syncOrderLinkedFinancialInvoice(ord, ord.orderNumber, now);
+  if (ord.clientId) {
+    recalculateClientAccountChainFromOpeningBalance(ord.clientId, false);
+  }
+
+  closeModal();
+  saveState(
+    `👑✏️ تعديل بيان تحميل السيارة (${carPlateNumber} — نقلة ${tripNumber}) للطلبية (${ord.orderNumber}) للعميل (${ord.clientName}) بواسطة ${currentUser.name} — تم تصحيح أرصدة المخازن وحساب البالتات وفاتورة وحساب العميل أوتوماتيكياً`
   );
 }
 
@@ -15134,6 +15782,9 @@ function openClientFullHistoryModal(clientId, activeSection = 'all') {
                                 <button class="btn btn-sm" style="background:#dc2626;color:#fff;font-weight:800;" onclick="openClientPiecePriceAdjustmentModal('${pt.id}', '${o.id}')">💲 تعديل سعر القطعة</button>
                               ` : ''}
                               ${car ? `<button class="btn btn-sm btn-success" onclick="printVehicleDispatchVoucher('${o.id}')">🖨️ السيارة</button>` : ''}
+                              ${car && canEditLoadedCarDispatchStatement(currentUser) ? `
+                                <button class="btn btn-sm" style="background:#0284c7;color:#fff;font-weight:900;" onclick="openEditLoadedVehicleDispatchModal('${o.id}')">👑✏️ تعديل التحميل</button>
+                              ` : ''}
                               ${isFullAdmin(currentUser) ? `
                                 <button class="btn btn-sm btn-danger" onclick="deleteOrderWithStockRestore('${o.id}')">🗑️ حذف</button>
                               ` : ''}
