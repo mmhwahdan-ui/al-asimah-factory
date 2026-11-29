@@ -31060,7 +31060,7 @@ function canAccessAdminCustodyWindow(user = currentUser) {
 }
 
 function canEditAdminCustodyRecords(user = currentUser) {
-  if (!user || isWarehouseKeeperOnly(user) || isViewOnlyReserveUser(user)) return false;
+  if (!user || isWarehouseKeeperOnly(user) || isReadOnlyObserverRole(user)) return false;
   if (isFullAdmin(user)) return true;
   return ['admin_manager', 'accounts_manager', 'accounting_manager'].includes(user.roleKey);
 }
@@ -31074,7 +31074,7 @@ function canAccessAccountsManagerConfidentialWindow(user = currentUser) {
 }
 
 function canEditAccountsManagerConfidentialRecords(user = currentUser) {
-  if (!user || isWarehouseKeeperOnly(user) || isViewOnlyReserveUser(user)) return false;
+  if (!user || isWarehouseKeeperOnly(user) || isReadOnlyObserverRole(user)) return false;
   if (user.roleKey === 'admin_manager' || user.id === 'u-5') return false;
   if (isFullAdmin(user)) return true;
   return ['accounts_manager', 'accounting_manager', 'accountant'].includes(user.roleKey);
