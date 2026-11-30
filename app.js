@@ -11,6 +11,7 @@ let activeSettingsSubTab = 'catalog';
 let selectedLoginUserId = 'u-1';
 let isOnline = navigator.onLine;
 let sidebarOpen = false;
+let topbarExpanded = false; // collapsed (raised) by default so mobile screen has full workspace, toggleable via top-left arrow
 let movementDateFilterFrom = '';
 let movementDateFilterTo = '';
 
@@ -4446,46 +4447,6 @@ function render() {
             <span>🔧 الأصناف والـ 8 مستخدمين</span>
           </button>
           ` : ''}
-
-          <button class="nav-item" style="background:rgba(2,132,199,0.16);border:1px solid rgba(56,189,248,0.45);color:#7dd3fc;font-weight:800;margin-top:4px;" onclick="sidebarOpen=false; openGlobalQuickSearchWindowModal();">
-            <span>🔍 شباك البحث السريع الشامل</span>
-          </button>
-
-          <button class="nav-item" style="background:rgba(217,119,6,0.16);border:1px solid rgba(251,191,36,0.45);color:#fde68a;font-weight:800;" onclick="sidebarOpen=false; openDailyFactorySummaryWindowModal();">
-            <span>📅 شباك تقفيلة وملخص اليوم</span>
-          </button>
-
-          <button class="nav-item" style="background:rgba(15,118,110,0.22);border:1px solid rgba(45,212,191,0.45);color:#5eead4;font-weight:800;" onclick="sidebarOpen=false; openContainerShipmentYieldWindowModal();">
-            <span>🚢 حاسبة تصافي وهالك الرسائل</span>
-          </button>
-
-          ${canAccessAdminCustodyWindow(currentUser) ? `
-          <button class="nav-item" style="background:rgba(124,58,237,0.22);border:1.5px solid #a855f7;color:#e9d5ff;font-weight:900;margin-top:4px;" onclick="sidebarOpen=false; openAdminCustodyAndTimesheetWindowModal();">
-            <span>💼♻️ عهدة الإداري والهوالك والتايم شيت</span>
-          </button>
-          ` : ''}
-
-          ${canAccessAccountsManagerConfidentialWindow(currentUser) ? `
-          <button class="nav-item" style="background:rgba(5,150,105,0.24);border:1.5px solid #34d399;color:#a7f3d0;font-weight:900;margin-top:4px;" onclick="sidebarOpen=false; openAccountsManagerBreakEvenWindowModal();">
-            <span>🏦⚖️ مصروفات الحسابات ونقطة التعادل</span>
-          </button>
-          ` : ''}
-
-          ${canSeeFinancialPrices() ? `
-          <button class="nav-item" style="background:rgba(220,38,38,0.18);border:1.5px solid #f87171;color:#fecaca;font-weight:900;margin-top:4px;" onclick="sidebarOpen=false; openEgyptianMarketVeneerRadarModal();">
-            <span>📡🇪🇬 رادار أسعار القشرة (صيني/تركي)</span>
-          </button>
-          ` : ''}
-
-          ${isExecRole ? `
-          <button class="nav-item" style="background:rgba(245,158,11,0.18);border:1.5px solid #f59e0b;color:#fde68a;font-weight:900;margin-top:4px;" onclick="sidebarOpen=false; openExecutiveToolsWindowModal();">
-            <span>👑 شباك أدوات الإدارة والتحكم ▾</span>
-          </button>
-          ` : ''}
-
-          <button class="nav-item" style="background:rgba(59,130,246,0.14);border:1px solid rgba(59,130,246,0.4);color:#93c5fd;font-weight:800;" onclick="sidebarOpen=false; openSystemSettingsWindowModal();">
-            <span>⚙️ شباك الإعدادات وتثبيت البرنامج ▾</span>
-          </button>
         </nav>
 
         <div class="sidebar-footer">
@@ -4498,13 +4459,27 @@ function render() {
 
       <!-- Main Area -->
       <div class="main-area">
-        <header class="topbar">
-          <div class="topbar-left">
-            <button class="mobile-menu-btn" onclick="sidebarOpen = !sidebarOpen; render();">☰</button>
-            <img src="${getFactoryLogoSrc()}" alt="لوجو الشركة" onclick="openFactoryLogoModal()" title="اضغط لرفع أو تغيير لوجو الشركة" style="height:40px;max-width:95px;object-fit:contain;background:#fff;border:1px solid var(--border-color);border-radius:8px;padding:2px 5px;cursor:pointer;" />
-            <div>
-              <div style="font-weight:800;font-size:1.05rem;">${state.factoryInfo.name}</div>
-              <div style="font-size:0.76rem;color:var(--text-muted);">المقاس القياسي للقشرة: <strong>${state.factoryInfo.standardDimensions}</strong> (مساحة الفرخ: 3.125 م²)</div>
+        <header class="topbar ${topbarExpanded ? 'topbar-expanded' : 'topbar-collapsed'}">
+          <div class="topbar-header-row">
+            <div class="topbar-left">
+              <button class="mobile-menu-btn" onclick="sidebarOpen = !sidebarOpen; render();" title="القائمة الجانبية">☰</button>
+              <img src="${getFactoryLogoSrc()}" alt="لوجو الشركة" onclick="openFactoryLogoModal()" title="اضغط لرفع أو تغيير لوجو الشركة" style="height:36px;max-width:85px;object-fit:contain;background:#fff;border:1px solid var(--border-color);border-radius:8px;padding:2px 5px;cursor:pointer;" />
+              <div>
+                <div class="topbar-factory-name">${state.factoryInfo.name}</div>
+                <div class="topbar-factory-sub">المقاس القياسي للقشرة: <strong>${state.factoryInfo.standardDimensions}</strong> (مساحة الفرخ: 3.125 م²)</div>
+              </div>
+            </div>
+
+            <div class="topbar-toggle-controls">
+              ${myDelayedCount > 0 && !topbarExpanded ? `
+                <button type="button" class="btn btn-sm flash-approval-btn" style="background:#dc2626;color:#fff;padding:4px 9px;font-size:0.74rem;" onclick="openDelayedApprovalsWindowModal()" title="موافقات متأخرة">
+                  🚨 (${myDelayedCount})
+                </button>
+              ` : ''}
+              <button type="button" class="topbar-arrow-toggle-btn" onclick="topbarExpanded = !topbarExpanded; render();" title="${topbarExpanded ? 'رفع وإخفاء الشريط العلوي لتوسيع الشاشة' : 'فتح وإظهار أدوات الشريط العلوي'}">
+                <span class="arrow-icon">${topbarExpanded ? '🔼' : '🔽'}</span>
+                <span class="arrow-label">${topbarExpanded ? 'رفع الشريط' : 'الأدوات'}</span>
+              </button>
             </div>
           </div>
 
@@ -4524,7 +4499,7 @@ function render() {
             </button>
 
             ${canAccessAdminCustodyWindow(currentUser) ? `
-              <button type="button" class="topbar-hub-btn" style="background:linear-gradient(135deg,#6d28d9,#7c3aed);color:#fff;border-color:#c084fc;" onclick="openAdminCustodyAndTimesheetWindowModal()" title="شباك عهدة المدير الإداري ومبيعات الهوالك وخشب الحريق والتايم شيت والأجور الإضافية">
+              <button type="button" class="topbar-hub-btn" style="background:linear-gradient(135deg,#6d28d9,#7c3aed);color:#fff;border-color:#c084fc;" onclick="openAdminCustodyAndTimesheetWindowModal()" title="شباك عهدة المدير الإداري ومبيعات الهوالك والتايم شيت والأجور الإضافية">
                 💼♻️ عهدة الإداري والهوالك
               </button>
             ` : ''}
@@ -5497,14 +5472,6 @@ function openWarehouseOperationsHubModal() {
               </div>
             </button>
 
-            <button type="button" class="hub-option-card" onclick="closeModal(); openWarehouseOpShortcut('out');">
-              <div class="hub-option-icon" style="background:linear-gradient(135deg,#16a34a,#15803d);">📤</div>
-              <div class="hub-option-info">
-                <div class="hub-option-title">خروج الكميات حسب المبيعات</div>
-                <div class="hub-option-sub">صرف كميات مبيعات مباشرة من رصيد المخزن</div>
-              </div>
-            </button>
-
             <button type="button" class="hub-option-card" onclick="closeModal(); openWarehouseOpShortcut('rework');">
               <div class="hub-option-icon" style="background:linear-gradient(135deg,#0f766e,#115e59);">♻️</div>
               <div class="hub-option-info">
@@ -6084,24 +6051,6 @@ function renderDashboard() {
   return `
     ${renderCibLiveExchangeRateDashboardCardHtml()}
 
-    ${isExec ? `
-      <div class="card" style="background:linear-gradient(135deg, rgba(15,118,110,0.12), rgba(220,38,38,0.08));border:2px solid #0f766e;padding:14px 18px;margin-bottom:18px;">
-        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
-          <div>
-            <div style="font-weight:900;font-size:1.02rem;color:#0f766e;">
-              👑 صلاحيات المدير التنفيذي ومدير المشروعات (شباك التحكم السريع)
-            </div>
-            <small style="color:var(--text-main);">
-              تنفيذ الطلبيات القديمة، تعديل الرصيد الافتتاحي وأسعار القطع والدفعات، وسجل التراجع الفوري (Undo).
-            </small>
-          </div>
-          <button type="button" class="btn" style="background:linear-gradient(135deg,#0f766e,#115e59);color:#fff;font-weight:900;" onclick="openExecutiveToolsWindowModal()">
-            👑 فتح شباك أدوات الإدارة والتحكم ▾
-          </button>
-        </div>
-      </div>
-    ` : ''}
-
     ${pendingSalesReturns.length > 0 && canApproveSalesReturn(currentUser) ? `
       <div class="card flash-approval-banner" style="background:rgba(124,58,237,0.12);border:2px solid #7c3aed;padding:16px 20px;margin-bottom:18px;">
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
@@ -6263,7 +6212,7 @@ function renderDashboard() {
       ` : ''}
     </div>
 
-    <!-- Quick Action Buttons -->
+    <!-- Quick Action Buttons (Unique actions only — no duplicates of topbar/sidebar) -->
     <div class="card" style="padding:16px 20px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
         <div style="font-weight:800;font-size:0.98rem;">⚡ حركات المخازن والإجراءات السريعة (${currentUser.name}):</div>
@@ -6271,9 +6220,7 @@ function renderDashboard() {
           ${canEditWarehouseAndCatalog(currentUser) ? `
             <button class="btn btn-primary" style="font-weight:900;" onclick="openMultiProductionEntryModal()">📥 إضافة كميات إنتاج متعددة للمخازن</button>
             <button class="btn" style="background:#7c3aed;color:#fff;font-weight:800;" onclick="openWarehouseOpShortcut('sales_return')">🔄 إضافة مرتجع مبيعات (يدخل المخزن بعد الموافقة)</button>
-            <button class="btn btn-success" onclick="openWarehouseOpShortcut('out')">📤 خروج الكميات حسب المبيعات</button>
             <button class="btn btn-accent" onclick="openWarehouseOpShortcut('rework')">♻️ خروج الكميات لإعادة التشغيل</button>
-            <button class="btn btn-outline" onclick="openAddPalletModal()">➕ إضافة بالتة بالباركود</button>
           ` : ''}
           ${canIssuePrepOrders(currentUser) ? `
             <button class="btn btn-accent" onclick="openNewClientOrderPrepModal()">📋 أمر تجهيز طلبية جديدة للعميل</button>
@@ -6281,26 +6228,7 @@ function renderDashboard() {
           ${canCodeNewClients(currentUser) ? `
             <button class="btn btn-primary" onclick="openNewPartnerModal()">🤝 تكويد وإضافة عميل جديد بالكود</button>
           ` : ''}
-          ${isExec ? `
-            <button class="btn" style="background:#0f766e;color:#fff;font-weight:900;" onclick="openNewClientOrderPrepModal('', true)">📜 تنفيذ الطلبيات القديمة للعملاء (بعد الرصيد الافتتاحي)</button>
-            <button class="btn" style="background:#dc2626;color:#fff;font-weight:900;" onclick="openClientPiecePriceAdjustmentModal()">💲 تعديل حسابات العملاء والرصيد الافتتاحي وأسعار القطع والدفعات</button>
-          ` : ''}
-          ${hasPerm('approvals') ? `
-            <button class="btn btn-outline" onclick="setTab('approvals')">✅ أذون الصرف وتحميل السيارات</button>
-          ` : ''}
           <button class="btn" style="background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff;font-weight:900;" onclick="openContainerShipmentYieldWindowModal()">🚢 حاسبة تصافي وهالك الرسائل المجمعة</button>
-          ${canAccessAdminCustodyWindow(currentUser) ? `
-            <button class="btn" style="background:linear-gradient(135deg,#6d28d9,#7c3aed);color:#fff;font-weight:900;" onclick="openAdminCustodyAndTimesheetWindowModal()">💼♻️ عهدة المدير الإداري ومبيعات الهوالك والتايم شيت</button>
-          ` : ''}
-          ${canAccessAccountsManagerConfidentialWindow(currentUser) ? `
-            <button class="btn" style="background:linear-gradient(135deg,#047857,#059669);color:#fff;font-weight:900;" onclick="openAccountsManagerBreakEvenWindowModal()">🏦⚖️ مصروفات مدير الحسابات وجاري الشركاء ونقطة التعادل (540,000 ج)</button>
-          ` : ''}
-          ${canSeeFinancialPrices() ? `
-            <button class="btn" style="background:linear-gradient(135deg,#991b1b,#dc2626);color:#fff;font-weight:900;" onclick="openEgyptianMarketVeneerRadarModal()">📡🇪🇬 رادار أسعار القشرة (الصيني والتركي × مصنع العاصمة) بالجنيه للفرخ</button>
-          ` : ''}
-          <button class="btn" style="background:linear-gradient(135deg,#d97706,#b45309);color:#fff;font-weight:900;" onclick="openDailyFactorySummaryWindowModal()">📅 شباك تقفيلة وملخص اليوم</button>
-          <button class="btn" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:900;" onclick="openGlobalQuickSearchWindowModal()">🔍 بحث سريع شامل</button>
-          <button class="btn btn-outline" onclick="setTab('warehouses')">🔍 أرصدة كميات المخازن الأربعة</button>
         </div>
       </div>
     </div>
@@ -6329,9 +6257,6 @@ function renderDashboard() {
               </button>
               <button type="button" class="btn btn-sm" style="background:#d97706;color:#fff;font-weight:900;" onclick="openAccountsManagerBreakEvenWindowModal('partners')">
                 👑 جاري الشركاء
-              </button>
-              <button type="button" class="btn btn-sm" style="background:#7c3aed;color:#fff;font-weight:900;" onclick="openAdminCustodyAndTimesheetWindowModal()">
-                💼 عهدة وهوالك وتايم شيت الإداري
               </button>
             </div>
           </div>
@@ -6984,14 +6909,14 @@ function renderFinishedVeneerWarehouse() {
       </div>
     ` : ''}
 
-        <!-- Quick Warehouse Operations Bar (إضافة كميات إنتاج | إضافة مرتجع مبيعات | خروج حسب المبيعات | خروج لإعادة التشغيل) -->
+        <!-- Quick Warehouse Operations Bar (إضافة كميات إنتاج | إضافة مرتجع مبيعات | خروج لإعادة التشغيل) -->
     ${renderActiveShipmentBatchBannerHtml()}
 
     <div class="card" style="background:linear-gradient(135deg, rgba(15,118,110,0.08), rgba(124,58,237,0.08));border:2px solid var(--primary);padding:12px 16px;margin-bottom:14px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
         <div>
           <div style="font-weight:900;font-size:0.96rem;color:var(--primary);">
-            ${canEditWh ? '⚙️ حركات كميات المخزن المعتمدة (إنتاج / مرتجع مبيعات / خروج مبيعات / إعادة تشغيل):' : '👁️ وضع الاطلاع والطباعة وإرسال الواتساب لمخزن القشرة وجدول الإنتاج:'}
+            ${canEditWh ? '⚙️ حركات كميات المخزن المعتمدة (إنتاج / مرتجع مبيعات / إعادة تشغيل):' : '👁️ وضع الاطلاع والطباعة وإرسال الواتساب لمخزن القشرة وجدول الإنتاج:'}
           </div>
           <small style="color:var(--text-muted);font-size:0.78rem;">
             ${canEditWh
@@ -7001,7 +6926,6 @@ function renderFinishedVeneerWarehouse() {
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           ${canEditWh ? `<button class="btn btn-sm btn-primary" style="font-weight:900;" onclick="openMultiProductionEntryModal()">📥 إضافة كميات إنتاج للمخازن</button>` : ''}
-          <button class="btn btn-sm" style="background:#0284c7;color:#fff;font-weight:800;" onclick="activeWarehouseSubTab='production_log'; render();">📊 جدول الإنتاج</button>
           <button class="btn btn-sm btn-accent" style="font-weight:900;" onclick="openWarehouseOperationsHubModal()">⚙️ شباك حركات وإضافات المخزن ▾</button>
         </div>
       </div>
@@ -7014,7 +6938,7 @@ function renderFinishedVeneerWarehouse() {
         <div>
           <div class="card-title" style="font-size:1rem;">🪵 جدول مصفوفة مخزن القشرة الخشبية (التخانة [قص / سدا] × الجودة) — مقاس 250×125 سم</div>
           <small style="color:var(--text-muted);font-size:0.76rem;">
-            اضغط على أي خلية لتسجيل (📥 إضافة كميات إنتاج / 🔄 مرتجع مبيعات / 📤 خروج حسب المبيعات / ♻️ خروج لإعادة التشغيل)
+            اضغط على أي خلية لتسجيل (📥 إضافة كميات إنتاج / 🔄 مرتجع مبيعات / ♻️ خروج لإعادة التشغيل)
           </small>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -7033,7 +6957,7 @@ function renderFinishedVeneerWarehouse() {
         </div>
       </div>
 
-      <!-- Top Bar: Wood Filter + Dimension Filter + Quick Add Thickness (Cut/Warp) / Custom Dimension / Grade -->
+      <!-- Top Bar: Wood Filter + Dimension Filter -->
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px;background:var(--bg-elevated);padding:8px 12px;border-radius:10px;">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <label style="font-weight:700;font-size:0.8rem;">نوع الخشب:</label>
@@ -7051,11 +6975,7 @@ function renderFinishedVeneerWarehouse() {
           </select>
         </div>
 
-        ${canEditWh ? `
-        <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          <button class="btn btn-sm btn-primary" onclick="openWarehouseOperationsHubModal()">➕ إضافة تخانة / جودة / مقاس خاص ▾</button>
-        </div>
-        ` : `<span class="badge badge-info">👁️ وضع الاطلاع والطباعة وإرسال الواتساب</span>`}
+        ${!canEditWh ? `<span class="badge badge-info">👁️ وضع الاطلاع والطباعة وإرسال الواتساب</span>` : ''}
       </div>
 
       ${veneerViewMode === 'matrix' ? `
@@ -7065,9 +6985,6 @@ function renderFinishedVeneerWarehouse() {
           <span>1️⃣ جدول أرصدة كميات القشرة بالقطعة (الفرخ) — يدعم المقاس المعتمد (125×250 سم) والمقاسات الخاصة</span>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             ${renderReportMetricsToggleBarHtml(false)}
-            <button class="btn btn-sm btn-outline" style="padding:3px 9px;font-size:0.74rem;border-color:var(--primary);color:var(--primary);" onclick="printVeneerQuantitiesMatrixPdf()">
-              🖨️ طباعة / تصدير جدول الكميات PDF
-            </button>
           </div>
         </div>
         <div class="matrix-wrapper" style="margin-bottom:18px;">
@@ -7179,7 +7096,6 @@ function renderFinishedVeneerWarehouse() {
                         <button type="button" class="cell-mini-btn" style="${hasNegativeStock ? 'background:#dc2626;color:#fff;border-color:#b91c1c;font-weight:800;' : ''}" title="${hasNegativeStock ? 'إضافة إنتاج لتغطية العجز' : 'إضافة كميات إنتاج'}" onclick="event.stopPropagation(); openMatrixCellModal('${t.id}', '${g.id}', 'in')">${hasNegativeStock ? '+تغطية العجز' : '+إنتاج'}</button>
                         <button type="button" class="cell-mini-btn" style="background:rgba(124,58,237,0.14);color:#6d28d9;border-color:#8b5cf6;" title="إضافة مرتجع مبيعات" onclick="event.stopPropagation(); openMatrixCellModal('${t.id}', '${g.id}', 'sales_return')">مرتجع</button>
                         ${hasStock ? `
-                          <button type="button" class="cell-mini-btn" style="background:rgba(16,185,129,0.15);color:#059669;border-color:#10b981;" title="خروج الكميات حسب المبيعات" onclick="event.stopPropagation(); openMatrixCellModal('${t.id}', '${g.id}', 'out')">بيع</button>
                           <button type="button" class="cell-mini-btn" title="خروج الكميات لإعادة التشغيل" onclick="event.stopPropagation(); openMatrixCellModal('${t.id}', '${g.id}', 'rework')">تشغيل</button>
                         ` : ''}
                       </div>
@@ -7257,11 +7173,6 @@ function renderFinishedVeneerWarehouse() {
         ${canSeeFinancialPrices() ? `
         <div style="margin-bottom:6px;font-weight:800;font-size:0.9rem;color:var(--accent);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
           <span>2️⃣ جدول الأسعار: تسعير القطعة الواحدة (الفرخ) وقيمة الأرصدة والمبيعات اللحظية</span>
-          <div style="display:flex;align-items:center;gap:6px;">
-            <button class="btn btn-sm btn-outline" style="padding:3px 9px;font-size:0.74rem;border-color:var(--accent);color:var(--accent);" onclick="printVeneerPricesMatrixPdf()">
-              🖨️ طباعة / تصدير جدول الأسعار PDF
-            </button>
-          </div>
         </div>
         <div class="matrix-wrapper">
           <table class="${tableClass}">
@@ -7444,7 +7355,6 @@ function renderFinishedVeneerWarehouse() {
                         <button class="btn btn-sm btn-primary" onclick="openMatrixCellModal('${p.thicknessId || ('th-' + p.thicknessMm + '-' + (p.direction || 'qas'))}', '${p.gradeId}', 'in')">📥 إضافة إنتاج لتغطية السالب</button>
                       ` : '<span class="badge badge-danger">رصيد سالب</span>') : `
                         <button class="btn btn-sm btn-outline" onclick="printPalletTag('${p.id}')">🖨️ كارت البالتة</button>
-                        ${canEditWh ? `<button class="btn btn-sm btn-primary" onclick="openMatrixCellModal('${p.thicknessId || ('th-' + p.thicknessMm + '-' + (p.direction || 'qas'))}', '${p.gradeId}', 'out')">📤 بيع/خروج</button>` : ''}
                       `}
                       ${isFullAdmin(currentUser) ? `
                         <button class="btn btn-sm btn-accent" onclick="openEditPalletModal('${p.id}')">✏️ تعديل</button>
@@ -9629,9 +9539,6 @@ function renderAccounting() {
               </button>
               <button type="button" class="btn btn-sm" style="background:#d97706;color:#fff;font-weight:900;" onclick="openAccountsManagerBreakEvenWindowModal('partners')">
                 👑 جاري الشركاء
-              </button>
-              <button type="button" class="btn btn-sm" style="background:#7c3aed;color:#fff;font-weight:900;" onclick="openAdminCustodyAndTimesheetWindowModal()">
-                💼 عهدة وهوالك وتايم شيت الإداري
               </button>
             </div>
           </div>
@@ -18148,16 +18055,13 @@ function renderMatrixCellModalUI(selectedWoodId, defaultSheets = 400) {
           </div>
         ` : ''}
 
-        <!-- Operation Selector Tabs (إضافة كميات إنتاج | إضافة مرتجع مبيعات | خروج حسب المبيعات | خروج لإعادة التشغيل) -->
+        <!-- Operation Selector Tabs (إضافة كميات إنتاج | إضافة مرتجع مبيعات | خروج لإعادة التشغيل) -->
         <div class="tabs-bar" style="margin-bottom:14px;">
           <button type="button" class="tab-btn ${ctx.op === 'in' ? 'active' : ''}" onclick="activeCellContext.op='in'; renderMatrixCellModalUI('${selectedWoodId}', ${defaultSheets});">
             📥 إضافة كميات إنتاج
           </button>
           <button type="button" class="tab-btn ${ctx.op === 'sales_return' ? 'active' : ''}" onclick="activeCellContext.op='sales_return'; renderMatrixCellModalUI('${selectedWoodId}', ${defaultSheets});">
             🔄 إضافة مرتجع مبيعات
-          </button>
-          <button type="button" class="tab-btn ${ctx.op === 'out' ? 'active' : ''}" onclick="activeCellContext.op='out'; renderMatrixCellModalUI('${selectedWoodId}', ${defaultSheets});">
-            📤 خروج حسب المبيعات
           </button>
           <button type="button" class="tab-btn ${ctx.op === 'rework' ? 'active' : ''}" onclick="activeCellContext.op='rework'; renderMatrixCellModalUI('${selectedWoodId}', ${defaultSheets});">
             ♻️ خروج لإعادة التشغيل

@@ -296,22 +296,76 @@ body {
 .topbar {
   background: var(--bg-card);
   border-bottom: 1px solid var(--border-color);
-  padding: 12px 18px;
+  padding: 8px 14px;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px 14px;
+  flex-direction: column;
+  gap: 8px;
   position: sticky;
   top: 0;
   z-index: 50;
+  transition: all 0.2s ease;
+}
+
+.topbar-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 10px;
 }
 
 .topbar-left {
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-width: 240px;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.topbar-factory-name {
+  font-weight: 800;
+  font-size: 0.98rem;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.topbar-factory-sub {
+  font-size: 0.73rem;
+  color: var(--text-muted);
+}
+
+.topbar.topbar-collapsed .topbar-factory-sub {
+  display: none;
+}
+
+.topbar-toggle-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.topbar-arrow-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 9px;
+  border: 1.5px solid var(--primary);
+  background: var(--primary-light);
+  color: var(--primary);
+  font-weight: 900;
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.topbar-arrow-toggle-btn:hover {
+  background: var(--primary);
+  color: #fff;
 }
 
 .topbar-actions {
@@ -319,6 +373,12 @@ body {
   align-items: center;
   gap: 7px;
   flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border-color);
+}
+
+.topbar.topbar-collapsed .topbar-actions {
+  display: none !important;
 }
 
 .sync-pill {
