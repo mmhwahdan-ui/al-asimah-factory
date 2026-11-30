@@ -222,6 +222,28 @@ body {
   color: #94a3b8;
 }
 
+.sidebar-mobile-close-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
+  font-size: 1rem;
+  font-weight: 900;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sidebar-mobile-close-btn:hover {
+  background: rgba(239, 68, 68, 0.85);
+  border-color: #f87171;
+  color: #fff;
+}
+
 .sidebar-user {
   padding: 14px 18px;
   background: rgba(255, 255, 255, 0.04);
@@ -235,6 +257,8 @@ body {
   flex: 1;
   padding: 14px 12px;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -925,11 +949,19 @@ textarea,
     right: 0;
     top: 0;
     bottom: 0;
+    height: 100vh;
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
     z-index: 1050;
     transform: translateX(100%);
   }
   .sidebar.open {
     transform: translateX(0);
+  }
+  .sidebar-mobile-close-btn {
+    display: inline-flex;
   }
   .sidebar-backdrop {
     display: block;

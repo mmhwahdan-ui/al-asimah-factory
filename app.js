@@ -1805,7 +1805,7 @@ function normalizeState(s) {
         driverName: car.driverName || '',
         notes: `مع تحميل وصرف الطلبية ${ord.orderNumber} — سيارة رقم (${car.carPlateNumber || '-'})${car.notes ? ' (' + car.notes + ')' : ''}`,
         createdBy: car.dispatchedBy || ord.requestedBy || 'النظام',
-        updatedAt: car.dispatchedAt || ord.updatedAt || new Date().toISOString()
+        updatedAt: car.dispatchedAt || ord.updatedAt || car.dispatchDate || ord.date || '2026-11-22T00:00:00.000Z'
       });
     }
   }
@@ -2503,8 +2503,8 @@ function markUserInteraction() {
 }
 
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-  ['touchstart', 'touchend', 'pointerdown', 'mousedown', 'keydown', 'input'].forEach(evtName => {
-    window.addEventListener(evtName, markUserInteraction, { passive: true });
+  ['touchstart', 'touchend', 'touchmove', 'pointerdown', 'mousedown', 'wheel', 'scroll', 'keydown', 'input'].forEach(evtName => {
+    window.addEventListener(evtName, markUserInteraction, { passive: true, capture: true });
   });
 }
 
@@ -3680,8 +3680,8 @@ function quickSwitchUser(userId) {
   const user = state.users.find(u => u.id === userId);
   if (!user) return;
   if (currentUser && user.id === currentUser.id) return;
+  closeMobileSidebar();
   if (isFullAdmin(currentUser)) {
-    sidebarOpen = false;
     activateLoggedInUserContext(user);
     render();
     return;
@@ -3739,10 +3739,21 @@ function logout() {
   render();
 }
 
+function closeMobileSidebar() {
+  sidebarOpen = false;
+  const sb = document.querySelector('.sidebar');
+  if (sb) sb.classList.remove('open');
+  const bd = document.querySelector('.sidebar-backdrop');
+  if (bd) {
+    bd.classList.remove('open');
+    bd.style.display = 'none';
+  }
+}
+
 // Navigation
 function setTab(tabName) {
   activeTab = tabName;
-  sidebarOpen = false;
+  closeMobileSidebar();
   render();
   if (tabName === 'chat') {
     setTimeout(() => {
@@ -4324,7 +4335,14 @@ function render() {
     return;
   }
 
-  // Preserve active input focus & cursor position across re-renders
+  // Preserve active input focus, cursor position, and scroll positions (sidebar & window) across re-renders
+  const prevSidebarNav = document.querySelector('.sidebar-nav');
+  if (prevSidebarNav) {
+    window._savedSidebarScrollTop = prevSidebarNav.scrollTop;
+  }
+  const savedSidebarScroll = Number(window._savedSidebarScrollTop || 0);
+  const savedWindowScrollY = typeof window !== 'undefined' ? (window.scrollY || window.pageYOffset || 0) : 0;
+
   const activeEl = document.activeElement;
   const focusedId = (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA') && activeEl.id) ? activeEl.id : null;
   const focusedVal = focusedId ? activeEl.value : null;
@@ -4370,15 +4388,16 @@ function render() {
 
   appEl.innerHTML = `
     <div class="app-layout">
-      ${sidebarOpen ? `<div class="sidebar-backdrop" onclick="sidebarOpen=false; render();"></div>` : ''}
+      ${sidebarOpen ? `<div class="sidebar-backdrop open" onclick="closeMobileSidebar();"></div>` : ''}
       <!-- Sidebar -->
       <aside class="sidebar ${sidebarOpen ? 'open' : ''}">
-        <div class="sidebar-brand" style="cursor:pointer;" onclick="openFactoryLogoModal()" title="اضغط لرفع أو تغيير لوجو الشركة">
+        <div class="sidebar-brand" style="cursor:pointer;" onclick="closeMobileSidebar(); openFactoryLogoModal();" title="اضغط لرفع أو تغيير لوجو الشركة">
           <img src="${getFactoryLogoSrc()}" alt="شعار المصنع" style="width:46px;height:46px;object-fit:contain;background:#fff;border-radius:10px;padding:2px;" />
-          <div>
+          <div style="flex:1;min-width:0;">
             <h2>مصنع العاصمة</h2>
             <small>للصناعات المتخصصة - القشرة الخشبية</small>
           </div>
+          <button type="button" class="sidebar-mobile-close-btn" onclick="event.stopPropagation(); closeMobileSidebar();" title="إغلاق القائمة الجانبية">✕</button>
         </div>
 
         <div class="sidebar-user">
@@ -4394,9 +4413,9 @@ function render() {
           <button class="btn btn-sm btn-outline" style="color:#fca5a5;border-color:rgba(252,165,165,0.3);" onclick="logout()" title="تسجيل الخروج">خروج</button>
         </div>
 
-        <nav class="sidebar-nav">
+        <nav class="sidebar-nav" onscroll="window._savedSidebarScrollTop = this.scrollTop;">
           ${myDelayedCount > 0 ? `
-          <button class="nav-item flash-approval-nav" onclick="sidebarOpen=false; openDelayedApprovalsWindowModal();">
+          <button class="nav-item flash-approval-nav" onclick="closeMobileSidebar(); openDelayedApprovalsWindowModal();">
             <span>🚨 موافقات متأخرة بانتظارك</span>
             <span class="nav-badge flash-approval-badge">${myDelayedCount}</span>
           </button>
@@ -4430,6 +4449,18 @@ function render() {
           ${canSeeFinancialPrices() && (hasPerm('salesAccounting') || hasPerm('clientsSuppliers')) ? `
           <button class="nav-item ${activeTab === 'accounting' ? 'active' : ''}" onclick="setTab('accounting')">
             <span>💰 حسابات ومبيعات العملاء</span>
+          </button>
+          ` : ''}
+
+          ${canAccessAdminCustodyWindow(currentUser) ? `
+          <button class="nav-item" onclick="closeMobileSidebar(); openAdminCustodyAndTimesheetWindowModal('timesheet');">
+            <span>👷⏱️ التايم شيت الورقي وعهدة الإداري</span>
+          </button>
+          ` : ''}
+
+          ${canAccessAccountsManagerConfidentialWindow(currentUser) ? `
+          <button class="nav-item" onclick="closeMobileSidebar(); openAccountsManagerBreakEvenWindowModal('payroll');">
+            <span>🏦⚖️ مرتبات الإدارة والعمالة والتعادل</span>
           </button>
           ` : ''}
 
@@ -4553,6 +4584,11 @@ function render() {
   `;
   renderLiveBannerDOM();
   initFloatingDockDragEvents();
+
+  const newSidebarNav = document.querySelector('.sidebar-nav');
+  if (newSidebarNav && savedSidebarScroll > 0) {
+    newSidebarNav.scrollTop = savedSidebarScroll;
+  }
 
   if (focusedId) {
     const restoredEl = document.getElementById(focusedId);
