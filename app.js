@@ -32416,6 +32416,8 @@ setInterval(() => fetchLiveCibExchangeRates(false), 180000);
 
 const ADMIN_CUSTODY_INFLOW_CATEGORIES = [
   { key: 'custody_feed', label: '💵 استلام دفعة عهدة نقدية (تمويل عهدة المدير الإداري)', isScrapOrFirewoodSale: false },
+  { key: 'opening_balance', label: '⏮️ رصيد عهدة مرحّل سابق (قبل العمل على البرنامج)', isScrapOrFirewoodSale: false, isCarryover: true },
+  { key: 'settlement_carryover', label: '🔄 رصيد مرحّل أوتوماتيك من التسوية السابقة', isScrapOrFirewoodSale: false, isCarryover: true },
   { key: 'scrap_sale', label: '♻️ إيراد بيع هوالك وقصاقيص قشرة (يُضاف للعهدة ويُخصم من المصروفات)', isScrapOrFirewoodSale: true }
 ];
 
@@ -32431,7 +32433,9 @@ const ADMIN_CUSTODY_EXPENSE_CATEGORIES = [
   { key: 'tips_gratuities', label: '9️⃣ إكراميات' },
   { key: 'road_tolls', label: '🔟 كارتات طريق' },
   { key: 'admin_water', label: '1️⃣1️⃣ المياه' },
-  { key: 'pallet_deposit_refund_admin', label: '1️⃣2️⃣ رد تأمين الطبالي' }
+  { key: 'pallet_deposit_refund_admin', label: '1️⃣2️⃣ رد تأمين الطبالي' },
+  { key: 'opening_deficit_carryover', label: '⏮️ عجز / مديونية عهدة مرحّلة سابقة للمدير الإداري (قبل البرنامج)', isCarryover: true },
+  { key: 'settlement_deficit_carryover', label: '🔄 عجز عهدة مرحّل أوتوماتيك من التسوية السابقة (مستحق للمدير الإداري)', isCarryover: true }
 ];
 
 const ACCOUNTS_MANAGER_EXPENSE_CATEGORIES = [
@@ -32468,7 +32472,7 @@ function canAccessAdminCustodyWindow(user = currentUser) {
 function canEditAdminCustodyRecords(user = currentUser) {
   if (!user || isWarehouseKeeperOnly(user) || isReadOnlyObserverRole(user)) return false;
   if (isFullAdmin(user)) return true;
-  return ['admin_manager', 'accounts_manager', 'accounting_manager'].includes(user.roleKey);
+  return ['admin_manager', 'accountant', 'accounts_manager', 'accounting_manager'].includes(user.roleKey);
 }
 
 // صلاحية تسجيل التايم شيت اليومي والإضافي للعمالة: للمدير الإداري + المحاسب + مدير الحسابات + الشركاء
@@ -32843,18 +32847,24 @@ function computeAdminCustodyAndTimesheetMetrics(monthFilter = '', settlementScop
 
   // Cumulative custody balance across all time AND active unsettled custody balance
   let allTimeCustodyFeeds = 0;
+  let allTimeCarryoverInflows = 0;
   let allTimeScrapAndFirewoodSales = 0;
   let allTimeCustodyExpenses = 0;
+  let allTimeCarryoverDeficitOutflows = 0;
   let unsettledCustodyFeeds = 0;
+  let unsettledCarryoverInflows = 0;
   let unsettledScrapSalesEgp = 0;
   let unsettledScrapSalesTon = 0;
   let unsettledExpenses = 0;
+  let unsettledCarryoverDeficitOutflows = 0;
   const unsettledTxs = [];
 
   for (const tx of allTxs) {
     if (!tx) continue;
     const amt = Math.max(0, Number(tx.amount || 0));
     const isLocked = Boolean(tx.settlementId || tx.isSettled);
+    const isCarryoverIn = tx.categoryKey === 'opening_balance' || tx.categoryKey === 'settlement_carryover';
+    const isCarryoverDeficitOut = tx.categoryKey === 'opening_deficit_carryover' || tx.categoryKey === 'settlement_deficit_carryover';
     if (tx.direction === 'in') {
       if (tx.categoryKey === 'scrap_sale' || tx.categoryKey === 'firewood_sale') {
         allTimeScrapAndFirewoodSales += amt;
@@ -32864,11 +32874,19 @@ function computeAdminCustodyAndTimesheetMetrics(monthFilter = '', settlementScop
         }
       } else {
         allTimeCustodyFeeds += amt;
-        if (!isLocked) unsettledCustodyFeeds += amt;
+        if (isCarryoverIn) allTimeCarryoverInflows += amt;
+        if (!isLocked) {
+          unsettledCustodyFeeds += amt;
+          if (isCarryoverIn) unsettledCarryoverInflows += amt;
+        }
       }
     } else {
       allTimeCustodyExpenses += amt;
-      if (!isLocked) unsettledExpenses += amt;
+      if (isCarryoverDeficitOut) allTimeCarryoverDeficitOutflows += amt;
+      if (!isLocked) {
+        unsettledExpenses += amt;
+        if (isCarryoverDeficitOut) unsettledCarryoverDeficitOutflows += amt;
+      }
     }
     if (!isLocked) unsettledTxs.push(tx);
   }
@@ -32896,10 +32914,13 @@ function computeAdminCustodyAndTimesheetMetrics(monthFilter = '', settlementScop
   });
 
   let monthCustodyFeeds = 0;
+  let monthCarryoverInflows = 0;
   let monthScrapSalesEgp = 0;
   let monthScrapSalesTon = 0;
   let monthFirewoodSalesEgp = 0;
   let monthTotalExpenses = 0;
+  let monthOperatingExpensesOnly = 0;
+  let monthCarryoverDeficitOutflows = 0;
   const expensesByCategory = new Map();
   for (const cat of ADMIN_CUSTODY_EXPENSE_CATEGORIES) {
     expensesByCategory.set(cat.key, { ...cat, totalAmount: 0, count: 0 });
@@ -32907,6 +32928,8 @@ function computeAdminCustodyAndTimesheetMetrics(monthFilter = '', settlementScop
 
   for (const tx of scopedTxs) {
     const amt = Math.max(0, Number(tx.amount || 0));
+    const isCarryoverIn = tx.categoryKey === 'opening_balance' || tx.categoryKey === 'settlement_carryover';
+    const isCarryoverDeficitOut = tx.categoryKey === 'opening_deficit_carryover' || tx.categoryKey === 'settlement_deficit_carryover';
     if (tx.direction === 'in') {
       if (tx.categoryKey === 'scrap_sale') {
         monthScrapSalesEgp += amt;
@@ -32915,9 +32938,15 @@ function computeAdminCustodyAndTimesheetMetrics(monthFilter = '', settlementScop
         monthFirewoodSalesEgp += amt;
       } else {
         monthCustodyFeeds += amt;
+        if (isCarryoverIn) monthCarryoverInflows += amt;
       }
     } else {
       monthTotalExpenses += amt;
+      if (isCarryoverDeficitOut) {
+        monthCarryoverDeficitOutflows += amt;
+      } else {
+        monthOperatingExpensesOnly += amt;
+      }
       const catEntry = expensesByCategory.get(tx.categoryKey) || expensesByCategory.get('overtime_timesheet');
       if (catEntry) {
         catEntry.totalAmount = +(catEntry.totalAmount + amt).toFixed(2);
@@ -33089,23 +33118,33 @@ function computeAdminCustodyAndTimesheetMetrics(monthFilter = '', settlementScop
 
   return {
     allTimeCustodyFeeds: +allTimeCustodyFeeds.toFixed(2),
+    allTimeCarryoverInflows: +allTimeCarryoverInflows.toFixed(2),
     allTimeScrapAndFirewoodSales: +allTimeScrapAndFirewoodSales.toFixed(2),
     allTimeCustodyExpenses: +allTimeCustodyExpenses.toFixed(2),
+    allTimeCarryoverDeficitOutflows: +allTimeCarryoverDeficitOutflows.toFixed(2),
     currentCustodyBalance,
     cumulativeAllTimeCustodyBalance,
     unsettledCustodyFeeds: +unsettledCustodyFeeds.toFixed(2),
+    unsettledCarryoverInflows: +unsettledCarryoverInflows.toFixed(2),
+    unsettledDirectCustodyFeeds: +Math.max(0, unsettledCustodyFeeds - unsettledCarryoverInflows).toFixed(2),
     unsettledScrapSalesEgp: +unsettledScrapSalesEgp.toFixed(2),
     unsettledScrapSalesTon: +unsettledScrapSalesTon.toFixed(3),
     unsettledExpenses: +unsettledExpenses.toFixed(2),
+    unsettledOperatingExpensesOnly: +Math.max(0, unsettledExpenses - unsettledCarryoverDeficitOutflows).toFixed(2),
+    unsettledCarryoverDeficitOutflows: +unsettledCarryoverDeficitOutflows.toFixed(2),
     unsettledTxs,
     allSettlements,
     monthCustodyFeeds: +monthCustodyFeeds.toFixed(2),
+    monthCarryoverInflows: +monthCarryoverInflows.toFixed(2),
+    monthDirectCustodyFeeds: +Math.max(0, monthCustodyFeeds - monthCarryoverInflows).toFixed(2),
     monthScrapSalesEgp: +monthScrapSalesEgp.toFixed(2),
     monthScrapSalesTon: +monthScrapSalesTon.toFixed(3),
     monthFirewoodSalesEgp: +monthFirewoodSalesEgp.toFixed(2),
     monthTotalScrapAndFirewoodRevenue: +(monthScrapSalesEgp + monthFirewoodSalesEgp).toFixed(2),
     monthTotalExpenses: +monthTotalExpenses.toFixed(2),
-    monthNetAdminExpenseAfterScrap: +(monthTotalExpenses - (monthScrapSalesEgp + monthFirewoodSalesEgp)).toFixed(2),
+    monthOperatingExpensesOnly: +monthOperatingExpensesOnly.toFixed(2),
+    monthCarryoverDeficitOutflows: +monthCarryoverDeficitOutflows.toFixed(2),
+    monthNetAdminExpenseAfterScrap: +(monthOperatingExpensesOnly - (monthScrapSalesEgp + monthFirewoodSalesEgp)).toFixed(2),
     expensesByCategory: allExpensesByCategory,
     nonZeroExpensesByCategory,
     scopedTxs,
@@ -33195,8 +33234,8 @@ function computeAccountsManagerAndBreakEvenMetrics(monthFilter = '') {
     totalAcctOperatingExpenses = +(totalAcctOperatingExpenses + unpostedTotalPayrollForBreakEven).toFixed(2);
   }
 
-  // Combined Monthly Expenses (Admin Manager items + Accounts Manager 22 items including Management & Labor Wages)
-  const grossMonthlyExpenses = +(adminMetrics.monthTotalExpenses + totalAcctOperatingExpenses).toFixed(2);
+  // Combined Monthly Expenses (Admin Manager operating items + Accounts Manager 22 items including Management & Labor Wages)
+  const grossMonthlyExpenses = +(adminMetrics.monthOperatingExpensesOnly + totalAcctOperatingExpenses).toFixed(2);
   const scrapAndFirewoodDeducted = adminMetrics.monthTotalScrapAndFirewoodRevenue;
   // Net Monthly Expenses after deducting Scrap & Firewood Sales
   const netMonthlyExpensesAfterScrap = +Math.max(0, grossMonthlyExpenses - scrapAndFirewoodDeducted).toFixed(2);
@@ -33450,9 +33489,47 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
 
         ${_adminCustodyModalSubTab === 'custody' ? `
           ${canEdit ? `
+            <!-- Quick Box to Add or Update Pre-System Carried-Over Custody Balance (عهدة مرحّلة قبل البرنامج) -->
+            <form onsubmit="submitAdminOpeningCustodyCarryoverForm(event)" style="background:linear-gradient(135deg,rgba(2,132,199,0.08),rgba(217,119,6,0.08));border:2px solid #0284c7;border-radius:12px;padding:10px 14px;margin-bottom:12px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+                <div style="font-weight:900;color:#0369a1;font-size:0.9rem;">
+                  ⏮️💵 تسجيل عهدة مرحّلة سابقة للمدير الإداري (قبل العمل على البرنامج):
+                </div>
+                <span class="badge" style="background:#0284c7;color:#fff;font-size:0.76rem;padding:4px 9px;font-weight:800;">
+                  تُضاف فوراً لرصيد التسوية الجارية وتُرحّل تلقائياً بين التسويات
+                </span>
+              </div>
+              <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:8px;align-items:end;">
+                <div class="form-group" style="margin:0;">
+                  <label style="font-weight:800;">نوع الرصيد المرحّل</label>
+                  <select id="adm-open-cust-type" class="form-control" style="font-weight:900;border-color:#0284c7;">
+                    <option value="in">📥 عهدة مرحّلة طرف المدير الإداري (+ رصيد معه)</option>
+                    <option value="out">📤 مديونية / فرق مصروفات سابق مستحق للمدير الإداري (− عجز له)</option>
+                  </select>
+                </div>
+                <div class="form-group" style="margin:0;">
+                  <label style="font-weight:900;color:#0369a1;">💰 مبلغ العهدة المرحّلة (ج.م)</label>
+                  <input id="adm-open-cust-amt" type="number" step="0.01" min="0.01" class="form-control" placeholder="اكتب مبلغ العهدة المرحّلة..." required style="font-weight:900;font-size:0.95rem;border:1.5px solid #0284c7;" />
+                </div>
+                <div class="form-group" style="margin:0;">
+                  <label style="font-weight:800;">📅 تاريخ الترحيل</label>
+                  <input id="adm-open-cust-date" type="date" class="form-control" value="${todayStr()}" required style="font-weight:800;" />
+                </div>
+                <div class="form-group" style="margin:0;">
+                  <label style="font-weight:800;">📝 بيان العهدة المرحّلة</label>
+                  <input id="adm-open-cust-notes" class="form-control" value="رصيد عهدة مرحّل سابق للمدير الإداري قبل العمل على البرنامج" placeholder="بيان الرصيد المرحّل..." />
+                </div>
+                <div>
+                  <button type="submit" class="btn btn-primary" style="width:100%;background:linear-gradient(135deg,#0284c7,#0369a1);border-color:#0284c7;font-weight:900;padding:9px;">
+                    ⏮️➕ إضافة العهدة المرحّلة
+                  </button>
+                </div>
+              </div>
+            </form>
+
             <form onsubmit="submitAdminCustodyTransactionForm(event)" style="background:rgba(124,58,237,0.06);border:1.5px solid #7c3aed;border-radius:12px;padding:12px 14px;margin-bottom:14px;">
               <div style="font-weight:900;color:#5b21b6;font-size:0.92rem;margin-bottom:10px;">
-                ➕ تسجيل حركة جديدة في التسوية الجارية لعهدة المدير الإداري (صرف بند من البنود الـ 12 أو استلام دفعة عهدة):
+                ➕ تسجيل حركة جديدة في التسوية الجارية لعهدة المدير الإداري (صرف بند من البنود الـ 12 أو استلام دفعة عهدة أو رصيد مرحّل):
               </div>
               <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;align-items:end;">
                 <div class="form-group" style="margin:0;">
@@ -34021,9 +34098,14 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                 </small>
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                ${canEdit ? `
+                  <button type="button" class="btn" style="font-weight:900;background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;" onclick="openAdminCustodyAndTimesheetWindowModal('custody')">
+                    ⏮️➕ إضافة عهدة مرحّلة سابقة
+                  </button>
+                ` : ''}
                 ${canEdit && unsettledM.unsettledTxs.length > 0 ? `
                   <button type="button" class="btn btn-danger" style="font-weight:900;background:linear-gradient(135deg,#dc2626,#b91c1c);" onclick="closeCurrentAdminCustodySettlementAndStartNew()">
-                    🔒 تقفيل التسوية الحالية (${unsettledM.unsettledTxs.length} حركة) والبدء من جديد
+                    🔒🔄 تقفيل التسوية الحالية (${unsettledM.unsettledTxs.length} حركة) وترحيل الفرق للتسوية التالية أوتوماتيك
                   </button>
                 ` : ''}
                 <button type="button" class="btn btn-primary" style="background:#b45309;border-color:#b45309;font-weight:900;" onclick="printAdminCustodySettlementVoucherPdf('${_adminCustodySelectedMonth}', '${_adminCustodySettlementFilter}')">
@@ -34062,21 +34144,27 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                   📥 أولاً: إجمالي الوارد لعهدة المدير الإداري في هذه التسوية
                 </div>
                 <div style="display:flex;flex-direction:column;gap:7px;font-size:0.86rem;">
+                  ${m.monthCarryoverInflows > 0 ? `
+                    <div style="display:flex;justify-content:space-between;padding:7px 10px;background:rgba(2,132,199,0.12);border:1px solid #0284c7;border-radius:8px;font-weight:800;">
+                      <span>⏮️🔄 رصيد عهدة مرحّل سابق / مرحّل من تسوية سابقة:</span>
+                      <strong style="color:#0369a1;">+ ${fmtMoney(m.monthCarryoverInflows)}</strong>
+                    </div>
+                  ` : ''}
                   ${m.monthScrapSalesEgp > 0 ? `
                     <div style="display:flex;justify-content:space-between;padding:7px 10px;background:rgba(22,163,74,0.08);border-radius:8px;">
                       <span>♻️ إيراد بيع الهوالك والقصاقيص${m.monthScrapSalesTon > 0 ? ` (${fmtNum(m.monthScrapSalesTon, 3)} طن)` : ''}:</span>
                       <strong style="color:#15803d;">+ ${fmtMoney(m.monthScrapSalesEgp)}</strong>
                     </div>
                   ` : ''}
-                  ${m.monthCustodyFeeds > 0 ? `
+                  ${m.monthDirectCustodyFeeds > 0 ? `
                     <div style="display:flex;justify-content:space-between;padding:7px 10px;background:var(--bg-elevated);border-radius:8px;">
-                      <span>💵 دفعات العهدة النقدية المستلمة / المرحّلة:</span>
-                      <strong style="color:#0284c7;">+ ${fmtMoney(m.monthCustodyFeeds)}</strong>
+                      <span>💵 دفعات تمويل العهدة النقدية المستلمة في هذه التسوية:</span>
+                      <strong style="color:#0284c7;">+ ${fmtMoney(m.monthDirectCustodyFeeds)}</strong>
                     </div>
                   ` : ''}
                   ${(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds) > 0 ? `
                     <div style="display:flex;justify-content:space-between;padding:9px 12px;background:#16a34a;color:#fff;border-radius:8px;font-weight:900;font-size:0.94rem;">
-                      <span>📥 إجمالي الوارد للعهدة في هذه التسوية:</span>
+                      <span>📥 إجمالي الإيرادات والوارد للعهدة (شامل المرحّل):</span>
                       <strong>${fmtMoney(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds)}</strong>
                     </div>
                   ` : `<div style="padding:10px;text-align:center;color:var(--text-muted);font-weight:700;">لا توجد مبالغ واردة مسجلة في هذه التسوية بعد.</div>`}
@@ -34086,31 +34174,37 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
               <!-- Left Column: Outflows & Net Settlement Result -->
               <div style="background:var(--bg-card);padding:12px 14px;border-radius:12px;border:2px solid #dc2626;">
                 <div style="font-weight:900;color:#b91c1c;font-size:0.94rem;margin-bottom:8px;border-bottom:1px solid var(--border-color);padding-bottom:6px;">
-                  📤 ثانياً: إجمالي المنصرف من العهدة وصافي التسوية النهائية
+                  📤 ثانياً: إجمالي المنصرف من العهدة وفرق العهدة المرحّل للتسوية التالية
                 </div>
                 <div style="display:flex;flex-direction:column;gap:7px;font-size:0.86rem;">
-                  ${m.monthTotalExpenses > 0 ? `
-                    <div style="display:flex;justify-content:space-between;padding:7px 10px;background:rgba(220,38,38,0.08);border-radius:8px;font-weight:900;">
-                      <span>📤 إجمالي مصروفات المدير الإداري (${m.nonZeroExpensesByCategory.length} بند فعلي):</span>
-                      <strong style="color:#dc2626;">− ${fmtMoney(m.monthTotalExpenses)}</strong>
+                  ${m.monthCarryoverDeficitOutflows > 0 ? `
+                    <div style="display:flex;justify-content:space-between;padding:7px 10px;background:rgba(217,119,6,0.12);border:1px solid #d97706;border-radius:8px;font-weight:800;">
+                      <span>⏮️🔄 عجز عهدة مرحّل من التسوية السابقة (مستحق للمدير الإداري):</span>
+                      <strong style="color:#b45309;">− ${fmtMoney(m.monthCarryoverDeficitOutflows)}</strong>
                     </div>
                   ` : ''}
-                  ${(m.monthTotalScrapAndFirewoodRevenue > 0 || m.monthTotalExpenses > 0) ? `
+                  ${m.monthOperatingExpensesOnly > 0 ? `
+                    <div style="display:flex;justify-content:space-between;padding:7px 10px;background:rgba(220,38,38,0.08);border-radius:8px;font-weight:900;">
+                      <span>📤 مصروفات التشغيل الفعلية للمدير الإداري:</span>
+                      <strong style="color:#dc2626;">− ${fmtMoney(m.monthOperatingExpensesOnly)}</strong>
+                    </div>
+                  ` : ''}
+                  ${(m.monthTotalScrapAndFirewoodRevenue > 0 || m.monthOperatingExpensesOnly > 0) ? `
                     <div style="display:flex;justify-content:space-between;padding:7px 10px;background:var(--bg-elevated);border-radius:8px;font-weight:800;">
-                      <span>⚖️ صافي المقاصة (مبيعات الهوالك − المصروفات):</span>
-                      <strong style="color:${(m.monthTotalScrapAndFirewoodRevenue - m.monthTotalExpenses) >= 0 ? '#16a34a' : '#dc2626'};">
-                        ${(m.monthTotalScrapAndFirewoodRevenue - m.monthTotalExpenses) >= 0
-                          ? `فائض هوالك فوق المصروفات: +${fmtMoney(m.monthTotalScrapAndFirewoodRevenue - m.monthTotalExpenses)}`
+                      <span>⚖️ صافي المقاصة لنقطة التعادل (مبيعات الهوالك − مصروفات التشغيل):</span>
+                      <strong style="color:${(m.monthTotalScrapAndFirewoodRevenue - m.monthOperatingExpensesOnly) >= 0 ? '#16a34a' : '#dc2626'};">
+                        ${(m.monthTotalScrapAndFirewoodRevenue - m.monthOperatingExpensesOnly) >= 0
+                          ? `فائض هوالك فوق المصروفات: +${fmtMoney(m.monthTotalScrapAndFirewoodRevenue - m.monthOperatingExpensesOnly)}`
                           : `صافي مصروفات بعد خصم الهوالك: ${fmtMoney(m.monthNetAdminExpenseAfterScrap)}`}
                       </strong>
                     </div>
                   ` : ''}
                   <div style="display:flex;justify-content:space-between;padding:9px 12px;background:${(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds - m.monthTotalExpenses) >= 0 ? 'rgba(22,163,74,0.14)' : 'rgba(220,38,38,0.14)'};border:1.5px solid ${(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds - m.monthTotalExpenses) >= 0 ? '#16a34a' : '#dc2626'};border-radius:8px;font-weight:900;">
-                    <span>📌 صافي هذه التسوية (الوارد + الهوالك − المصروفات):</span>
+                    <span>🔄 فرق العهدة (الإيرادات − المصروفات) يُرحّل للتسوية التالية:</span>
                     <strong style="color:${(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds - m.monthTotalExpenses) >= 0 ? '#15803d' : '#b91c1c'};">
                       ${(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds - m.monthTotalExpenses) >= 0
-                        ? `متبقي طرف المدير الإداري: ${fmtMoney(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds - m.monthTotalExpenses)}`
-                        : `مستحق للمدير الإداري (عجز عهدة): ${fmtMoney(Math.abs(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds - m.monthTotalExpenses))}`}
+                        ? `متبقي بالعهدة يُرحّل للتسوية التالية: +${fmtMoney(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds - m.monthTotalExpenses)}`
+                        : `عجز مستحق للمدير الإداري يُرحّل للتسوية التالية: −${fmtMoney(Math.abs(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds - m.monthTotalExpenses))}`}
                     </strong>
                   </div>
                 </div>
@@ -34215,6 +34309,43 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
   `;
 }
 
+function submitAdminOpeningCustodyCarryoverForm(e) {
+  if (e) e.preventDefault();
+  if (!canEditAdminCustodyRecords(currentUser)) return;
+  const dir = document.getElementById('adm-open-cust-type')?.value || 'in';
+  const amount = Math.max(0, Number(document.getElementById('adm-open-cust-amt')?.value || 0));
+  const date = document.getElementById('adm-open-cust-date')?.value || todayStr();
+  const notes = (document.getElementById('adm-open-cust-notes')?.value || 'رصيد عهدة مرحّل سابق للمدير الإداري قبل العمل على البرنامج').trim();
+  if (amount <= 0) return;
+
+  const isSurplusIn = dir === 'in';
+  const categoryKey = isSurplusIn ? 'opening_balance' : 'opening_deficit_carryover';
+  const categoryLabel = isSurplusIn
+    ? '⏮️ رصيد عهدة مرحّل سابق (قبل العمل على البرنامج)'
+    : '⏮️ عجز / مديونية عهدة مرحّلة سابقة للمدير الإداري (قبل البرنامج)';
+  const now = getMonotonicIso();
+
+  state.adminCustodyTransactions = Array.isArray(state.adminCustodyTransactions) ? state.adminCustodyTransactions : [];
+  state.adminCustodyTransactions.unshift({
+    id: uid('admcust'),
+    date,
+    direction: isSurplusIn ? 'in' : 'out',
+    categoryKey,
+    categoryLabel,
+    isCarryover: true,
+    amount: +amount.toFixed(2),
+    notes,
+    createdBy: currentUser?.name || 'المدير الإداري',
+    createdById: currentUser?.id || '',
+    createdAt: now,
+    updatedAt: now
+  });
+
+  saveState(`⏮️💼 تسجيل (${categoryLabel}) بمبلغ ${fmtMoney(amount)} في عهدة المدير الإداري`);
+  alert(`✅ تم تسجيل (${categoryLabel}) بمبلغ (${fmtMoney(amount)}) بنجاح، ودخل في رصيد التسوية الجارية!`);
+  openAdminCustodyAndTimesheetWindowModal('custody', date.slice(0, 7));
+}
+
 function closeCurrentAdminCustodySettlementAndStartNew() {
   if (!canEditAdminCustodyRecords(currentUser)) return;
   const unsettledM = computeAdminCustodyAndTimesheetMetrics('all', 'unsettled');
@@ -34227,15 +34358,23 @@ function closeCurrentAdminCustodySettlementAndStartNew() {
   const totalOut = unsettledM.unsettledExpenses;
   const netBal = +(totalIn - totalOut).toFixed(2);
 
+  const carryoverExplanation = netBal > 0
+    ? `🔄 سيتم ترحيل الفائض المتبقي بالعهدة (+${fmtMoney(netBal)}) أوتوماتيك كرصيد افتتاحي وارد في التسوية التالية.`
+    : netBal < 0
+      ? `🔄 سيتم ترحيل فرق العجز المستحق للمدير الإداري (−${fmtMoney(Math.abs(netBal))}) أوتوماتيك إلى التسوية التالية.`
+      : `✅ التسوية متوازنة تماماً (الفرق = صفر).`;
+
   const confirmMsg =
-    `🔒 تأكيد تقفيل تسوية عهدة المدير الإداري الحالية والبدء في تسوية جديدة من الصفر:\n\n` +
+    `🔒🔄 تأكيد تقفيل تسوية عهدة المدير الإداري الحالية وترحيل فرق العهدة أوتوماتيك إلى التسوية التالية:\n\n` +
     `• عدد الحركات التي سيتم تقفيلها: (${unsettledM.unsettledTxs.length} حركة)\n` +
+    (unsettledM.unsettledCarryoverInflows > 0 ? `• عهدة مرحّلة سابقة داخلة بالتسوية: ${fmtMoney(unsettledM.unsettledCarryoverInflows)}\n` : '') +
     `• إجمالي مبيعات الهوالك في التسوية: ${fmtMoney(unsettledM.unsettledScrapSalesEgp)}\n` +
-    `• إجمالي دفعات العهدة في التسوية: ${fmtMoney(unsettledM.unsettledCustodyFeeds)}\n` +
+    `• إجمالي دفعات العهدة في التسوية: ${fmtMoney(unsettledM.unsettledDirectCustodyFeeds)}\n` +
+    `• إجمالي الإيرادات والوارد للعهدة: ${fmtMoney(totalIn)}\n` +
     `• إجمالي المصروفات في التسوية: ${fmtMoney(totalOut)}\n` +
-    `• صافي التسوية النهائي: ${fmtMoney(Math.abs(netBal))} (${netBal >= 0 ? 'رصيد متبقي طرف المدير الإداري' : 'مستحق للمدير الإداري'})\n\n` +
-    `⚠️ ملاحظة هامة: بعد التقفيل لن يتمكن المدير الإداري من تعديل أو حذف أي بند من بنود هذه التسوية، وسيتم حفظها في أرشيف التسويات لطباعتها أو إرسالها في أي وقت، وتبدأ تسوية جديدة نظيفة من الصفر.\n\n` +
-    `هل تريد اعتماد وتقفيل التسوية الآن؟`;
+    `• فرق العهدة (الإيرادات − المصروفات): ${fmtMoney(Math.abs(netBal))} (${netBal >= 0 ? 'رصيد متبقي طرف المدير الإداري' : 'عجز مستحق للمدير الإداري'})\n\n` +
+    `${carryoverExplanation}\n\n` +
+    `هل تريد اعتماد وتقفيل التسوية وترحيل الفرق للتسوية التالية الآن؟`;
 
   if (!confirm(confirmMsg)) return;
 
@@ -34258,6 +34397,33 @@ function closeCurrentAdminCustodySettlementAndStartNew() {
     tx.updatedAt = now;
   }
 
+  let carryoverTxId = '';
+  if (Math.abs(netBal) >= 0.01) {
+    carryoverTxId = uid('admcust');
+    const isSurplus = netBal > 0;
+    state.adminCustodyTransactions = Array.isArray(state.adminCustodyTransactions) ? state.adminCustodyTransactions : [];
+    state.adminCustodyTransactions.unshift({
+      id: carryoverTxId,
+      date: closedDate,
+      direction: isSurplus ? 'in' : 'out',
+      categoryKey: isSurplus ? 'settlement_carryover' : 'settlement_deficit_carryover',
+      categoryLabel: isSurplus
+        ? '🔄 رصيد مرحّل أوتوماتيك من التسوية السابقة'
+        : '🔄 عجز عهدة مرحّل أوتوماتيك من التسوية السابقة (مستحق للمدير الإداري)',
+      isCarryover: true,
+      carriedFromSettlementId: settlementId,
+      carriedFromSettlementCode: settlementCode,
+      amount: +Math.abs(netBal).toFixed(2),
+      notes: isSurplus
+        ? `فرق عهدة مرحّل أوتوماتيك (متبقي من التسوية ${settlementCode} بتاريخ ${closedDate})`
+        : `فرق عجز مصروفات مرحّل أوتوماتيك (مستحق للمدير الإداري من التسوية ${settlementCode} بتاريخ ${closedDate})`,
+      createdBy: currentUser?.name || 'النظام (ترحيل تلقائي)',
+      createdById: currentUser?.id || '',
+      createdAt: now,
+      updatedAt: now
+    });
+  }
+
   const newSettlementRecord = {
     id: settlementId,
     code: settlementCode,
@@ -34272,15 +34438,21 @@ function closeCurrentAdminCustodySettlementAndStartNew() {
     scrapSalesEgp: unsettledM.unsettledScrapSalesEgp,
     scrapSalesTon: unsettledM.unsettledScrapSalesTon,
     custodyFeedsEgp: unsettledM.unsettledCustodyFeeds,
+    carryoverInflowsEgp: unsettledM.unsettledCarryoverInflows,
+    directCustodyFeedsEgp: unsettledM.unsettledDirectCustodyFeeds,
     totalInflowsEgp: totalIn,
     totalExpensesEgp: totalOut,
+    operatingExpensesOnlyEgp: unsettledM.unsettledOperatingExpensesOnly,
+    carryoverDeficitOutflowsEgp: unsettledM.unsettledCarryoverDeficitOutflows,
     netBalanceEgp: netBal,
+    carriedForwardToNextSettlement: Math.abs(netBal) >= 0.01,
+    carryoverTxId,
     updatedAt: now
   };
 
   state.adminCustodySettlements.unshift(newSettlementRecord);
   _adminCustodySettlementFilter = 'unsettled';
-  saveState(`🔒 تقفيل محضر تسوية عهدة المدير الإداري (${settlementCode}) بصافي ${fmtMoney(netBal)} والبدء في تسوية جديدة من الصفر`);
+  saveState(`🔒🔄 تقفيل محضر تسوية عهدة المدير الإداري (${settlementCode}) وترحيل فرق العهدة (${fmtMoney(netBal)}) أوتوماتيك إلى التسوية التالية`);
   openAdminCustodyAndTimesheetWindowModal('settlement', '', 'unsettled');
 }
 
@@ -35071,7 +35243,7 @@ function printAdminCustodySettlementVoucherPdf(monthStr = '', settlementScope = 
 
   const totalInflows = +(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds).toFixed(2);
   const periodNetBalance = +(totalInflows - m.monthTotalExpenses).toFixed(2);
-  const scrapMinusExpenses = +(m.monthTotalScrapAndFirewoodRevenue - m.monthTotalExpenses).toFixed(2);
+  const scrapMinusExpenses = +(m.monthTotalScrapAndFirewoodRevenue - m.monthOperatingExpensesOnly).toFixed(2);
 
   const inflowTxs = m.scopedTxs.filter(x => x.direction === 'in' && Number(x.amount || 0) > 0);
   const outflowTxs = m.scopedTxs.filter(x => x.direction === 'out' && Number(x.amount || 0) > 0);
@@ -35130,6 +35302,13 @@ function printAdminCustodySettlementVoucherPdf(monthStr = '', settlementScope = 
             </tr>
           </thead>
           <tbody>
+            ${m.monthCarryoverInflows > 0 ? `
+              <tr style="background:#f0f9ff;">
+                <td><strong>⏮️🔄 رصيد عهدة مرحّل سابق / مرحّل من تسوية سابقة</strong></td>
+                <td style="color:#0369a1;font-weight:900;">+ ${fmtMoney(m.monthCarryoverInflows)}</td>
+                <td>رصيد عهدة مرحّل داخل في التسوية</td>
+              </tr>
+            ` : ''}
             ${m.monthScrapSalesEgp > 0 ? `
               <tr>
                 <td><strong>1️⃣ إجمالي إيراد مبيعات الهوالك والقصاقيص${m.monthScrapSalesTon > 0 ? ` (${fmtNum(m.monthScrapSalesTon, 3)} طن)` : ''}</strong></td>
@@ -35137,30 +35316,37 @@ function printAdminCustodySettlementVoucherPdf(monthStr = '', settlementScope = 
                 <td>فلوس داخلة للعهدة وتُخصم من إجمالي المصروفات</td>
               </tr>
             ` : ''}
-            ${m.monthCustodyFeeds > 0 ? `
+            ${m.monthDirectCustodyFeeds > 0 ? `
               <tr>
                 <td><strong>2️⃣ دفعات تمويل العهدة النقدية المستلمة</strong></td>
-                <td style="color:#0369a1;font-weight:900;">+ ${fmtMoney(m.monthCustodyFeeds)}</td>
+                <td style="color:#0369a1;font-weight:900;">+ ${fmtMoney(m.monthDirectCustodyFeeds)}</td>
                 <td>دفعات نقدية مستلمة لتمويل العهدة</td>
               </tr>
             ` : ''}
             ${totalInflows > 0 ? `
               <tr style="background:#e0f2fe;">
-                <td><strong>= إجمالي الوارد لعهدة المدير الإداري في هذه التسوية</strong></td>
+                <td><strong>= إجمالي الإيرادات والوارد لعهدة المدير الإداري في هذه التسوية</strong></td>
                 <td style="color:#0369a1;font-weight:900;font-size:14px;">${fmtMoney(totalInflows)}</td>
-                <td>مجموع الهوالك المباعة + العهد النقدية المستلمة</td>
+                <td>مجموع العهدة المرحّلة + الهوالك المباعة + العهد المستلمة</td>
               </tr>
             ` : ''}
-            ${m.monthTotalExpenses > 0 ? `
+            ${m.monthCarryoverDeficitOutflows > 0 ? `
+              <tr style="background:#fff7ed;">
+                <td><strong>⏮️🔄 يخصم: عجز عهدة مرحّل من تسوية سابقة (مستحق للمدير الإداري)</strong></td>
+                <td style="color:#b45309;font-weight:900;">− ${fmtMoney(m.monthCarryoverDeficitOutflows)}</td>
+                <td>فرق مصروفات سابق مستحق للمدير الإداري</td>
+              </tr>
+            ` : ''}
+            ${m.monthOperatingExpensesOnly > 0 ? `
               <tr style="background:#fee2e2;">
-                <td><strong>3️⃣ يخصم: إجمالي مصروفات المدير الإداري الفعلية (${m.nonZeroExpensesByCategory.length} بند)</strong></td>
-                <td style="color:#b91c1c;font-weight:900;font-size:14px;">− ${fmtMoney(m.monthTotalExpenses)}</td>
+                <td><strong>3️⃣ يخصم: إجمالي مصروفات التشغيل الفعلية للمدير الإداري</strong></td>
+                <td style="color:#b91c1c;font-weight:900;font-size:14px;">− ${fmtMoney(m.monthOperatingExpensesOnly)}</td>
                 <td>إجمالي المنصرف الفعلي من العهدة في هذه التسوية</td>
               </tr>
             ` : ''}
-            ${(m.monthTotalScrapAndFirewoodRevenue > 0 || m.monthTotalExpenses > 0) ? `
+            ${(m.monthTotalScrapAndFirewoodRevenue > 0 || m.monthOperatingExpensesOnly > 0) ? `
               <tr>
-                <td><strong>⚖️ صافي المقاصة بين (مبيعات الهوالك فقط − المصروفات)</strong></td>
+                <td><strong>⚖️ صافي المقاصة لنقطة التعادل (مبيعات الهوالك فقط − مصروفات التشغيل)</strong></td>
                 <td style="font-weight:900;color:${scrapMinusExpenses >= 0 ? '#15803d' : '#b91c1c'};">
                   ${scrapMinusExpenses >= 0 ? '+ ' + fmtMoney(scrapMinusExpenses) + ' (فائض هوالك)' : fmtMoney(m.monthNetAdminExpenseAfterScrap) + ' (صافي مصروف بعد الهوالك)'}
                 </td>
@@ -35168,11 +35354,11 @@ function printAdminCustodySettlementVoucherPdf(monthStr = '', settlementScope = 
               </tr>
             ` : ''}
             <tr style="background:#fef3c7;font-size:14px;">
-              <td><strong>📌 صافي تسوية العهدة (الوارد الكلي − المصروفات)</strong></td>
+              <td><strong>🔄 فرق العهدة (الإيرادات − المصروفات) المرحّل للتسوية التالية</strong></td>
               <td style="font-weight:900;color:${periodNetBalance >= 0 ? '#15803d' : '#b91c1c'};">
-                ${fmtMoney(Math.abs(periodNetBalance))} (${periodNetBalance >= 0 ? 'رصيد متبقي طرف المدير الإداري' : 'رصيد مستحق للمدير الإداري'})
+                ${fmtMoney(Math.abs(periodNetBalance))} (${periodNetBalance >= 0 ? 'متبقي بالعهدة يُرحّل للتسوية التالية' : 'عجز مستحق للمدير الإداري يُرحّل للتسوية التالية'})
               </td>
-              <td>${matchedSettlement ? `تم تقفيل هذه التسوية بتاريخ ${matchedSettlement.closedDate} بواسطة ${matchedSettlement.closedBy}` : `تسوية جارية مفتوحة`}</td>
+              <td>${matchedSettlement ? `تم تقفيل هذه التسوية بتاريخ ${matchedSettlement.closedDate} وترحيل الفرق للتسوية التالية أوتوماتيك` : `تسوية جارية مفتوحة (يُرحّل فرقها للتسوية التالية عند التقفيل)`}</td>
             </tr>
           </tbody>
         </table>
