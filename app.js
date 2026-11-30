@@ -33310,104 +33310,104 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
     return true;
   });
 
+  const isFullScreenTab = _adminCustodyModalSubTab === 'timesheet' || _adminCustodyModalSubTab === 'workers_roster';
+
   modalRoot.innerHTML = `
-    <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
-      <div class="modal-box" style="max-width:1180px;">
-        <div class="card-header" style="border-bottom:2.5px solid #7c3aed;padding-bottom:12px;">
+    <div class="modal-backdrop" style="${isFullScreenTab ? 'padding:0;align-items:stretch;' : ''}" onclick="if(event.target===this)closeModal()">
+      <div class="modal-box" style="${isFullScreenTab ? 'max-width:100vw;width:100vw;min-height:100vh;max-height:none;border-radius:0;margin:0;padding:8px 10px;' : 'max-width:1180px;'}">
+        <div class="card-header" style="border-bottom:2px solid #7c3aed;padding-bottom:6px;margin-bottom:6px;">
           <div>
-            <div class="card-title" style="color:#5b21b6;font-size:1.12rem;">
+            <div class="card-title" style="color:#5b21b6;font-size:1.02rem;">
               💼♻️ عهدة المدير الإداري ومبيعات الهوالك والتايم شيت الورقي وتكويد العمالة (${activeWorkersList.length} عامل نشط)
             </div>
-            <small style="color:var(--text-muted);font-weight:700;">
-              تسجيل العهدة، بيع الهوالك، والتايم شيت اليومي بالـ (ص / م) على أساس 8 ساعات و30 يوماً، وتكويد العمالة مع إمكانية وقف أو تشغيل حساب أي عامل
-            </small>
           </div>
-          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
             ${canSeeConfidentialAcct ? `
-              <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#059669,#047857);color:#fff;font-weight:900;" onclick="openAccountsManagerBreakEvenWindowModal('payroll', '${_adminCustodySelectedMonth}')">
-                🏦 مرتبات الإدارة والعمالة ونقطة التعادل (540,000 ج)
+              <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#059669,#047857);color:#fff;font-weight:900;padding:4px 8px;" onclick="openAccountsManagerBreakEvenWindowModal('payroll', '${_adminCustodySelectedMonth}')">
+                🏦 مرتبات الإدارة والعمالة ونقطة التعادل
               </button>
             ` : ''}
-            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:900;" onclick="printDailyPaperTimesheetPdf('${_timesheetSelectedDayDate}')">
-              📋🖨️ طباعة كشف التايم شيت الورقي اليومي PDF
+            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:900;padding:4px 8px;" onclick="printDailyPaperTimesheetPdf('${_timesheetSelectedDayDate}')">
+              📋🖨️ طباعة التايم شيت الورقي PDF
             </button>
-            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#b45309,#d97706);color:#fff;font-weight:900;" onclick="printAdminCustodySettlementVoucherPdf('${_adminCustodySelectedMonth}', '${_adminCustodySettlementFilter}')">
+            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#b45309,#d97706);color:#fff;font-weight:900;padding:4px 8px;" onclick="printAdminCustodySettlementVoucherPdf('${_adminCustodySelectedMonth}', '${_adminCustodySettlementFilter}')">
               ⚖️🖨️ طباعة تسوية العهدة PDF
             </button>
-            <button type="button" class="btn btn-sm btn-primary" onclick="printAdminCustodyAndTimesheetReportPdf('${_adminCustodySelectedMonth}')">
+            <button type="button" class="btn btn-sm btn-primary" style="padding:4px 8px;" onclick="printAdminCustodyAndTimesheetReportPdf('${_adminCustodySelectedMonth}')">
               🖨️ التقرير الشامل PDF
             </button>
-            <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕</button>
+            <button type="button" class="btn btn-sm btn-outline" style="padding:4px 10px;font-weight:900;" onclick="closeModal()">✕ إغلاق</button>
           </div>
         </div>
 
-        <!-- Month Filter & Live Custody Balance Banner -->
-        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;background:var(--bg-elevated);padding:10px 14px;border-radius:12px;margin:12px 0;border:1px solid var(--border-color);">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <label style="font-weight:900;color:#5b21b6;font-size:0.88rem;">📅 شهر المتابعة والتقفيل:</label>
-            <input type="month" class="form-control" style="max-width:170px;font-weight:900;border-color:#7c3aed;" value="${_adminCustodySelectedMonth === 'all' ? getCurrentYearMonthStr() : _adminCustodySelectedMonth}" onchange="openAdminCustodyAndTimesheetWindowModal('', this.value)" />
-            <button type="button" class="btn btn-sm ${_adminCustodySelectedMonth === 'all' ? 'btn-primary' : 'btn-outline'}" onclick="openAdminCustodyAndTimesheetWindowModal('', 'all')">كل الشهور</button>
-            <button type="button" class="btn btn-sm ${_adminCustodySelectedMonth === getCurrentYearMonthStr() ? 'btn-primary' : 'btn-outline'}" onclick="openAdminCustodyAndTimesheetWindowModal('', '${getCurrentYearMonthStr()}')">الشهر الحالي</button>
+        <!-- Month Filter & Live Custody Balance Banner (Hidden in Timesheet Full-Screen Mode to maximize table space) -->
+        ${_adminCustodyModalSubTab !== 'timesheet' ? `
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;background:var(--bg-elevated);padding:8px 12px;border-radius:10px;margin:6px 0;border:1px solid var(--border-color);">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <label style="font-weight:900;color:#5b21b6;font-size:0.85rem;">📅 شهر المتابعة والتقفيل:</label>
+              <input type="month" class="form-control" style="max-width:160px;font-weight:900;border-color:#7c3aed;padding:4px 8px;" value="${_adminCustodySelectedMonth === 'all' ? getCurrentYearMonthStr() : _adminCustodySelectedMonth}" onchange="openAdminCustodyAndTimesheetWindowModal('', this.value)" />
+              <button type="button" class="btn btn-sm ${_adminCustodySelectedMonth === 'all' ? 'btn-primary' : 'btn-outline'}" onclick="openAdminCustodyAndTimesheetWindowModal('', 'all')">كل الشهور</button>
+              <button type="button" class="btn btn-sm ${_adminCustodySelectedMonth === getCurrentYearMonthStr() ? 'btn-primary' : 'btn-outline'}" onclick="openAdminCustodyAndTimesheetWindowModal('', '${getCurrentYearMonthStr()}')">الشهر الحالي</button>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="badge" style="background:#0284c7;color:#fff;font-size:0.82rem;padding:5px 10px;font-weight:900;">
+                👷 العمالة النشطة بالتايم شيت: ${activeWorkersList.length} عامل ${suspendedWorkersCount > 0 ? `(وموقوف: ${suspendedWorkersCount})` : ''}
+              </span>
+              <span class="badge" style="background:${unsettledM.currentCustodyBalance >= 0 ? '#16a34a' : '#dc2626'};color:#fff;font-size:0.85rem;padding:5px 10px;font-weight:900;">
+                💰 رصيد التسوية الجارية في عهدة المدير الإداري: ${fmtMoney(unsettledM.currentCustodyBalance)}
+              </span>
+            </div>
           </div>
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <span class="badge" style="background:#0284c7;color:#fff;font-size:0.84rem;padding:6px 10px;font-weight:900;">
-              👷 العمالة النشطة بالتايم شيت: ${activeWorkersList.length} عامل ${suspendedWorkersCount > 0 ? `(وموقوف: ${suspendedWorkersCount})` : ''}
-            </span>
-            <span class="badge" style="background:${unsettledM.currentCustodyBalance >= 0 ? '#16a34a' : '#dc2626'};color:#fff;font-size:0.88rem;padding:6px 12px;font-weight:900;">
-              💰 رصيد التسوية الجارية في عهدة المدير الإداري: ${fmtMoney(unsettledM.currentCustodyBalance)}
-            </span>
-          </div>
-        </div>
 
-        <!-- KPI Summary Cards (Only Non-Zero Cards Shown to Keep UI Clean!) -->
-        ${(m.monthCustodyFeeds > 0 || m.monthTotalScrapAndFirewoodRevenue > 0 || m.monthTotalExpenses > 0 || m.monthNetAdminExpenseAfterScrap !== 0) ? `
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:10px;margin-bottom:14px;">
-            ${m.monthCustodyFeeds > 0 ? `
-              <div style="background:var(--bg-card);padding:12px;border-radius:10px;border-right:4px solid #0284c7;border:1px solid var(--border-color);">
-                <small style="color:var(--text-muted);font-weight:700;">💵 دفعات العهدة المستلمة</small>
-                <div style="font-weight:900;font-size:1.12rem;color:#0284c7;margin-top:2px;">${fmtMoney(m.monthCustodyFeeds)}</div>
-                <small style="color:var(--text-muted);">في التسوية الجارية: ${fmtMoney(unsettledM.unsettledCustodyFeeds)}</small>
-              </div>
-            ` : ''}
-            ${m.monthTotalScrapAndFirewoodRevenue > 0 ? `
-              <div style="background:var(--bg-card);padding:12px;border-radius:10px;border-right:4px solid #16a34a;border:1px solid var(--border-color);">
-                <small style="color:var(--text-muted);font-weight:700;">♻️ مبيعات الهوالك (داخلة للعهدة)</small>
-                <div style="font-weight:900;font-size:1.12rem;color:#16a34a;margin-top:2px;">+ ${fmtMoney(m.monthTotalScrapAndFirewoodRevenue)}</div>
-                <small style="color:#16a34a;font-weight:800;">تُخصم من إجمالي المصروفات${m.monthScrapSalesTon > 0 ? ` (${fmtNum(m.monthScrapSalesTon, 3)} طن)` : ''}</small>
-              </div>
-            ` : ''}
-            ${m.monthTotalExpenses > 0 ? `
-              <div style="background:var(--bg-card);padding:12px;border-radius:10px;border-right:4px solid #dc2626;border:1px solid var(--border-color);">
-                <small style="color:var(--text-muted);font-weight:700;">📤 إجمالي مصروفات المدير الإداري</small>
-                <div style="font-weight:900;font-size:1.12rem;color:#dc2626;margin-top:2px;">${fmtMoney(m.monthTotalExpenses)}</div>
-                <small style="color:var(--text-muted);">عدد الحركات: ${m.scopedTxs.filter(x => x.direction === 'out').length} حركة</small>
-              </div>
-            ` : ''}
-            ${m.monthNetAdminExpenseAfterScrap !== 0 ? `
-              <div style="background:var(--bg-card);padding:12px;border-radius:10px;border-right:4px solid #7c3aed;border:1px solid var(--border-color);">
-                <small style="color:var(--text-muted);font-weight:700;">⚖️ صافي مصروفات الإداري بعد خصم بيع الهوالك</small>
-                <div style="font-weight:900;font-size:1.12rem;color:#5b21b6;margin-top:2px;">${fmtMoney(m.monthNetAdminExpenseAfterScrap)}</div>
-                <small style="color:#5b21b6;font-weight:700;">يُرحّل لحساب نقطة التعادل الشهرية</small>
-              </div>
-            ` : ''}
-          </div>
+          ${(m.monthCustodyFeeds > 0 || m.monthTotalScrapAndFirewoodRevenue > 0 || m.monthTotalExpenses > 0 || m.monthNetAdminExpenseAfterScrap !== 0) ? `
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:8px;margin-bottom:10px;">
+              ${m.monthCustodyFeeds > 0 ? `
+                <div style="background:var(--bg-card);padding:10px;border-radius:10px;border-right:4px solid #0284c7;border:1px solid var(--border-color);">
+                  <small style="color:var(--text-muted);font-weight:700;">💵 دفعات العهدة المستلمة</small>
+                  <div style="font-weight:900;font-size:1.05rem;color:#0284c7;margin-top:2px;">${fmtMoney(m.monthCustodyFeeds)}</div>
+                  <small style="color:var(--text-muted);">في التسوية الجارية: ${fmtMoney(unsettledM.unsettledCustodyFeeds)}</small>
+                </div>
+              ` : ''}
+              ${m.monthTotalScrapAndFirewoodRevenue > 0 ? `
+                <div style="background:var(--bg-card);padding:10px;border-radius:10px;border-right:4px solid #16a34a;border:1px solid var(--border-color);">
+                  <small style="color:var(--text-muted);font-weight:700;">♻️ مبيعات الهوالك (داخلة للعهدة)</small>
+                  <div style="font-weight:900;font-size:1.05rem;color:#16a34a;margin-top:2px;">+ ${fmtMoney(m.monthTotalScrapAndFirewoodRevenue)}</div>
+                  <small style="color:#16a34a;font-weight:800;">تُخصم من إجمالي المصروفات${m.monthScrapSalesTon > 0 ? ` (${fmtNum(m.monthScrapSalesTon, 3)} طن)` : ''}</small>
+                </div>
+              ` : ''}
+              ${m.monthTotalExpenses > 0 ? `
+                <div style="background:var(--bg-card);padding:10px;border-radius:10px;border-right:4px solid #dc2626;border:1px solid var(--border-color);">
+                  <small style="color:var(--text-muted);font-weight:700;">📤 إجمالي مصروفات المدير الإداري</small>
+                  <div style="font-weight:900;font-size:1.05rem;color:#dc2626;margin-top:2px;">${fmtMoney(m.monthTotalExpenses)}</div>
+                  <small style="color:var(--text-muted);">عدد الحركات: ${m.scopedTxs.filter(x => x.direction === 'out').length} حركة</small>
+                </div>
+              ` : ''}
+              ${m.monthNetAdminExpenseAfterScrap !== 0 ? `
+                <div style="background:var(--bg-card);padding:10px;border-radius:10px;border-right:4px solid #7c3aed;border:1px solid var(--border-color);">
+                  <small style="color:var(--text-muted);font-weight:700;">⚖️ صافي مصروفات الإداري بعد خصم بيع الهوالك</small>
+                  <div style="font-weight:900;font-size:1.05rem;color:#5b21b6;margin-top:2px;">${fmtMoney(m.monthNetAdminExpenseAfterScrap)}</div>
+                  <small style="color:#5b21b6;font-weight:700;">يُرحّل لحساب نقطة التعادل الشهرية</small>
+                </div>
+              ` : ''}
+            </div>
+          ` : ''}
         ` : ''}
 
         <!-- Sub-navigation Tabs -->
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;border-bottom:1px solid var(--border-color);padding-bottom:10px;">
-          <button type="button" class="btn ${_adminCustodyModalSubTab === 'custody' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openAdminCustodyAndTimesheetWindowModal('custody')">
-            💼 1️⃣ تسجيل مصروفات العهدة (الـ 12 بنداً) واستلام العهدة
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;border-bottom:1px solid var(--border-color);padding-bottom:6px;">
+          <button type="button" class="btn btn-sm ${_adminCustodyModalSubTab === 'custody' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openAdminCustodyAndTimesheetWindowModal('custody')">
+            💼 1️⃣ مصروفات العهدة (الـ 12 بنداً)
           </button>
-          <button type="button" class="btn ${_adminCustodyModalSubTab === 'scrap_sale' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openAdminCustodyAndTimesheetWindowModal('scrap_sale')">
+          <button type="button" class="btn btn-sm ${_adminCustodyModalSubTab === 'scrap_sale' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openAdminCustodyAndTimesheetWindowModal('scrap_sale')">
             ♻️🪵 2️⃣ بيع الهوالك وشراء خشب الحريق
           </button>
-          <button type="button" class="btn ${_adminCustodyModalSubTab === 'timesheet' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;border-color:#0284c7;${_adminCustodyModalSubTab === 'timesheet' ? 'background:#0284c7;' : 'color:#0369a1;'}" onclick="openAdminCustodyAndTimesheetWindowModal('timesheet')">
-            👷⏱️ 3️⃣ كشف التايم شيت الورقي اليومي والإضافي (ص / م — 8 ساعات)${m.scopedTs.length > 0 ? ` (${m.scopedTs.length})` : ''}
+          <button type="button" class="btn btn-sm ${_adminCustodyModalSubTab === 'timesheet' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;border-color:#0284c7;${_adminCustodyModalSubTab === 'timesheet' ? 'background:#0284c7;' : 'color:#0369a1;'}" onclick="openAdminCustodyAndTimesheetWindowModal('timesheet')">
+            👷⏱️ 3️⃣ كشف التايم شيت الورقي اليومي الكامل (ملء الشاشة — ص / م)${m.scopedTs.length > 0 ? ` (${m.scopedTs.length})` : ''}
           </button>
-          <button type="button" class="btn ${_adminCustodyModalSubTab === 'workers_roster' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;border-color:#0f766e;${_adminCustodyModalSubTab === 'workers_roster' ? 'background:#0f766e;' : 'color:#0f766e;'}" onclick="openAdminCustodyAndTimesheetWindowModal('workers_roster')">
-            👷📋 4️⃣ تكويد العمالة وبيانات شيت الإكسيل (${activeWorkersList.length} نشط${suspendedWorkersCount > 0 ? ` / ${suspendedWorkersCount} موقوف` : ''})
+          <button type="button" class="btn btn-sm ${_adminCustodyModalSubTab === 'workers_roster' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;border-color:#0f766e;${_adminCustodyModalSubTab === 'workers_roster' ? 'background:#0f766e;' : 'color:#0f766e;'}" onclick="openAdminCustodyAndTimesheetWindowModal('workers_roster')">
+            👷📋 4️⃣ تكويد العمالة وبيانات الإكسيل (${activeWorkersList.length} نشط${suspendedWorkersCount > 0 ? ` / ${suspendedWorkersCount} موقوف` : ''})
           </button>
-          <button type="button" class="btn ${_adminCustodyModalSubTab === 'settlement' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;border-color:#d97706;${_adminCustodyModalSubTab === 'settlement' ? 'background:#d97706;' : 'color:#b45309;'}" onclick="openAdminCustodyAndTimesheetWindowModal('settlement')">
+          <button type="button" class="btn btn-sm ${_adminCustodyModalSubTab === 'settlement' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;border-color:#d97706;${_adminCustodyModalSubTab === 'settlement' ? 'background:#d97706;' : 'color:#b45309;'}" onclick="openAdminCustodyAndTimesheetWindowModal('settlement')">
             ⚖️🔒 5️⃣ تسوية العهدة وتقفيل التسوية${allSettlements.length > 0 ? ` (${allSettlements.length} مقفلة)` : ''}
           </button>
         </div>
@@ -33616,70 +33616,58 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
             </table>
           </div>
         ` : _adminCustodyModalSubTab === 'timesheet' ? `
-          <!-- Tab 3: Full Paper-Replica Batch Daily Timesheet (All Active Workers Listed on Right + Single Save Button) -->
-          <div style="background:rgba(2,132,199,0.07);border:2px solid #0284c7;border-radius:14px;padding:12px 14px;margin-bottom:14px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;border-bottom:2px solid #0f172a;padding-bottom:10px;">
-              <div>
-                <div style="font-weight:900;color:#0369a1;font-size:1.02rem;">
-                  👷⏱️ كشف التايم شيت الورقي اليومي الكامل — إدخال متعدد لجميع العمالة النشطة (${activeWorkersList.length} عامل) وحفظ بضغطة واحدة
-                </div>
-                <small style="color:var(--text-muted);font-weight:700;">
-                  • تظهر أسماء العمالة النشطة بالكامل في اليمين (بدون طاقم الإدارة أو الموقوفين) — سجل الساعات <strong>(ص = صباحاً / م = مساءً)</strong> أمام كل عامل في قسمه ثم اضغط <strong>(💾 حفظ واعتماد كشف التايم شيت لليوم بالكامل)</strong> مرة واحدة.
-                </small>
-              </div>
-              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                <div style="display:flex;align-items:center;gap:6px;background:var(--bg-card);padding:6px 10px;border-radius:10px;border:2px solid #0f172a;">
-                  <strong style="font-size:0.86rem;color:#0f172a;">اليوم/</strong>
-                  <span class="badge" style="background:${selectedDayIsFriday ? '#d97706' : '#0284c7'};color:#fff;font-weight:900;font-size:0.88rem;padding:5px 10px;">
-                    ${selectedDayName} ${selectedDayIsFriday ? ' (جمعة — العمل إضافي)' : ''}
-                  </span>
-                  <strong style="font-size:0.86rem;color:#0f172a;margin-right:4px;">التاريخ/</strong>
-                  <input id="ts-paper-day-date" type="date" class="form-control" style="max-width:155px;font-weight:900;border-color:#0f172a;" value="${_timesheetSelectedDayDate}" onchange="onTimesheetPaperDateChanged(this.value)" />
-                </div>
-                <button type="button" class="btn btn-sm btn-primary" style="background:#0f172a;border-color:#0f172a;font-weight:900;" onclick="printDailyPaperTimesheetPdf('${_timesheetSelectedDayDate}')">
-                  🖨️ طباعة الكشف الورقي لليوم PDF
-                </button>
-                <button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;font-weight:800;" onclick="sendReportViaWhatsAppImage(() => printDailyPaperTimesheetPdf('${_timesheetSelectedDayDate}'))">
-                  🖼️ واتساب صورة للكشف
-                </button>
-              </div>
-            </div>
-
+          <!-- Tab 3: Full-Screen Edge-to-Edge Paper-Replica Batch Daily Timesheet (Zero Horizontal or Inner Scrollbars!) -->
+          <div style="background:rgba(2,132,199,0.06);border:2px solid #0284c7;border-radius:10px;padding:6px 8px;margin-bottom:8px;">
             <form onsubmit="submitBatchDailyPaperTimesheetForm(event)">
-              ${canEditTimesheet ? `
-                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;background:var(--bg-card);padding:8px 12px;border-radius:10px;border:1.5px solid #0284c7;margin-bottom:10px;">
-                  <div style="font-size:0.82rem;font-weight:800;color:#0f172a;">
-                    💡 <strong>طريقة الإدخال السريع:</strong> اكتب ساعة الدخول والخروج (مثال: <code>7</code> ص إلى <code>10</code> م أو <code>8.5</code> ص) أمام كل عامل — أو اختر <strong>(غ غياب)</strong> من خانة الحالة — ثم اضغط زر الحفظ الموحد.
-                  </div>
-                  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                    <label style="display:flex;align-items:center;gap:5px;cursor:pointer;font-weight:900;font-size:0.8rem;color:#5b21b6;background:rgba(124,58,237,0.08);padding:5px 10px;border-radius:8px;border:1px solid #7c3aed;">
-                      <input id="ts-batch-paid-from-custody" type="checkbox" ${dayTimesheetRows.some(r => r.paidFromCustody) ? 'checked' : ''} />
-                      <span>💼 خصم إضافي اليوم من عهدة المدير الإداري</span>
-                    </label>
-                    <button type="submit" class="btn btn-success" style="font-weight:900;padding:8px 18px;font-size:0.92rem;box-shadow:0 3px 10px rgba(22,163,74,0.28);">
-                      💾 حفظ واعتماد كشف التايم شيت لليوم بالكامل مرة واحدة (${activeWorkersList.length} عامل)
-                    </button>
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:6px;border-bottom:1.5px solid #0f172a;padding-bottom:6px;">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <strong style="color:#0369a1;font-size:0.92rem;">👷⏱️ كشف التايم شيت الورقي الكامل (${activeWorkersList.length} عامل نشط)</strong>
+                  <div style="display:flex;align-items:center;gap:5px;background:var(--bg-card);padding:3px 8px;border-radius:8px;border:1.5px solid #0f172a;">
+                    <strong style="font-size:0.8rem;color:#0f172a;">اليوم/</strong>
+                    <span class="badge" style="background:${selectedDayIsFriday ? '#d97706' : '#0284c7'};color:#fff;font-weight:900;font-size:0.8rem;padding:3px 8px;">
+                      ${selectedDayName}${selectedDayIsFriday ? ' (جمعة — إضافي)' : ''}
+                    </span>
+                    <strong style="font-size:0.8rem;color:#0f172a;">التاريخ/</strong>
+                    <input id="ts-paper-day-date" type="date" class="form-control" style="max-width:138px;padding:2px 6px;height:26px;font-weight:900;border-color:#0f172a;font-size:0.8rem;" value="${_timesheetSelectedDayDate}" onchange="onTimesheetPaperDateChanged(this.value)" />
                   </div>
                 </div>
-              ` : ''}
 
-              <!-- Full Paper Timesheet Grid: All Active Workers Listed on the Right -->
-              <div class="table-responsive" style="max-height:540px;overflow:auto;border:2px solid #0f172a;border-radius:10px;background:var(--bg-card);">
-                <table style="border-collapse:collapse;width:100%;text-align:center;font-size:0.78rem;">
-                  <thead style="position:sticky;top:0;z-index:5;">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  ${canEditTimesheet ? `
+                    <label style="display:flex;align-items:center;gap:4px;cursor:pointer;font-weight:900;font-size:0.76rem;color:#5b21b6;background:rgba(124,58,237,0.08);padding:3px 8px;border-radius:7px;border:1px solid #7c3aed;">
+                      <input id="ts-batch-paid-from-custody" type="checkbox" ${dayTimesheetRows.some(r => r.paidFromCustody) ? 'checked' : ''} />
+                      <span>💼 خصم الإضافي من عهدة الإداري</span>
+                    </label>
+                    <button type="submit" class="btn btn-sm btn-success" style="font-weight:900;padding:5px 14px;font-size:0.85rem;box-shadow:0 2px 8px rgba(22,163,74,0.28);">
+                      💾 حفظ واعتماد كشف التايم شيت لليوم بالكامل مرة واحدة
+                    </button>
+                  ` : ''}
+                  <button type="button" class="btn btn-sm btn-primary" style="background:#0f172a;border-color:#0f172a;font-weight:900;padding:4px 10px;" onclick="printDailyPaperTimesheetPdf('${_timesheetSelectedDayDate}')">
+                    🖨️ طباعة PDF
+                  </button>
+                  <button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;font-weight:800;padding:4px 10px;" onclick="sendReportViaWhatsAppImage(() => printDailyPaperTimesheetPdf('${_timesheetSelectedDayDate}'))">
+                    🖼️ واتساب صورة
+                  </button>
+                </div>
+              </div>
+
+              <!-- Full-Screen Fit Table: table-layout:fixed & 100% width with no horizontal or inner vertical scrollbars -->
+              <div style="width:100%;overflow:visible;border:2px solid #0f172a;border-radius:8px;background:var(--bg-card);">
+                <table style="border-collapse:collapse;width:100%;table-layout:fixed;text-align:center;font-size:0.73rem;">
+                  <thead>
                     <tr style="background:#e2e8f0;color:#0f172a;font-weight:900;">
-                      <th rowspan="2" style="border:1.5px solid #334155;padding:5px;width:28px;">م</th>
-                      <th rowspan="2" style="border:1.5px solid #334155;padding:5px;width:52px;">الكود</th>
-                      <th rowspan="2" style="border:1.5px solid #334155;padding:5px;min-width:165px;">الاسم (العمالة النشطة)</th>
-                      ${TIMESHEET_DEPARTMENTS.map(d => `<th colspan="2" style="border:1.5px solid #334155;padding:4px;background:#dbeafe;color:#1e3a8a;">${d.label}</th>`).join('')}
-                      <th rowspan="2" style="border:1.5px solid #334155;padding:5px;min-width:115px;">توقيع / الحالة</th>
-                      <th rowspan="2" style="border:1.5px solid #334155;padding:5px;width:58px;">جزاء (يوم)</th>
-                      <th rowspan="2" style="border:1.5px solid #334155;padding:5px;width:68px;">سلفة/خصم</th>
-                      <th rowspan="2" style="border:1.5px solid #334155;padding:5px;min-width:140px;background:#dcfce7;color:#14532d;">الساعات ومستحق اليوم</th>
-                      <th rowspan="2" style="border:1.5px solid #334155;padding:5px;min-width:105px;">ملاحظات</th>
+                      <th rowspan="2" style="border:1px solid #334155;padding:2px;width:2%;">م</th>
+                      <th rowspan="2" style="border:1px solid #334155;padding:2px;width:3.8%;">الكود</th>
+                      <th rowspan="2" style="border:1px solid #334155;padding:2px;width:13.2%;">الاسم (العمالة النشطة)</th>
+                      ${TIMESHEET_DEPARTMENTS.map(d => `<th colspan="2" style="border:1px solid #334155;padding:2px;width:10.4%;background:#dbeafe;color:#1e3a8a;font-size:0.72rem;">${d.label}</th>`).join('')}
+                      <th rowspan="2" style="border:1px solid #334155;padding:2px;width:6.2%;">الحالة</th>
+                      <th rowspan="2" style="border:1px solid #334155;padding:2px;width:3.4%;">جزاء</th>
+                      <th rowspan="2" style="border:1px solid #334155;padding:2px;width:3.8%;">سلفة</th>
+                      <th rowspan="2" style="border:1px solid #334155;padding:2px;width:9.6%;background:#dcfce7;color:#14532d;">الساعات والمستحق</th>
+                      <th rowspan="2" style="border:1px solid #334155;padding:2px;width:6%;">ملاحظات</th>
                     </tr>
-                    <tr style="background:#f1f5f9;color:#0f172a;font-weight:900;">
-                      ${TIMESHEET_DEPARTMENTS.map(() => `<th style="border:1.5px solid #334155;padding:3px;min-width:74px;">من</th><th style="border:1.5px solid #334155;padding:3px;min-width:74px;">إلى</th>`).join('')}
+                    <tr style="background:#f1f5f9;color:#0f172a;font-weight:900;font-size:0.7rem;">
+                      ${TIMESHEET_DEPARTMENTS.map(() => `<th style="border:1px solid #334155;padding:1px;">من</th><th style="border:1px solid #334155;padding:1px;">إلى</th>`).join('')}
                     </tr>
                   </thead>
                   <tbody>
@@ -33693,12 +33681,11 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                       const disAttr = canEditTimesheet ? '' : 'disabled';
 
                       return `
-                        <tr id="ts-batch-row-${w.id}" style="background:${existingTs ? (stVal === 'absent' ? 'rgba(220,38,38,0.08)' : 'rgba(22,163,74,0.06)') : ''};">
-                          <td style="border:1px solid #64748b;font-weight:900;">${idx + 1}</td>
-                          <td style="border:1px solid #64748b;font-weight:900;color:#0369a1;">${w.code || '—'}</td>
-                          <td style="border:1px solid #64748b;font-weight:900;text-align:right;padding:4px 7px;">
-                            <div>${w.name}</div>
-                            <small style="color:var(--text-muted);font-weight:700;font-size:0.7rem;">${w.jobTitle || ''} | يومية: ${fmtNum(w.dailyRate || 0, 1)} ج | س إضافي: ${fmtNum(w.hourlyRate || w.hourlyOvertimeRate || 0, 1)} ج</small>
+                        <tr id="ts-batch-row-${w.id}" style="background:${existingTs ? (stVal === 'absent' ? 'rgba(220,38,38,0.1)' : 'rgba(22,163,74,0.08)') : (idx % 2 === 1 ? 'rgba(148,163,184,0.06)' : '')};">
+                          <td style="border:1px solid #94a3b8;font-weight:900;padding:1px;">${idx + 1}</td>
+                          <td style="border:1px solid #94a3b8;font-weight:900;color:#0369a1;padding:1px;font-size:0.72rem;">${w.code || '—'}</td>
+                          <td style="border:1px solid #94a3b8;font-weight:900;text-align:right;padding:1px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${w.name} — ${w.jobTitle || ''} (اليومية: ${fmtNum(w.dailyRate || 0, 1)} ج | س إضافي: ${fmtNum(w.hourlyRate || w.hourlyOvertimeRate || 0, 1)} ج)">
+                            ${w.name}
                           </td>
                           ${TIMESHEET_DEPARTMENTS.map(d => {
                             const sh = shMap[d.key] || {};
@@ -33707,19 +33694,19 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                             const tVal = sh.to || '';
                             const tPer = sh.toPeriod || 'م';
                             return `
-                              <td style="border:1px solid #94a3b8;padding:3px;">
+                              <td style="border:1px solid #cbd5e1;padding:1px;">
                                 <div style="display:flex;gap:1px;align-items:center;">
-                                  <input id="ts-b-${w.id}-${d.key}-from" type="text" class="form-control" value="${fVal}" placeholder="—" ${disAttr} oninput="recalcBatchWorkerRowLive('${w.id}')" style="padding:2px 3px;font-weight:900;text-align:center;font-size:0.78rem;min-width:34px;height:26px;" />
-                                  <select id="ts-b-${w.id}-${d.key}-from-p" class="form-control" ${disAttr} onchange="recalcBatchWorkerRowLive('${w.id}')" style="padding:0 2px;font-weight:900;width:34px;height:26px;font-size:0.74rem;background:#e0f2fe;color:#0369a1;">
+                                  <input id="ts-b-${w.id}-${d.key}-from" type="text" value="${fVal}" placeholder="—" ${disAttr} oninput="recalcBatchWorkerRowLive('${w.id}')" style="width:56%;padding:0 1px;font-weight:900;text-align:center;font-size:0.74rem;height:21px;border:1px solid #cbd5e1;border-radius:3px;background:var(--bg-surface);color:var(--text-main);" />
+                                  <select id="ts-b-${w.id}-${d.key}-from-p" ${disAttr} onchange="recalcBatchWorkerRowLive('${w.id}')" style="width:44%;padding:0;font-weight:900;height:21px;font-size:0.68rem;border:1px solid #93c5fd;border-radius:3px;background:#e0f2fe;color:#0369a1;cursor:pointer;">
                                     <option value="ص" ${fPer === 'ص' ? 'selected' : ''}>ص</option>
                                     <option value="م" ${fPer === 'م' ? 'selected' : ''}>م</option>
                                   </select>
                                 </div>
                               </td>
-                              <td style="border:1px solid #94a3b8;padding:3px;">
+                              <td style="border:1px solid #cbd5e1;padding:1px;">
                                 <div style="display:flex;gap:1px;align-items:center;">
-                                  <input id="ts-b-${w.id}-${d.key}-to" type="text" class="form-control" value="${tVal}" placeholder="—" ${disAttr} oninput="recalcBatchWorkerRowLive('${w.id}')" style="padding:2px 3px;font-weight:900;text-align:center;font-size:0.78rem;min-width:34px;height:26px;" />
-                                  <select id="ts-b-${w.id}-${d.key}-to-p" class="form-control" ${disAttr} onchange="recalcBatchWorkerRowLive('${w.id}')" style="padding:0 2px;font-weight:900;width:34px;height:26px;font-size:0.74rem;background:#fef3c7;color:#b45309;">
+                                  <input id="ts-b-${w.id}-${d.key}-to" type="text" value="${tVal}" placeholder="—" ${disAttr} oninput="recalcBatchWorkerRowLive('${w.id}')" style="width:56%;padding:0 1px;font-weight:900;text-align:center;font-size:0.74rem;height:21px;border:1px solid #cbd5e1;border-radius:3px;background:var(--bg-surface);color:var(--text-main);" />
+                                  <select id="ts-b-${w.id}-${d.key}-to-p" ${disAttr} onchange="recalcBatchWorkerRowLive('${w.id}')" style="width:44%;padding:0;font-weight:900;height:21px;font-size:0.68rem;border:1px solid #fcd34d;border-radius:3px;background:#fef3c7;color:#b45309;cursor:pointer;">
                                     <option value="ص" ${tPer === 'ص' ? 'selected' : ''}>ص</option>
                                     <option value="م" ${tPer === 'م' ? 'selected' : ''}>م</option>
                                   </select>
@@ -33727,24 +33714,24 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                               </td>
                             `;
                           }).join('')}
-                          <td style="border:1px solid #64748b;padding:3px;">
-                            <select id="ts-b-${w.id}-status" class="form-control" ${disAttr} onchange="recalcBatchWorkerRowLive('${w.id}')" style="padding:2px 4px;font-weight:900;font-size:0.76rem;height:28px;">
-                              <option value="present" ${stVal === 'present' ? 'selected' : ''}>✍️ حضور (بالساعات)</option>
-                              <option value="absent" ${stVal === 'absent' ? 'selected' : ''}>❌ غ — غياب</option>
-                              <option value="paid_leave" ${stVal === 'paid_leave' ? 'selected' : ''}>🏖️ إجازة مدفوعة</option>
+                          <td style="border:1px solid #94a3b8;padding:1px;">
+                            <select id="ts-b-${w.id}-status" ${disAttr} onchange="recalcBatchWorkerRowLive('${w.id}')" style="width:100%;padding:0 1px;font-weight:900;font-size:0.7rem;height:21px;border:1px solid #cbd5e1;border-radius:3px;background:var(--bg-surface);color:var(--text-main);">
+                              <option value="present" ${stVal === 'present' ? 'selected' : ''}>حضور</option>
+                              <option value="absent" ${stVal === 'absent' ? 'selected' : ''}>غ غياب</option>
+                              <option value="paid_leave" ${stVal === 'paid_leave' ? 'selected' : ''}>إجازة</option>
                             </select>
                           </td>
-                          <td style="border:1px solid #64748b;padding:3px;">
-                            <input id="ts-b-${w.id}-penalty" type="number" step="0.5" min="0" class="form-control" value="${penVal > 0 ? penVal : ''}" placeholder="0" ${disAttr} oninput="recalcBatchWorkerRowLive('${w.id}')" style="padding:2px 4px;font-weight:900;text-align:center;font-size:0.78rem;height:26px;color:#dc2626;" />
+                          <td style="border:1px solid #94a3b8;padding:1px;">
+                            <input id="ts-b-${w.id}-penalty" type="number" step="0.5" min="0" value="${penVal > 0 ? penVal : ''}" placeholder="0" ${disAttr} oninput="recalcBatchWorkerRowLive('${w.id}')" style="width:100%;padding:0 1px;font-weight:900;text-align:center;font-size:0.72rem;height:21px;color:#dc2626;border:1px solid #cbd5e1;border-radius:3px;background:var(--bg-surface);" />
                           </td>
-                          <td style="border:1px solid #64748b;padding:3px;">
-                            <input id="ts-b-${w.id}-ded" type="number" step="1" min="0" class="form-control" value="${dedVal > 0 ? dedVal : ''}" placeholder="0" ${disAttr} oninput="recalcBatchWorkerRowLive('${w.id}')" style="padding:2px 4px;font-weight:900;text-align:center;font-size:0.78rem;height:26px;color:#dc2626;" />
+                          <td style="border:1px solid #94a3b8;padding:1px;">
+                            <input id="ts-b-${w.id}-ded" type="number" step="1" min="0" value="${dedVal > 0 ? dedVal : ''}" placeholder="0" ${disAttr} oninput="recalcBatchWorkerRowLive('${w.id}')" style="width:100%;padding:0 1px;font-weight:900;text-align:center;font-size:0.72rem;height:21px;color:#dc2626;border:1px solid #cbd5e1;border-radius:3px;background:var(--bg-surface);" />
                           </td>
-                          <td id="ts-b-${w.id}-summary" style="border:1px solid #64748b;padding:4px;font-weight:900;font-size:0.75rem;">
-                            ${existingTs ? formatBatchRowCalcBadgeHtml(existingTs) : '<span style="color:var(--text-muted);">لم يُسجل بعد</span>'}
+                          <td id="ts-b-${w.id}-summary" style="border:1px solid #94a3b8;padding:1px 2px;font-weight:900;font-size:0.69rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                            ${existingTs ? formatBatchRowCalcBadgeHtml(existingTs) : '<span style="color:var(--text-muted);">—</span>'}
                           </td>
-                          <td style="border:1px solid #64748b;padding:3px;">
-                            <input id="ts-b-${w.id}-notes" type="text" class="form-control" value="${notesVal}" placeholder="ملاحظات..." ${disAttr} style="padding:2px 5px;font-weight:700;font-size:0.76rem;height:26px;" />
+                          <td style="border:1px solid #94a3b8;padding:1px;">
+                            <input id="ts-b-${w.id}-notes" type="text" value="${notesVal}" placeholder="..." ${disAttr} style="width:100%;padding:0 3px;font-weight:700;font-size:0.7rem;height:21px;border:1px solid #cbd5e1;border-radius:3px;background:var(--bg-surface);color:var(--text-main);" />
                           </td>
                         </tr>
                       `;
@@ -33754,26 +33741,25 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
               </div>
 
               ${canEditTimesheet ? `
-                <div style="display:flex;justify-content:flex-end;margin-top:10px;">
-                  <button type="submit" class="btn btn-success" style="font-weight:900;padding:10px 24px;font-size:0.96rem;box-shadow:0 3px 10px rgba(22,163,74,0.28);">
-                    💾 حفظ واعتماد كشف التايم شيت لليوم بالكامل مرة واحدة
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;">
+                  <small style="font-weight:800;color:var(--text-muted);">💡 عند الوقوف بالماوس على اسم أي عامل يظهر لك الوظيفة واليومية وسعر ساعة الإضافي.</small>
+                  <button type="submit" class="btn btn-success" style="font-weight:900;padding:7px 22px;font-size:0.9rem;box-shadow:0 3px 10px rgba(22,163,74,0.28);">
+                    💾 حفظ واعتماد كشف التايم شيت لليوم بالكامل مرة واحدة (${activeWorkersList.length} عامل)
                   </button>
                 </div>
               ` : ''}
             </form>
           </div>
 
-          <!-- Monthly Payroll Aggregation per Worker (30-Day Monthly Basis + Overtime - <8h Shortage - Absence/Penalties - Insurance) -->
-          <div style="margin-bottom:12px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px;">
-              <div style="font-weight:900;color:var(--primary);font-size:0.92rem;">
-                📋 شيت تجميع رواتب ومستحقات العمالة عن شهر (${_adminCustodySelectedMonth}) — (محسوب على 30 يوماً و8 ساعات يومياً):
-              </div>
-              <button type="button" class="btn btn-sm btn-primary" style="font-weight:800;" onclick="printWorkersMonthlyPayrollSheetPdf('${_adminCustodySelectedMonth}')">
-                🖨️ طباعة كشف مرتبات العمالة الشهري PDF
+          <!-- Collapsible Monthly Payroll Aggregation per Worker -->
+          <details style="background:var(--bg-card);border:1.5px solid var(--border-color);border-radius:10px;padding:6px 10px;">
+            <summary style="cursor:pointer;font-weight:900;color:var(--primary);font-size:0.88rem;display:flex;justify-content:space-between;align-items:center;">
+              <span>📋 عرض شيت تجميع رواتب ومستحقات العمالة عن شهر (${_adminCustodySelectedMonth}) — (اضغط للفتح أو الإغلاق)</span>
+              <button type="button" class="btn btn-sm btn-primary" style="font-weight:800;padding:3px 10px;" onclick="event.stopPropagation();printWorkersMonthlyPayrollSheetPdf('${_adminCustodySelectedMonth}')">
+                🖨️ طباعة كشف المرتبات الشهري PDF
               </button>
-            </div>
-            <div class="table-responsive" style="max-height:260px;overflow-y:auto;">
+            </summary>
+            <div class="table-responsive" style="margin-top:8px;">
               <table>
                 <thead>
                   <tr>
@@ -33809,7 +33795,7 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                 </tbody>
               </table>
             </div>
-          </div>
+          </details>
         ` : _adminCustodyModalSubTab === 'workers_roster' ? `
           <!-- Tab 4: Worker Coding & Full Excel Database (34 Pre-seeded Workers + Phone & Address + Suspend/Reactivate) -->
           <div style="background:rgba(15,118,110,0.06);border:2px solid #0f766e;border-radius:14px;padding:12px 14px;margin-bottom:14px;">
@@ -34401,18 +34387,19 @@ function formatBatchRowCalcBadgeHtml(calcOrTs) {
   const net = Number(calcOrTs.netDayEntitlement !== undefined ? calcOrTs.netDayEntitlement : (Number(calcOrTs.dailyWageAmount || 0) + otAmt - Number(calcOrTs.deductionAmount || 0)));
 
   if (st === 'absent') {
-    return `<div style="color:#dc2626;">❌ غياب ${penDays > 0 ? `+ جزاء ${penDays}ي` : ''}</div><div style="color:#dc2626;">خصم: −${fmtNum(absDed, 1)} ج</div>`;
+    return `<span style="color:#dc2626;">❌ غياب ${penDays > 0 ? `+${penDays}ي ` : ''}(−${fmtNum(absDed, 0)} ج)</span>`;
   }
   if (st === 'paid_leave') {
-    return `<div style="color:#16a34a;">🏖️ إجازة مدفوعة</div><div style="color:#15803d;">مستحق: ${fmtNum(net, 1)} ج</div>`;
+    return `<span style="color:#16a34a;">🏖️ إجازة (${fmtNum(net, 0)} ج)</span>`;
   }
   if (hrs <= 0 && penDays <= 0 && Number(calcOrTs.manualCashDeduction || 0) <= 0) {
-    return `<span style="color:var(--text-muted);">لم يُسجل بعد</span>`;
+    return `<span style="color:var(--text-muted);">—</span>`;
   }
 
   return `
-    <div style="color:#0f172a;">⏱️ <strong>${fmtNum(hrs, 1)} س</strong> ${otHrs > 0 ? `<span style="color:#0284c7;">(+${fmtNum(otHrs, 1)} س إضافي = +${fmtNum(otAmt, 1)} ج)</span>` : shHrs > 0 ? `<span style="color:#dc2626;">(−${fmtNum(shHrs, 1)} س نقص = −${fmtNum(shDed, 1)} ج)</span>` : '<span style="color:#16a34a;">(8 س كاملة)</span>'}</div>
-    <div style="color:${net >= 0 ? '#15803d' : '#dc2626'};">صافي اليوم: ${fmtNum(net, 1)} ج</div>
+    <span style="color:#0f172a;"><strong>${fmtNum(hrs, 1)}س</strong></span>
+    ${otHrs > 0 ? `<span style="color:#0284c7;"> (+${fmtNum(otHrs, 1)}س=${fmtNum(otAmt, 0)}ج)</span>` : shHrs > 0 ? `<span style="color:#dc2626;"> (−${fmtNum(shHrs, 1)}س)</span>` : ''}
+    <span style="color:${net >= 0 ? '#15803d' : '#dc2626'};"> | ${fmtNum(net, 0)}ج</span>
   `;
 }
 
