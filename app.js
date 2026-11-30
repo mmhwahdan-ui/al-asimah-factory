@@ -1580,7 +1580,7 @@ function normalizeState(s) {
     'users', 'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
     'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
     'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
-    'adminCustodyTransactions', 'accountsManagerExpenses', 'workerRoster', 'workerTimesheetEntries',
+    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'workerRoster', 'workerTimesheetEntries',
     'auditLogs', 'chatMessages', 'deletedIds', 'undoHistory'
   ];
   for (const k of arrayKeys) {
@@ -1603,7 +1603,7 @@ function normalizeState(s) {
   }
 
   // Keep newest records first (index 0) so new orders, movements, and notifications always appear at the top
-  const descTimeKeys = ['productionOrders', 'warehouseMovements', 'salesReturns', 'financialTransactions', 'checksUnderCollection', 'palletMovements', 'adminCustodyTransactions', 'accountsManagerExpenses', 'workerTimesheetEntries', 'auditLogs'];
+  const descTimeKeys = ['productionOrders', 'warehouseMovements', 'salesReturns', 'financialTransactions', 'checksUnderCollection', 'palletMovements', 'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'workerTimesheetEntries', 'auditLogs'];
   for (const tk of descTimeKeys) {
     s[tk].sort((a, b) => {
       const tA = new Date(a?.updatedAt || a?.timestamp || a?.createdAt || a?.date || a?.issueDate || 0).getTime() || 0;
@@ -2196,7 +2196,7 @@ function smartMergeClientState(current, incoming) {
       'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
       'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
       'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
-      'adminCustodyTransactions', 'accountsManagerExpenses', 'workerRoster', 'workerTimesheetEntries',
+      'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'workerRoster', 'workerTimesheetEntries',
       'auditLogs', 'chatMessages', 'undoHistory'
     ];
     const cleanedIncoming = {
@@ -2217,7 +2217,7 @@ function smartMergeClientState(current, incoming) {
     'users', 'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
     'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
     'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
-    'adminCustodyTransactions', 'accountsManagerExpenses', 'workerRoster', 'workerTimesheetEntries',
+    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'workerRoster', 'workerTimesheetEntries',
     'auditLogs', 'chatMessages', 'undoHistory'
   ];
 
@@ -2310,7 +2310,7 @@ function getDefaultInitialState() {
     ],
     pallets: [], rawMaterials: [], logContainers: [], logItems: [], scrapItems: [], spareParts: [], productionOrders: [],
     approvalRequests: [], warehouseMovements: [], salesReturns: [], partners: [], palletMovements: [], financialTransactions: [], checksUnderCollection: [],
-    adminCustodyTransactions: [], accountsManagerExpenses: [], workerRoster: [], workerTimesheetEntries: [],
+    adminCustodyTransactions: [], adminCustodySettlements: [], accountsManagerExpenses: [], workerRoster: [], workerTimesheetEntries: [],
     treasuryBalances: { cashVault: 0, bankAccount: 0, checksUnderCollection: 0 },
     auditLogs: [], chatMessages: [], deletedIds: []
   };
@@ -2607,6 +2607,7 @@ const UNDO_COLLECTION_KEYS = [
   'financialTransactions',
   'checksUnderCollection',
   'adminCustodyTransactions',
+  'adminCustodySettlements',
   'accountsManagerExpenses',
   'workerRoster',
   'workerTimesheetEntries',
@@ -2629,6 +2630,7 @@ const UNDO_COLLECTION_LABELS = {
   financialTransactions: 'الفواتير والسندات والدفعات',
   checksUnderCollection: 'الشيكات تحت التحصيل',
   adminCustodyTransactions: 'عهدة ومبيعات هوالك ومصروفات المدير الإداري',
+  adminCustodySettlements: 'محاضر تسويات عهدة المدير الإداري المقفلة',
   accountsManagerExpenses: 'مصروفات مدير الحسابات وجاري الشركاء',
   workerRoster: 'سجل عمال المصنع',
   workerTimesheetEntries: 'التايم شيت والأجور اليومية والإضافي للعمال',
@@ -6225,32 +6227,40 @@ function renderDashboard() {
       </div>
     ` : ''}
 
-    <!-- Top Stats -->
+    <!-- Top Stats (Only non-zero cards are displayed) -->
     <div class="stats-grid">
+      ${totalSheets > 0 || totalDeficitSheets > 0 || totalPallets > 0 ? `
       <div class="stat-card">
         <span class="stat-title">رصيد كميات مخزن القشرة التامة (250×125)</span>
         <div class="stat-value">${fmtNum(totalSheets, 0)} فرخ</div>
         ${totalDeficitSheets > 0 ? `<div style="color:var(--danger);font-weight:900;font-size:0.86rem;margin-top:2px;">${fmtNum(totalDeficitSheets, 0)} عجز</div>` : ''}
         <div class="stat-sub"><strong>${fmtNum(totalVolumeM3, 3)}</strong> م³ | <strong>${totalPallets}</strong> بالتة</div>
       </div>
+      ` : ''}
 
+      ${(canSeeFinancialPrices() ? totalVeneerValue > 0 : totalVolumeM3 > 0) || totalPallets > 0 ? `
       <div class="stat-card accent">
         <span class="stat-title">${canSeeFinancialPrices() ? 'قيمة البالتة وإجمالي قيمة مخزون البالتات' : 'إجمالي حجم وبالتات القشرة بالمخزن'}</span>
         <div class="stat-value">${canSeeFinancialPrices() ? fmtMoney(totalVeneerValue) : fmtNum(totalVolumeM3, 3) + ' م³'}</div>
         <div class="stat-sub">${canSeeFinancialPrices() ? `عدد البالتات: <strong>${totalPallets} بالتة</strong> | متوسط قيمة البالتة: <strong>${fmtMoney(avgPalletStockValue)}</strong>` : `عدد البالتات: <strong>${totalPallets} بالتة</strong> | مصنفة حسب التخانة (قص / سدا) والجودة`}</div>
       </div>
+      ` : ''}
 
+      ${rawLogsM3 > 0 ? `
       <div class="stat-card info">
         <span class="stat-title">رصيد الخشب الخام (الجذوع)</span>
         <div class="stat-value">${fmtNum(rawLogsM3, 2)} م³</div>
         <div class="stat-sub">متوسط نسبة التصافي في التشغيل: <strong>${avgYield}%</strong></div>
       </div>
+      ` : ''}
 
+      ${totalActionableOrders > 0 || pendingSalesReturns.length > 0 || totalAlerts > 0 ? `
       <div class="stat-card ${totalActionableOrders > 0 ? 'danger' : 'success'}" style="cursor:pointer;" onclick="setTab('production')">
         <span class="stat-title">أوامر التجهيز والمرتجعات الجارية</span>
         <div class="stat-value">${totalActionableOrders} طلب جاري</div>
         <div class="stat-sub">مرتجعات بانتظار الموافقة: <strong>${pendingSalesReturns.length}</strong> | نواقص الخامات: <strong>${totalAlerts}</strong></div>
       </div>
+      ` : ''}
     </div>
 
     <!-- Quick Action Buttons -->
@@ -6307,10 +6317,10 @@ function renderDashboard() {
                 🏦⚖️ منظومة نقطة التعادل الشهرية (${fmtMoney(bm.cfg.targetMonthlyExpenseEgp)} / ${bm.cfg.targetMonthlyRawLogsM3} م³ جذوع ⬅ ${bm.cfg.targetMonthlyVeneerM3} م³ قشرة) والمصروفات وجاري الشركاء
               </div>
               <div style="font-size:0.84rem;font-weight:800;margin-top:4px;display:flex;flex-wrap:wrap;gap:12px;">
-                <span style="color:#dc2626;">📤 إجمالي المصروفات (32 بنداً): ${fmtMoney(bm.grossMonthlyExpenses)}</span>
-                <span style="color:#16a34a;">♻️ يخصم مبيعات الهوالك: − ${fmtMoney(bm.scrapAndFirewoodDeducted)}</span>
-                <span style="color:#5b21b6;">🎯 صافي المصروفات الفعلي: ${fmtMoney(bm.netMonthlyExpensesAfterScrap)}</span>
-                <span style="color:#0284c7;">🌲 جذوع مشغلة بالشهر: ${fmtNum(bm.operatedLogsM3, 2)} م³ | قشرة منتجة: ${fmtNum(bm.actualProducedVeneerM3, 2)} م³</span>
+                ${bm.grossMonthlyExpenses > 0 ? `<span style="color:#dc2626;">📤 إجمالي المصروفات (34 بنداً): ${fmtMoney(bm.grossMonthlyExpenses)}</span>` : ''}
+                ${bm.scrapAndFirewoodDeducted > 0 ? `<span style="color:#16a34a;">♻️ يخصم مبيعات الهوالك: − ${fmtMoney(bm.scrapAndFirewoodDeducted)}</span>` : ''}
+                ${bm.netMonthlyExpensesAfterScrap > 0 ? `<span style="color:#5b21b6;">🎯 صافي المصروفات الفعلي: ${fmtMoney(bm.netMonthlyExpensesAfterScrap)}</span>` : ''}
+                ${bm.operatedLogsM3 > 0 || bm.actualProducedVeneerM3 > 0 ? `<span style="color:#0284c7;">🌲 جذوع مشغلة بالشهر: ${fmtNum(bm.operatedLogsM3, 2)} م³ | قشرة منتجة: ${fmtNum(bm.actualProducedVeneerM3, 2)} م³</span>` : ''}
               </div>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -6939,6 +6949,13 @@ function renderFinishedVeneerWarehouse() {
     }
   }
 
+  const activeThicknesses = thicknesses.filter(t =>
+    grades.some(g => {
+      const cd = getCellData(t, g.id);
+      return cd.sheets !== 0 || cd.reservedSoldSheets > 0;
+    })
+  );
+
   const tableClass = matrixCompactMode ? 'matrix-table' : 'matrix-table matrix-normal';
   const canEditWh = canEditWarehouseAndCatalog(currentUser);
   const canEditPrices = canEditWarehousePrices(currentUser);
@@ -7096,15 +7113,16 @@ function renderFinishedVeneerWarehouse() {
             </thead>
 
             <tbody>
-              ${thicknesses.length === 0 ? `
+              ${activeThicknesses.length === 0 ? `
                 <tr>
                   <td colspan="${grades.length + 2}" style="padding:18px;text-align:center;color:var(--text-muted);">
                     <div style="font-size:0.9rem;font-weight:800;margin-bottom:6px;color:var(--text-main);">
-                      الجدول فارغ حالياً وجاهز لإدخال التخانات (قص / سدا) والدرجات الخاصة بكم
+                      لا توجد تخانات بها رصيد حالياً (يتم إخفاء صفوف التخانات ذات الرصيد الصفر تلقائياً حتى يتم إدخال رصيد لأي جودة داخلها)
                     </div>
+                    ${canEditWh ? `<button class="btn btn-sm btn-primary" style="font-weight:900;margin-top:6px;" onclick="openMultiProductionEntryModal()">📥 إضافة كميات إنتاج للمخازن</button>` : ''}
                   </td>
                 </tr>
-              ` : thicknesses.map(t => {
+              ` : activeThicknesses.map(t => {
                 const totalThkSheetsAll = getTotalSheetsForThicknessRowAllWoods(t);
                 const canDeleteThk = totalThkSheetsAll === 0;
                 const isSada = t.direction === 'sada';
@@ -7149,7 +7167,7 @@ function renderFinishedVeneerWarehouse() {
                           📉 عجز (لحين الإضافة)
                         </div>
                       ` : `
-                        <div class="cell-main-qty" style="color:var(--text-muted);font-weight:700;">0</div>
+                        <div class="cell-main-qty" style="color:var(--text-muted);font-weight:700;">—</div>
                       `}
                       ${hasReserved ? `
                         <div style="margin-top:3px;font-size:0.66rem;background:${cell.reservedSoldSheets > cell.availableSheets ? 'rgba(220,38,38,0.14)' : 'rgba(217,119,6,0.15)'};color:${cell.reservedSoldSheets > cell.availableSheets ? '#b91c1c' : '#b45309'};border:1px solid ${cell.reservedSoldSheets > cell.availableSheets ? '#ef4444' : '#f59e0b'};border-radius:5px;padding:2px 5px;font-weight:900;line-height:1.3;" title="${cell.reservedTooltip}">
@@ -7265,13 +7283,13 @@ function renderFinishedVeneerWarehouse() {
             </thead>
 
             <tbody>
-              ${thicknesses.length === 0 ? `
+              ${activeThicknesses.length === 0 ? `
                 <tr>
                   <td colspan="${grades.length + 2}" style="padding:14px;text-align:center;color:var(--text-muted);">
-                    يتكون هذا الجدول أوتوماتيكياً بمجرد إضافة التخانات (قص / سدا) ودرجات الجودة في الجدول العلوي.
+                    يظهر في هذا الجدول فقط التخانات التي تحتوي على رصيد فعلي بالمخزن.
                   </td>
                 </tr>
-              ` : thicknesses.map(t => {
+              ` : activeThicknesses.map(t => {
                 const isSada = t.direction === 'sada';
                 const dirBadgeBg = isSada ? '#0284c7' : '#d97706';
                 const dirBadgeText = isSada ? '📏 سدا' : '✂️ قص';
@@ -7300,6 +7318,7 @@ function renderFinishedVeneerWarehouse() {
                         <span style="font-size:0.68rem;font-weight:700;color:var(--text-muted);">ج</span>
                       </div>
 
+                      ${cell.deficitSheets > 0 || cell.availableSheets > 0 ? `
                       <div style="font-size:0.68rem;padding:2px 4px;border-radius:4px;background:var(--bg-elevated);line-height:1.25;">
                         ${cell.deficitSheets > 0 ? `
                           <span style="color:var(--danger);font-weight:800;">عجز (${fmtNum(cell.deficitSheets, 0)}):</span>
@@ -7309,6 +7328,7 @@ function renderFinishedVeneerWarehouse() {
                           <strong style="color:var(--primary);">${fmtMoney(cell.stockValueByPiece)}</strong>
                         `}
                       </div>
+                      ` : ''}
 
                       ${cell.soldSheets > 0 ? `
                         <div style="font-size:0.65rem;color:var(--success);font-weight:700;margin-top:2px;">
@@ -7606,7 +7626,7 @@ function renderRawMaterialsWarehouse() {
             </tr>
           </thead>
           <tbody>
-            ${(state.rawMaterials || []).map(rm => {
+            ${(state.rawMaterials || []).filter(rm => Number(rm.quantity || 0) !== 0).map(rm => {
               const isLow = Number(rm.quantity) <= Number(rm.minThreshold);
               return `
                 <tr>
@@ -7677,7 +7697,7 @@ function renderScrapWarehouse() {
             </tr>
           </thead>
           <tbody>
-            ${(state.scrapItems || []).map(sc => `
+            ${(state.scrapItems || []).filter(sc => Number(sc.quantity || 0) !== 0).map(sc => `
               <tr>
                 <td><strong>${sc.code}</strong></td>
                 <td>${sc.name}</td>
@@ -7739,7 +7759,7 @@ function renderSparePartsWarehouse() {
             </tr>
           </thead>
           <tbody>
-            ${(state.spareParts || []).map(sp => {
+            ${(state.spareParts || []).filter(sp => Number(sp.quantity || 0) !== 0).map(sp => {
               const isLow = Number(sp.quantity) <= Number(sp.minThreshold);
               return `
                 <tr>
@@ -8941,13 +8961,13 @@ function getOrderStageBadge(order) {
     return `<span class="badge badge-warning">1️⃣ قيد موافقة التنفيذي/المشروعات</span>`;
   }
   if (st === 'pending_warehouse_prep') {
-    return `<span class="badge badge-info">2️⃣ قيد التجهيز بالمخزن (${order.executiveApprovedBy || 'معتمد'})</span>`;
+    return `<span class="badge badge-danger">2️⃣ ⚠️ عجز رصيد بالمخزن — يتطلب موافقة المخزن/الإداري (${order.executiveApprovedBy || 'معتمد'})</span>`;
   }
   if (st === 'pending_accountant_release') {
     if (order.placedInNegativeStock) {
       return `<span class="badge badge-danger">3️⃣ 📉 عجز بالمخزن (موضوعة بالسالب — ${fmtNum(order.totalSheetsCount || 0, 0)} ق) ⬅ بانتظار المحاسب</span>`;
     }
-    return `<span class="badge" style="background:#7c3aed;color:#fff;">3️⃣ جاهز (${order.warehousePrepApprovedBy || 'المخزن'}) ⬅ بانتظار المحاسب</span>`;
+    return `<span class="badge" style="background:#7c3aed;color:#fff;">3️⃣ متوفرة وجاهزة للتجهيز بالمخزن ⬅ بانتظار اعتماد المحاسب</span>`;
   }
   if (st === 'ready_for_car_dispatch') {
     if (loadSum && loadSum.isPartiallyLoaded) {
@@ -9173,6 +9193,11 @@ function renderProduction() {
                             <button class="btn btn-sm btn-danger flash-approval-btn" onclick="openVehicleDispatchVoucherModal('${ord.id}')">
                               ${ls.isPartiallyLoaded ? `🚚 تحميل دفعة من باقي الطلبية (باقي ${fmtNum(ls.totalRemainingSheets, 0)} ق)` : '🚚 صرف الطلبية وإذن السيارة'}
                             </button>
+                            ${ls.isPartiallyLoaded && isExec ? `
+                              <button type="button" class="btn btn-sm" style="background:#b45309;color:#fff;font-weight:900;font-size:0.71rem;" onclick="cancelRemainingUnloadedOrderBalance('${ord.id}')">
+                                👑🚫 إلغاء باقي الطلبية (${fmtNum(ls.totalRemainingSheets, 0)} ق) وضبط الحساب
+                              </button>
+                            ` : ''}
                           `;
                         })() : ''}
 
@@ -9431,6 +9456,11 @@ function renderApprovals() {
                             <button type="button" class="btn btn-sm btn-danger flash-approval-btn" onclick="openVehicleDispatchVoucherModal('${ord.id}')">
                               ${ls.isPartiallyLoaded ? `🚚 تحميل دفعة من باقي الطلبية (باقي ${fmtNum(ls.totalRemainingSheets, 0)} ق)` : '🚚 إذن صرف السيارة'}
                             </button>
+                            ${ls.isPartiallyLoaded && isExec ? `
+                              <button type="button" class="btn btn-sm" style="background:#b45309;color:#fff;font-weight:900;font-size:0.7rem;" onclick="cancelRemainingUnloadedOrderBalance('${ord.id}')">
+                                👑🚫 إلغاء باقي الطلبية (${fmtNum(ls.totalRemainingSheets, 0)} ق) وضبط الحساب
+                              </button>
+                            ` : ''}
                           `;
                         })() : ''}
 
@@ -9517,14 +9547,17 @@ function renderAccounting() {
   const canIssueOrders = canIssuePrepOrders(currentUser);
 
   return `
-    <!-- Top Financial, Checks Under Collection & Pallets Summary Cards -->
+    <!-- Top Financial, Checks Under Collection & Pallets Summary Cards (Only non-zero cards are displayed) -->
     <div class="stats-grid">
+      ${totalDebtsOnClients > 0 ? `
       <div class="stat-card danger">
         <span class="stat-title">إجمالي مديونيات المصنع على العملاء (لنا)</span>
         <div class="stat-value">${fmtMoney(totalDebtsOnClients)}</div>
         <div class="stat-sub">مستحقات واجبة التحصيل من العملاء</div>
       </div>
+      ` : ''}
 
+      ${totalPendingChecksAmount > 0 || pendingChecksList.length > 0 || collectedChecksList.length > 0 ? `
       <div class="stat-card" style="border-right:4px solid #f59e0b;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
           <span class="stat-title">📝 شيكات تحت التحصيل طرف المصنع/البنك</span>
@@ -9539,7 +9572,9 @@ function renderAccounting() {
           تحت التحصيل: <strong>${pendingChecksList.length} شيك</strong> | تم تحصيلها وإضافتها للمدفوعات: <strong style="color:var(--success);">${collectedChecksList.length} شيك (${fmtMoney(totalCollectedChecksAmount)})</strong>
         </div>
       </div>
+      ` : ''}
 
+      ${totalNetPalletsOut !== 0 || totalPalletDepositPaidAll > 0 || totalUnpaidPalletDepositAll > 0 ? `
       <div class="stat-card accent" style="border-right:4px solid #7c3aed;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
           <span class="stat-title" style="color:#6d28d9;font-weight:800;">🛡️ حساب تأمين البالتات الخشبية للعملاء</span>
@@ -9559,12 +9594,15 @@ function renderAccounting() {
           🛡️ محصل بحساب التأمين: <strong style="color:var(--success);">${fmtMoney(totalPalletDepositPaidAll)}</strong> | غير مسدد: <strong style="color:${totalUnpaidPalletDepositAll > 0 ? 'var(--danger)' : 'var(--text-muted)'};">${fmtMoney(totalUnpaidPalletDepositAll)}</strong> | البالتة: <strong>${fmtMoney(defaultPalletPrice)}</strong>
         </div>
       </div>
+      ` : ''}
 
+      ${(Number(tb.cashVault || 0) + Number(tb.bankAccount || 0)) !== 0 ? `
       <div class="stat-card success">
         <span class="stat-title">رصيد خزينة المصنع والبنك (المحصل)</span>
         <div class="stat-value">${fmtMoney(Number(tb.cashVault || 0) + Number(tb.bankAccount || 0))}</div>
         <div class="stat-sub">نقدي بالخزينة: ${fmtMoney(tb.cashVault)} | بالبنك: ${fmtMoney(tb.bankAccount)}</div>
       </div>
+      ` : ''}
     </div>
 
     ${renderSmartFinancialAndPalletAlertsBannerHtml()}
@@ -9579,10 +9617,10 @@ function renderAccounting() {
                 🏦⚖️ منظومة نقطة التعادل الشهرية (${fmtMoney(bm.cfg.targetMonthlyExpenseEgp)} / ${bm.cfg.targetMonthlyRawLogsM3} م³ جذوع ⬅ ${bm.cfg.targetMonthlyVeneerM3} م³ قشرة) والمصروفات وجاري الشركاء
               </div>
               <div style="font-size:0.84rem;font-weight:800;margin-top:4px;display:flex;flex-wrap:wrap;gap:12px;">
-                <span style="color:#dc2626;">📤 إجمالي المصروفات (32 بنداً): ${fmtMoney(bm.grossMonthlyExpenses)}</span>
-                <span style="color:#16a34a;">♻️ يخصم مبيعات الهوالك: − ${fmtMoney(bm.scrapAndFirewoodDeducted)}</span>
-                <span style="color:#5b21b6;">🎯 صافي المصروفات الفعلي: ${fmtMoney(bm.netMonthlyExpensesAfterScrap)}</span>
-                <span style="color:#0284c7;">🌲 جذوع مشغلة بالشهر: ${fmtNum(bm.operatedLogsM3, 2)} م³ | قشرة منتجة: ${fmtNum(bm.actualProducedVeneerM3, 2)} م³</span>
+                ${bm.grossMonthlyExpenses > 0 ? `<span style="color:#dc2626;">📤 إجمالي المصروفات (34 بنداً): ${fmtMoney(bm.grossMonthlyExpenses)}</span>` : ''}
+                ${bm.scrapAndFirewoodDeducted > 0 ? `<span style="color:#16a34a;">♻️ يخصم مبيعات الهوالك: − ${fmtMoney(bm.scrapAndFirewoodDeducted)}</span>` : ''}
+                ${bm.netMonthlyExpensesAfterScrap > 0 ? `<span style="color:#5b21b6;">🎯 صافي المصروفات الفعلي: ${fmtMoney(bm.netMonthlyExpensesAfterScrap)}</span>` : ''}
+                ${bm.operatedLogsM3 > 0 || bm.actualProducedVeneerM3 > 0 ? `<span style="color:#0284c7;">🌲 جذوع مشغلة بالشهر: ${fmtNum(bm.operatedLogsM3, 2)} م³ | قشرة منتجة: ${fmtNum(bm.actualProducedVeneerM3, 2)} م³</span>` : ''}
               </div>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -10149,7 +10187,7 @@ function renderReports() {
     const m3 = posPallets.reduce((s, p) => s + Number(p.volumeM3 || 0), 0);
     const val = posPallets.reduce((s, p) => s + Math.max(0, Number(p.totalValue || 0)), 0);
     return { name: wt.name, palletsCount: posPallets.length, sheets, deficitSheets, m3, val };
-  });
+  }).filter(ws => ws.sheets > 0 || ws.deficitSheets > 0);
 
   return `
     <!-- On-Demand Daily / Weekly / Monthly Production Log Table -->
@@ -12371,6 +12409,20 @@ function submitNewClientOrderPrep(e, andPrintPdf = false, explicitExitMode = '')
 
   state.productionOrders.unshift(newOrder);
 
+  // Rule #3: If created by Executive (not immediate executed), check if finished veneer warehouse has sufficient stock:
+  // If sufficient stock exists, auto-bypass warehouse approval ( goes directly to pending_accountant_release while still appearing for warehouse keeper/admin manager to prepare )!
+  // Only require warehouse keeper/admin manager approval if there is a stock shortage!
+  let autoBypassedWhPrep = false;
+  if (createdByExec && !isImmediateExecuted) {
+    const scInit = checkOrderStockAvailability(newOrder);
+    if (scInit.isReadyToApprove) {
+      newOrder.stage = 'pending_accountant_release';
+      newOrder.warehousePrepApprovedBy = 'تلقائي (الرصيد متوفر بالمخزن)';
+      newOrder.warehousePrepApprovedAt = now;
+      autoBypassedWhPrep = true;
+    }
+  }
+
   if (isImmediateExecuted) {
     if (!skipWarehouseDeduction) {
       ensureOrderStockDeducted(newOrder, currentUser.name, collected.date, true);
@@ -12408,7 +12460,9 @@ function submitNewClientOrderPrep(e, andPrintPdf = false, explicitExitMode = '')
     );
   } else if (createdByExec) {
     saveState(
-      `📦 أمر تجهيز طلبية جديد (${newOrder.orderNumber}) للعميل (${clientObj.name} - ${clientObj.code || ''}) معتمد من ${currentUser.name} — جاهز الآن للمدير الإداري وأمين المخزن لتجهيز الطلبية (${newOrder.totalSheetsCount} قطعة)`
+      autoBypassedWhPrep
+        ? `📦✅ أمر تجهيز طلبية جديد (${newOrder.orderNumber}) للعميل (${clientObj.name} - ${clientObj.code || ''}) معتمد من ${currentUser.name} — الرصيد متوفر بالكامل بالمخزن (مباع منه: ${newOrder.totalSheetsCount} قطعة) فتم تحويله فوراً للمحاسب لاعتماد الصرف وظهوره للمخزن للتجهيز`
+        : `📦⚠️ أمر تجهيز طلبية جديد (${newOrder.orderNumber}) للعميل (${clientObj.name} - ${clientObj.code || ''}) معتمد من ${currentUser.name} — يوجد عجز بالرصيد ويتطلب موافقة المدير الإداري أو أمين المخزن (${newOrder.totalSheetsCount} قطعة)`
     );
   } else {
     saveState(
@@ -13445,12 +13499,22 @@ function saveClientOrderStatementChanges(e, orderId, alsoApproveExecutive = fals
   }
 
   if (alsoApproveExecutive && isFullAdmin(currentUser)) {
-    ord.stage = 'pending_warehouse_prep';
+    const scExec = checkOrderStockAvailability(ord);
     ord.executiveApprovedBy = currentUser.name;
     ord.executiveApprovedAt = ord.updatedAt;
-    if (currentUser) markNotifIdsSeen([`ord_stage_${ord.id}_pending_warehouse_prep`]);
-    closeModal();
-    saveState(`✅ موافقة ${currentUser.name} على بيان الطلبية ${ord.orderNumber} للعميل (${ord.clientName}) بصافي ${fmtMoney(net)} — أصبحت ظاهرة الآن للمدير الإداري وأمين المخزن لتجهيزها`);
+    if (scExec.isReadyToApprove) {
+      ord.stage = 'pending_accountant_release';
+      ord.warehousePrepApprovedBy = 'تلقائي (الرصيد متوفر بالمخزن)';
+      ord.warehousePrepApprovedAt = ord.updatedAt;
+      if (currentUser) markNotifIdsSeen([`ord_stage_${ord.id}_pending_warehouse_prep`, `ord_stage_${ord.id}_pending_accountant_release`]);
+      closeModal();
+      saveState(`✅ موافقة ${currentUser.name} على بيان الطلبية ${ord.orderNumber} للعميل (${ord.clientName}) بصافي ${fmtMoney(net)} — الرصيد متوفر بالمخزن فظهرت للتجهيز بالمخزن وتحولت تلقائياً للمحاسب لاعتماد الصرف`);
+    } else {
+      ord.stage = 'pending_warehouse_prep';
+      if (currentUser) markNotifIdsSeen([`ord_stage_${ord.id}_pending_warehouse_prep`]);
+      closeModal();
+      saveState(`✅ موافقة ${currentUser.name} على بيان الطلبية ${ord.orderNumber} للعميل (${ord.clientName}) بصافي ${fmtMoney(net)} — نظراً لعدم كفاية الرصيد بالمخزن تتطلب موافقة المدير الإداري أو أمين المخزن`);
+    }
     return;
   }
 
@@ -13472,7 +13536,10 @@ function saveClientOrderStatementChanges(e, orderId, alsoApproveExecutive = fals
   );
 }
 
-// STAGE 1 -> STAGE 2: CEO or Projects Manager approves Statement so Admin Manager & Warehouse Keeper can see it
+// STAGE 1 -> STAGE 2 (or directly STAGE 3 if stock is sufficient):
+// When CEO or Projects Manager approves Statement:
+// - If stock is available in finished veneer warehouse, NO approval is required from Admin Manager / Warehouse Keeper; it appears for them to prepare and transfers automatically to Accountant Release!
+// - If stock is NOT sufficient (shortage), it requires Admin Manager / Warehouse Keeper approval.
 function approveOrderExecutive(orderId) {
   if (!canApproveExecutiveStage(currentUser)) {
     alert('⛔ الموافقة على هذه المرحلة مسموحة فقط للمدير التنفيذي أو مدير المشروعات!');
@@ -13481,13 +13548,22 @@ function approveOrderExecutive(orderId) {
   const ord = (state.productionOrders || []).find(o => o.id === orderId);
   if (!ord) return;
   const now = new Date().toISOString();
-  ord.stage = 'pending_warehouse_prep';
+  const sc = checkOrderStockAvailability(ord);
   ord.executiveApprovedBy = currentUser.name;
   ord.executiveApprovedAt = now;
   ord.updatedAt = now;
-  if (currentUser) markNotifIdsSeen([`ord_stage_${ord.id}_pending_warehouse_prep`]);
 
-  saveState(`✅ موافقة ${currentUser.name} على بيان الطلبية (${ord.orderNumber}) للعميل ${ord.clientName} — ظهرت الآن للمدير الإداري وأمين المخزن للتجهيز والموافقة`);
+  if (sc.isReadyToApprove) {
+    ord.stage = 'pending_accountant_release';
+    ord.warehousePrepApprovedBy = 'تلقائي (الرصيد متوفر بالمخزن)';
+    ord.warehousePrepApprovedAt = now;
+    if (currentUser) markNotifIdsSeen([`ord_stage_${ord.id}_pending_warehouse_prep`, `ord_stage_${ord.id}_pending_accountant_release`]);
+    saveState(`✅ موافقة ${currentUser.name} على بيان الطلبية (${ord.orderNumber}) للعميل ${ord.clientName} — الرصيد كافي ومتوفر بالمخزن فظهرت للمدير الإداري وأمين المخزن لتجهيزها وتحولت تلقائياً للمحاسب لاعتماد الصرف بدون انتظار موافقة المخزن`);
+  } else {
+    ord.stage = 'pending_warehouse_prep';
+    if (currentUser) markNotifIdsSeen([`ord_stage_${ord.id}_pending_warehouse_prep`]);
+    saveState(`✅ موافقة ${currentUser.name} على بيان الطلبية (${ord.orderNumber}) للعميل ${ord.clientName} — يوجد عجز بالرصيد (${fmtNum(sc.totalDeficitSheets, 0)} ق) لذا تتطلب موافقة المدير الإداري أو أمين المخزن`);
+  }
 }
 
 // Helper: Immediately deduct order items from the Veneer Quantities Matrix upon warehouse exit/approval (idempotent via ord.stockDeducted)
@@ -14121,9 +14197,16 @@ function openVehicleDispatchVoucherModal(orderId) {
                 </small>
               </div>
               ${(canApproveExecutiveStage(currentUser) || canEditFinancialAndClientRecords(currentUser)) ? `
-                <button type="button" class="btn btn-sm btn-outline" style="border-color:#0f766e;color:#0f766e;font-weight:900;" onclick="openClientOrderStatementModal('${ord.id}')">
-                  ➕ تعديل البيان وإضافة شغل زيادة قبل التحميل
-                </button>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-sm btn-outline" style="border-color:#0f766e;color:#0f766e;font-weight:900;" onclick="openClientOrderStatementModal('${ord.id}')">
+                    ➕ تعديل البيان وإضافة شغل زيادة قبل التحميل
+                  </button>
+                  ${loadSum.isPartiallyLoaded && isFullAdmin(currentUser) ? `
+                    <button type="button" class="btn btn-sm" style="background:#b45309;color:#fff;font-weight:900;" onclick="cancelRemainingUnloadedOrderBalance('${ord.id}')">
+                      👑🚫 إلغاء باقي الطلبية (${fmtNum(loadSum.totalRemainingSheets, 0)} ق) وضبط حساب العميل
+                    </button>
+                  ` : ''}
+                </div>
               ` : ''}
             </div>
 
@@ -15063,6 +15146,157 @@ function submitEditLoadedVehicleDispatchModal(e, orderId, tripIndex = 0) {
   );
 }
 
+// ============================================================================
+// PARTNERS-ONLY: CANCEL REMAINING UNLOADED ORDER BALANCE & ADJUST CLIENT ACCOUNTS
+// (إلغاء باقي الطلبية غير المحمّل عند تراجع العميل عن تحميل الباقي وضبط حسابات العميل أوتوماتيكياً — للشركاء فقط)
+// ============================================================================
+function cancelRemainingUnloadedOrderBalance(orderId) {
+  if (!isFullAdmin(currentUser) && !canApproveExecutiveStage(currentUser)) {
+    alert('⛔ هذه الصلاحية مقصورة حصرياً على الشركاء فقط (المدير التنفيذي ومدير المشروعات) لإلغاء باقي الطلبية وضبط حساب العميل!');
+    return;
+  }
+  const ord = (state.productionOrders || []).find(o => o.id === orderId);
+  if (!ord) return;
+  const loadSum = getOrderLoadingSummary(ord);
+  if (!loadSum.isPartiallyLoaded || loadSum.totalRemainingSheets <= 0) {
+    alert('ℹ️ هذه الطلبية ليس بها باقي كمية غير محمّلة لإلغائه.');
+    return;
+  }
+
+  // Preview new financial amounts based ONLY on what was actually loaded
+  let newSubtotal = 0;
+  const loadedSummaryLines = [];
+  const canceledSummaryLines = [];
+  for (const it of (ord.items || [])) {
+    const req = Math.max(0, Number(it.sheetsCount || 0));
+    const disp = Math.min(req, Math.max(0, Number(it.dispatchedSheetsCount || 0)));
+    const rem = Math.max(0, req - disp);
+    const pr = Math.max(0, Number(it.unitPrice || 0));
+    if (disp > 0) {
+      newSubtotal += +(disp * pr).toFixed(2);
+      loadedSummaryLines.push(`• ${it.thicknessMm} مم (${it.direction === 'sada' ? 'سدا' : 'قص'}) × ${it.gradeName}: تم تحميل (${disp} ق)`);
+    }
+    if (rem > 0) {
+      canceledSummaryLines.push(`• ${it.thicknessMm} مم (${it.direction === 'sada' ? 'سدا' : 'قص'}) × ${it.gradeName}: سيتم إلغاء الباقي (${rem} ق)`);
+    }
+  }
+
+  const oldNet = Number(ord.netTotalAmount || 0);
+  let newDiscAmt = 0;
+  let newDiscPct = 0;
+  if (ord.discountType === 'percent') {
+    newDiscPct = Math.min(100, Math.max(0, Number(ord.discountValue || ord.discountPercent || 0)));
+    newDiscAmt = +((newSubtotal * newDiscPct) / 100).toFixed(2);
+  } else {
+    // Proportional discount if fixed amount was used, capped at newSubtotal
+    const origSub = Math.max(1, Number(ord.subtotalAmount || oldNet || 1));
+    const ratio = Math.min(1, newSubtotal / origSub);
+    newDiscAmt = Math.min(newSubtotal, +(Number(ord.discountAmount || 0) * ratio).toFixed(2));
+    newDiscPct = newSubtotal > 0 ? +((newDiscAmt / newSubtotal) * 100).toFixed(2) : 0;
+  }
+  const delivCost = ord.deliveryMode === 'paid_delivery' ? Math.max(0, Number(ord.deliveryCost || 0)) : 0;
+  const newNet = Math.max(0, +(newSubtotal - newDiscAmt + delivCost).toFixed(2));
+  const diffMoney = +(oldNet - newNet).toFixed(2);
+
+  const confirmMsg =
+    `👑🚫 تأكيد إلغاء باقي الطلبية غير المحمّل للعميل (${ord.clientName}) — الطلبية رقم (${ord.orderNumber}):\n\n` +
+    `📦 إجمالي البيان الأصلي: (${fmtNum(loadSum.totalOrderedSheets, 0)} قطعة)\n` +
+    `🚚 ما تم تحميله فعلياً وخرج من المخزن: (${fmtNum(loadSum.totalLoadedSheets, 0)} قطعة)\n` +
+    `🚫 الباقي الذي تراجع العميل عن تحميله وسيتم إلغاؤه: (${fmtNum(loadSum.totalRemainingSheets, 0)} قطعة)\n\n` +
+    `${canceledSummaryLines.join('\n')}\n\n` +
+    `💰 ضبط حسابات العميل أوتوماتيكياً:\n` +
+    `• صافي الفاتورة القديم (قبل الإلغاء): ${fmtMoney(oldNet)}\n` +
+    `• صافي الفاتورة الجديد (على الكمية المحمّلة فقط): ${fmtMoney(newNet)}\n` +
+    `• قيمة الباقي الملغي التي ستُخصم من مديونية/فاتورة العميل: (-${fmtMoney(diffMoney)})\n\n` +
+    `هل تريد تأكيد إلغاء باقي الطلبية وإغلاق الطلبية وضبط المخازن وحساب العميل فوراً؟`;
+
+  if (!confirm(confirmMsg)) return;
+
+  const now = getMonotonicIso(ord.updatedAt);
+  const updatedItems = [];
+  let finalSheets = 0;
+  let finalArea = 0;
+  let finalVol = 0;
+  let finalSubtotal = 0;
+
+  for (const it of (ord.items || [])) {
+    const origReq = Math.max(0, Number(it.sheetsCount || 0));
+    const disp = Math.min(origReq, Math.max(0, Number(it.dispatchedSheetsCount || 0)));
+    const canceledRem = Math.max(0, origReq - disp);
+    if (disp > 0) {
+      it.originalOrderedSheetsBeforeCancel = origReq;
+      it.canceledRemainingSheets = canceledRem;
+      it.sheetsCount = disp;
+      it.dispatchedSheetsCount = disp;
+      it.remainingUndispatchedSheets = 0;
+      const m = calculateVeneerMetrics(it.lengthCm || 250, it.widthCm || 125, it.thicknessMm || 1.5, disp);
+      it.areaM2 = m.totalAreaM2;
+      it.volumeM3 = m.totalVolumeM3;
+      it.totalItemAmount = +(disp * Number(it.unitPrice || 0)).toFixed(2);
+      updatedItems.push(it);
+      finalSheets += disp;
+      finalArea += m.totalAreaM2;
+      finalVol += m.totalVolumeM3;
+      finalSubtotal += it.totalItemAmount;
+    }
+  }
+
+  ord.items = updatedItems;
+  ord.canceledUnloadedSheetsCount = loadSum.totalRemainingSheets;
+  ord.canceledUnloadedAt = now;
+  ord.canceledUnloadedBy = currentUser.name;
+  ord.totalSheetsCount = finalSheets;
+  ord.totalAreaM2 = +finalArea.toFixed(4);
+  ord.totalVolumeM3 = +finalVol.toFixed(4);
+  ord.subtotalAmount = +finalSubtotal.toFixed(2);
+  ord.discountAmount = newDiscAmt;
+  ord.discountPercent = newDiscPct;
+  if (ord.discountType !== 'percent') {
+    ord.discountValue = newDiscAmt;
+  }
+  ord.netTotalAmount = newNet;
+
+  const paidTowardOrd = Number(ord.paidTowardOrderAmount || ord.financialSettlement?.paidAmount || 0);
+  if (ord.financialSettlement) {
+    ord.financialSettlement.netTotal = newNet;
+    ord.financialSettlement.remainingDebt = Math.max(0, +(newNet - paidTowardOrd).toFixed(2));
+  }
+  const oldDebt = Number(ord.previousDebtAmount || 0);
+  const retPltDed = Number(ord.returnedPalletsDeduction || 0);
+  ord.totalRequiredAmount = +(newNet + oldDebt - retPltDed - paidTowardOrd).toFixed(2);
+  ord.totalRequiredInWords = numberToArabicTafqeet(Math.max(0, ord.totalRequiredAmount));
+
+  const cancelNote = `تم إلغاء باقي الطلبية غير المحمّل (${fmtNum(loadSum.totalRemainingSheets, 0)} قطعة) لتراجع العميل والاكتفاء بالكمية المحمّلة (${fmtNum(finalSheets, 0)} قطعة)`;
+  ord.notes = ord.notes ? `${ord.notes} | ${cancelNote}` : cancelNote;
+
+  // Update car dispatches remainingOrderSheetsAfterTrip = 0 on the last trip
+  if (Array.isArray(ord.carDispatches) && ord.carDispatches.length > 0) {
+    const lastTrip = ord.carDispatches[ord.carDispatches.length - 1];
+    lastTrip.remainingOrderSheetsAfterTrip = 0;
+    if (Array.isArray(lastTrip.loadedItems)) {
+      lastTrip.loadedItems.forEach(li => { li.remainingAfterTripSheets = 0; });
+    }
+    ord.carDispatchVoucher = lastTrip;
+  }
+
+  ord.stage = 'completed';
+  ord.status = 'completed';
+  ord.stockDeducted = true;
+  ord.stockDeductedAt = now;
+  ord.updatedAt = now;
+
+  // Sync linked financial invoice & recalculate client's account chain from Opening Balance
+  syncOrderLinkedFinancialInvoice(ord, ord.orderNumber, now);
+  if (ord.clientId) {
+    recalculateClientAccountChainFromOpeningBalance(ord.clientId, false);
+  }
+
+  closeModal();
+  saveState(
+    `👑🚫 تم إلغاء باقي الطلبية غير المحمّل (${fmtNum(loadSum.totalRemainingSheets, 0)} قطعة) من الطلبية (${ord.orderNumber}) للعميل (${ord.clientName}) بواسطة ${currentUser.name} — تم الاكتفاء بالكمية المحمّلة (${fmtNum(finalSheets, 0)} قطعة) وضبط فاتورة وحسابات العميل والمخزن أوتوماتيكياً`
+  );
+}
+
 // Raw Materials, Scrap & Spare Parts Quick Stock Actions (Mobile-Friendly HTML Modals)
 function adjustRawMaterialStock(rmId, dir) {
   if (!canEditWarehouseAndCatalog(currentUser)) {
@@ -15661,38 +15895,48 @@ function openClientFullHistoryModal(clientId, activeSection = 'all') {
           </div>
         </div>
 
-        <!-- Top Client KPI Summary -->
+        <!-- Top Client KPI Summary (Only non-zero cards are displayed) -->
         <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(190px, 1fr));gap:10px;margin-bottom:16px;">
+          ${m.orders.length > 0 || m.totalDebit > 0 ? `
           <div style="background:var(--bg-elevated);padding:12px;border-radius:10px;border-right:4px solid var(--primary);">
             <small style="color:var(--text-muted);">إجمالي الطلبيات والمسحوبات</small>
             <div style="font-weight:900;font-size:1.05rem;">${m.orders.length} طلبية (${fmtMoney(m.totalDebit)})</div>
           </div>
+          ` : ''}
+          ${m.totalCredit > 0 ? `
           <div style="background:var(--bg-elevated);padding:12px;border-radius:10px;border-right:4px solid var(--success);">
             <small style="color:var(--text-muted);">إجمالي المدفوعات / الدائن</small>
             <div style="font-weight:900;font-size:1.05rem;color:var(--success);">${fmtMoney(m.totalCredit)}</div>
           </div>
+          ` : ''}
+          ${m.netDebt !== 0 ? `
           <div style="background:var(--bg-elevated);padding:12px;border-radius:10px;border-right:4px solid ${m.netDebt > 0 ? 'var(--danger)' : 'var(--success)'};">
             <small style="color:var(--text-muted);">صافي المديونية أو المستحقات</small>
             <div style="font-weight:900;font-size:1.05rem;color:${m.netDebt > 0 ? 'var(--danger)' : 'var(--success)'};">
-              ${m.netDebt > 0 ? 'مدين (عليه): ' + fmtMoney(m.netDebt) : m.netDebt < 0 ? 'دائن (له): ' + fmtMoney(Math.abs(m.netDebt)) : 'خالص (0 ج.م)'}
+              ${m.netDebt > 0 ? 'مدين (عليه): ' + fmtMoney(m.netDebt) : 'دائن (له): ' + fmtMoney(Math.abs(m.netDebt))}
             </div>
           </div>
+          ` : ''}
+          ${m.pendingChecks.length > 0 || m.collectedChecks.length > 0 ? `
           <div style="background:var(--bg-elevated);padding:12px;border-radius:10px;border-right:4px solid #f59e0b;">
             <small style="color:var(--text-muted);">شيكات تحت التحصيل للعميل</small>
             <div style="font-weight:900;font-size:0.95rem;color:#d97706;">
-              ${m.pendingChecks.length} شيك (${fmtMoney(m.pendingChecksAmount)})<br/>
-              <span style="font-size:0.76rem;color:var(--success);">محصل سابقاً: ${m.collectedChecks.length} شيك (${fmtMoney(m.collectedChecksAmount)})</span>
+              ${m.pendingChecks.length > 0 ? `${m.pendingChecks.length} شيك (${fmtMoney(m.pendingChecksAmount)})<br/>` : ''}
+              ${m.collectedChecks.length > 0 ? `<span style="font-size:0.76rem;color:var(--success);">محصل سابقاً: ${m.collectedChecks.length} شيك (${fmtMoney(m.collectedChecksAmount)})</span>` : ''}
             </div>
           </div>
+          ` : ''}
+          ${m.palletsDelivered > 0 || m.palletsReceived > 0 || m.netPalletsAtClient !== 0 || m.netPalletDepositPaid > 0 ? `
           <div style="background:var(--bg-elevated);padding:12px;border-radius:10px;border-right:4px solid #7c3aed;">
             <small style="color:#6d28d9;font-weight:800;">🛡️ حساب تأمين البالتات الخشبية</small>
             <div style="font-weight:900;font-size:0.88rem;line-height:1.45;">
               مسلم له: ${m.palletsDelivered} | مستلم منه: ${m.palletsReceived}<br/>
               <span style="color:#d97706;">طُرفه: ${m.netPalletsAtClient} بالتة × ${fmtMoney(m.palletUnitPrice)} = ${fmtMoney(m.netPalletsValue)}</span><br/>
-              <span style="color:#6d28d9;">🛡️ مسدد بحساب التأمين: ${fmtMoney(m.netPalletDepositPaid)}</span>
+              ${m.netPalletDepositPaid > 0 ? `<span style="color:#6d28d9;">🛡️ مسدد بحساب التأمين: ${fmtMoney(m.netPalletDepositPaid)}</span>` : ''}
               ${m.unpaidPalletDeposit > 0 ? `<br/><span style="color:var(--danger);">متبقي غير مسدد: ${fmtMoney(m.unpaidPalletDeposit)}</span>` : ''}
             </div>
           </div>
+          ` : ''}
         </div>
 
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;align-items:center;">
@@ -15717,11 +15961,18 @@ function openClientFullHistoryModal(clientId, activeSection = 'all') {
                     <span style="color:#16a34a;font-weight:800;">تم تحميل وخصم: ${fmtNum(rls.totalLoadedSheets, 0)} ق (${rls.dispatchesCount} نقلة)</span> |
                     <span style="color:#dc2626;font-weight:900;">باقي للعميل بالمخزن (مباع منه): ${fmtNum(rls.totalRemainingSheets, 0)} قطعة</span>
                   </div>
-                  ${canApproveWarehouseStage(currentUser) ? `
-                    <button type="button" class="btn btn-sm btn-danger" style="font-weight:900;" onclick="openVehicleDispatchVoucherModal('${ro.id}')">
-                      🚚 تحميل دفعة جديدة من باقي الطلبية (${fmtNum(rls.totalRemainingSheets, 0)} ق)
-                    </button>
-                  ` : ''}
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    ${canApproveWarehouseStage(currentUser) ? `
+                      <button type="button" class="btn btn-sm btn-danger" style="font-weight:900;" onclick="openVehicleDispatchVoucherModal('${ro.id}')">
+                        🚚 تحميل دفعة جديدة من باقي الطلبية (${fmtNum(rls.totalRemainingSheets, 0)} ق)
+                      </button>
+                    ` : ''}
+                    ${isFullAdmin(currentUser) ? `
+                      <button type="button" class="btn btn-sm" style="background:#b45309;color:#fff;font-weight:900;" onclick="cancelRemainingUnloadedOrderBalance('${ro.id}')">
+                        👑🚫 إلغاء باقي الطلبية (${fmtNum(rls.totalRemainingSheets, 0)} ق) وضبط حساب العميل
+                      </button>
+                    ` : ''}
+                  </div>
                 </div>
               `).join('')}
             </div>
@@ -15777,6 +16028,9 @@ function openClientFullHistoryModal(clientId, activeSection = 'all') {
                               <button class="btn btn-sm btn-outline" onclick="openClientOrderStatementModal('${o.id}')">📄 البيان</button>
                               ${ols.isPartiallyLoaded && canApproveWarehouseStage(currentUser) ? `
                                 <button class="btn btn-sm btn-danger" style="font-weight:900;" onclick="openVehicleDispatchVoucherModal('${o.id}')">🚚 تحميل الباقي (${fmtNum(ols.totalRemainingSheets, 0)} ق)</button>
+                              ` : ''}
+                              ${ols.isPartiallyLoaded && isFullAdmin(currentUser) ? `
+                                <button class="btn btn-sm" style="background:#b45309;color:#fff;font-weight:900;" onclick="cancelRemainingUnloadedOrderBalance('${o.id}')">👑🚫 إلغاء الباقي (${fmtNum(ols.totalRemainingSheets, 0)} ق)</button>
                               ` : ''}
                               ${isFullAdmin(currentUser) ? `
                                 <button class="btn btn-sm" style="background:#dc2626;color:#fff;font-weight:800;" onclick="openClientPiecePriceAdjustmentModal('${pt.id}', '${o.id}')">💲 تعديل سعر القطعة</button>
@@ -21848,15 +22102,21 @@ function buildVeneerQuantitiesMatrixPrintHtml() {
         <td style="background:${sheets > 0 ? '#f0fdf4' : sheets < 0 ? '#fef2f2' : reservedSoldSheets > 0 ? '#fffbeb' : '#ffffff'};padding:6px 4px;">
           ${sheets < 0 ? `
             <div style="font-weight:900;font-size:14.5px;color:#dc2626;">${fmtNum(deficitSheets, 0)} عجز</div>
+          ` : sheets > 0 ? `
+            <div style="font-weight:900;font-size:15px;color:#0f172a;direction:ltr;">${fmtNum(sheets, 0)}</div>
           ` : `
-            <div style="font-weight:900;font-size:15px;color:${sheets > 0 ? '#0f172a' : '#94a3b8'};direction:ltr;">${fmtNum(sheets, 0)}</div>
+            <div style="font-weight:900;font-size:14px;color:#94a3b8;direction:ltr;">—</div>
           `}
           ${reservedSoldSheets > 0 ? `<div style="font-size:11px;font-weight:900;color:${reservedSoldSheets > availSheets ? '#dc2626' : '#b45309'};margin-top:2px;">مباع منه: ${fmtNum(reservedSoldSheets, 0)}</div>` : ''}
-          ${showM3 ? `<div style="font-size:10.5px;color:${sheets < 0 ? '#dc2626' : '#475569'};direction:ltr;">${fmtNum(Math.abs(m3), 3)} م³</div>` : ''}
-          ${showM2 ? `<div style="font-size:10px;color:${sheets < 0 ? '#dc2626' : '#64748b'};direction:ltr;">${fmtNum(Math.abs(m2), 1)} م²</div>` : ''}
+          ${showM3 && sheets !== 0 ? `<div style="font-size:10.5px;color:${sheets < 0 ? '#dc2626' : '#475569'};direction:ltr;">${fmtNum(Math.abs(m3), 3)} م³</div>` : ''}
+          ${showM2 && sheets !== 0 ? `<div style="font-size:10px;color:${sheets < 0 ? '#dc2626' : '#64748b'};direction:ltr;">${fmtNum(Math.abs(m2), 1)} م²</div>` : ''}
         </td>
       `;
     }).join('');
+
+    if (rowSheets === 0 && rowDeficitSheets === 0 && rowReservedSoldSheets === 0) {
+      return '';
+    }
 
     grandSheets += rowSheets;
     grandDeficitSheets += rowDeficitSheets;
@@ -21940,12 +22200,15 @@ function buildVeneerPricesMatrixPrintHtml() {
     let rowDeficitVal = 0;
     let rowDeficitSheets = 0;
     let rowSalesVal = 0;
+    let rowAvailSheets = 0;
+    let rowReservedSoldSheets = 0;
 
     const cellsHtml = grades.map(g => {
       const matching = inStockPallets.filter(p => matchPalletToThicknessRow(p, t) && matchPalletToGrade(p, g.id));
       const sheets = matching.reduce((s, p) => s + Number(p.sheetsCount || 0), 0);
       const availSheets = sheets > 0 ? sheets : 0;
       const deficitSheets = sheets < 0 ? Math.abs(sheets) : 0;
+      const resInfo = getReservedSoldInfoForCell(t, g.id);
       const unitPrice = getCellUnitPrice(t.id, g.id, t.mm, t.direction);
       const stockValue = +(availSheets * unitPrice).toFixed(2);
       const deficitValue = +(deficitSheets * unitPrice).toFixed(2);
@@ -21958,27 +22221,43 @@ function buildVeneerPricesMatrixPrintHtml() {
       );
       const soldValue = soldMovs.reduce((s, m) => s + Number(m.totalSaleAmount || 0), 0);
 
+      rowAvailSheets += availSheets;
+      rowReservedSoldSheets += resInfo.reservedSoldSheets;
       rowStockVal += stockValue;
       rowDeficitVal += deficitValue;
       rowDeficitSheets += deficitSheets;
       rowSalesVal += soldValue;
-      colTotals[g.id].stockValue += stockValue;
-      colTotals[g.id].deficitValue += deficitValue;
-      colTotals[g.id].deficitSheets += deficitSheets;
-      colTotals[g.id].salesValue += soldValue;
 
-      return `
+      return {
+        gradeId: g.id,
+        stockValue,
+        deficitValue,
+        deficitSheets,
+        soldValue,
+        html: `
         <td style="background:${sheets > 0 ? '#fffbeb' : sheets < 0 ? '#fef2f2' : '#ffffff'};padding:5px 4px;">
           <div style="font-weight:900;font-size:13px;color:#b45309;">${fmtNum(unitPrice, 2)} ج</div>
           ${deficitSheets > 0 ? `
             <div style="font-size:10.5px;color:#dc2626;font-weight:800;">عجز (${fmtNum(deficitSheets, 0)}): <strong>${fmtNum(deficitValue, 0)} ج</strong></div>
-          ` : `
+          ` : availSheets > 0 ? `
             <div style="font-size:10.5px;color:#0f172a;">رصيد (${fmtNum(availSheets, 0)}): <strong>${fmtNum(stockValue, 0)} ج</strong></div>
-          `}
+          ` : ''}
           ${soldValue > 0 ? `<div style="font-size:9.5px;color:#15803d;">مباع: ${fmtNum(soldValue, 0)} ج</div>` : ''}
         </td>
-      `;
-    }).join('');
+      `
+      };
+    });
+
+    if (rowAvailSheets === 0 && rowDeficitSheets === 0 && rowReservedSoldSheets === 0) {
+      return '';
+    }
+
+    cellsHtml.forEach(c => {
+      colTotals[c.gradeId].stockValue += c.stockValue;
+      colTotals[c.gradeId].deficitValue += c.deficitValue;
+      colTotals[c.gradeId].deficitSheets += c.deficitSheets;
+      colTotals[c.gradeId].salesValue += c.soldValue;
+    });
 
     grandStockValue += rowStockVal;
     grandDeficitValue += rowDeficitVal;
@@ -21990,9 +22269,9 @@ function buildVeneerPricesMatrixPrintHtml() {
         <td style="background:${isSada ? '#e0f2fe' : '#fef3c7'};font-weight:900;font-size:12.5px;text-align:right;white-space:nowrap;">
           ${t.mm} مم (${isSada ? 'سدا' : 'قص'})
         </td>
-        ${cellsHtml}
+        ${cellsHtml.map(c => c.html).join('')}
         <td style="background:#f1f5f9;font-weight:900;font-size:11.5px;">
-          <div>رصيد: ${fmtMoney(rowStockVal)}</div>
+          ${rowStockVal > 0 ? `<div>رصيد: ${fmtMoney(rowStockVal)}</div>` : ''}
           ${rowDeficitSheets > 0 ? `<div style="font-size:10px;color:#dc2626;">عجز (${fmtNum(rowDeficitSheets, 0)}): ${fmtMoney(rowDeficitVal)}</div>` : ''}
           ${rowSalesVal > 0 ? `<div style="font-size:10px;color:#15803d;">مباع: ${fmtMoney(rowSalesVal)}</div>` : ''}
         </td>
@@ -22169,7 +22448,7 @@ function printSalesReturnsReportPdf() {
 
 function printRawMaterialsReportPdf() {
   const showPrices = canSeeFinancialPrices();
-  const items = state.rawMaterials || [];
+  const items = (state.rawMaterials || []).filter(rm => Number(rm.quantity || 0) !== 0);
   const bodyHtml = `
     <table class="pdf-report-table">
       <thead>
@@ -22191,19 +22470,19 @@ function printRawMaterialsReportPdf() {
             <td>${rm.category}</td>
             <td><strong>${fmtNum(rm.quantity, 2)}</strong></td>
             <td>${rm.unit}</td>
-            ${showPrices ? `<td>${fmtMoney(rm.unitCost)}</td><td><strong>${fmtMoney(Number(rm.quantity || 0) * Number(rm.unitCost || 0))}</strong></td>` : ''}
+            ${showPrices ? `<td>${fmtMoney(rm.unitCost || rm.costPerUnit)}</td><td><strong>${fmtMoney(Number(rm.quantity || 0) * Number(rm.unitCost || rm.costPerUnit || 0))}</strong></td>` : ''}
             <td>${rm.supplierName || '-'}</td>
           </tr>
         `).join('')}
       </tbody>
     </table>
   `;
-  triggerOfficialReportPdf('🪵 تقرير جرد مخزن الخامات ومستلزمات الإنتاج', `إجمالي الأصناف: ${items.length}`, bodyHtml, false);
+  triggerOfficialReportPdf('🪵 تقرير جرد مخزن الخامات ومستلزمات الإنتاج', `إجمالي الأصناف ذات الرصيد: ${items.length}`, bodyHtml, false);
 }
 
 function printScrapReportPdf() {
   const showPrices = canSeeFinancialPrices();
-  const items = state.scrapItems || [];
+  const items = (state.scrapItems || []).filter(sc => Number(sc.quantity || 0) !== 0);
   const bodyHtml = `
     <table class="pdf-report-table">
       <thead>
@@ -22221,21 +22500,21 @@ function printScrapReportPdf() {
           <tr>
             <td><strong>${sc.code}</strong></td>
             <td><strong>${sc.name}</strong></td>
-            <td>${sc.source}</td>
+            <td>${sc.source || sc.woodTypeName || '-'}</td>
             <td><strong>${fmtNum(sc.quantity, 2)}</strong></td>
             <td>${sc.unit}</td>
-            ${showPrices ? `<td>${fmtMoney(sc.estimatedUnitPrice)}</td><td><strong>${fmtMoney(Number(sc.quantity || 0) * Number(sc.estimatedUnitPrice || 0))}</strong></td>` : ''}
+            ${showPrices ? `<td>${fmtMoney(sc.estimatedUnitPrice || sc.estimatedPricePerUnit)}</td><td><strong>${fmtMoney(Number(sc.quantity || 0) * Number(sc.estimatedUnitPrice || sc.estimatedPricePerUnit || 0))}</strong></td>` : ''}
           </tr>
         `).join('')}
       </tbody>
     </table>
   `;
-  triggerOfficialReportPdf('♻️ تقرير جرد مخزن الهالك ومخلفات التصنيع', `إجمالي الأصناف: ${items.length}`, bodyHtml, false);
+  triggerOfficialReportPdf('♻️ تقرير جرد مخزن الهالك ومخلفات التصنيع', `إجمالي الأصناف ذات الرصيد: ${items.length}`, bodyHtml, false);
 }
 
 function printSparePartsReportPdf() {
   const showPrices = canSeeFinancialPrices();
-  const items = state.spareParts || [];
+  const items = (state.spareParts || []).filter(sp => Number(sp.quantity || 0) !== 0);
   const bodyHtml = `
     <table class="pdf-report-table">
       <thead>
@@ -22254,17 +22533,17 @@ function printSparePartsReportPdf() {
           <tr>
             <td><strong>${sp.code}</strong></td>
             <td><strong>${sp.name}</strong></td>
-            <td>${sp.machine}</td>
+            <td>${sp.machine || sp.machineName || '-'}</td>
             <td><strong>${fmtNum(sp.quantity, 0)}</strong></td>
-            <td>${sp.minStock}</td>
+            <td>${sp.minStock || sp.minThreshold || 0}</td>
             <td>${sp.unit}</td>
-            ${showPrices ? `<td>${fmtMoney(sp.unitCost)}</td><td><strong>${fmtMoney(Number(sp.quantity || 0) * Number(sp.unitCost || 0))}</strong></td>` : ''}
+            ${showPrices ? `<td>${fmtMoney(sp.unitCost || sp.costPerUnit)}</td><td><strong>${fmtMoney(Number(sp.quantity || 0) * Number(sp.unitCost || sp.costPerUnit || 0))}</strong></td>` : ''}
           </tr>
         `).join('')}
       </tbody>
     </table>
   `;
-  triggerOfficialReportPdf('⚙️ تقرير جرد مخزن قطع الغيار والمهمات الفنية', `إجمالي الأصناف: ${items.length}`, bodyHtml, false);
+  triggerOfficialReportPdf('⚙️ تقرير جرد مخزن قطع الغيار والمهمات الفنية', `إجمالي الأصناف ذات الرصيد: ${items.length}`, bodyHtml, false);
 }
 
 function printWarehouseMovementsReportPdf() {
@@ -22542,7 +22821,7 @@ function printGeneralInventoryAndAuditReportPdf() {
     const m2 = posPallets.reduce((s, p) => s + Number(p.areaM2 || 0), 0);
     const val = posPallets.reduce((s, p) => s + Math.max(0, Number(p.totalValue || 0)), 0);
     return { name: wt.name, palletsCount: posPallets.length, sheets, deficitSheets, m3, m2, val };
-  });
+  }).filter(ws => ws.sheets > 0 || ws.deficitSheets > 0);
   const bodyHtml = `
     <h3 style="margin:0 0 6px;font-size:13px;color:#0f766e;">1️⃣ ملخص جرد القشرة الخشبية حسب النوع</h3>
     <table class="pdf-report-table">
@@ -32195,12 +32474,11 @@ setInterval(() => fetchLiveCibExchangeRates(false), 180000);
 
 const ADMIN_CUSTODY_INFLOW_CATEGORIES = [
   { key: 'custody_feed', label: '💵 استلام دفعة عهدة نقدية (تمويل عهدة المدير الإداري)', isScrapOrFirewoodSale: false },
-  { key: 'scrap_sale', label: '♻️ إيراد بيع هوالك وقصاقيص قشرة (يُضاف للعهدة ويُخصم من المصروفات)', isScrapOrFirewoodSale: true },
-  { key: 'firewood_sale', label: '🪵 إيراد بيع خشب حريق (يُضاف للعهدة ويُخصم من المصروفات)', isScrapOrFirewoodSale: true }
+  { key: 'scrap_sale', label: '♻️ إيراد بيع هوالك وقصاقيص قشرة (يُضاف للعهدة ويُخصم من المصروفات)', isScrapOrFirewoodSale: true }
 ];
 
 const ADMIN_CUSTODY_EXPENSE_CATEGORIES = [
-  { key: 'firewood_buy', label: '1️⃣ شراء خشب حريق (بيع وشراء خشب الحريق)' },
+  { key: 'firewood_buy', label: '1️⃣ شراء خشب حريق للغلاية' },
   { key: 'factory_electricity', label: '2️⃣ كهرباء المصنع' },
   { key: 'overtime_timesheet', label: '3️⃣ أجور إضافية والتايم شيت (إضافي ويوميات العمال)' },
   { key: 'solar_fuel', label: '4️⃣ سولار' },
@@ -32209,7 +32487,9 @@ const ADMIN_CUSTODY_EXPENSE_CATEGORIES = [
   { key: 'factory_oils', label: '7️⃣ زيوت للمصنع (للمكن)' },
   { key: 'injuries_medical', label: '8️⃣ إصابات وعلاج' },
   { key: 'tips_gratuities', label: '9️⃣ إكراميات' },
-  { key: 'road_tolls', label: '🔟 كارتات طريق' }
+  { key: 'road_tolls', label: '🔟 كارتات طريق' },
+  { key: 'admin_water', label: '1️⃣1️⃣ المياه' },
+  { key: 'pallet_deposit_refund_admin', label: '1️⃣2️⃣ رد تأمين الطبالي' }
 ];
 
 const ACCOUNTS_MANAGER_EXPENSE_CATEGORIES = [
@@ -32274,8 +32554,9 @@ function getBreakEvenConfig() {
   };
 }
 
-let _adminCustodyModalSubTab = 'custody'; // 'custody' | 'scrap_sale' | 'timesheet'
+let _adminCustodyModalSubTab = 'custody'; // 'custody' | 'scrap_sale' | 'timesheet' | 'settlement'
 let _adminCustodySelectedMonth = '';
+let _adminCustodySettlementFilter = 'unsettled'; // 'unsettled' | 'all' | settlementId
 let _acctExpModalSubTab = 'breakeven'; // 'breakeven' | 'expenses' | 'partners' | 'payroll' | 'admin_custody_view'
 let _acctExpSelectedMonth = '';
 
@@ -32283,35 +32564,56 @@ function getCurrentYearMonthStr() {
   return todayStr().slice(0, 7); // 'YYYY-MM'
 }
 
-function computeAdminCustodyAndTimesheetMetrics(monthFilter = '') {
+function computeAdminCustodyAndTimesheetMetrics(monthFilter = '', settlementScope = '') {
   const allTxs = Array.isArray(state?.adminCustodyTransactions) ? state.adminCustodyTransactions : [];
+  const allSettlements = Array.isArray(state?.adminCustodySettlements) ? state.adminCustodySettlements : [];
   const allTs = Array.isArray(state?.workerTimesheetEntries) ? state.workerTimesheetEntries : [];
   const workers = Array.isArray(state?.workerRoster) ? state.workerRoster : [];
 
-  // Cumulative custody balance across all time
+  // Cumulative custody balance across all time AND active unsettled custody balance
   let allTimeCustodyFeeds = 0;
   let allTimeScrapAndFirewoodSales = 0;
   let allTimeCustodyExpenses = 0;
+  let unsettledCustodyFeeds = 0;
+  let unsettledScrapSalesEgp = 0;
+  let unsettledScrapSalesTon = 0;
+  let unsettledExpenses = 0;
+  const unsettledTxs = [];
 
   for (const tx of allTxs) {
     if (!tx) continue;
     const amt = Math.max(0, Number(tx.amount || 0));
+    const isLocked = Boolean(tx.settlementId || tx.isSettled);
     if (tx.direction === 'in') {
       if (tx.categoryKey === 'scrap_sale' || tx.categoryKey === 'firewood_sale') {
         allTimeScrapAndFirewoodSales += amt;
+        if (!isLocked) {
+          unsettledScrapSalesEgp += amt;
+          unsettledScrapSalesTon += Math.max(0, Number(tx.quantityTon || 0));
+        }
       } else {
         allTimeCustodyFeeds += amt;
+        if (!isLocked) unsettledCustodyFeeds += amt;
       }
     } else {
       allTimeCustodyExpenses += amt;
+      if (!isLocked) unsettledExpenses += amt;
     }
+    if (!isLocked) unsettledTxs.push(tx);
   }
 
-  const currentCustodyBalance = +(allTimeCustodyFeeds + allTimeScrapAndFirewoodSales - allTimeCustodyExpenses).toFixed(2);
+  const currentCustodyBalance = +(unsettledCustodyFeeds + unsettledScrapSalesEgp - unsettledExpenses).toFixed(2);
+  const cumulativeAllTimeCustodyBalance = +(allTimeCustodyFeeds + allTimeScrapAndFirewoodSales - allTimeCustodyExpenses).toFixed(2);
 
-  // Filtered by selected month (or all if monthFilter === 'all')
+  // Filtered by selected month (or all if monthFilter === 'all') and optional settlementScope
   const scopedTxs = allTxs.filter(tx => {
     if (!tx) return false;
+    if (settlementScope === 'unsettled') {
+      return !tx.settlementId && !tx.isSettled;
+    }
+    if (settlementScope && settlementScope !== 'all') {
+      return tx.settlementId === settlementScope;
+    }
     if (!monthFilter || monthFilter === 'all') return true;
     return String(tx.date || '').slice(0, 7) === monthFilter;
   });
@@ -32414,11 +32716,21 @@ function computeAdminCustodyAndTimesheetMetrics(monthFilter = '') {
     wSum.netPayableByAccounts = +Math.max(0, wSum.totalDailyWages + wSum.totalOvertimeAmount + wSum.totalBonus - wSum.totalDeductions - wSum.paidFromAdminCustody).toFixed(2);
   }
 
+  const allExpensesByCategory = Array.from(expensesByCategory.values());
+  const nonZeroExpensesByCategory = allExpensesByCategory.filter(c => Number(c.totalAmount || 0) > 0);
+
   return {
     allTimeCustodyFeeds: +allTimeCustodyFeeds.toFixed(2),
     allTimeScrapAndFirewoodSales: +allTimeScrapAndFirewoodSales.toFixed(2),
     allTimeCustodyExpenses: +allTimeCustodyExpenses.toFixed(2),
     currentCustodyBalance,
+    cumulativeAllTimeCustodyBalance,
+    unsettledCustodyFeeds: +unsettledCustodyFeeds.toFixed(2),
+    unsettledScrapSalesEgp: +unsettledScrapSalesEgp.toFixed(2),
+    unsettledScrapSalesTon: +unsettledScrapSalesTon.toFixed(3),
+    unsettledExpenses: +unsettledExpenses.toFixed(2),
+    unsettledTxs,
+    allSettlements,
     monthCustodyFeeds: +monthCustodyFeeds.toFixed(2),
     monthScrapSalesEgp: +monthScrapSalesEgp.toFixed(2),
     monthScrapSalesTon: +monthScrapSalesTon.toFixed(3),
@@ -32426,7 +32738,8 @@ function computeAdminCustodyAndTimesheetMetrics(monthFilter = '') {
     monthTotalScrapAndFirewoodRevenue: +(monthScrapSalesEgp + monthFirewoodSalesEgp).toFixed(2),
     monthTotalExpenses: +monthTotalExpenses.toFixed(2),
     monthNetAdminExpenseAfterScrap: +(monthTotalExpenses - (monthScrapSalesEgp + monthFirewoodSalesEgp)).toFixed(2),
-    expensesByCategory: Array.from(expensesByCategory.values()),
+    expensesByCategory: allExpensesByCategory,
+    nonZeroExpensesByCategory,
     scopedTxs,
     scopedTs,
     workerSummaries: Array.from(workerSummaryMap.values())
@@ -32583,7 +32896,7 @@ function computeAccountsManagerAndBreakEvenMetrics(monthFilter = '') {
 // ============================================================================
 // 1. WINDOW FOR ADMIN MANAGER CUSTODY, SCRAP SALES & WORKER TIMESHEET
 // ============================================================================
-function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = '') {
+function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = '', settlementFilterOverride = '') {
   if (!canAccessAdminCustodyWindow(currentUser)) {
     alert('⛔ عفواً، هذا الشباك خاص بالمدير الإداري ومدير الحسابات والشركاء فقط.');
     return;
@@ -32591,25 +32904,29 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
   if (subTab) _adminCustodyModalSubTab = subTab;
   if (monthOverride) _adminCustodySelectedMonth = monthOverride;
   if (!_adminCustodySelectedMonth) _adminCustodySelectedMonth = getCurrentYearMonthStr();
+  if (settlementFilterOverride) _adminCustodySettlementFilter = settlementFilterOverride;
 
   const modalRoot = document.getElementById('modal-root');
   if (!modalRoot) return;
 
   const canEdit = canEditAdminCustodyRecords(currentUser);
   const canSeeConfidentialAcct = canAccessAccountsManagerConfidentialWindow(currentUser);
-  const m = computeAdminCustodyAndTimesheetMetrics(_adminCustodySelectedMonth);
+  const effectiveScope = _adminCustodyModalSubTab === 'settlement' ? _adminCustodySettlementFilter : '';
+  const m = computeAdminCustodyAndTimesheetMetrics(_adminCustodySelectedMonth, effectiveScope);
+  const unsettledM = computeAdminCustodyAndTimesheetMetrics('all', 'unsettled');
   const scrapStockItems = state?.scrapItems || [];
+  const allSettlements = Array.isArray(state?.adminCustodySettlements) ? state.adminCustodySettlements : [];
 
   modalRoot.innerHTML = `
     <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
-      <div class="modal-box" style="max-width:1050px;">
+      <div class="modal-box" style="max-width:1060px;">
         <div class="card-header" style="border-bottom:2.5px solid #7c3aed;padding-bottom:12px;">
           <div>
             <div class="card-title" style="color:#5b21b6;font-size:1.12rem;">
               💼♻️ عهدة المدير الإداري ومبيعات الهوالك والتايم شيت (الأجور اليومية والإضافي للعمال)
             </div>
             <small style="color:var(--text-muted);font-weight:700;">
-              تسجيل استلام العهدة، بيع الهوالك وخشب الحريق (تُضاف للعهدة وتُخصم من إجمالي المصروفات)، ومصروفات التشغيل الـ 10، والتايم شيت اليومي للعمال
+              تسجيل استلام العهدة، بيع الهوالك (تُضاف للعهدة وتُخصم من إجمالي المصروفات)، ومصروفات التشغيل الـ 12، والتايم شيت اليومي للعمال، وتقفيل التسويات
             </small>
           </div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
@@ -32618,13 +32935,13 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                 🏦 فتح شباك مدير الحسابات ونقطة التعادل (540,000 ج)
               </button>
             ` : ''}
-            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#b45309,#d97706);color:#fff;font-weight:900;" onclick="printAdminCustodySettlementVoucherPdf('${_adminCustodySelectedMonth}')">
+            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#b45309,#d97706);color:#fff;font-weight:900;" onclick="printAdminCustodySettlementVoucherPdf('${_adminCustodySelectedMonth}', '${_adminCustodySettlementFilter}')">
               ⚖️🖨️ طباعة تسوية العهدة (الهوالك × المصروفات) PDF
             </button>
             <button type="button" class="btn btn-sm btn-primary" onclick="printAdminCustodyAndTimesheetReportPdf('${_adminCustodySelectedMonth}')">
               🖨️ التقرير الشامل PDF
             </button>
-            <button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;font-weight:800;" onclick="sendReportViaWhatsAppImage(() => printAdminCustodySettlementVoucherPdf('${_adminCustodySelectedMonth}'))">
+            <button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;font-weight:800;" onclick="sendReportViaWhatsAppImage(() => printAdminCustodySettlementVoucherPdf('${_adminCustodySelectedMonth}', '${_adminCustodySettlementFilter}'))">
               🖼️ واتساب صورة للتسوية
             </button>
             <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕</button>
@@ -32640,49 +32957,59 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
             <button type="button" class="btn btn-sm ${_adminCustodySelectedMonth === getCurrentYearMonthStr() ? 'btn-primary' : 'btn-outline'}" onclick="openAdminCustodyAndTimesheetWindowModal('', '${getCurrentYearMonthStr()}')">الشهر الحالي</button>
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <span class="badge" style="background:${m.currentCustodyBalance >= 0 ? '#16a34a' : '#dc2626'};color:#fff;font-size:0.88rem;padding:6px 12px;font-weight:900;">
-              💰 الرصيد الفعلي المتبقي في عهدة المدير الإداري الآن: ${fmtMoney(m.currentCustodyBalance)}
+            <span class="badge" style="background:${unsettledM.currentCustodyBalance >= 0 ? '#16a34a' : '#dc2626'};color:#fff;font-size:0.88rem;padding:6px 12px;font-weight:900;">
+              💰 رصيد التسوية الجارية في عهدة المدير الإداري الآن: ${fmtMoney(unsettledM.currentCustodyBalance)}
             </span>
           </div>
         </div>
 
-        <!-- KPI Summary Cards -->
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:10px;margin-bottom:14px;">
-          <div style="background:var(--bg-card);padding:12px;border-radius:10px;border-right:4px solid #0284c7;border:1px solid var(--border-color);">
-            <small style="color:var(--text-muted);font-weight:700;">💵 دفعات العهدة المستلمة (الشهر)</small>
-            <div style="font-weight:900;font-size:1.12rem;color:#0284c7;margin-top:2px;">${fmtMoney(m.monthCustodyFeeds)}</div>
-            <small style="color:var(--text-muted);">إجمالي العهد التراكمي: ${fmtMoney(m.allTimeCustodyFeeds)}</small>
+        <!-- KPI Summary Cards (Only Non-Zero Cards Shown to Keep UI Clean!) -->
+        ${(m.monthCustodyFeeds > 0 || m.monthTotalScrapAndFirewoodRevenue > 0 || m.monthTotalExpenses > 0 || m.monthNetAdminExpenseAfterScrap !== 0) ? `
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:10px;margin-bottom:14px;">
+            ${m.monthCustodyFeeds > 0 ? `
+              <div style="background:var(--bg-card);padding:12px;border-radius:10px;border-right:4px solid #0284c7;border:1px solid var(--border-color);">
+                <small style="color:var(--text-muted);font-weight:700;">💵 دفعات العهدة المستلمة</small>
+                <div style="font-weight:900;font-size:1.12rem;color:#0284c7;margin-top:2px;">${fmtMoney(m.monthCustodyFeeds)}</div>
+                <small style="color:var(--text-muted);">في التسوية الجارية: ${fmtMoney(unsettledM.unsettledCustodyFeeds)}</small>
+              </div>
+            ` : ''}
+            ${m.monthTotalScrapAndFirewoodRevenue > 0 ? `
+              <div style="background:var(--bg-card);padding:12px;border-radius:10px;border-right:4px solid #16a34a;border:1px solid var(--border-color);">
+                <small style="color:var(--text-muted);font-weight:700;">♻️ مبيعات الهوالك (داخلة للعهدة)</small>
+                <div style="font-weight:900;font-size:1.12rem;color:#16a34a;margin-top:2px;">+ ${fmtMoney(m.monthTotalScrapAndFirewoodRevenue)}</div>
+                <small style="color:#16a34a;font-weight:800;">تُخصم من إجمالي المصروفات${m.monthScrapSalesTon > 0 ? ` (${fmtNum(m.monthScrapSalesTon, 3)} طن)` : ''}</small>
+              </div>
+            ` : ''}
+            ${m.monthTotalExpenses > 0 ? `
+              <div style="background:var(--bg-card);padding:12px;border-radius:10px;border-right:4px solid #dc2626;border:1px solid var(--border-color);">
+                <small style="color:var(--text-muted);font-weight:700;">📤 إجمالي مصروفات المدير الإداري</small>
+                <div style="font-weight:900;font-size:1.12rem;color:#dc2626;margin-top:2px;">${fmtMoney(m.monthTotalExpenses)}</div>
+                <small style="color:var(--text-muted);">عدد الحركات: ${m.scopedTxs.filter(x => x.direction === 'out').length} حركة</small>
+              </div>
+            ` : ''}
+            ${m.monthNetAdminExpenseAfterScrap !== 0 ? `
+              <div style="background:var(--bg-card);padding:12px;border-radius:10px;border-right:4px solid #7c3aed;border:1px solid var(--border-color);">
+                <small style="color:var(--text-muted);font-weight:700;">⚖️ صافي مصروفات الإداري بعد خصم بيع الهوالك</small>
+                <div style="font-weight:900;font-size:1.12rem;color:#5b21b6;margin-top:2px;">${fmtMoney(m.monthNetAdminExpenseAfterScrap)}</div>
+                <small style="color:#5b21b6;font-weight:700;">يُرحّل لحساب نقطة التعادل الشهرية</small>
+              </div>
+            ` : ''}
           </div>
-          <div style="background:var(--bg-card);padding:12px;border-radius:10px;border-right:4px solid #16a34a;border:1px solid var(--border-color);">
-            <small style="color:var(--text-muted);font-weight:700;">♻️ مبيعات الهوالك وخشب الحريق (داخلة للعهدة)</small>
-            <div style="font-weight:900;font-size:1.12rem;color:#16a34a;margin-top:2px;">+ ${fmtMoney(m.monthTotalScrapAndFirewoodRevenue)}</div>
-            <small style="color:#16a34a;font-weight:800;">تُخصم من إجمالي المصروفات (${fmtNum(m.monthScrapSalesTon, 3)} طن هالك)</small>
-          </div>
-          <div style="background:var(--bg-card);padding:12px;border-radius:10px;border-right:4px solid #dc2626;border:1px solid var(--border-color);">
-            <small style="color:var(--text-muted);font-weight:700;">📤 إجمالي مصروفات المدير الإداري (الـ 10 بنود)</small>
-            <div style="font-weight:900;font-size:1.12rem;color:#dc2626;margin-top:2px;">${fmtMoney(m.monthTotalExpenses)}</div>
-            <small style="color:var(--text-muted);">عدد الحركات بالشهر: ${m.scopedTxs.filter(x => x.direction === 'out').length} حركة</small>
-          </div>
-          <div style="background:var(--bg-card);padding:12px;border-radius:10px;border-right:4px solid #7c3aed;border:1px solid var(--border-color);">
-            <small style="color:var(--text-muted);font-weight:700;">⚖️ صافي مصروفات الإداري بعد خصم بيع الهوالك</small>
-            <div style="font-weight:900;font-size:1.12rem;color:#5b21b6;margin-top:2px;">${fmtMoney(m.monthNetAdminExpenseAfterScrap)}</div>
-            <small style="color:#5b21b6;font-weight:700;">يُرحّل لحساب نقطة التعادل الشهرية</small>
-          </div>
-        </div>
+        ` : ''}
 
         <!-- Sub-navigation Tabs -->
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;border-bottom:1px solid var(--border-color);padding-bottom:10px;">
           <button type="button" class="btn ${_adminCustodyModalSubTab === 'custody' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openAdminCustodyAndTimesheetWindowModal('custody')">
-            💼 1️⃣ تسجيل مصروفات العهدة (الـ 10 بنود) واستلام العهدة
+            💼 1️⃣ تسجيل مصروفات العهدة (الـ 12 بنداً) واستلام العهدة
           </button>
           <button type="button" class="btn ${_adminCustodyModalSubTab === 'scrap_sale' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openAdminCustodyAndTimesheetWindowModal('scrap_sale')">
-            ♻️🪵 2️⃣ بيع الهوالك وبيع/شراء خشب الحريق
+            ♻️🪵 2️⃣ بيع الهوالك وشراء خشب الحريق
           </button>
           <button type="button" class="btn ${_adminCustodyModalSubTab === 'timesheet' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openAdminCustodyAndTimesheetWindowModal('timesheet')">
-            👷⏱️ 3️⃣ التايم شيت والأجور اليومية والإضافي للعمال (${m.scopedTs.length})
+            👷⏱️ 3️⃣ التايم شيت والأجور اليومية والإضافي للعمال${m.scopedTs.length > 0 ? ` (${m.scopedTs.length})` : ''}
           </button>
           <button type="button" class="btn ${_adminCustodyModalSubTab === 'settlement' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;border-color:#d97706;${_adminCustodyModalSubTab === 'settlement' ? 'background:#d97706;' : 'color:#b45309;'}" onclick="openAdminCustodyAndTimesheetWindowModal('settlement')">
-            ⚖️🖨️ 4️⃣ تسوية عهدة المدير الإداري (مبيعات الهوالك × المصروفات) والطباعة
+            ⚖️🔒 4️⃣ تسوية العهدة وتقفيل التسوية والبدء من جديد${allSettlements.length > 0 ? ` (${allSettlements.length} تسوية مقفلة)` : ''}
           </button>
         </div>
 
@@ -32690,13 +33017,13 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
           ${canEdit ? `
             <form onsubmit="submitAdminCustodyTransactionForm(event)" style="background:rgba(124,58,237,0.06);border:1.5px solid #7c3aed;border-radius:12px;padding:12px 14px;margin-bottom:14px;">
               <div style="font-weight:900;color:#5b21b6;font-size:0.92rem;margin-bottom:10px;">
-                ➕ تسجيل حركة جديدة في عهدة المدير الإداري (صرف بند من البنود الـ 10 أو استلام دفعة عهدة):
+                ➕ تسجيل حركة جديدة في التسوية الجارية لعهدة المدير الإداري (صرف بند من البنود الـ 12 أو استلام دفعة عهدة):
               </div>
               <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;align-items:end;">
                 <div class="form-group" style="margin:0;">
                   <label style="font-weight:800;">نوع الحركة</label>
                   <select id="adm-cust-dir" class="form-control" style="font-weight:900;border-color:#7c3aed;" onchange="toggleAdminCustodyCategoryOptions()">
-                    <option value="out">📤 منصرف من العهدة (مصروفات التشغيل الـ 10)</option>
+                    <option value="out">📤 منصرف من العهدة (مصروفات التشغيل الـ 12)</option>
                     <option value="in">📥 وارد إلى العهدة (استلام عهدة نقدية / بيع هالك)</option>
                   </select>
                 </div>
@@ -32716,7 +33043,7 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                 </div>
                 <div class="form-group" style="margin:0;grid-column: span 2;">
                   <label style="font-weight:800;">📝 البيان / التفاصيل (اختياري)</label>
-                  <input id="adm-cust-notes" class="form-control" placeholder="مثال: فاتورة سولار كلارك / تنزيل حاويتين / كارتات طريق..." />
+                  <input id="adm-cust-notes" class="form-control" placeholder="مثال: فاتورة سولار كلارك / مياه / رد تأمين طبالي..." />
                 </div>
                 <div>
                   <button type="submit" class="btn btn-primary" style="width:100%;background:#7c3aed;border-color:#7c3aed;font-weight:900;padding:10px;">
@@ -32727,20 +33054,22 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
             </form>
           ` : ''}
 
-          <!-- Summary of the 10 Admin Expense Categories -->
-          <div style="margin-bottom:14px;">
-            <div style="font-weight:900;font-size:0.9rem;color:var(--primary);margin-bottom:8px;">
-              📊 تجميع بنود مصروفات عهدة المدير الإداري الـ 10 خلال الفترة (${_adminCustodySelectedMonth}):
+          <!-- Summary of Non-Zero Admin Expense Categories Only -->
+          ${m.nonZeroExpensesByCategory.length > 0 ? `
+            <div style="margin-bottom:14px;">
+              <div style="font-weight:900;font-size:0.9rem;color:var(--primary);margin-bottom:8px;">
+                📊 البنود الفعلية المنصرفة من عهدة المدير الإداري خلال الفترة (${_adminCustodySelectedMonth}):
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:8px;">
+                ${m.nonZeroExpensesByCategory.map(c => `
+                  <div style="background:var(--bg-card);padding:8px 11px;border-radius:9px;border:1.5px solid #7c3aed;display:flex;justify-content:space-between;align-items:center;">
+                    <span style="font-size:0.78rem;font-weight:800;">${c.label}</span>
+                    <strong style="color:#dc2626;font-size:0.86rem;">${fmtMoney(c.totalAmount)}</strong>
+                  </div>
+                `).join('')}
+              </div>
             </div>
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;">
-              ${m.expensesByCategory.map(c => `
-                <div style="background:var(--bg-card);padding:8px 11px;border-radius:9px;border:1px solid ${c.totalAmount > 0 ? '#7c3aed' : 'var(--border-color)'};display:flex;justify-content:space-between;align-items:center;">
-                  <span style="font-size:0.78rem;font-weight:800;">${c.label}</span>
-                  <strong style="color:${c.totalAmount > 0 ? '#dc2626' : 'var(--text-muted)'};font-size:0.86rem;">${fmtMoney(c.totalAmount)}</strong>
-                </div>
-              `).join('')}
-            </div>
-          </div>
+          ` : ''}
 
           <!-- Detailed Custody Ledger Table -->
           <div class="table-responsive" style="max-height:340px;overflow-y:auto;">
@@ -32754,13 +33083,16 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                   <th>البيان والتفاصيل</th>
                   <th>وارد للعهدة (+)</th>
                   <th>منصرف من العهدة (-)</th>
+                  <th>حالة التسوية</th>
                   <th>بواسطة</th>
-                  ${canEdit ? '<th>حذف</th>' : ''}
+                  ${canEdit ? '<th>إجراء</th>' : ''}
                 </tr>
               </thead>
               <tbody>
-                ${m.scopedTxs.length === 0 ? `<tr><td colspan="9" style="text-align:center;padding:18px;color:var(--text-muted);">لا توجد حركات مسجلة في عهدة المدير الإداري خلال هذه الفترة.</td></tr>` : m.scopedTxs.map((tx, idx) => `
-                  <tr style="${tx.direction === 'in' ? 'background:rgba(22,163,74,0.06);' : ''}">
+                ${m.scopedTxs.length === 0 ? `<tr><td colspan="10" style="text-align:center;padding:18px;color:var(--text-muted);">لا توجد حركات مسجلة في عهدة المدير الإداري خلال هذه الفترة.</td></tr>` : m.scopedTxs.map((tx, idx) => {
+                  const isLocked = Boolean(tx.settlementId || tx.isSettled);
+                  return `
+                  <tr style="${isLocked ? 'background:rgba(100,116,139,0.06);' : tx.direction === 'in' ? 'background:rgba(22,163,74,0.06);' : ''}">
                     <td>${idx + 1}</td>
                     <td><strong>${tx.date}</strong></td>
                     <td>
@@ -32770,22 +33102,33 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                     </td>
                     <td><strong>${tx.categoryLabel || '-'}</strong></td>
                     <td>${tx.notes || '-'} ${tx.quantityTon ? `<span class="badge badge-info">الكمية: ${fmtNum(tx.quantityTon, 3)} ${tx.unitLabel || 'طن'}</span>` : ''}</td>
-                    <td><strong style="color:#16a34a;">${tx.direction === 'in' ? '+ ' + fmtMoney(tx.amount) : '-'}</strong></td>
-                    <td><strong style="color:#dc2626;">${tx.direction === 'out' ? '- ' + fmtMoney(tx.amount) : '-'}</strong></td>
+                    <td><strong style="color:#16a34a;">${tx.direction === 'in' ? '+ ' + fmtMoney(tx.amount) : '—'}</strong></td>
+                    <td><strong style="color:#dc2626;">${tx.direction === 'out' ? '- ' + fmtMoney(tx.amount) : '—'}</strong></td>
+                    <td>
+                      ${isLocked
+                        ? `<span class="badge" style="background:#475569;color:#fff;">🔒 مقفلة (${tx.settlementCode || 'تسوية سابقة'})</span>`
+                        : `<span class="badge badge-warning">⏳ تسوية جارية</span>`}
+                    </td>
                     <td><small>${tx.createdBy || 'المدير الإداري'}</small></td>
-                    ${canEdit ? `<td><button type="button" class="btn btn-sm btn-danger" style="padding:2px 7px;" onclick="deleteAdminCustodyTransaction('${tx.id}')">🗑️</button></td>` : ''}
+                    ${canEdit ? `
+                      <td>
+                        ${isLocked
+                          ? `<span title="لا يمكن تعديل أو حذف بند بعد تقفيل التسوية" style="font-size:0.75rem;color:var(--text-muted);font-weight:800;">🔒 مقفل</span>`
+                          : `<button type="button" class="btn btn-sm btn-danger" style="padding:2px 7px;" onclick="deleteAdminCustodyTransaction('${tx.id}')">🗑️</button>`}
+                      </td>
+                    ` : ''}
                   </tr>
-                `).join('')}
+                `;}).join('')}
               </tbody>
             </table>
           </div>
         ` : _adminCustodyModalSubTab === 'scrap_sale' ? `
           <div style="background:rgba(22,163,74,0.07);border:1.5px solid #16a34a;border-radius:12px;padding:12px 14px;margin-bottom:14px;">
             <div style="font-weight:900;color:#15803d;font-size:0.94rem;margin-bottom:4px;">
-              ♻️🪵 منظومة بيع الهوالك والقصاقيص وبيع/شراء خشب الحريق (بمعرفة المدير الإداري):
+              ♻️🪵 منظومة بيع الهوالك والقصاقيص وشراء خشب الحريق للغلاية (بمعرفة المدير الإداري):
             </div>
             <small style="color:var(--text-main);font-weight:700;display:block;margin-bottom:10px;">
-              • أي مبلغ يدخل من <strong>بيع الهوالك</strong> أو <strong>بيع خشب الحريق</strong> يدخل فوراً في رصيد عهدة المدير الإداري، وفي نفس الوقت <strong>يُخصم تلقائياً من إجمالي المصروفات الشهرية (الـ 540,000 ج.م)</strong> لتخفيض التكلفة والوصول لنقطة التعادل أسرع!
+              • أي مبلغ يدخل من <strong>بيع الهوالك والقصاقيص</strong> يدخل فوراً في رصيد عهدة المدير الإداري، وفي نفس الوقت <strong>يُخصم تلقائياً من إجمالي المصروفات الشهرية (الـ 540,000 ج.م)</strong> لتخفيض التكلفة والوصول لنقطة التعادل أسرع! (بينما خشب الحريق يتم شراؤه للمصنع فقط كمصروف).
             </small>
 
             ${canEdit ? `
@@ -32795,7 +33138,6 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                     <label style="font-weight:800;">نوع العملية</label>
                     <select id="adm-scr-type" class="form-control" style="font-weight:900;border-color:#16a34a;">
                       <option value="scrap_sale">♻️ بيع هوالك وقصاقيص قشرة (إيراد يدخل العهدة ويُخصم من المصروفات)</option>
-                      <option value="firewood_sale">🪵 بيع خشب حريق (إيراد يدخل العهدة ويُخصم من المصروفات)</option>
                       <option value="firewood_buy">🔥 شراء خشب حريق للمصنع (مصروف يُخصم من العهدة)</option>
                     </select>
                   </div>
@@ -32803,7 +33145,7 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                     <label style="font-weight:800;">خصم الكمية من مخزن الهالك (اختياري)</label>
                     <select id="adm-scr-item-id" class="form-control" style="font-weight:700;">
                       <option value="">-- بدون خصم من صنف محدد / بيع مباشر --</option>
-                      ${scrapStockItems.map(sc => `<option value="${sc.id}">${sc.name} (المتاح: ${fmtNum(sc.quantity, 3)} ${sc.unit || 'طن'})</option>`).join('')}
+                      ${scrapStockItems.filter(sc => Number(sc.quantity || 0) > 0).map(sc => `<option value="${sc.id}">${sc.name} (المتاح: ${fmtNum(sc.quantity, 3)} ${sc.unit || 'طن'})</option>`).join('')}
                     </select>
                   </div>
                   <div class="form-group" style="margin:0;">
@@ -32847,28 +33189,30 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                   <th>إجمالي المبلغ</th>
                   <th>التأثير على العهدة والمصروفات</th>
                   <th>البيان</th>
-                  <th>بواسطة</th>
-                  ${canEdit ? '<th>حذف</th>' : ''}
+                  <th>حالة التسوية</th>
+                  ${canEdit ? '<th>إجراء</th>' : ''}
                 </tr>
               </thead>
               <tbody>
-                ${m.scopedTxs.filter(x => ['scrap_sale', 'firewood_sale', 'firewood_buy'].includes(x.categoryKey)).map((tx, idx) => `
+                ${m.scopedTxs.filter(x => ['scrap_sale', 'firewood_buy'].includes(x.categoryKey)).map((tx, idx) => {
+                  const isLocked = Boolean(tx.settlementId || tx.isSettled);
+                  return `
                   <tr>
                     <td>${idx + 1}</td>
                     <td><strong>${tx.date}</strong></td>
                     <td><strong>${tx.categoryLabel}</strong></td>
-                    <td>${tx.quantityTon ? `${fmtNum(tx.quantityTon, 3)} طن` : '-'}</td>
+                    <td>${tx.quantityTon ? `${fmtNum(tx.quantityTon, 3)} طن` : '—'}</td>
                     <td><strong style="color:${tx.direction === 'in' ? '#16a34a' : '#dc2626'};">${fmtMoney(tx.amount)}</strong></td>
                     <td>
                       ${tx.direction === 'in'
                         ? `<span class="badge badge-success">➕ دخل العهدة وخُصم من مصروفات الـ 540,000 ج</span>`
-                        : `<span class="badge badge-danger">➖ مصروف خُصم من العهدة</span>`}
+                        : `<span class="badge badge-danger">➖ مصروف شراء خشب حريق خُصم من العهدة</span>`}
                     </td>
-                    <td>${tx.notes || '-'}</td>
-                    <td>${tx.createdBy || '-'}</td>
-                    ${canEdit ? `<td><button type="button" class="btn btn-sm btn-danger" style="padding:2px 7px;" onclick="deleteAdminCustodyTransaction('${tx.id}')">🗑️</button></td>` : ''}
+                    <td>${tx.notes || '—'}</td>
+                    <td>${isLocked ? `<span class="badge" style="background:#475569;color:#fff;">🔒 مقفلة (${tx.settlementCode || ''})</span>` : `<span class="badge badge-warning">⏳ جارية</span>`}</td>
+                    ${canEdit ? `<td>${isLocked ? '<span style="font-size:0.75rem;color:var(--text-muted);">🔒 مقفل</span>' : `<button type="button" class="btn btn-sm btn-danger" style="padding:2px 7px;" onclick="deleteAdminCustodyTransaction('${tx.id}')">🗑️</button>`}</td>` : ''}
                   </tr>
-                `).join('') || `<tr><td colspan="9" style="text-align:center;padding:16px;color:var(--text-muted);">لا توجد عمليات بيع هوالك أو خشب حريق مسجلة في هذه الفترة.</td></tr>`}
+                `;}).join('') || `<tr><td colspan="9" style="text-align:center;padding:16px;color:var(--text-muted);">لا توجد عمليات بيع هوالك أو شراء خشب حريق مسجلة في هذه الفترة.</td></tr>`}
               </tbody>
             </table>
           </div>
@@ -33024,58 +33368,77 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
             </table>
           </div>
         ` : `
-          <!-- Tab 4: Formal Custody Settlement Between Scrap Sales, Custody Feeds & Expenses (Printable) -->
+          <!-- Tab 4: Formal Custody Settlement Between Scrap Sales, Custody Feeds & Expenses + Close & Start Fresh Settlement -->
           <div style="background:linear-gradient(135deg,rgba(217,119,6,0.08),rgba(124,58,237,0.06));border:2px solid #d97706;border-radius:14px;padding:14px 16px;margin-bottom:14px;">
             <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
               <div>
                 <div style="font-weight:900;color:#b45309;font-size:1.02rem;">
-                  ⚖️📄 محضر وكشف تسوية عهدة المدير الإداري (المقاصة بين مبيعات الهوالك والعهد المستلمة وبين المصروفات) — فترة (${_adminCustodySelectedMonth}):
+                  ⚖️📄 محضر وكشف تسوية عهدة المدير الإداري (${_adminCustodySettlementFilter === 'unsettled' ? 'التسوية الحالية المفتوحة' : _adminCustodySettlementFilter === 'all' ? 'شامل كل التسويات' : (allSettlements.find(s => s.id === _adminCustodySettlementFilter)?.title || 'تسوية مقفلة')}):
                 </div>
                 <small style="color:var(--text-muted);font-weight:700;">
-                  مقارنة تفصيلية بين كل ما دخل عهدة المدير الإداري من (بيع الهوالك والقصاقيص + بيع خشب الحريق + دفعات العهدة) مقابل إجمالي ما صرفه في البنود الـ 10
+                  مقارنة تفصيلية بين ما دخل عهدة المدير الإداري من (بيع الهوالك والقصاقيص + دفعات العهدة) مقابل ما صرفه في البنود الفعلية (لا يظهر أي بند قيمته صفر)
                 </small>
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <button type="button" class="btn btn-primary" style="background:#b45309;border-color:#b45309;font-weight:900;" onclick="printAdminCustodySettlementVoucherPdf('${_adminCustodySelectedMonth}')">
-                  🖨️ طباعة محضر تسوية العهدة رسمي (PDF)
+                ${canEdit && unsettledM.unsettledTxs.length > 0 ? `
+                  <button type="button" class="btn btn-danger" style="font-weight:900;background:linear-gradient(135deg,#dc2626,#b91c1c);" onclick="closeCurrentAdminCustodySettlementAndStartNew()">
+                    🔒 تقفيل التسوية الحالية (${unsettledM.unsettledTxs.length} حركة) والبدء من جديد
+                  </button>
+                ` : ''}
+                <button type="button" class="btn btn-primary" style="background:#b45309;border-color:#b45309;font-weight:900;" onclick="printAdminCustodySettlementVoucherPdf('${_adminCustodySelectedMonth}', '${_adminCustodySettlementFilter}')">
+                  🖨️ طباعة التسوية المعروضة PDF
                 </button>
-                <button type="button" class="btn" style="background:#0284c7;color:#fff;font-weight:900;" onclick="sendReportViaWhatsAppImage(() => printAdminCustodySettlementVoucherPdf('${_adminCustodySelectedMonth}'))">
-                  🖼️ إرسال التسوية واتساب صورة
+                <button type="button" class="btn" style="background:#0284c7;color:#fff;font-weight:900;" onclick="sendReportViaWhatsAppImage(() => printAdminCustodySettlementVoucherPdf('${_adminCustodySelectedMonth}', '${_adminCustodySettlementFilter}'))">
+                  🖼️ واتساب صورة للتسوية
                 </button>
-                <button type="button" class="btn" style="background:#25D366;color:#fff;font-weight:900;" onclick="sendReportViaWhatsApp(() => printAdminCustodySettlementVoucherPdf('${_adminCustodySelectedMonth}'))">
-                  📄 إرسال التسوية واتساب PDF
+                <button type="button" class="btn" style="background:#25D366;color:#fff;font-weight:900;" onclick="sendReportViaWhatsApp(() => printAdminCustodySettlementVoucherPdf('${_adminCustodySelectedMonth}', '${_adminCustodySettlementFilter}'))">
+                  📄 واتساب PDF للتسوية
                 </button>
               </div>
             </div>
 
-            <!-- Two-Column Side-by-Side Comparison: Inflows (Scrap Sales + Custody Feeds) vs Outflows (10 Expense Categories) -->
+            <!-- Filter Bar Between Active Unsettled vs Closed Archive Settlements -->
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--bg-surface);padding:8px 12px;border-radius:10px;border:1px solid var(--border-color);margin-bottom:12px;">
+              <strong style="font-size:0.82rem;color:#b45309;">📂 عرض التسوية:</strong>
+              <button type="button" class="btn btn-sm ${_adminCustodySettlementFilter === 'unsettled' ? 'btn-primary' : 'btn-outline'}" style="font-weight:800;" onclick="openAdminCustodyAndTimesheetWindowModal('settlement', '', 'unsettled')">
+                ⏳ التسوية الحالية المفتوحة (${unsettledM.unsettledTxs.length} حركة)
+              </button>
+              ${allSettlements.map(st => `
+                <button type="button" class="btn btn-sm ${_adminCustodySettlementFilter === st.id ? 'btn-primary' : 'btn-outline'}" style="font-weight:800;" onclick="openAdminCustodyAndTimesheetWindowModal('settlement', '', '${st.id}')">
+                  🔒 ${st.code} (${st.closedDate})
+                </button>
+              `).join('')}
+              <button type="button" class="btn btn-sm ${_adminCustodySettlementFilter === 'all' ? 'btn-primary' : 'btn-outline'}" onclick="openAdminCustodyAndTimesheetWindowModal('settlement', '', 'all')">
+                📊 كل الحركات بالشهر
+              </button>
+            </div>
+
+            <!-- Two-Column Side-by-Side Comparison: Inflows (Scrap Sales + Custody Feeds) vs Outflows (Non-Zero Expense Categories Only) -->
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-bottom:14px;">
-              <!-- Right Column: Inflows (Scrap Sales + Firewood Sales + Custody Feeds) -->
+              <!-- Right Column: Inflows (Scrap Sales + Custody Feeds — hide zero lines) -->
               <div style="background:var(--bg-card);padding:12px 14px;border-radius:12px;border:2px solid #16a34a;">
                 <div style="font-weight:900;color:#15803d;font-size:0.94rem;margin-bottom:8px;border-bottom:1px solid var(--border-color);padding-bottom:6px;">
-                  📥 أولاً: إجمالي الوارد لعهدة المدير الإداري (مبيعات الهوالك + دفعات العهدة)
+                  📥 أولاً: إجمالي الوارد لعهدة المدير الإداري في هذه التسوية
                 </div>
                 <div style="display:flex;flex-direction:column;gap:7px;font-size:0.86rem;">
-                  <div style="display:flex;justify-content:space-between;padding:7px 10px;background:rgba(22,163,74,0.08);border-radius:8px;">
-                    <span>♻️ إيراد بيع الهوالك والقصاقيص (${fmtNum(m.monthScrapSalesTon, 3)} طن):</span>
-                    <strong style="color:#15803d;">+ ${fmtMoney(m.monthScrapSalesEgp)}</strong>
-                  </div>
-                  <div style="display:flex;justify-content:space-between;padding:7px 10px;background:rgba(22,163,74,0.08);border-radius:8px;">
-                    <span>🪵 إيراد بيع خشب الحريق:</span>
-                    <strong style="color:#15803d;">+ ${fmtMoney(m.monthFirewoodSalesEgp)}</strong>
-                  </div>
-                  <div style="display:flex;justify-content:space-between;padding:7px 10px;background:rgba(22,163,74,0.16);border-radius:8px;font-weight:900;">
-                    <span>= إجمالي حصيلة بيع الهوالك وخشب الحريق:</span>
-                    <strong style="color:#15803d;">${fmtMoney(m.monthTotalScrapAndFirewoodRevenue)}</strong>
-                  </div>
-                  <div style="display:flex;justify-content:space-between;padding:7px 10px;background:var(--bg-elevated);border-radius:8px;">
-                    <span>💵 دفعات العهدة النقدية المستلمة من الإدارة/الحسابات:</span>
-                    <strong style="color:#0284c7;">+ ${fmtMoney(m.monthCustodyFeeds)}</strong>
-                  </div>
-                  <div style="display:flex;justify-content:space-between;padding:9px 12px;background:#16a34a;color:#fff;border-radius:8px;font-weight:900;font-size:0.94rem;">
-                    <span>📥 إجمالي الوارد للعهدة في الفترة:</span>
-                    <strong>${fmtMoney(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds)}</strong>
-                  </div>
+                  ${m.monthScrapSalesEgp > 0 ? `
+                    <div style="display:flex;justify-content:space-between;padding:7px 10px;background:rgba(22,163,74,0.08);border-radius:8px;">
+                      <span>♻️ إيراد بيع الهوالك والقصاقيص${m.monthScrapSalesTon > 0 ? ` (${fmtNum(m.monthScrapSalesTon, 3)} طن)` : ''}:</span>
+                      <strong style="color:#15803d;">+ ${fmtMoney(m.monthScrapSalesEgp)}</strong>
+                    </div>
+                  ` : ''}
+                  ${m.monthCustodyFeeds > 0 ? `
+                    <div style="display:flex;justify-content:space-between;padding:7px 10px;background:var(--bg-elevated);border-radius:8px;">
+                      <span>💵 دفعات العهدة النقدية المستلمة / المرحّلة:</span>
+                      <strong style="color:#0284c7;">+ ${fmtMoney(m.monthCustodyFeeds)}</strong>
+                    </div>
+                  ` : ''}
+                  ${(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds) > 0 ? `
+                    <div style="display:flex;justify-content:space-between;padding:9px 12px;background:#16a34a;color:#fff;border-radius:8px;font-weight:900;font-size:0.94rem;">
+                      <span>📥 إجمالي الوارد للعهدة في هذه التسوية:</span>
+                      <strong>${fmtMoney(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds)}</strong>
+                    </div>
+                  ` : `<div style="padding:10px;text-align:center;color:var(--text-muted);font-weight:700;">لا توجد مبالغ واردة مسجلة في هذه التسوية بعد.</div>`}
                 </div>
               </div>
 
@@ -33085,78 +33448,199 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                   📤 ثانياً: إجمالي المنصرف من العهدة وصافي التسوية النهائية
                 </div>
                 <div style="display:flex;flex-direction:column;gap:7px;font-size:0.86rem;">
-                  <div style="display:flex;justify-content:space-between;padding:7px 10px;background:rgba(220,38,38,0.08);border-radius:8px;font-weight:900;">
-                    <span>📤 إجمالي مصروفات المدير الإداري (الـ 10 بنود):</span>
-                    <strong style="color:#dc2626;">− ${fmtMoney(m.monthTotalExpenses)}</strong>
-                  </div>
-                  <div style="display:flex;justify-content:space-between;padding:7px 10px;background:var(--bg-elevated);border-radius:8px;font-weight:800;">
-                    <span>⚖️ صافي المقاصة (مبيعات الهوالك − المصروفات):</span>
-                    <strong style="color:${(m.monthTotalScrapAndFirewoodRevenue - m.monthTotalExpenses) >= 0 ? '#16a34a' : '#dc2626'};">
-                      ${(m.monthTotalScrapAndFirewoodRevenue - m.monthTotalExpenses) >= 0
-                        ? `فائض هوالك فوق المصروفات: +${fmtMoney(m.monthTotalScrapAndFirewoodRevenue - m.monthTotalExpenses)}`
-                        : `صافي مصروفات بعد خصم الهوالك: ${fmtMoney(m.monthNetAdminExpenseAfterScrap)}`}
-                    </strong>
-                  </div>
+                  ${m.monthTotalExpenses > 0 ? `
+                    <div style="display:flex;justify-content:space-between;padding:7px 10px;background:rgba(220,38,38,0.08);border-radius:8px;font-weight:900;">
+                      <span>📤 إجمالي مصروفات المدير الإداري (${m.nonZeroExpensesByCategory.length} بند فعلي):</span>
+                      <strong style="color:#dc2626;">− ${fmtMoney(m.monthTotalExpenses)}</strong>
+                    </div>
+                  ` : ''}
+                  ${(m.monthTotalScrapAndFirewoodRevenue > 0 || m.monthTotalExpenses > 0) ? `
+                    <div style="display:flex;justify-content:space-between;padding:7px 10px;background:var(--bg-elevated);border-radius:8px;font-weight:800;">
+                      <span>⚖️ صافي المقاصة (مبيعات الهوالك − المصروفات):</span>
+                      <strong style="color:${(m.monthTotalScrapAndFirewoodRevenue - m.monthTotalExpenses) >= 0 ? '#16a34a' : '#dc2626'};">
+                        ${(m.monthTotalScrapAndFirewoodRevenue - m.monthTotalExpenses) >= 0
+                          ? `فائض هوالك فوق المصروفات: +${fmtMoney(m.monthTotalScrapAndFirewoodRevenue - m.monthTotalExpenses)}`
+                          : `صافي مصروفات بعد خصم الهوالك: ${fmtMoney(m.monthNetAdminExpenseAfterScrap)}`}
+                      </strong>
+                    </div>
+                  ` : ''}
                   <div style="display:flex;justify-content:space-between;padding:9px 12px;background:${(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds - m.monthTotalExpenses) >= 0 ? 'rgba(22,163,74,0.14)' : 'rgba(220,38,38,0.14)'};border:1.5px solid ${(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds - m.monthTotalExpenses) >= 0 ? '#16a34a' : '#dc2626'};border-radius:8px;font-weight:900;">
-                    <span>📌 صافي تسوية الفترة (الوارد + الهوالك − المصروفات):</span>
+                    <span>📌 صافي هذه التسوية (الوارد + الهوالك − المصروفات):</span>
                     <strong style="color:${(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds - m.monthTotalExpenses) >= 0 ? '#15803d' : '#b91c1c'};">
                       ${(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds - m.monthTotalExpenses) >= 0
                         ? `متبقي طرف المدير الإداري: ${fmtMoney(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds - m.monthTotalExpenses)}`
                         : `مستحق للمدير الإداري (عجز عهدة): ${fmtMoney(Math.abs(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds - m.monthTotalExpenses))}`}
                     </strong>
                   </div>
-                  <div style="display:flex;justify-content:space-between;padding:9px 12px;background:#5b21b6;color:#fff;border-radius:8px;font-weight:900;font-size:0.94rem;">
-                    <span>💰 الرصيد التراكمي النهائي للعهدة حتى اليوم:</span>
-                    <strong>${fmtMoney(m.currentCustodyBalance)} (${m.currentCustodyBalance >= 0 ? 'بطرف الإداري' : 'مستحق للإداري'})</strong>
-                  </div>
                 </div>
               </div>
             </div>
 
-            <!-- Side-by-Side Tables: Scrap Sales vs 10 Expense Categories -->
+            <!-- Side-by-Side Tables: Scrap Sales vs Non-Zero Expense Categories Only -->
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;">
               <div>
-                <div style="font-weight:900;color:#15803d;font-size:0.86rem;margin-bottom:6px;">♻️ بيان مبيعات الهوالك وخشب الحريق والعهد المستلمة:</div>
+                <div style="font-weight:900;color:#15803d;font-size:0.86rem;margin-bottom:6px;">♻️ بيان مبيعات الهوالك والعهد المستلمة في هذه التسوية:</div>
                 <div class="table-responsive" style="max-height:230px;overflow-y:auto;">
                   <table>
                     <thead><tr><th>التاريخ</th><th>البيان</th><th>الوزن</th><th>المبلغ (+)</th></tr></thead>
                     <tbody>
-                      ${m.scopedTxs.filter(x => x.direction === 'in').map(tx => `
+                      ${m.scopedTxs.filter(x => x.direction === 'in' && Number(x.amount || 0) > 0).map(tx => `
                         <tr>
                           <td><strong>${tx.date}</strong></td>
                           <td>${tx.categoryLabel}${tx.notes ? ' — ' + tx.notes : ''}</td>
-                          <td>${tx.quantityTon ? fmtNum(tx.quantityTon, 3) + ' طن' : '-'}</td>
+                          <td>${tx.quantityTon ? fmtNum(tx.quantityTon, 3) + ' طن' : '—'}</td>
                           <td><strong style="color:#16a34a;">+ ${fmtMoney(tx.amount)}</strong></td>
                         </tr>
-                      `).join('') || `<tr><td colspan="4" style="text-align:center;color:var(--text-muted);">لا توجد مبيعات هوالك أو دفعات عهدة في هذه الفترة</td></tr>`}
+                      `).join('') || `<tr><td colspan="4" style="text-align:center;color:var(--text-muted);">لا توجد مبيعات هوالك أو دفعات عهدة في هذه التسوية</td></tr>`}
                     </tbody>
                   </table>
                 </div>
               </div>
 
               <div>
-                <div style="font-weight:900;color:#b91c1c;font-size:0.86rem;margin-bottom:6px;">📤 بيان بنود المصروفات الـ 10 المنصرفة من العهدة:</div>
+                <div style="font-weight:900;color:#b91c1c;font-size:0.86rem;margin-bottom:6px;">📤 بيان بنود المصروفات الفعلية المنصرفة في هذه التسوية (بدون البنود الصفرية):</div>
                 <div class="table-responsive" style="max-height:230px;overflow-y:auto;">
                   <table>
                     <thead><tr><th>البند</th><th>الحركات</th><th>الإجمالي (-)</th></tr></thead>
                     <tbody>
-                      ${m.expensesByCategory.map(c => `
+                      ${m.nonZeroExpensesByCategory.map(c => `
                         <tr>
                           <td><strong>${c.label}</strong></td>
                           <td>${c.count}</td>
-                          <td><strong style="color:${c.totalAmount > 0 ? '#dc2626' : 'var(--text-muted)'};">${fmtMoney(c.totalAmount)}</strong></td>
+                          <td><strong style="color:#dc2626;">${fmtMoney(c.totalAmount)}</strong></td>
+                        </tr>
+                      `).join('') || `<tr><td colspan="3" style="text-align:center;color:var(--text-muted);">لا توجد بنود منصرفة في هذه التسوية بعد</td></tr>`}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <!-- Closed Settlements History Table (Print & WhatsApp Each Settlement Individually) -->
+            ${allSettlements.length > 0 ? `
+              <div style="margin-top:16px;padding-top:12px;border-top:2px dashed #d97706;">
+                <div style="font-weight:900;color:#b45309;font-size:0.94rem;margin-bottom:8px;">
+                  📚 سجل محاضر التسويات السابقة المقفلة (${allSettlements.length} تسوية — لا يمكن تعديل أو حذف بنودها ويمكن طباعة وإرسال كل تسوية على حدة):
+                </div>
+                <div class="table-responsive">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>رقم التسوية</th>
+                        <th>تاريخ التقفيل</th>
+                        <th>عدد الحركات</th>
+                        <th>مبيعات الهوالك (+)</th>
+                        <th>دفعات العهدة (+)</th>
+                        <th>إجمالي المصروفات (-)</th>
+                        <th>صافي التسوية عند التقفيل</th>
+                        <th>قُفلت بواسطة</th>
+                        <th>طباعة وإرسال كل تسوية على حدة</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${allSettlements.map(st => `
+                        <tr style="background:${_adminCustodySettlementFilter === st.id ? 'rgba(217,119,6,0.12)' : ''};">
+                          <td><strong style="color:#b45309;">🔒 ${st.code}</strong></td>
+                          <td><strong>${st.closedDate}</strong></td>
+                          <td>${st.txCount || 0} حركة</td>
+                          <td style="color:#16a34a;font-weight:800;">${st.scrapSalesEgp > 0 ? '+ ' + fmtMoney(st.scrapSalesEgp) : '—'}</td>
+                          <td style="color:#0284c7;font-weight:800;">${st.custodyFeedsEgp > 0 ? '+ ' + fmtMoney(st.custodyFeedsEgp) : '—'}</td>
+                          <td style="color:#dc2626;font-weight:800;">${st.totalExpensesEgp > 0 ? '− ' + fmtMoney(st.totalExpensesEgp) : '—'}</td>
+                          <td>
+                            <strong style="color:${st.netBalanceEgp >= 0 ? '#15803d' : '#b91c1c'};">
+                              ${fmtMoney(Math.abs(st.netBalanceEgp))} (${st.netBalanceEgp >= 0 ? 'فائض/متبقي' : 'عجز/مستحق'})
+                            </strong>
+                          </td>
+                          <td><small>${st.closedBy || '-'}</small></td>
+                          <td>
+                            <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                              <button type="button" class="btn btn-sm btn-outline" style="padding:2px 7px;font-weight:800;" onclick="openAdminCustodyAndTimesheetWindowModal('settlement', '', '${st.id}')">👁️ عرض</button>
+                              <button type="button" class="btn btn-sm btn-primary" style="padding:2px 8px;background:#b45309;border-color:#b45309;font-weight:800;" onclick="printAdminCustodySettlementVoucherPdf('all', '${st.id}')">🖨️ طباعة PDF</button>
+                              <button type="button" class="btn btn-sm" style="padding:2px 8px;background:#0284c7;color:#fff;font-weight:800;" onclick="sendReportViaWhatsAppImage(() => printAdminCustodySettlementVoucherPdf('all', '${st.id}'))">🖼️ واتساب صورة</button>
+                              <button type="button" class="btn btn-sm" style="padding:2px 8px;background:#25D366;color:#fff;font-weight:800;" onclick="sendReportViaWhatsApp(() => printAdminCustodySettlementVoucherPdf('all', '${st.id}'))">📄 واتساب PDF</button>
+                            </div>
+                          </td>
                         </tr>
                       `).join('')}
                     </tbody>
                   </table>
                 </div>
               </div>
-            </div>
+            ` : ''}
           </div>
         `}
       </div>
     </div>
   `;
+}
+
+function closeCurrentAdminCustodySettlementAndStartNew() {
+  if (!canEditAdminCustodyRecords(currentUser)) return;
+  const unsettledM = computeAdminCustodyAndTimesheetMetrics('all', 'unsettled');
+  if (unsettledM.unsettledTxs.length === 0) {
+    alert('⚠️ لا توجد حركات جديدة مفتوحة في التسوية الحالية لتقفيلها!');
+    return;
+  }
+
+  const totalIn = +(unsettledM.unsettledScrapSalesEgp + unsettledM.unsettledCustodyFeeds).toFixed(2);
+  const totalOut = unsettledM.unsettledExpenses;
+  const netBal = +(totalIn - totalOut).toFixed(2);
+
+  const confirmMsg =
+    `🔒 تأكيد تقفيل تسوية عهدة المدير الإداري الحالية والبدء في تسوية جديدة من الصفر:\n\n` +
+    `• عدد الحركات التي سيتم تقفيلها: (${unsettledM.unsettledTxs.length} حركة)\n` +
+    `• إجمالي مبيعات الهوالك في التسوية: ${fmtMoney(unsettledM.unsettledScrapSalesEgp)}\n` +
+    `• إجمالي دفعات العهدة في التسوية: ${fmtMoney(unsettledM.unsettledCustodyFeeds)}\n` +
+    `• إجمالي المصروفات في التسوية: ${fmtMoney(totalOut)}\n` +
+    `• صافي التسوية النهائي: ${fmtMoney(Math.abs(netBal))} (${netBal >= 0 ? 'رصيد متبقي طرف المدير الإداري' : 'مستحق للمدير الإداري'})\n\n` +
+    `⚠️ ملاحظة هامة: بعد التقفيل لن يتمكن المدير الإداري من تعديل أو حذف أي بند من بنود هذه التسوية، وسيتم حفظها في أرشيف التسويات لطباعتها أو إرسالها في أي وقت، وتبدأ تسوية جديدة نظيفة من الصفر.\n\n` +
+    `هل تريد اعتماد وتقفيل التسوية الآن؟`;
+
+  if (!confirm(confirmMsg)) return;
+
+  const now = getMonotonicIso();
+  state.adminCustodySettlements = Array.isArray(state.adminCustodySettlements) ? state.adminCustodySettlements : [];
+  const nextNum = state.adminCustodySettlements.length + 1;
+  const settlementId = uid('admstl');
+  const settlementCode = `STL-${String(nextNum).padStart(3, '0')}`;
+  const closedDate = todayStr();
+
+  const dates = unsettledM.unsettledTxs.map(t => t.date).filter(Boolean).sort();
+  const fromDate = dates[0] || closedDate;
+  const toDate = dates[dates.length - 1] || closedDate;
+
+  for (const tx of unsettledM.unsettledTxs) {
+    tx.settlementId = settlementId;
+    tx.settlementCode = settlementCode;
+    tx.isSettled = true;
+    tx.settledAt = now;
+    tx.updatedAt = now;
+  }
+
+  const newSettlementRecord = {
+    id: settlementId,
+    code: settlementCode,
+    title: `تسوية عهدة رقم (${nextNum}) — ${settlementCode} (${fromDate} إلى ${toDate})`,
+    fromDate,
+    toDate,
+    closedDate,
+    closedAt: now,
+    closedBy: currentUser?.name || 'المدير الإداري',
+    closedById: currentUser?.id || '',
+    txCount: unsettledM.unsettledTxs.length,
+    scrapSalesEgp: unsettledM.unsettledScrapSalesEgp,
+    scrapSalesTon: unsettledM.unsettledScrapSalesTon,
+    custodyFeedsEgp: unsettledM.unsettledCustodyFeeds,
+    totalInflowsEgp: totalIn,
+    totalExpensesEgp: totalOut,
+    netBalanceEgp: netBal,
+    updatedAt: now
+  };
+
+  state.adminCustodySettlements.unshift(newSettlementRecord);
+  _adminCustodySettlementFilter = 'unsettled';
+  saveState(`🔒 تقفيل محضر تسوية عهدة المدير الإداري (${settlementCode}) بصافي ${fmtMoney(netBal)} والبدء في تسوية جديدة من الصفر`);
+  openAdminCustodyAndTimesheetWindowModal('settlement', '', 'unsettled');
 }
 
 function toggleAdminCustodyCategoryOptions() {
@@ -33229,9 +33713,7 @@ function submitAdminScrapOrFirewoodForm(e) {
   const direction = isBuy ? 'out' : 'in';
   const categoryLabel = opType === 'scrap_sale'
     ? '♻️ إيراد بيع هوالك وقصاقيص قشرة'
-    : opType === 'firewood_sale'
-      ? '🪵 إيراد بيع خشب حريق'
-      : '1️⃣ شراء خشب حريق';
+    : '1️⃣ شراء خشب حريق للغلاية';
   const now = getMonotonicIso();
 
   // Deduct from scrap warehouse if scrapItemId selected
@@ -33270,6 +33752,10 @@ function deleteAdminCustodyTransaction(txId) {
   if (!canEditAdminCustodyRecords(currentUser)) return;
   const tx = (state?.adminCustodyTransactions || []).find(x => x.id === txId);
   if (!tx) return;
+  if (tx.settlementId || tx.isSettled) {
+    alert(`🔒 لا يمكن حذف أو تعديل هذا البند لأنه تم تقفيله ضمن التسوية (${tx.settlementCode || 'تسوية مقفلة'})!`);
+    return;
+  }
   if (!confirm(`هل أنت متأكد من حذف حركة العهدة (${tx.categoryLabel} — ${fmtMoney(tx.amount)})؟`)) return;
   state.deletedIds = state.deletedIds || [];
   state.deletedIds.push(txId);
@@ -33416,13 +33902,17 @@ function deleteWorkerTimesheetEntry(tsId) {
   if (!canEditAdminCustodyRecords(currentUser)) return;
   const ts = (state?.workerTimesheetEntries || []).find(x => x.id === tsId);
   if (!ts) return;
+  const linkedTx = (state?.adminCustodyTransactions || []).find(x => x.linkedTimesheetId === tsId);
+  if (linkedTx && (linkedTx.settlementId || linkedTx.isSettled)) {
+    alert(`🔒 لا يمكن حذف سجل التايم شيت هذا لأن مبلغه المنصرف من العهدة تم تقفيله ضمن التسوية (${linkedTx.settlementCode || 'تسوية مقفلة'})!`);
+    return;
+  }
   if (!confirm(`هل أنت متأكد من حذف سجل التايم شيت للعامل (${ts.workerName}) بتاريخ ${ts.date}؟`)) return;
   state.deletedIds = state.deletedIds || [];
   state.deletedIds.push(tsId);
   state.workerTimesheetEntries = (state.workerTimesheetEntries || []).filter(x => x.id !== tsId);
 
   // Also remove linked custody transaction if any
-  const linkedTx = (state?.adminCustodyTransactions || []).find(x => x.linkedTimesheetId === tsId);
   if (linkedTx) {
     state.deletedIds.push(linkedTx.id);
     state.adminCustodyTransactions = state.adminCustodyTransactions.filter(x => x.id !== linkedTx.id);
@@ -33436,7 +33926,7 @@ function printAdminCustodyAndTimesheetReportPdf(monthStr = '') {
   _lastActiveReportGeneratorFn = () => printAdminCustodyAndTimesheetReportPdf(mStr);
   const m = computeAdminCustodyAndTimesheetMetrics(mStr);
 
-  const catRowsHtml = m.expensesByCategory.map((c, i) => `
+  const catRowsHtml = m.nonZeroExpensesByCategory.map((c, i) => `
     <tr>
       <td>${i + 1}</td>
       <td><strong>${c.label}</strong></td>
@@ -33445,15 +33935,15 @@ function printAdminCustodyAndTimesheetReportPdf(monthStr = '') {
     </tr>
   `).join('');
 
-  const txRowsHtml = m.scopedTxs.map((tx, i) => `
+  const txRowsHtml = m.scopedTxs.filter(tx => Number(tx.amount || 0) > 0).map((tx, i) => `
     <tr>
       <td>${i + 1}</td>
       <td>${tx.date}</td>
       <td>${tx.direction === 'in' ? '📥 وارد للعهدة' : '📤 منصرف عهدة'}</td>
       <td><strong>${tx.categoryLabel}</strong></td>
-      <td>${tx.notes || '-'} ${tx.quantityTon ? `(${fmtNum(tx.quantityTon, 3)} طن)` : ''}</td>
-      <td>${tx.direction === 'in' ? '+ ' + fmtMoney(tx.amount) : '-'}</td>
-      <td>${tx.direction === 'out' ? '- ' + fmtMoney(tx.amount) : '-'}</td>
+      <td>${tx.notes || '—'} ${tx.quantityTon ? `(${fmtNum(tx.quantityTon, 3)} طن)` : ''}</td>
+      <td>${tx.direction === 'in' ? '+ ' + fmtMoney(tx.amount) : '—'}</td>
+      <td>${tx.direction === 'out' ? '- ' + fmtMoney(tx.amount) : '—'}</td>
     </tr>
   `).join('');
 
@@ -33464,88 +33954,109 @@ function printAdminCustodyAndTimesheetReportPdf(monthStr = '') {
         <td>${i + 1}</td>
         <td><strong>${w.workerName}</strong> (${w.jobTitle})</td>
         <td>${fmtNum(w.daysWorked, 1)} يوم</td>
-        <td>${fmtMoney(w.totalDailyWages)}</td>
-        <td>${fmtNum(w.totalOvertimeHours, 1)} س (${fmtMoney(w.totalOvertimeAmount)})</td>
-        <td>${fmtMoney(w.totalDeductions)}</td>
-        <td>${fmtMoney(w.paidFromAdminCustody)}</td>
+        <td>${w.totalDailyWages > 0 ? fmtMoney(w.totalDailyWages) : '—'}</td>
+        <td>${w.totalOvertimeAmount > 0 ? `${fmtNum(w.totalOvertimeHours, 1)} س (${fmtMoney(w.totalOvertimeAmount)})` : '—'}</td>
+        <td>${w.totalDeductions > 0 ? fmtMoney(w.totalDeductions) : '—'}</td>
+        <td>${w.paidFromAdminCustody > 0 ? fmtMoney(w.paidFromAdminCustody) : '—'}</td>
         <td><strong>${fmtMoney(w.netPayableByAccounts)}</strong></td>
       </tr>
     `).join('');
 
   triggerOfficialReportPdf(
     `💼♻️ تقرير عهدة المدير الإداري ومبيعات الهوالك والتايم شيت — شهر (${mStr})`,
-    `الرصيد الفعلي المتبقي بالعهدة: ${fmtMoney(m.currentCustodyBalance)} | إجمالي مبيعات الهوالك وخشب الحريق: ${fmtMoney(m.monthTotalScrapAndFirewoodRevenue)} | إجمالي مصروفات الإداري: ${fmtMoney(m.monthTotalExpenses)}`,
+    `الرصيد الفعلي المتبقي بالعهدة: ${fmtMoney(m.currentCustodyBalance)} | إجمالي مبيعات الهوالك: ${fmtMoney(m.monthTotalScrapAndFirewoodRevenue)} | إجمالي مصروفات الإداري: ${fmtMoney(m.monthTotalExpenses)}`,
     `
-      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px;">
-        <div style="border:1.5px solid #0284c7;padding:8px;border-radius:8px;text-align:center;">
-          <small>دفعات العهدة المستلمة</small>
-          <div style="font-weight:900;font-size:15px;color:#0284c7;">${fmtMoney(m.monthCustodyFeeds)}</div>
-        </div>
-        <div style="border:1.5px solid #16a34a;padding:8px;border-radius:8px;text-align:center;">
-          <small>مبيعات الهوالك وخشب الحريق</small>
-          <div style="font-weight:900;font-size:15px;color:#16a34a;">+ ${fmtMoney(m.monthTotalScrapAndFirewoodRevenue)}</div>
-        </div>
-        <div style="border:1.5px solid #dc2626;padding:8px;border-radius:8px;text-align:center;">
-          <small>إجمالي مصروفات الإداري (10 بنود)</small>
-          <div style="font-weight:900;font-size:15px;color:#dc2626;">${fmtMoney(m.monthTotalExpenses)}</div>
-        </div>
-        <div style="border:2px solid #0f172a;padding:8px;border-radius:8px;text-align:center;background:#f8fafc;">
-          <small>صافي المصروف بعد خصم الهوالك</small>
-          <div style="font-weight:900;font-size:15px;color:#5b21b6;">${fmtMoney(m.monthNetAdminExpenseAfterScrap)}</div>
-        </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:14px;">
+        ${m.monthCustodyFeeds > 0 ? `
+          <div style="border:1.5px solid #0284c7;padding:8px;border-radius:8px;text-align:center;">
+            <small>دفعات العهدة المستلمة</small>
+            <div style="font-weight:900;font-size:15px;color:#0284c7;">${fmtMoney(m.monthCustodyFeeds)}</div>
+          </div>
+        ` : ''}
+        ${m.monthTotalScrapAndFirewoodRevenue > 0 ? `
+          <div style="border:1.5px solid #16a34a;padding:8px;border-radius:8px;text-align:center;">
+            <small>مبيعات الهوالك</small>
+            <div style="font-weight:900;font-size:15px;color:#16a34a;">+ ${fmtMoney(m.monthTotalScrapAndFirewoodRevenue)}</div>
+          </div>
+        ` : ''}
+        ${m.monthTotalExpenses > 0 ? `
+          <div style="border:1.5px solid #dc2626;padding:8px;border-radius:8px;text-align:center;">
+            <small>إجمالي مصروفات الإداري</small>
+            <div style="font-weight:900;font-size:15px;color:#dc2626;">${fmtMoney(m.monthTotalExpenses)}</div>
+          </div>
+        ` : ''}
+        ${m.monthNetAdminExpenseAfterScrap !== 0 ? `
+          <div style="border:2px solid #0f172a;padding:8px;border-radius:8px;text-align:center;background:#f8fafc;">
+            <small>صافي المصروف بعد خصم الهوالك</small>
+            <div style="font-weight:900;font-size:15px;color:#5b21b6;">${fmtMoney(m.monthNetAdminExpenseAfterScrap)}</div>
+          </div>
+        ` : ''}
       </div>
 
-      <h3 style="margin:10px 0 6px 0;">1️⃣ ملخص بنود مصروفات المدير الإداري الـ 10:</h3>
-      <table class="pdf-report-table">
-        <thead><tr><th>#</th><th>البند</th><th>عدد الحركات</th><th>إجمالي المبلغ</th></tr></thead>
-        <tbody>${catRowsHtml}</tbody>
-      </table>
+      ${catRowsHtml ? `
+        <h3 style="margin:10px 0 6px 0;">1️⃣ ملخص بنود مصروفات المدير الإداري الفعلية:</h3>
+        <table class="pdf-report-table">
+          <thead><tr><th>#</th><th>البند</th><th>عدد الحركات</th><th>إجمالي المبلغ</th></tr></thead>
+          <tbody>${catRowsHtml}</tbody>
+        </table>
+      ` : ''}
 
-      <h3 style="margin:14px 0 6px 0;">2️⃣ ملخص التايم شيت ومستحقات العمال عن شهر (${mStr}):</h3>
-      <table class="pdf-report-table">
-        <thead><tr><th>#</th><th>العامل</th><th>أيام الحضور</th><th>الأجر الأساسي</th><th>الإضافي</th><th>سلف/خصم</th><th>مصروف من العهدة</th><th>صافي المستحق</th></tr></thead>
-        <tbody>${workerRowsHtml || '<tr><td colspan="8">لا توجد سجلات تايم شيت في هذه الفترة</td></tr>'}</tbody>
-      </table>
+      ${workerRowsHtml ? `
+        <h3 style="margin:14px 0 6px 0;">2️⃣ ملخص التايم شيت ومستحقات العمال عن شهر (${mStr}):</h3>
+        <table class="pdf-report-table">
+          <thead><tr><th>#</th><th>العامل</th><th>أيام الحضور</th><th>الأجر الأساسي</th><th>الإضافي</th><th>سلف/خصم</th><th>مصروف من العهدة</th><th>صافي المستحق</th></tr></thead>
+          <tbody>${workerRowsHtml}</tbody>
+        </table>
+      ` : ''}
 
-      <h3 style="margin:14px 0 6px 0;">3️⃣ سجل حركات العهدة ومبيعات الهوالك بالتفصيل:</h3>
-      <table class="pdf-report-table">
-        <thead><tr><th>#</th><th>التاريخ</th><th>النوع</th><th>البند</th><th>البيان</th><th>وارد (+)</th><th>منصرف (-)</th></tr></thead>
-        <tbody>${txRowsHtml || '<tr><td colspan="7">لا توجد حركات مسجلة</td></tr>'}</tbody>
-      </table>
+      ${txRowsHtml ? `
+        <h3 style="margin:14px 0 6px 0;">3️⃣ سجل حركات العهدة ومبيعات الهوالك بالتفصيل:</h3>
+        <table class="pdf-report-table">
+          <thead><tr><th>#</th><th>التاريخ</th><th>النوع</th><th>البند</th><th>البيان</th><th>وارد (+)</th><th>منصرف (-)</th></tr></thead>
+          <tbody>${txRowsHtml}</tbody>
+        </table>
+      ` : ''}
     `,
     false
   );
 }
 
-function printAdminCustodySettlementVoucherPdf(monthStr = '') {
+function printAdminCustodySettlementVoucherPdf(monthStr = '', settlementScope = '') {
   const mStr = monthStr || _adminCustodySelectedMonth || getCurrentYearMonthStr();
-  _lastActiveReportGeneratorFn = () => printAdminCustodySettlementVoucherPdf(mStr);
-  const m = computeAdminCustodyAndTimesheetMetrics(mStr);
+  const sScope = settlementScope || _adminCustodySettlementFilter || 'unsettled';
+  _lastActiveReportGeneratorFn = () => printAdminCustodySettlementVoucherPdf(mStr, sScope);
+
+  const allSettlements = Array.isArray(state?.adminCustodySettlements) ? state.adminCustodySettlements : [];
+  const matchedSettlement = (sScope && sScope !== 'unsettled' && sScope !== 'all')
+    ? allSettlements.find(s => s.id === sScope)
+    : null;
+
+  const m = computeAdminCustodyAndTimesheetMetrics(mStr, sScope);
 
   const totalInflows = +(m.monthTotalScrapAndFirewoodRevenue + m.monthCustodyFeeds).toFixed(2);
   const periodNetBalance = +(totalInflows - m.monthTotalExpenses).toFixed(2);
   const scrapMinusExpenses = +(m.monthTotalScrapAndFirewoodRevenue - m.monthTotalExpenses).toFixed(2);
 
-  const inflowTxs = m.scopedTxs.filter(x => x.direction === 'in');
-  const outflowTxs = m.scopedTxs.filter(x => x.direction === 'out');
+  const inflowTxs = m.scopedTxs.filter(x => x.direction === 'in' && Number(x.amount || 0) > 0);
+  const outflowTxs = m.scopedTxs.filter(x => x.direction === 'out' && Number(x.amount || 0) > 0);
 
   const inflowRowsHtml = inflowTxs.map((tx, i) => `
     <tr>
       <td>${i + 1}</td>
       <td><strong>${tx.date}</strong></td>
       <td><strong>${tx.categoryLabel}</strong></td>
-      <td>${tx.quantityTon ? `${fmtNum(tx.quantityTon, 3)} طن` : '-'}</td>
-      <td>${tx.notes || '-'}</td>
+      <td>${tx.quantityTon ? `${fmtNum(tx.quantityTon, 3)} طن` : '—'}</td>
+      <td>${tx.notes || '—'}</td>
       <td style="color:#15803d;font-weight:900;">+ ${fmtMoney(tx.amount)}</td>
     </tr>
   `).join('');
 
-  const catSummaryRowsHtml = m.expensesByCategory.map((c, i) => `
+  const catSummaryRowsHtml = m.nonZeroExpensesByCategory.map((c, i) => `
     <tr>
       <td>${i + 1}</td>
       <td><strong>${c.label}</strong></td>
       <td>${c.count} حركة</td>
-      <td style="color:${c.totalAmount > 0 ? '#b91c1c' : '#64748b'};font-weight:900;">${fmtMoney(c.totalAmount)}</td>
+      <td style="color:#b91c1c;font-weight:900;">${fmtMoney(c.totalAmount)}</td>
     </tr>
   `).join('');
 
@@ -33554,19 +34065,25 @@ function printAdminCustodySettlementVoucherPdf(monthStr = '') {
       <td>${i + 1}</td>
       <td><strong>${tx.date}</strong></td>
       <td><strong>${tx.categoryLabel}</strong></td>
-      <td>${tx.notes || '-'}</td>
+      <td>${tx.notes || '—'}</td>
       <td style="color:#b91c1c;font-weight:900;">− ${fmtMoney(tx.amount)}</td>
     </tr>
   `).join('');
 
+  const reportHeaderTitle = matchedSettlement
+    ? `⚖️📄 محضر وكشف تسوية عهدة المدير الإداري المقفلة (${matchedSettlement.code}) — بتاريخ تقفيل (${matchedSettlement.closedDate})`
+    : sScope === 'unsettled'
+      ? `⚖️📄 محضر وكشف تسوية عهدة المدير الإداري (التسوية الحالية المفتوحة)`
+      : `⚖️📄 محضر وكشف تسوية عهدة المدير الإداري (مبيعات الهوالك × المصروفات) — شهر (${mStr === 'all' ? 'شامل كل الفترات' : mStr})`;
+
   triggerOfficialReportPdf(
-    `⚖️📄 محضر وكشف تسوية عهدة المدير الإداري (مبيعات الهوالك × المصروفات) — شهر (${mStr === 'all' ? 'شامل كل الفترات' : mStr})`,
-    `إجمالي مبيعات الهوالك وخشب الحريق: ${fmtMoney(m.monthTotalScrapAndFirewoodRevenue)} | دفعات العهدة: ${fmtMoney(m.monthCustodyFeeds)} | إجمالي المصروفات: ${fmtMoney(m.monthTotalExpenses)} | الرصيد المتبقي بالعهدة: ${fmtMoney(m.currentCustodyBalance)}`,
+    reportHeaderTitle,
+    `مبيعات الهوالك: ${fmtMoney(m.monthTotalScrapAndFirewoodRevenue)} | دفعات العهدة: ${fmtMoney(m.monthCustodyFeeds)} | إجمالي المصروفات: ${fmtMoney(m.monthTotalExpenses)} | صافي التسوية: ${fmtMoney(periodNetBalance)}`,
     `
-      <!-- Top Settlement Reconciliation Box -->
+      <!-- Top Settlement Reconciliation Box (Zero lines automatically hidden) -->
       <div style="border:2px solid #0f172a;border-radius:10px;padding:12px;margin-bottom:14px;background:#f8fafc;">
         <h3 style="margin:0 0 10px 0;color:#0f172a;text-align:center;border-bottom:1.5px solid #cbd5e1;padding-bottom:6px;">
-          ⚖️ ملخص المقاصة وتسوية عهدة المدير الإداري بين مبيعات الهوالك والمصروفات
+          ⚖️ ملخص المقاصة وتسوية عهدة المدير الإداري بين مبيعات الهوالك والمصروفات ${matchedSettlement ? `(${matchedSettlement.code})` : ''}
         </h3>
         <table class="pdf-report-table" style="margin-bottom:0;">
           <thead>
@@ -33577,77 +34094,83 @@ function printAdminCustodySettlementVoucherPdf(monthStr = '') {
             </tr>
           </thead>
           <tbody>
-            <tr>
-              <td><strong>1️⃣ إجمالي إيراد مبيعات الهوالك والقصاقيص (${fmtNum(m.monthScrapSalesTon, 3)} طن)</strong></td>
-              <td style="color:#15803d;font-weight:900;">+ ${fmtMoney(m.monthScrapSalesEgp)}</td>
-              <td>فلوس داخلة للعهدة وتُخصم من إجمالي المصروفات</td>
-            </tr>
-            <tr>
-              <td><strong>2️⃣ إجمالي إيراد مبيعات خشب الحريق</strong></td>
-              <td style="color:#15803d;font-weight:900;">+ ${fmtMoney(m.monthFirewoodSalesEgp)}</td>
-              <td>فلوس داخلة للعهدة وتُخصم من إجمالي المصروفات</td>
-            </tr>
-            <tr style="background:#dcfce7;">
-              <td><strong>= إجمالي حصيلة بيع الهوالك وخشب الحريق (أ)</strong></td>
-              <td style="color:#15803d;font-weight:900;font-size:14px;">${fmtMoney(m.monthTotalScrapAndFirewoodRevenue)}</td>
-              <td>إجمالي المبيعات الداخلة لعهدة المدير الإداري</td>
-            </tr>
-            <tr>
-              <td><strong>3️⃣ دفعات تمويل العهدة النقدية المستلمة (ب)</strong></td>
-              <td style="color:#0369a1;font-weight:900;">+ ${fmtMoney(m.monthCustodyFeeds)}</td>
-              <td>دفعات نقدية مستلمة لتمويل العهدة</td>
-            </tr>
-            <tr style="background:#e0f2fe;">
-              <td><strong>= إجمالي الوارد لعهدة المدير الإداري (أ + ب)</strong></td>
-              <td style="color:#0369a1;font-weight:900;font-size:14px;">${fmtMoney(totalInflows)}</td>
-              <td>مجموع الهوالك المباعة + العهد النقدية المستلمة</td>
-            </tr>
-            <tr style="background:#fee2e2;">
-              <td><strong>4️⃣ يخصم: إجمالي مصروفات المدير الإداري في الـ 10 بنود (ج)</strong></td>
-              <td style="color:#b91c1c;font-weight:900;font-size:14px;">− ${fmtMoney(m.monthTotalExpenses)}</td>
-              <td>إجمالي المنصرف الفعلي من العهدة خلال الفترة</td>
-            </tr>
-            <tr>
-              <td><strong>⚖️ صافي المقاصة بين (مبيعات الهوالك فقط − المصروفات)</strong></td>
-              <td style="font-weight:900;color:${scrapMinusExpenses >= 0 ? '#15803d' : '#b91c1c'};">
-                ${scrapMinusExpenses >= 0 ? '+ ' + fmtMoney(scrapMinusExpenses) + ' (فائض هوالك)' : fmtMoney(m.monthNetAdminExpenseAfterScrap) + ' (صافي مصروف بعد الهوالك)'}
-              </td>
-              <td>المبلغ المرحّل لحساب نقطة التعادل الشهرية (540,000 ج)</td>
-            </tr>
+            ${m.monthScrapSalesEgp > 0 ? `
+              <tr>
+                <td><strong>1️⃣ إجمالي إيراد مبيعات الهوالك والقصاقيص${m.monthScrapSalesTon > 0 ? ` (${fmtNum(m.monthScrapSalesTon, 3)} طن)` : ''}</strong></td>
+                <td style="color:#15803d;font-weight:900;">+ ${fmtMoney(m.monthScrapSalesEgp)}</td>
+                <td>فلوس داخلة للعهدة وتُخصم من إجمالي المصروفات</td>
+              </tr>
+            ` : ''}
+            ${m.monthCustodyFeeds > 0 ? `
+              <tr>
+                <td><strong>2️⃣ دفعات تمويل العهدة النقدية المستلمة</strong></td>
+                <td style="color:#0369a1;font-weight:900;">+ ${fmtMoney(m.monthCustodyFeeds)}</td>
+                <td>دفعات نقدية مستلمة لتمويل العهدة</td>
+              </tr>
+            ` : ''}
+            ${totalInflows > 0 ? `
+              <tr style="background:#e0f2fe;">
+                <td><strong>= إجمالي الوارد لعهدة المدير الإداري في هذه التسوية</strong></td>
+                <td style="color:#0369a1;font-weight:900;font-size:14px;">${fmtMoney(totalInflows)}</td>
+                <td>مجموع الهوالك المباعة + العهد النقدية المستلمة</td>
+              </tr>
+            ` : ''}
+            ${m.monthTotalExpenses > 0 ? `
+              <tr style="background:#fee2e2;">
+                <td><strong>3️⃣ يخصم: إجمالي مصروفات المدير الإداري الفعلية (${m.nonZeroExpensesByCategory.length} بند)</strong></td>
+                <td style="color:#b91c1c;font-weight:900;font-size:14px;">− ${fmtMoney(m.monthTotalExpenses)}</td>
+                <td>إجمالي المنصرف الفعلي من العهدة في هذه التسوية</td>
+              </tr>
+            ` : ''}
+            ${(m.monthTotalScrapAndFirewoodRevenue > 0 || m.monthTotalExpenses > 0) ? `
+              <tr>
+                <td><strong>⚖️ صافي المقاصة بين (مبيعات الهوالك فقط − المصروفات)</strong></td>
+                <td style="font-weight:900;color:${scrapMinusExpenses >= 0 ? '#15803d' : '#b91c1c'};">
+                  ${scrapMinusExpenses >= 0 ? '+ ' + fmtMoney(scrapMinusExpenses) + ' (فائض هوالك)' : fmtMoney(m.monthNetAdminExpenseAfterScrap) + ' (صافي مصروف بعد الهوالك)'}
+                </td>
+                <td>المبلغ المرحّل لحساب نقطة التعادل الشهرية (540,000 ج)</td>
+              </tr>
+            ` : ''}
             <tr style="background:#fef3c7;font-size:14px;">
-              <td><strong>📌 صافي تسوية عهدة الفترة (الوارد الكلي − المصروفات)</strong></td>
+              <td><strong>📌 صافي تسوية العهدة (الوارد الكلي − المصروفات)</strong></td>
               <td style="font-weight:900;color:${periodNetBalance >= 0 ? '#15803d' : '#b91c1c'};">
                 ${fmtMoney(Math.abs(periodNetBalance))} (${periodNetBalance >= 0 ? 'رصيد متبقي طرف المدير الإداري' : 'رصيد مستحق للمدير الإداري'})
               </td>
-              <td>الرصيد التراكمي الكلي للعهدة حتى تاريخه: <strong>${fmtMoney(m.currentCustodyBalance)}</strong></td>
+              <td>${matchedSettlement ? `تم تقفيل هذه التسوية بتاريخ ${matchedSettlement.closedDate} بواسطة ${matchedSettlement.closedBy}` : `تسوية جارية مفتوحة`}</td>
             </tr>
           </tbody>
         </table>
       </div>
 
-      <h3 style="margin:12px 0 6px 0;">أولاً: بيان مبيعات الهوالك وخشب الحريق ودفعات العهدة الواردة (${inflowTxs.length} حركة = ${fmtMoney(totalInflows)}):</h3>
-      <table class="pdf-report-table">
-        <thead>
-          <tr><th>#</th><th>التاريخ</th><th>نوع الوارد</th><th>الوزن / الكمية</th><th>البيان والتفاصيل</th><th>المبلغ (+)</th></tr>
-        </thead>
-        <tbody>${inflowRowsHtml || '<tr><td colspan="6">لا توجد مبيعات هوالك أو دفعات عهدة مسجلة في هذه الفترة</td></tr>'}</tbody>
-      </table>
+      ${inflowRowsHtml ? `
+        <h3 style="margin:12px 0 6px 0;">أولاً: بيان مبيعات الهوالك ودفعات العهدة الواردة (${inflowTxs.length} حركة = ${fmtMoney(totalInflows)}):</h3>
+        <table class="pdf-report-table">
+          <thead>
+            <tr><th>#</th><th>التاريخ</th><th>نوع الوارد</th><th>الوزن / الكمية</th><th>البيان والتفاصيل</th><th>المبلغ (+)</th></tr>
+          </thead>
+          <tbody>${inflowRowsHtml}</tbody>
+        </table>
+      ` : ''}
 
-      <h3 style="margin:12px 0 6px 0;">ثانياً: ملخص مصروفات المدير الإداري حسب البنود الـ 10 (${fmtMoney(m.monthTotalExpenses)}):</h3>
-      <table class="pdf-report-table">
-        <thead>
-          <tr><th>#</th><th>بند المصروف</th><th>عدد الحركات</th><th>إجمالي المنصرف (-)</th></tr>
-        </thead>
-        <tbody>${catSummaryRowsHtml}</tbody>
-      </table>
+      ${catSummaryRowsHtml ? `
+        <h3 style="margin:12px 0 6px 0;">ثانياً: ملخص بنود المصروفات الفعلية للمدير الإداري (${fmtMoney(m.monthTotalExpenses)}):</h3>
+        <table class="pdf-report-table">
+          <thead>
+            <tr><th>#</th><th>بند المصروف</th><th>عدد الحركات</th><th>إجمالي المنصرف (-)</th></tr>
+          </thead>
+          <tbody>${catSummaryRowsHtml}</tbody>
+        </table>
+      ` : ''}
 
-      <h3 style="margin:12px 0 6px 0;">ثالثاً: الكشف التفصيلي للمصروفات المنصرفة من العهدة (${outflowTxs.length} حركة):</h3>
-      <table class="pdf-report-table">
-        <thead>
-          <tr><th>#</th><th>التاريخ</th><th>البند</th><th>البيان والتفاصيل</th><th>المبلغ (-)</th></tr>
-        </thead>
-        <tbody>${outflowRowsHtml || '<tr><td colspan="5">لا توجد مصروفات مسجلة في هذه الفترة</td></tr>'}</tbody>
-      </table>
+      ${outflowRowsHtml ? `
+        <h3 style="margin:12px 0 6px 0;">ثالثاً: الكشف التفصيلي للمصروفات المنصرفة من العهدة (${outflowTxs.length} حركة):</h3>
+        <table class="pdf-report-table">
+          <thead>
+            <tr><th>#</th><th>التاريخ</th><th>البند</th><th>البيان والتفاصيل</th><th>المبلغ (-)</th></tr>
+          </thead>
+          <tbody>${outflowRowsHtml}</tbody>
+        </table>
+      ` : ''}
 
       <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:24px;text-align:center;font-weight:900;font-size:13px;">
         <div style="border-top:1.5px solid #0f172a;padding-top:8px;">توقيع المدير الإداري (صاحب العهدة)</div>
@@ -33837,22 +34360,30 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
                 💰 ثانياً: معادلة نقطة التعادل المالية (${fmtMoney(bm.cfg.targetMonthlyExpenseEgp)}) بعد خصم مبيعات الهوالك:
               </div>
               <div style="display:flex;flex-direction:column;gap:8px;font-size:0.86rem;">
-                <div style="display:flex;justify-content:space-between;padding:7px 10px;background:var(--bg-elevated);border-radius:8px;">
-                  <span>1. مصروفات مدير الحسابات (الـ 22 بنداً):</span>
-                  <strong style="color:#dc2626;">${fmtMoney(bm.totalAcctOperatingExpenses)}</strong>
-                </div>
-                <div style="display:flex;justify-content:space-between;padding:7px 10px;background:var(--bg-elevated);border-radius:8px;">
-                  <span>2. مصروفات عهدة المدير الإداري (الـ 10 بنود):</span>
-                  <strong style="color:#dc2626;">+ ${fmtMoney(am.monthTotalExpenses)}</strong>
-                </div>
-                <div style="display:flex;justify-content:space-between;padding:7px 10px;background:rgba(220,38,38,0.08);border-radius:8px;font-weight:900;">
-                  <span>= إجمالي المصروفات قبل خصم الهوالك:</span>
-                  <strong style="color:#dc2626;">${fmtMoney(bm.grossMonthlyExpenses)}</strong>
-                </div>
-                <div style="display:flex;justify-content:space-between;padding:7px 10px;background:rgba(22,163,74,0.12);border-radius:8px;font-weight:900;">
-                  <span>3. يُخصم: إيراد بيع الهوالك وخشب الحريق (فلوس داخلة):</span>
-                  <strong style="color:#16a34a;">− ${fmtMoney(bm.scrapAndFirewoodDeducted)}</strong>
-                </div>
+                ${bm.totalAcctOperatingExpenses > 0 ? `
+                  <div style="display:flex;justify-content:space-between;padding:7px 10px;background:var(--bg-elevated);border-radius:8px;">
+                    <span>1. مصروفات مدير الحسابات الفعلية:</span>
+                    <strong style="color:#dc2626;">${fmtMoney(bm.totalAcctOperatingExpenses)}</strong>
+                  </div>
+                ` : ''}
+                ${am.monthTotalExpenses > 0 ? `
+                  <div style="display:flex;justify-content:space-between;padding:7px 10px;background:var(--bg-elevated);border-radius:8px;">
+                    <span>2. مصروفات عهدة المدير الإداري الفعلية:</span>
+                    <strong style="color:#dc2626;">+ ${fmtMoney(am.monthTotalExpenses)}</strong>
+                  </div>
+                ` : ''}
+                ${bm.grossMonthlyExpenses > 0 ? `
+                  <div style="display:flex;justify-content:space-between;padding:7px 10px;background:rgba(220,38,38,0.08);border-radius:8px;font-weight:900;">
+                    <span>= إجمالي المصروفات قبل خصم الهوالك:</span>
+                    <strong style="color:#dc2626;">${fmtMoney(bm.grossMonthlyExpenses)}</strong>
+                  </div>
+                ` : ''}
+                ${bm.scrapAndFirewoodDeducted > 0 ? `
+                  <div style="display:flex;justify-content:space-between;padding:7px 10px;background:rgba(22,163,74,0.12);border-radius:8px;font-weight:900;">
+                    <span>3. يُخصم: إيراد بيع الهوالك والقصاقيص (فلوس داخلة):</span>
+                    <strong style="color:#16a34a;">− ${fmtMoney(bm.scrapAndFirewoodDeducted)}</strong>
+                  </div>
+                ` : ''}
                 <div style="display:flex;justify-content:space-between;padding:9px 12px;background:rgba(124,58,237,0.12);border:1.5px solid #7c3aed;border-radius:8px;font-weight:900;font-size:0.94rem;">
                   <span>= صافي المصروفات الفعلي المطلوب تغطيته:</span>
                   <strong style="color:#5b21b6;">${fmtMoney(bm.netMonthlyExpensesAfterScrap)}</strong>
@@ -33863,10 +34394,12 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
                     ${bm.varianceFromBreakEvenTarget >= 0 ? `وفر تحت السقف: +${fmtMoney(bm.varianceFromBreakEvenTarget)}` : `زيادة فوق السقف: -${fmtMoney(Math.abs(bm.varianceFromBreakEvenTarget))}`}
                   </strong>
                 </div>
-                <div style="display:flex;justify-content:space-between;padding:10px 12px;background:${bm.netProfitOverActualExpenses >= 0 ? 'rgba(22,163,74,0.15)' : 'rgba(245,158,11,0.15)'};border:2px solid ${bm.netProfitOverActualExpenses >= 0 ? '#16a34a' : '#d97706'};border-radius:10px;font-weight:900;font-size:0.96rem;">
-                  <span>💎 صافي الربح التشغيلي (إجمالي المبيعات − صافي المصروفات):</span>
-                  <strong style="color:${bm.netProfitOverActualExpenses >= 0 ? '#15803d' : '#b45309'};">${fmtMoney(bm.netProfitOverActualExpenses)}</strong>
-                </div>
+                ${(bm.totalSalesRevenueEgp > 0 || bm.netMonthlyExpensesAfterScrap > 0) ? `
+                  <div style="display:flex;justify-content:space-between;padding:10px 12px;background:${bm.netProfitOverActualExpenses >= 0 ? 'rgba(22,163,74,0.15)' : 'rgba(245,158,11,0.15)'};border:2px solid ${bm.netProfitOverActualExpenses >= 0 ? '#16a34a' : '#d97706'};border-radius:10px;font-weight:900;font-size:0.96rem;">
+                    <span>💎 صافي الربح التشغيلي (إجمالي المبيعات − صافي المصروفات):</span>
+                    <strong style="color:${bm.netProfitOverActualExpenses >= 0 ? '#15803d' : '#b45309'};">${fmtMoney(bm.netProfitOverActualExpenses)}</strong>
+                  </div>
+                ` : ''}
               </div>
             </div>
           </div>
@@ -33913,20 +34446,22 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
             </form>
           ` : ''}
 
-          <!-- Grid of all 22 Categories totals -->
-          <div style="margin-bottom:14px;">
-            <div style="font-weight:900;font-size:0.9rem;color:#047857;margin-bottom:8px;">
-              📊 تجميع الـ 22 بنداً الخاصة بمدير الحسابات عن شهر (${_acctExpSelectedMonth}):
+          <!-- Grid of Non-Zero Categories totals only -->
+          ${bm.acctCategories.some(c => c.totalAmount > 0) ? `
+            <div style="margin-bottom:14px;">
+              <div style="font-weight:900;font-size:0.9rem;color:#047857;margin-bottom:8px;">
+                📊 البنود الفعلية المنصرفة الخاصة بمدير الحسابات عن شهر (${_acctExpSelectedMonth}):
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:7px;">
+                ${bm.acctCategories.filter(c => c.totalAmount > 0).map(c => `
+                  <div style="background:var(--bg-card);padding:7px 10px;border-radius:8px;border:1.5px solid #059669;display:flex;justify-content:space-between;align-items:center;">
+                    <span style="font-size:0.76rem;font-weight:800;">${c.label}</span>
+                    <strong style="color:#047857;font-size:0.84rem;">${fmtMoney(c.totalAmount)}</strong>
+                  </div>
+                `).join('')}
+              </div>
             </div>
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:7px;">
-              ${bm.acctCategories.map(c => `
-                <div style="background:var(--bg-card);padding:7px 10px;border-radius:8px;border:1px solid ${c.totalAmount > 0 ? '#059669' : 'var(--border-color)'};display:flex;justify-content:space-between;align-items:center;">
-                  <span style="font-size:0.76rem;font-weight:800;">${c.label}</span>
-                  <strong style="color:${c.totalAmount > 0 ? '#047857' : 'var(--text-muted)'};font-size:0.84rem;">${fmtMoney(c.totalAmount)}</strong>
-                </div>
-              `).join('')}
-            </div>
-          </div>
+          ` : ''}
 
           <div class="table-responsive" style="max-height:300px;overflow-y:auto;">
             <table>
@@ -34289,7 +34824,7 @@ function printBreakEvenAndAllExpensesReportPdf(monthStr = '') {
   const bm = computeAccountsManagerAndBreakEvenMetrics(mStr);
   const am = bm.adminMetrics;
 
-  const acctCatRows = bm.acctCategories.map((c, i) => `
+  const acctCatRows = bm.acctCategories.filter(c => Number(c.totalAmount || 0) > 0).map((c, i) => `
     <tr>
       <td>${i + 1}</td>
       <td><strong>${c.label}</strong></td>
@@ -34298,7 +34833,7 @@ function printBreakEvenAndAllExpensesReportPdf(monthStr = '') {
     </tr>
   `).join('');
 
-  const adminCatRows = am.expensesByCategory.map((c, i) => `
+  const adminCatRows = am.nonZeroExpensesByCategory.map((c, i) => `
     <tr>
       <td>${i + 1}</td>
       <td><strong>${c.label}</strong></td>
@@ -34311,15 +34846,19 @@ function printBreakEvenAndAllExpensesReportPdf(monthStr = '') {
     `🏦⚖️ تقرير نقطة التعادل الشهرية والمصروفات الشاملة (الحسابات + الإداري) — شهر (${mStr})`,
     `سقف التعادل المحدد: ${fmtMoney(bm.cfg.targetMonthlyExpenseEgp)} | إجمالي المصروفات: ${fmtMoney(bm.grossMonthlyExpenses)} | مبيعات الهوالك المخصومة: ${fmtMoney(bm.scrapAndFirewoodDeducted)} | صافي المصروفات: ${fmtMoney(bm.netMonthlyExpensesAfterScrap)}`,
     `
-      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px;">
-        <div style="border:1.5px solid #dc2626;padding:8px;border-radius:8px;text-align:center;">
-          <small>إجمالي المصروفات (32 بنداً)</small>
-          <div style="font-weight:900;font-size:15px;color:#dc2626;">${fmtMoney(bm.grossMonthlyExpenses)}</div>
-        </div>
-        <div style="border:1.5px solid #16a34a;padding:8px;border-radius:8px;text-align:center;">
-          <small>يُخصم: مبيعات الهوالك وخشب الحريق</small>
-          <div style="font-weight:900;font-size:15px;color:#16a34a;">− ${fmtMoney(bm.scrapAndFirewoodDeducted)}</div>
-        </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:14px;">
+        ${bm.grossMonthlyExpenses > 0 ? `
+          <div style="border:1.5px solid #dc2626;padding:8px;border-radius:8px;text-align:center;">
+            <small>إجمالي المصروفات الفعلية</small>
+            <div style="font-weight:900;font-size:15px;color:#dc2626;">${fmtMoney(bm.grossMonthlyExpenses)}</div>
+          </div>
+        ` : ''}
+        ${bm.scrapAndFirewoodDeducted > 0 ? `
+          <div style="border:1.5px solid #16a34a;padding:8px;border-radius:8px;text-align:center;">
+            <small>يُخصم: مبيعات الهوالك</small>
+            <div style="font-weight:900;font-size:15px;color:#16a34a;">− ${fmtMoney(bm.scrapAndFirewoodDeducted)}</div>
+          </div>
+        ` : ''}
         <div style="border:2px solid #7c3aed;padding:8px;border-radius:8px;text-align:center;background:#f8fafc;">
           <small>صافي المصروفات الفعلي</small>
           <div style="font-weight:900;font-size:15px;color:#5b21b6;">${fmtMoney(bm.netMonthlyExpensesAfterScrap)}</div>
@@ -34330,17 +34869,21 @@ function printBreakEvenAndAllExpensesReportPdf(monthStr = '') {
         </div>
       </div>
 
-      <h3 style="margin:10px 0 6px 0;">1️⃣ بنود مصروفات مدير الحسابات والشركاء (22 بنداً = ${fmtMoney(bm.totalAcctOperatingExpenses)}):</h3>
-      <table class="pdf-report-table">
-        <thead><tr><th>#</th><th>البند</th><th>عدد الحركات</th><th>الإجمالي</th></tr></thead>
-        <tbody>${acctCatRows}</tbody>
-      </table>
+      ${acctCatRows ? `
+        <h3 style="margin:10px 0 6px 0;">1️⃣ بنود مصروفات مدير الحسابات والشركاء الفعلية (${fmtMoney(bm.totalAcctOperatingExpenses)}):</h3>
+        <table class="pdf-report-table">
+          <thead><tr><th>#</th><th>البند</th><th>عدد الحركات</th><th>الإجمالي</th></tr></thead>
+          <tbody>${acctCatRows}</tbody>
+        </table>
+      ` : ''}
 
-      <h3 style="margin:14px 0 6px 0;">2️⃣ بنود مصروفات عهدة المدير الإداري (10 بنود = ${fmtMoney(am.monthTotalExpenses)}):</h3>
-      <table class="pdf-report-table">
-        <thead><tr><th>#</th><th>البند</th><th>عدد الحركات</th><th>الإجمالي</th></tr></thead>
-        <tbody>${adminCatRows}</tbody>
-      </table>
+      ${adminCatRows ? `
+        <h3 style="margin:14px 0 6px 0;">2️⃣ بنود مصروفات عهدة المدير الإداري الفعلية (${fmtMoney(am.monthTotalExpenses)}):</h3>
+        <table class="pdf-report-table">
+          <thead><tr><th>#</th><th>البند</th><th>عدد الحركات</th><th>الإجمالي</th></tr></thead>
+          <tbody>${adminCatRows}</tbody>
+        </table>
+      ` : ''}
     `,
     false
   );
