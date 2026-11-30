@@ -1581,7 +1581,7 @@ function normalizeState(s) {
     'users', 'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
     'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
     'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
-    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'workerRoster', 'workerTimesheetEntries',
+    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
     'auditLogs', 'chatMessages', 'deletedIds', 'undoHistory'
   ];
   for (const k of arrayKeys) {
@@ -2197,7 +2197,7 @@ function smartMergeClientState(current, incoming) {
       'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
       'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
       'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
-      'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'workerRoster', 'workerTimesheetEntries',
+      'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
       'auditLogs', 'chatMessages', 'undoHistory'
     ];
     const cleanedIncoming = {
@@ -2218,7 +2218,7 @@ function smartMergeClientState(current, incoming) {
     'users', 'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
     'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
     'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
-    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'workerRoster', 'workerTimesheetEntries',
+    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
     'auditLogs', 'chatMessages', 'undoHistory'
   ];
 
@@ -2311,7 +2311,7 @@ function getDefaultInitialState() {
     ],
     pallets: [], rawMaterials: [], logContainers: [], logItems: [], scrapItems: [], spareParts: [], productionOrders: [],
     approvalRequests: [], warehouseMovements: [], salesReturns: [], partners: [], palletMovements: [], financialTransactions: [], checksUnderCollection: [],
-    adminCustodyTransactions: [], adminCustodySettlements: [], accountsManagerExpenses: [], workerRoster: [], workerTimesheetEntries: [],
+    adminCustodyTransactions: [], adminCustodySettlements: [], accountsManagerExpenses: [], workerRoster: [], managementStaffRoster: [], workerTimesheetEntries: [],
     treasuryBalances: { cashVault: 0, bankAccount: 0, checksUnderCollection: 0 },
     auditLogs: [], chatMessages: [], deletedIds: []
   };
@@ -2611,6 +2611,7 @@ const UNDO_COLLECTION_KEYS = [
   'adminCustodySettlements',
   'accountsManagerExpenses',
   'workerRoster',
+  'managementStaffRoster',
   'workerTimesheetEntries',
   'users'
 ];
@@ -2634,6 +2635,7 @@ const UNDO_COLLECTION_LABELS = {
   adminCustodySettlements: 'محاضر تسويات عهدة المدير الإداري المقفلة',
   accountsManagerExpenses: 'مصروفات مدير الحسابات وجاري الشركاء',
   workerRoster: 'سجل عمال المصنع',
+  managementStaffRoster: 'سجل مرتبات الإدارة',
   workerTimesheetEntries: 'التايم شيت والأجور اليومية والإضافي للعمال',
   users: 'حسابات وصلاحيات المستخدمين'
 };
@@ -32433,7 +32435,21 @@ function canEditAdminCustodyRecords(user = currentUser) {
   return ['admin_manager', 'accounts_manager', 'accounting_manager'].includes(user.roleKey);
 }
 
-// الحسابات السرية لمدير الحسابات والشركاء فقط — مخفية تماماً عن المدير الإداري!
+// صلاحية تسجيل التايم شيت اليومي والإضافي للعمالة: للمدير الإداري + المحاسب + مدير الحسابات + الشركاء
+function canEditWorkerTimesheetAndOvertime(user = currentUser) {
+  if (!user || isWarehouseKeeperOnly(user) || isReadOnlyObserverRole(user)) return false;
+  if (isFullAdmin(user)) return true;
+  return ['admin_manager', 'accountant', 'accounts_manager', 'accounting_manager'].includes(user.roleKey);
+}
+
+// صلاحية تكويد العمالة وإدارة مرتبات الإدارة ومرتبات العمالة: للمحاسب + مدير الحسابات + الشركاء (وأيضاً المدير الإداري يمكنه تكويد عامل في التايم شيت)
+function canManageWorkerRoster(user = currentUser) {
+  if (!user || isWarehouseKeeperOnly(user) || isReadOnlyObserverRole(user)) return false;
+  if (isFullAdmin(user)) return true;
+  return ['accountant', 'accounts_manager', 'accounting_manager', 'admin_manager'].includes(user.roleKey);
+}
+
+// الحسابات السرية لمدير الحسابات والمحاسب والشركاء فقط — مخفية تماماً عن المدير الإداري!
 function canAccessAccountsManagerConfidentialWindow(user = currentUser) {
   if (!user || isWarehouseKeeperOnly(user)) return false;
   if (user.roleKey === 'admin_manager' || user.id === 'u-5') return false; // ممنوع نهائياً على المدير الإداري
@@ -32448,6 +32464,306 @@ function canEditAccountsManagerConfidentialRecords(user = currentUser) {
   return ['accounts_manager', 'accounting_manager', 'accountant'].includes(user.roleKey);
 }
 
+// Default 34 Workers from Factory Excel Sheet (شيت إكسيل العمالة المعتمد)
+const DEFAULT_EXCEL_WORKERS_ROSTER = [
+  { id: 'wrk-r001', code: 'R001', nationalId: '27912082501615', name: 'خليفة عبدالوهاب احمد شيمي', jobTitle: 'سائق كلارك', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 5000, allowances: 3000, totalSalary: 8000, insuranceAmount: 250, hourlyRate: 20, phone: '', address: '', active: true },
+  { id: 'wrk-r002', code: 'R002', nationalId: '27207101300477', name: 'محمد سليمان محمد الدريني', jobTitle: 'سائق سياره', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 5000, allowances: 3000, totalSalary: 8000, insuranceAmount: 250, hourlyRate: 20, phone: '', address: '', active: true },
+  { id: 'wrk-e001', code: 'E001', nationalId: '26710250201376', name: 'نصر احمد سيد حسنين', jobTitle: 'مشرف جوده', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 6500, allowances: 2500, totalSalary: 9000, insuranceAmount: 250, hourlyRate: 25, phone: '', address: '', active: true },
+  { id: 'wrk-g001', code: 'G001', nationalId: '30002131200754', name: 'محمد حمدي السيد شلبي', jobTitle: 'مشرف انتاج', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 12000, allowances: 0, totalSalary: 12000, insuranceAmount: 250, hourlyRate: 25, phone: '', address: '', active: true },
+  { id: 'wrk-g002', code: 'G002', nationalId: '29308251200193', name: 'جمال محمد السيد ابراهيم', jobTitle: 'مشغل', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 5000, allowances: 3000, totalSalary: 8000, insuranceAmount: 250, hourlyRate: 25, phone: '', address: '', active: true },
+  { id: 'wrk-g003', code: 'G003', nationalId: '29809221201011', name: 'محمد محمد السيد ابراهيم', jobTitle: 'بلر', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 5000, allowances: 3000, totalSalary: 8000, insuranceAmount: 250, hourlyRate: 20, phone: '', address: '', active: true },
+  { id: 'wrk-g004', code: 'G004', nationalId: '26703311400991', name: 'صبري هاشم دسوقي نوفل', jobTitle: 'بلر', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 5000, allowances: 3000, totalSalary: 8000, insuranceAmount: 0, hourlyRate: 20, phone: '', address: '', active: true },
+  { id: 'wrk-g005', code: 'G005', nationalId: '28804100200471', name: 'وليد عصمت عشماوي عبدالعزيز', jobTitle: 'مشغل مجفف', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 5000, allowances: 3000, totalSalary: 8000, insuranceAmount: 0, hourlyRate: 25, phone: '', address: '', active: true },
+  { id: 'wrk-g006', code: 'G006', nationalId: '26507020201113', name: 'خميس محمود محمد محمد', jobTitle: 'مجفف', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 5000, allowances: 3000, totalSalary: 8000, insuranceAmount: 0, hourlyRate: 20, phone: '', address: '', active: true },
+  { id: 'wrk-g007', code: 'G007', nationalId: '30608071900536', name: 'محمد عربي سعيد عوده', jobTitle: 'غلايه', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 5000, allowances: 2500, totalSalary: 7500, insuranceAmount: 0, hourlyRate: 20, phone: '', address: '', active: true },
+  { id: 'wrk-g008', code: 'G008', nationalId: '298011231400976', name: 'اسلام سليمان ابراهيم سعيد', jobTitle: 'مجفف', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 5000, allowances: 2000, totalSalary: 7000, insuranceAmount: 0, hourlyRate: 20, phone: '', address: '', active: true },
+  { id: 'wrk-g009', code: 'G009', nationalId: '29912051402276', name: 'اسامه سليمان ابراهيم سعيد', jobTitle: 'مجفف', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 5000, allowances: 2000, totalSalary: 7000, insuranceAmount: 0, hourlyRate: 20, phone: '', address: '', active: true },
+  { id: 'wrk-g010', code: 'G010', nationalId: '3061291100417', name: 'مهند محمد المتولي محمد', jobTitle: 'بلر', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 5000, allowances: 2000, totalSalary: 7000, insuranceAmount: 0, hourlyRate: 20, phone: '', address: '', active: true },
+  { id: 'wrk-g011', code: 'G011', nationalId: '0', name: 'عوض حسين', jobTitle: 'بلر', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 5000, allowances: 2500, totalSalary: 7500, insuranceAmount: 0, hourlyRate: 20, phone: '', address: '', active: true },
+  { id: 'wrk-g012', code: 'G012', nationalId: '0', name: 'رضا السيد عرفة', jobTitle: 'غلايه', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 5000, allowances: 2500, totalSalary: 7500, insuranceAmount: 0, hourlyRate: 20, phone: '', address: '', active: true },
+  { id: 'wrk-c004', code: 'C004', nationalId: '30402080100316', name: 'اياد محمد سمير', jobTitle: 'مندوب', workSystem: 'شهرى', costAllocation: 'غير مباشر', basicSalary: 5500, allowances: 0, totalSalary: 5500, insuranceAmount: 0, hourlyRate: 0, phone: '', address: '', active: true },
+  { id: 'wrk-c003', code: 'C003', nationalId: '', name: 'اسلام ابراهيم عبدالرازق', jobTitle: 'إداري', workSystem: 'شهرى', costAllocation: 'غير مباشر', basicSalary: 7000, allowances: 4000, totalSalary: 11000, insuranceAmount: 250, hourlyRate: 0, phone: '', address: '', active: true },
+  { id: 'wrk-z001', code: 'Z001', nationalId: '', name: 'سيارة المصنع (محمد سليمان)', jobTitle: 'بيك اب', workSystem: 'شهرى', costAllocation: 'خدمة مصنع', basicSalary: 8250, allowances: 0, totalSalary: 8250, insuranceAmount: 0, hourlyRate: 34.375, phone: '', address: '', active: true },
+  { id: 'wrk-a001', code: 'A001', nationalId: '28603111400531', name: 'حسام عبدالنبى عبدالطيف دياب', jobTitle: 'مهندس صيانه', workSystem: 'شهرى', costAllocation: 'غير مباشر', basicSalary: 12500, allowances: 0, totalSalary: 12500, insuranceAmount: 0, hourlyRate: 0, phone: '', address: '', active: true },
+  { id: 'wrk-g013', code: 'G013', nationalId: '', name: 'أحمد حماده أحمد أحمد', jobTitle: 'بلر', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 5000, allowances: 2000, totalSalary: 7000, insuranceAmount: 0, hourlyRate: 20, phone: '', address: '', active: true },
+  { id: 'wrk-g015', code: 'G015', nationalId: '', name: 'حسن حسني', jobTitle: 'بلر', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 5000, allowances: 2500, totalSalary: 7500, insuranceAmount: 0, hourlyRate: 20, phone: '', address: '', active: true },
+  { id: 'wrk-g016', code: 'G016', nationalId: '', name: 'إبــراهــيــم حمدي', jobTitle: 'بلر', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 5000, allowances: 2000, totalSalary: 7000, insuranceAmount: 0, hourlyRate: 20, phone: '', address: '', active: true },
+  { id: 'wrk-g017', code: 'G017', nationalId: '', name: 'أحمد وائـل محمد', jobTitle: 'بلر', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 5000, allowances: 2000, totalSalary: 7000, insuranceAmount: 0, hourlyRate: 20, phone: '', address: '', active: true },
+  { id: 'wrk-g018', code: 'G018', nationalId: '', name: 'أحمد عرابي', jobTitle: 'بلر', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 5000, allowances: 2000, totalSalary: 7000, insuranceAmount: 0, hourlyRate: 20, phone: '', address: '', active: true },
+  { id: 'wrk-g019', code: 'G019', nationalId: '', name: 'محمد حسني يـوسف', jobTitle: 'بلر', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 5000, allowances: 2500, totalSalary: 7500, insuranceAmount: 0, hourlyRate: 20, phone: '', address: '', active: true },
+  { id: 'wrk-g020', code: 'G020', nationalId: '', name: 'السيد خليل السيد', jobTitle: 'بلر', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 5000, allowances: 2000, totalSalary: 7000, insuranceAmount: 0, hourlyRate: 20, phone: '', address: '', active: true },
+  { id: 'wrk-g014', code: 'G014', nationalId: '', name: 'محمد طه الشامي', jobTitle: 'مشغل', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 6000, allowances: 3000, totalSalary: 9000, insuranceAmount: 0, hourlyRate: 25, phone: '', address: '', active: true },
+  { id: 'wrk-g021', code: 'G021', nationalId: '', name: 'حسونه عبدالله علي', jobTitle: 'مجفف', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 5000, allowances: 2000, totalSalary: 7000, insuranceAmount: 0, hourlyRate: 20, phone: '', address: '', active: true },
+  { id: 'wrk-g022', code: 'G022', nationalId: '', name: 'محمد عبدالتواب', jobTitle: 'مقصات', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 5000, allowances: 2500, totalSalary: 7500, insuranceAmount: 0, hourlyRate: 20, phone: '', address: '', active: true },
+  { id: 'wrk-g023', code: 'G023', nationalId: '', name: 'محمد أشرف عبد الفتاح', jobTitle: 'مقصات', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 5000, allowances: 2500, totalSalary: 7500, insuranceAmount: 0, hourlyRate: 20, phone: '', address: '', active: true },
+  { id: 'wrk-g024', code: 'G024', nationalId: '', name: 'زيـــاد هــانــي', jobTitle: 'بلر', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 5000, allowances: 2500, totalSalary: 7500, insuranceAmount: 0, hourlyRate: 20, phone: '', address: '', active: true },
+  { id: 'wrk-g025', code: 'G025', nationalId: '', name: 'محمود شعبان الالفي', jobTitle: 'بلر', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 5000, allowances: 2500, totalSalary: 7500, insuranceAmount: 0, hourlyRate: 20, phone: '', address: '', active: true },
+  { id: 'wrk-g026', code: 'G026', nationalId: '', name: 'معاذ البرعي', jobTitle: 'بلر', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 5000, allowances: 2500, totalSalary: 7500, insuranceAmount: 0, hourlyRate: 20, phone: '', address: '', active: true },
+  { id: 'wrk-g027', code: 'G027', nationalId: '', name: 'فارس محمد', jobTitle: 'بلر', workSystem: 'شهرى', costAllocation: 'مباشر', basicSalary: 5000, allowances: 2500, totalSalary: 7500, insuranceAmount: 0, hourlyRate: 20, phone: '', address: '', active: true }
+];
+
+const DEFAULT_MANAGEMENT_STAFF_ROSTER = [
+  { id: 'mgmt-acc-mgr', code: 'M001', nationalId: '', name: 'مدير الحسابات', jobTitle: 'مدير الحسابات والمالية', workSystem: 'شهرى', basicSalary: 0, allowances: 0, totalSalary: 0, insuranceAmount: 0, phone: '', address: '', active: true },
+  { id: 'mgmt-acc', code: 'M002', nationalId: '', name: 'المحاسب', jobTitle: 'محاسب المصنع', workSystem: 'شهرى', basicSalary: 0, allowances: 0, totalSalary: 0, insuranceAmount: 0, phone: '', address: '', active: true },
+  { id: 'mgmt-admin-mgr', code: 'M003', nationalId: '30402080100316', name: 'اسلام ابراهيم عبدالرازق (المدير الإداري)', jobTitle: 'المدير الإداري', workSystem: 'شهرى', basicSalary: 7000, allowances: 4000, totalSalary: 11000, insuranceAmount: 250, phone: '', address: '', active: true }
+];
+
+const TIMESHEET_DEPARTMENTS = [
+  { key: 'driver', label: 'سائق' },
+  { key: 'quality_wh', label: 'جوده+مخازن+تحميل' },
+  { key: 'peeler', label: 'بلر' },
+  { key: 'dryer', label: 'مجفف' },
+  { key: 'clipper', label: 'مقص' }
+];
+
+function ensureDefaultWorkersAndManagementRosterSeeded() {
+  if (!state) return;
+  state.workerRoster = Array.isArray(state.workerRoster) ? state.workerRoster : [];
+  state.managementStaffRoster = Array.isArray(state.managementStaffRoster) ? state.managementStaffRoster : [];
+  const delSet = new Set(Array.isArray(state.deletedIds) ? state.deletedIds : []);
+
+  for (const defW of DEFAULT_EXCEL_WORKERS_ROSTER) {
+    if (delSet.has(defW.id)) continue;
+    const existing = state.workerRoster.find(w =>
+      w && (w.id === defW.id || (w.code && defW.code && String(w.code).toUpperCase() === String(defW.code).toUpperCase()))
+    );
+    if (!existing) {
+      const totalSal = +(Number(defW.basicSalary || 0) + Number(defW.allowances || 0)).toFixed(2);
+      const dailyRate = +(totalSal / 30).toFixed(2);
+      const baseHourRate = +(dailyRate / 8).toFixed(2);
+      state.workerRoster.push({
+        ...defW,
+        totalSalary: totalSal,
+        dailyRate,
+        baseHourRate,
+        hourlyOvertimeRate: Number(defW.hourlyRate || 0),
+        active: defW.active !== false
+      });
+    } else {
+      if (existing.code === undefined) existing.code = defW.code;
+      if (existing.nationalId === undefined) existing.nationalId = defW.nationalId;
+      if (existing.workSystem === undefined) existing.workSystem = defW.workSystem;
+      if (existing.costAllocation === undefined) existing.costAllocation = defW.costAllocation;
+      if (existing.basicSalary === undefined) existing.basicSalary = defW.basicSalary;
+      if (existing.allowances === undefined) existing.allowances = defW.allowances;
+      if (existing.totalSalary === undefined) existing.totalSalary = +(Number(existing.basicSalary || 0) + Number(existing.allowances || 0)).toFixed(2);
+      if (existing.insuranceAmount === undefined) existing.insuranceAmount = defW.insuranceAmount;
+      if (existing.hourlyRate === undefined) existing.hourlyRate = existing.hourlyOvertimeRate ?? defW.hourlyRate;
+      existing.hourlyOvertimeRate = Number(existing.hourlyRate ?? existing.hourlyOvertimeRate ?? 0);
+      existing.dailyRate = +(Number(existing.totalSalary || 0) / 30).toFixed(2);
+      existing.baseHourRate = +(existing.dailyRate / 8).toFixed(2);
+      if (existing.active === undefined) existing.active = true;
+      if (existing.phone === undefined) existing.phone = '';
+      if (existing.address === undefined) existing.address = '';
+    }
+  }
+
+  // Normalize any custom added workers
+  for (const w of state.workerRoster) {
+    if (!w) continue;
+    if (w.active === undefined) w.active = true;
+    const bSal = Number(w.basicSalary || 0);
+    const allow = Number(w.allowances || 0);
+    if (bSal > 0 || allow > 0) {
+      w.totalSalary = +(bSal + allow).toFixed(2);
+    } else if (Number(w.totalSalary || 0) === 0 && Number(w.dailyRate || 0) > 0) {
+      w.totalSalary = +(Number(w.dailyRate) * 30).toFixed(2);
+      w.basicSalary = w.totalSalary;
+      w.allowances = 0;
+    }
+    w.dailyRate = +(Number(w.totalSalary || 0) / 30).toFixed(2);
+    w.baseHourRate = +(w.dailyRate / 8).toFixed(2);
+    if (w.hourlyRate === undefined) w.hourlyRate = Number(w.hourlyOvertimeRate || 0);
+    w.hourlyOvertimeRate = Number(w.hourlyRate || 0);
+  }
+
+  for (const defM of DEFAULT_MANAGEMENT_STAFF_ROSTER) {
+    if (delSet.has(defM.id)) continue;
+    const exM = state.managementStaffRoster.find(m => m && (m.id === defM.id || (m.code && m.code === defM.code)));
+    if (!exM) {
+      state.managementStaffRoster.push({ ...defM });
+    }
+  }
+}
+
+function getArabicDayNameFromDate(dateStr) {
+  if (!dateStr) return '';
+  const days = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+  const d = new Date(dateStr + 'T12:00:00');
+  if (isNaN(d.getTime())) return '';
+  return days[d.getDay()] || '';
+}
+
+function isFridayDate(dateStr) {
+  if (!dateStr) return false;
+  const d = new Date(dateStr + 'T12:00:00');
+  return !isNaN(d.getTime()) && d.getDay() === 5;
+}
+
+// Parse Arabic/English time token like "10 ص", "9 م", "8.5 ص", "8:30 ص", "10ص", "12 م" into 24-hour decimal [0..24)
+function parseArabicTimeTokenTo24Hour(rawVal, defaultAmPm = '') {
+  if (rawVal === undefined || rawVal === null) return null;
+  let str = normalizeArabicAiText(String(rawVal)).trim();
+  if (!str || str === '-' || str === '—') return null;
+
+  let ampm = defaultAmPm;
+  if (str.includes('ص') || /am/i.test(str)) ampm = 'ص';
+  else if (str.includes('م') || /pm/i.test(str)) ampm = 'م';
+
+  // Replace 1/2 or ½ with .5
+  str = str.replace(/½|1\/2/g, '.5');
+  const timeMatch = str.match(/(\d{1,2})(?:[:.](\d{1,2}))?/);
+  if (!timeMatch) return null;
+
+  let hr = Number(timeMatch[1]);
+  let decimalPart = 0;
+  if (timeMatch[2] !== undefined) {
+    if (str.includes(':')) {
+      decimalPart = Number(timeMatch[2]) / 60;
+    } else {
+      decimalPart = Number('0.' + timeMatch[2]);
+    }
+  }
+  let val = hr + decimalPart;
+
+  if (ampm === 'ص') {
+    if (hr === 12) val = decimalPart; // 12 ص = 00:00 midnight
+  } else if (ampm === 'م') {
+    if (hr < 12) val += 12; // 1 م = 13:00 .. 11 م = 23:00, 12 م = 12:00 noon
+  }
+  return +val.toFixed(2);
+}
+
+// Compute duration in hours between a "from" time and "to" time (with ص / م)
+function computeShiftDurationHours(fromTimeStr, fromPeriod, toTimeStr, toPeriod) {
+  const start24 = parseArabicTimeTokenTo24Hour(fromTimeStr, fromPeriod);
+  const end24 = parseArabicTimeTokenTo24Hour(toTimeStr, toPeriod);
+  if (start24 === null || end24 === null) return 0;
+  let diff = end24 - start24;
+  if (diff < 0) diff += 24;
+  return +diff.toFixed(2);
+}
+
+// Evaluate a full worker timesheet row across the 5 departments + attendance status + Friday rule + 8-hour rule
+function evaluateWorkerTimesheetDayCalc(workerObj, rowInput) {
+  const totalMonthlySalary = Number(workerObj?.totalSalary || ((Number(workerObj?.basicSalary || 0)) + Number(workerObj?.allowances || 0)) || 0);
+  const dailyBaseWage = +(totalMonthlySalary / 30).toFixed(2); // الشهر محسوب على 30 يوم
+  const baseHourWage = +(dailyBaseWage / 8).toFixed(2);       // اليوم محسوب على 8 ساعات عمل
+  const overtimeHourRate = Number(workerObj?.hourlyRate ?? workerObj?.hourlyOvertimeRate ?? baseHourWage);
+
+  const dateStr = rowInput?.date || todayStr();
+  const isFriday = isFridayDate(dateStr);
+  const status = rowInput?.attendanceStatus || 'present'; // 'present' | 'absent' | 'paid_leave'
+
+  let totalWorkedHours = 0;
+  const activeDeptsSummary = [];
+  const shiftsObj = rowInput?.shifts || {};
+
+  for (const dept of TIMESHEET_DEPARTMENTS) {
+    const sh = shiftsObj[dept.key];
+    if (sh && sh.from && sh.to && String(sh.from).trim() !== '' && String(sh.to).trim() !== '' && String(sh.from).trim() !== '-' && String(sh.to).trim() !== '-') {
+      const fPer = sh.fromPeriod || 'ص';
+      const tPer = sh.toPeriod || 'م';
+      const hrs = computeShiftDurationHours(sh.from, fPer, sh.to, tPer);
+      if (hrs > 0) {
+        totalWorkedHours = +(totalWorkedHours + hrs).toFixed(2);
+        const fHas = /[صم]/.test(String(sh.from));
+        const tHas = /[صم]/.test(String(sh.to));
+        activeDeptsSummary.push(`${dept.label} (${sh.from}${fHas ? '' : ' ' + fPer} ⬅ ${sh.to}${tHas ? '' : ' ' + tPer} = ${hrs} س)`);
+      }
+    }
+  }
+
+  // If user entered manual totalWorkedHours directly when no shift boxes filled
+  if (totalWorkedHours === 0 && Number(rowInput?.manualWorkedHours || 0) > 0) {
+    totalWorkedHours = +Number(rowInput.manualWorkedHours).toFixed(2);
+  }
+
+  const penaltyDays = Math.max(0, Number(rowInput?.penaltyDays || 0)); // مثل: خصم ٢ يوم
+  const manualCashDeduction = Math.max(0, Number(rowInput?.manualCashDeduction || 0)); // سلفة أو خصم نقدي
+
+  let earnedBasicDayWage = 0;
+  let regularHours = 0;
+  let overtimeHours = 0;
+  let shortageHours = 0;
+  let overtimeAmount = 0;
+  let shortageDeductionAmount = 0;
+  let absenceAndPenaltyDeductionAmount = 0;
+  let daysCount = 1;
+
+  if (status === 'absent') {
+    // غياب (غ): لا يستحق أجر اليوم + إذا كان عليه جزاء إضافي (مثل خصم ٢ يوم) يُخصم
+    daysCount = 0;
+    earnedBasicDayWage = 0;
+    shortageHours = 8;
+    // في حالة الموظف الشهري (30 يوم)، يوم الغياب يخصم أجر اليوم (1 يوم) + أي أيام جزاء إضافية
+    const totalAbsentAndPenaltyDays = 1 + penaltyDays;
+    absenceAndPenaltyDeductionAmount = +(totalAbsentAndPenaltyDays * dailyBaseWage).toFixed(2);
+  } else if (status === 'paid_leave') {
+    // إجازة مدفوعة / راحة
+    daysCount = 1;
+    regularHours = 8;
+    earnedBasicDayWage = dailyBaseWage;
+    if (penaltyDays > 0) {
+      absenceAndPenaltyDeductionAmount = +(penaltyDays * dailyBaseWage).toFixed(2);
+    }
+  } else {
+    // حاضر (present)
+    if (isFriday) {
+      // يوم الجمعة مدفوع ضمن الـ 30 يوم، فلو اشتغل العامل يوم الجمعة تتحسب ساعات شغله إضافي
+      daysCount = 1;
+      earnedBasicDayWage = dailyBaseWage;
+      regularHours = 0;
+      overtimeHours = totalWorkedHours;
+      overtimeAmount = +(overtimeHours * overtimeHourRate).toFixed(2);
+    } else {
+      daysCount = totalWorkedHours > 0 ? +Math.min(1, totalWorkedHours / 8).toFixed(2) : 0;
+      if (totalWorkedHours >= 8) {
+        regularHours = 8;
+        overtimeHours = +(totalWorkedHours - 8).toFixed(2);
+        shortageHours = 0;
+        earnedBasicDayWage = dailyBaseWage;
+        overtimeAmount = +(overtimeHours * overtimeHourRate).toFixed(2);
+      } else if (totalWorkedHours > 0) {
+        // اشتغل أقل من 8 ساعات: تحسب له ساعاته فقط ويُخصم من راتبه حق الفرق عن الـ 8 ساعات
+        regularHours = totalWorkedHours;
+        overtimeHours = 0;
+        shortageHours = +(8 - totalWorkedHours).toFixed(2);
+        shortageDeductionAmount = +(shortageHours * baseHourWage).toFixed(2);
+        earnedBasicDayWage = +Math.max(0, dailyBaseWage - shortageDeductionAmount).toFixed(2);
+      }
+    }
+    if (penaltyDays > 0) {
+      absenceAndPenaltyDeductionAmount = +(penaltyDays * dailyBaseWage).toFixed(2);
+    }
+  }
+
+  const totalDeductionAmount = +(shortageDeductionAmount + absenceAndPenaltyDeductionAmount + manualCashDeduction).toFixed(2);
+  const netDayEntitlement = +(earnedBasicDayWage + overtimeAmount - absenceAndPenaltyDeductionAmount - manualCashDeduction).toFixed(2);
+
+  return {
+    isFriday,
+    status,
+    dailyBaseWage,
+    baseHourWage,
+    overtimeHourRate,
+    totalWorkedHours,
+    regularHours,
+    overtimeHours,
+    shortageHours,
+    daysCount,
+    earnedBasicDayWage,
+    overtimeAmount,
+    shortageDeductionAmount,
+    penaltyDays,
+    absenceAndPenaltyDeductionAmount,
+    manualCashDeduction,
+    totalDeductionAmount,
+    netDayEntitlement,
+    activeDeptsSummary: activeDeptsSummary.join(' + ')
+  };
+}
+
 function getBreakEvenConfig() {
   const cfg = state?.factoryInfo?.breakEvenConfig || {};
   return {
@@ -32458,9 +32774,14 @@ function getBreakEvenConfig() {
   };
 }
 
-let _adminCustodyModalSubTab = 'custody'; // 'custody' | 'scrap_sale' | 'timesheet' | 'settlement'
+let _adminCustodyModalSubTab = 'custody'; // 'custody' | 'scrap_sale' | 'timesheet' | 'workers_roster' | 'settlement'
 let _adminCustodySelectedMonth = '';
 let _adminCustodySettlementFilter = 'unsettled'; // 'unsettled' | 'all' | settlementId
+let _timesheetSelectedDayDate = '';
+let _workerRosterSearchQuery = '';
+let _workerRosterStatusFilter = 'all'; // 'all' | 'active' | 'suspended'
+let _editingWorkerRosterId = '';
+let _editingMgmtStaffId = '';
 let _acctExpModalSubTab = 'breakeven'; // 'breakeven' | 'expenses' | 'partners' | 'payroll' | 'admin_custody_view'
 let _acctExpSelectedMonth = '';
 
@@ -32469,10 +32790,12 @@ function getCurrentYearMonthStr() {
 }
 
 function computeAdminCustodyAndTimesheetMetrics(monthFilter = '', settlementScope = '') {
+  ensureDefaultWorkersAndManagementRosterSeeded();
   const allTxs = Array.isArray(state?.adminCustodyTransactions) ? state.adminCustodyTransactions : [];
   const allSettlements = Array.isArray(state?.adminCustodySettlements) ? state.adminCustodySettlements : [];
   const allTs = Array.isArray(state?.workerTimesheetEntries) ? state.workerTimesheetEntries : [];
   const workers = Array.isArray(state?.workerRoster) ? state.workerRoster : [];
+  const mgmtStaff = Array.isArray(state?.managementStaffRoster) ? state.managementStaffRoster : [];
 
   // Cumulative custody balance across all time AND active unsettled custody balance
   let allTimeCustodyFeeds = 0;
@@ -32559,66 +32882,163 @@ function computeAdminCustodyAndTimesheetMetrics(monthFilter = '', settlementScop
     }
   }
 
-  // Worker timesheet aggregation for the scoped month
+  // Worker timesheet aggregation for the scoped month (30-day monthly basis + 8-hour daily basis)
   const workerSummaryMap = new Map();
   for (const w of workers) {
     if (!w) continue;
+    const totalSalary = +(Number(w.basicSalary || 0) + Number(w.allowances || 0) || Number(w.totalSalary || 0)).toFixed(2);
+    const dailyRate = +(totalSalary / 30).toFixed(2);
+    const baseHourRate = +(dailyRate / 8).toFixed(2);
+    const otRate = Number(w.hourlyRate ?? w.hourlyOvertimeRate ?? baseHourRate);
     workerSummaryMap.set(w.id, {
       workerId: w.id,
+      workerCode: w.code || '',
+      nationalId: w.nationalId || '',
       workerName: w.name,
       jobTitle: w.jobTitle || 'عامل إنتاج',
-      dailyRate: Number(w.dailyRate || 0),
-      hourlyOvertimeRate: Number(w.hourlyOvertimeRate || 0),
+      workSystem: w.workSystem || 'شهرى',
+      costAllocation: w.costAllocation || 'مباشر',
+      basicSalary: Number(w.basicSalary || 0),
+      allowances: Number(w.allowances || 0),
+      totalSalary,
+      insuranceAmount: Number(w.insuranceAmount || 0),
+      dailyRate,
+      baseHourRate,
+      hourlyOvertimeRate: otRate,
+      phone: w.phone || '',
+      address: w.address || '',
+      active: w.active !== false,
       daysWorked: 0,
+      absentDays: 0,
+      totalWorkedHours: 0,
+      totalShortageHours: 0,
+      totalShortageDeduction: 0,
+      totalAbsencePenaltyDeduction: 0,
       totalDailyWages: 0,
       totalOvertimeHours: 0,
       totalOvertimeAmount: 0,
       totalBonus: 0,
+      totalManualDeductions: 0,
       totalDeductions: 0,
       paidFromAdminCustody: 0,
+      netPayableFromTimesheetOnly: 0,
+      netMonthlySalaryPayable: 0,
       netPayableByAccounts: 0
     });
   }
 
   for (const ts of scopedTs) {
     let wSum = workerSummaryMap.get(ts.workerId);
+    if (!wSum && ts.workerCode) {
+      const byCode = Array.from(workerSummaryMap.values()).find(x => x.workerCode && String(x.workerCode).toUpperCase() === String(ts.workerCode).toUpperCase());
+      if (byCode) wSum = byCode;
+    }
+    if (!wSum && ts.workerName) {
+      const byName = Array.from(workerSummaryMap.values()).find(x => x.workerName && x.workerName.trim() === ts.workerName.trim());
+      if (byName) wSum = byName;
+    }
     if (!wSum) {
       wSum = {
         workerId: ts.workerId || ts.workerName,
+        workerCode: ts.workerCode || '',
+        nationalId: '',
         workerName: ts.workerName || 'عامل',
         jobTitle: ts.jobTitle || 'عامل',
+        workSystem: 'شهرى',
+        costAllocation: 'مباشر',
+        basicSalary: 0,
+        allowances: 0,
+        totalSalary: 0,
+        insuranceAmount: 0,
         dailyRate: Number(ts.dailyWageAmount || 0),
-        hourlyOvertimeRate: 0,
+        baseHourRate: +(Number(ts.dailyWageAmount || 0) / 8).toFixed(2),
+        hourlyOvertimeRate: Number(ts.overtimeHourRate || 20),
+        phone: '',
+        address: '',
+        active: true,
         daysWorked: 0,
+        absentDays: 0,
+        totalWorkedHours: 0,
+        totalShortageHours: 0,
+        totalShortageDeduction: 0,
+        totalAbsencePenaltyDeduction: 0,
         totalDailyWages: 0,
         totalOvertimeHours: 0,
         totalOvertimeAmount: 0,
         totalBonus: 0,
+        totalManualDeductions: 0,
         totalDeductions: 0,
         paidFromAdminCustody: 0,
+        netPayableFromTimesheetOnly: 0,
+        netMonthlySalaryPayable: 0,
         netPayableByAccounts: 0
       };
       workerSummaryMap.set(wSum.workerId, wSum);
     }
-    const dCount = Number(ts.daysCount ?? 1);
+    const isAbsent = ts.attendanceStatus === 'absent';
+    const dCount = isAbsent ? 0 : Number(ts.daysCount ?? 1);
     const dWage = Number(ts.dailyWageAmount || 0);
+    const workedHrs = Number(ts.totalWorkedHours || (dCount * 8) || 0);
+    const shortHrs = Number(ts.shortageHours || 0);
+    const shortDed = Number(ts.shortageDeductionAmount || 0);
+    const absPenDed = Number(ts.absenceAndPenaltyDeductionAmount || 0);
+    const manDed = Number(ts.manualCashDeduction !== undefined ? ts.manualCashDeduction : (ts.deductionAmount && !shortDed && !absPenDed ? ts.deductionAmount : 0));
+    const totalRowDed = Number(ts.deductionAmount !== undefined ? ts.deductionAmount : (shortDed + absPenDed + manDed));
     const otHrs = Number(ts.overtimeHours || 0);
     const otAmt = Number(ts.overtimeAmount || 0);
     const bon = Number(ts.bonusAmount || 0);
-    const ded = Number(ts.deductionAmount || 0);
-    const netDay = +(dWage + otAmt + bon - ded).toFixed(2);
 
-    wSum.daysWorked = +(wSum.daysWorked + dCount).toFixed(2);
+    if (isAbsent) {
+      wSum.absentDays = +(wSum.absentDays + 1 + Number(ts.penaltyDays || 0)).toFixed(2);
+    } else {
+      wSum.daysWorked = +(wSum.daysWorked + (dCount > 0 ? 1 : 0)).toFixed(2);
+      if (Number(ts.penaltyDays || 0) > 0) {
+        wSum.absentDays = +(wSum.absentDays + Number(ts.penaltyDays || 0)).toFixed(2);
+      }
+    }
+    wSum.totalWorkedHours = +(wSum.totalWorkedHours + workedHrs).toFixed(2);
+    wSum.totalShortageHours = +(wSum.totalShortageHours + shortHrs).toFixed(2);
+    wSum.totalShortageDeduction = +(wSum.totalShortageDeduction + shortDed).toFixed(2);
+    wSum.totalAbsencePenaltyDeduction = +(wSum.totalAbsencePenaltyDeduction + absPenDed).toFixed(2);
+    wSum.totalManualDeductions = +(wSum.totalManualDeductions + manDed).toFixed(2);
     wSum.totalDailyWages = +(wSum.totalDailyWages + dWage).toFixed(2);
     wSum.totalOvertimeHours = +(wSum.totalOvertimeHours + otHrs).toFixed(2);
     wSum.totalOvertimeAmount = +(wSum.totalOvertimeAmount + otAmt).toFixed(2);
     wSum.totalBonus = +(wSum.totalBonus + bon).toFixed(2);
-    wSum.totalDeductions = +(wSum.totalDeductions + ded).toFixed(2);
+    wSum.totalDeductions = +(wSum.totalDeductions + totalRowDed).toFixed(2);
     if (ts.paidFromCustody) {
       wSum.paidFromAdminCustody = +(wSum.paidFromAdminCustody + (ts.paidCustodyAmount !== undefined ? Number(ts.paidCustodyAmount) : otAmt)).toFixed(2);
     }
-    wSum.netPayableByAccounts = +Math.max(0, wSum.totalDailyWages + wSum.totalOvertimeAmount + wSum.totalBonus - wSum.totalDeductions - wSum.paidFromAdminCustody).toFixed(2);
   }
+
+  for (const wSum of workerSummaryMap.values()) {
+    // 1. Net payable based on recorded daily timesheet entries
+    wSum.netPayableFromTimesheetOnly = +Math.max(0, wSum.totalDailyWages + wSum.totalOvertimeAmount + wSum.totalBonus - wSum.totalAbsencePenaltyDeduction - wSum.totalManualDeductions - wSum.paidFromAdminCustody).toFixed(2);
+    // 2. Full Monthly Salary basis (30 days = totalSalary + overtimeAmount + bonus - shortageDeduction - absencePenaltyDeduction - manualDeductions - insuranceAmount - paidFromAdminCustody)
+    if (wSum.totalSalary > 0) {
+      wSum.netMonthlySalaryPayable = +Math.max(0, wSum.totalSalary + wSum.totalOvertimeAmount + wSum.totalBonus - wSum.totalDeductions - wSum.insuranceAmount - wSum.paidFromAdminCustody).toFixed(2);
+    } else {
+      wSum.netMonthlySalaryPayable = wSum.netPayableFromTimesheetOnly;
+    }
+    wSum.netPayableByAccounts = wSum.daysWorked > 0 || wSum.absentDays > 0 || wSum.totalOvertimeAmount > 0
+      ? (wSum.workSystem === 'يومي' ? wSum.netPayableFromTimesheetOnly : wSum.netMonthlySalaryPayable)
+      : (wSum.active ? +Math.max(0, wSum.totalSalary - wSum.insuranceAmount).toFixed(2) : 0);
+  }
+
+  const allWorkerSummaries = Array.from(workerSummaryMap.values());
+  const activeWorkersRosterTotalMonthlySalaries = +allWorkerSummaries
+    .filter(w => w.active)
+    .reduce((s, w) => s + Number(w.totalSalary || 0), 0)
+    .toFixed(2);
+  const activeWorkersNetPayableTotal = +allWorkerSummaries
+    .filter(w => w.active || w.daysWorked > 0 || w.totalOvertimeAmount > 0)
+    .reduce((s, w) => s + Number(w.netPayableByAccounts || 0), 0)
+    .toFixed(2);
+
+  const activeManagementTotalMonthlySalaries = +mgmtStaff
+    .filter(m => m && m.active !== false)
+    .reduce((s, m) => s + (Number(m.basicSalary || 0) + Number(m.allowances || 0) || Number(m.totalSalary || 0)), 0)
+    .toFixed(2);
 
   const allExpensesByCategory = Array.from(expensesByCategory.values());
   const nonZeroExpensesByCategory = allExpensesByCategory.filter(c => Number(c.totalAmount || 0) > 0);
@@ -32646,7 +33066,11 @@ function computeAdminCustodyAndTimesheetMetrics(monthFilter = '', settlementScop
     nonZeroExpensesByCategory,
     scopedTxs,
     scopedTs,
-    workerSummaries: Array.from(workerSummaryMap.values())
+    workerSummaries: allWorkerSummaries,
+    activeWorkersRosterTotalMonthlySalaries,
+    activeWorkersNetPayableTotal,
+    managementStaff: mgmtStaff,
+    activeManagementTotalMonthlySalaries
   };
 }
 
@@ -32699,7 +33123,35 @@ function computeAccountsManagerAndBreakEvenMetrics(monthFilter = '') {
     }
   }
 
-  // Combined Monthly Expenses (Admin Manager 10 items + Accounts Manager 22 items)
+  // Automatic Break-Even Wage Inclusion:
+  // If basic_wages has not yet been manually posted for this month, automatically include accrued Management Salaries + Labor Net Payable Salaries
+  // so that wages & salaries are ALWAYS included in the Monthly Break-Even calculation!
+  const basicWagesEntry = acctCategoryMap.get('basic_wages');
+  const postedBasicWages = Number(basicWagesEntry?.totalAmount || 0);
+  const postedMgmtPayroll = scopedAcctExps
+    .filter(e => e.categoryKey === 'basic_wages' && e.payrollSection === 'management')
+    .reduce((s, e) => s + Number(e.amount || 0), 0);
+  const postedLaborPayroll = scopedAcctExps
+    .filter(e => e.categoryKey === 'basic_wages' && (e.payrollSection === 'labor' || !e.payrollSection))
+    .reduce((s, e) => s + Number(e.amount || 0), 0);
+
+  const managementNetSalaries = +adminMetrics.managementStaff
+    .filter(m => m && m.active !== false)
+    .reduce((s, m) => s + Math.max(0, (Number(m.basicSalary || 0) + Number(m.allowances || 0) || Number(m.totalSalary || 0)) - Number(m.insuranceAmount || 0)), 0)
+    .toFixed(2);
+  const laborNetSalaries = +Number(adminMetrics.activeWorkersNetPayableTotal || 0).toFixed(2);
+
+  const unpostedMgmtSalariesForBreakEven = postedMgmtPayroll > 0 ? 0 : managementNetSalaries;
+  const unpostedLaborSalariesForBreakEven = postedLaborPayroll > 0 ? 0 : laborNetSalaries;
+  const unpostedTotalPayrollForBreakEven = +(unpostedMgmtSalariesForBreakEven + unpostedLaborSalariesForBreakEven).toFixed(2);
+
+  if (basicWagesEntry && unpostedTotalPayrollForBreakEven > 0) {
+    basicWagesEntry.totalAmount = +(basicWagesEntry.totalAmount + unpostedTotalPayrollForBreakEven).toFixed(2);
+    basicWagesEntry.accruedUnpostedAmount = unpostedTotalPayrollForBreakEven;
+    totalAcctOperatingExpenses = +(totalAcctOperatingExpenses + unpostedTotalPayrollForBreakEven).toFixed(2);
+  }
+
+  // Combined Monthly Expenses (Admin Manager items + Accounts Manager 22 items including Management & Labor Wages)
   const grossMonthlyExpenses = +(adminMetrics.monthTotalExpenses + totalAcctOperatingExpenses).toFixed(2);
   const scrapAndFirewoodDeducted = adminMetrics.monthTotalScrapAndFirewoodRevenue;
   // Net Monthly Expenses after deducting Scrap & Firewood Sales
@@ -32775,6 +33227,14 @@ function computeAccountsManagerAndBreakEvenMetrics(monthFilter = '') {
     totalPartnersCurrentWithdrawals: +totalPartnersCurrentWithdrawals.toFixed(2),
     totalPartnersCurrentDeposits: +totalPartnersCurrentDeposits.toFixed(2),
     partnersBreakdown,
+    postedBasicWages: +postedBasicWages.toFixed(2),
+    postedMgmtPayroll: +postedMgmtPayroll.toFixed(2),
+    postedLaborPayroll: +postedLaborPayroll.toFixed(2),
+    managementNetSalaries,
+    laborNetSalaries,
+    unpostedMgmtSalariesForBreakEven,
+    unpostedLaborSalariesForBreakEven,
+    unpostedTotalPayrollForBreakEven,
     grossMonthlyExpenses,
     scrapAndFirewoodDeducted,
     netMonthlyExpensesAfterScrap,
@@ -32802,18 +33262,21 @@ function computeAccountsManagerAndBreakEvenMetrics(monthFilter = '') {
 // ============================================================================
 function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = '', settlementFilterOverride = '') {
   if (!canAccessAdminCustodyWindow(currentUser)) {
-    alert('⛔ عفواً، هذا الشباك خاص بالمدير الإداري ومدير الحسابات والشركاء فقط.');
+    alert('⛔ عفواً، هذا الشباك خاص بالمدير الإداري والمحاسب ومدير الحسابات والشركاء فقط.');
     return;
   }
   if (subTab) _adminCustodyModalSubTab = subTab;
   if (monthOverride) _adminCustodySelectedMonth = monthOverride;
   if (!_adminCustodySelectedMonth) _adminCustodySelectedMonth = getCurrentYearMonthStr();
   if (settlementFilterOverride) _adminCustodySettlementFilter = settlementFilterOverride;
+  if (!_timesheetSelectedDayDate) _timesheetSelectedDayDate = todayStr();
 
   const modalRoot = document.getElementById('modal-root');
   if (!modalRoot) return;
 
   const canEdit = canEditAdminCustodyRecords(currentUser);
+  const canEditTimesheet = canEditWorkerTimesheetAndOvertime(currentUser);
+  const canManageWorkers = canManageWorkerRoster(currentUser);
   const canSeeConfidentialAcct = canAccessAccountsManagerConfidentialWindow(currentUser);
   const effectiveScope = _adminCustodyModalSubTab === 'settlement' ? _adminCustodySettlementFilter : '';
   const m = computeAdminCustodyAndTimesheetMetrics(_adminCustodySelectedMonth, effectiveScope);
@@ -32821,32 +33284,50 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
   const scrapStockItems = state?.scrapItems || [];
   const allSettlements = Array.isArray(state?.adminCustodySettlements) ? state.adminCustodySettlements : [];
 
+  const activeWorkersList = (state?.workerRoster || []).filter(w => w && w.active !== false);
+  const suspendedWorkersCount = (state?.workerRoster || []).filter(w => w && w.active === false).length;
+  const selectedDayName = getArabicDayNameFromDate(_timesheetSelectedDayDate);
+  const selectedDayIsFriday = isFridayDate(_timesheetSelectedDayDate);
+  const dayTimesheetRows = (state?.workerTimesheetEntries || []).filter(ts => ts && ts.date === _timesheetSelectedDayDate);
+  const editingWorkerObj = _editingWorkerRosterId ? (state?.workerRoster || []).find(w => w && w.id === _editingWorkerRosterId) : null;
+
+  const filteredWorkerSummaries = m.workerSummaries.filter(w => {
+    if (_workerRosterStatusFilter === 'active' && !w.active) return false;
+    if (_workerRosterStatusFilter === 'suspended' && w.active) return false;
+    if (_workerRosterSearchQuery) {
+      const q = normalizeArabicAiText(_workerRosterSearchQuery).toLowerCase();
+      const hay = normalizeArabicAiText(`${w.workerCode || ''} ${w.workerName || ''} ${w.jobTitle || ''} ${w.nationalId || ''} ${w.phone || ''}`).toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
   modalRoot.innerHTML = `
     <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
-      <div class="modal-box" style="max-width:1060px;">
+      <div class="modal-box" style="max-width:1180px;">
         <div class="card-header" style="border-bottom:2.5px solid #7c3aed;padding-bottom:12px;">
           <div>
             <div class="card-title" style="color:#5b21b6;font-size:1.12rem;">
-              💼♻️ عهدة المدير الإداري ومبيعات الهوالك والتايم شيت (الأجور اليومية والإضافي للعمال)
+              💼♻️ عهدة المدير الإداري ومبيعات الهوالك والتايم شيت الورقي وتكويد العمالة (${activeWorkersList.length} عامل نشط)
             </div>
             <small style="color:var(--text-muted);font-weight:700;">
-              تسجيل استلام العهدة، بيع الهوالك (تُضاف للعهدة وتُخصم من إجمالي المصروفات)، ومصروفات التشغيل الـ 12، والتايم شيت اليومي للعمال، وتقفيل التسويات
+              تسجيل العهدة، بيع الهوالك، والتايم شيت اليومي بالـ (ص / م) على أساس 8 ساعات و30 يوماً، وتكويد العمالة مع إمكانية وقف أو تشغيل حساب أي عامل
             </small>
           </div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
             ${canSeeConfidentialAcct ? `
-              <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#059669,#047857);color:#fff;font-weight:900;" onclick="openAccountsManagerBreakEvenWindowModal('breakeven', '${_adminCustodySelectedMonth}')">
-                🏦 فتح شباك مدير الحسابات ونقطة التعادل (540,000 ج)
+              <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#059669,#047857);color:#fff;font-weight:900;" onclick="openAccountsManagerBreakEvenWindowModal('payroll', '${_adminCustodySelectedMonth}')">
+                🏦 مرتبات الإدارة والعمالة ونقطة التعادل (540,000 ج)
               </button>
             ` : ''}
+            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:900;" onclick="printDailyPaperTimesheetPdf('${_timesheetSelectedDayDate}')">
+              📋🖨️ طباعة كشف التايم شيت الورقي اليومي PDF
+            </button>
             <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#b45309,#d97706);color:#fff;font-weight:900;" onclick="printAdminCustodySettlementVoucherPdf('${_adminCustodySelectedMonth}', '${_adminCustodySettlementFilter}')">
-              ⚖️🖨️ طباعة تسوية العهدة (الهوالك × المصروفات) PDF
+              ⚖️🖨️ طباعة تسوية العهدة PDF
             </button>
             <button type="button" class="btn btn-sm btn-primary" onclick="printAdminCustodyAndTimesheetReportPdf('${_adminCustodySelectedMonth}')">
               🖨️ التقرير الشامل PDF
-            </button>
-            <button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;font-weight:800;" onclick="sendReportViaWhatsAppImage(() => printAdminCustodySettlementVoucherPdf('${_adminCustodySelectedMonth}', '${_adminCustodySettlementFilter}'))">
-              🖼️ واتساب صورة للتسوية
             </button>
             <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕</button>
           </div>
@@ -32861,8 +33342,11 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
             <button type="button" class="btn btn-sm ${_adminCustodySelectedMonth === getCurrentYearMonthStr() ? 'btn-primary' : 'btn-outline'}" onclick="openAdminCustodyAndTimesheetWindowModal('', '${getCurrentYearMonthStr()}')">الشهر الحالي</button>
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="badge" style="background:#0284c7;color:#fff;font-size:0.84rem;padding:6px 10px;font-weight:900;">
+              👷 العمالة النشطة بالتايم شيت: ${activeWorkersList.length} عامل ${suspendedWorkersCount > 0 ? `(وموقوف: ${suspendedWorkersCount})` : ''}
+            </span>
             <span class="badge" style="background:${unsettledM.currentCustodyBalance >= 0 ? '#16a34a' : '#dc2626'};color:#fff;font-size:0.88rem;padding:6px 12px;font-weight:900;">
-              💰 رصيد التسوية الجارية في عهدة المدير الإداري الآن: ${fmtMoney(unsettledM.currentCustodyBalance)}
+              💰 رصيد التسوية الجارية في عهدة المدير الإداري: ${fmtMoney(unsettledM.currentCustodyBalance)}
             </span>
           </div>
         </div>
@@ -32909,11 +33393,14 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
           <button type="button" class="btn ${_adminCustodyModalSubTab === 'scrap_sale' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openAdminCustodyAndTimesheetWindowModal('scrap_sale')">
             ♻️🪵 2️⃣ بيع الهوالك وشراء خشب الحريق
           </button>
-          <button type="button" class="btn ${_adminCustodyModalSubTab === 'timesheet' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openAdminCustodyAndTimesheetWindowModal('timesheet')">
-            👷⏱️ 3️⃣ التايم شيت والأجور اليومية والإضافي للعمال${m.scopedTs.length > 0 ? ` (${m.scopedTs.length})` : ''}
+          <button type="button" class="btn ${_adminCustodyModalSubTab === 'timesheet' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;border-color:#0284c7;${_adminCustodyModalSubTab === 'timesheet' ? 'background:#0284c7;' : 'color:#0369a1;'}" onclick="openAdminCustodyAndTimesheetWindowModal('timesheet')">
+            👷⏱️ 3️⃣ كشف التايم شيت الورقي اليومي والإضافي (ص / م — 8 ساعات)${m.scopedTs.length > 0 ? ` (${m.scopedTs.length})` : ''}
+          </button>
+          <button type="button" class="btn ${_adminCustodyModalSubTab === 'workers_roster' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;border-color:#0f766e;${_adminCustodyModalSubTab === 'workers_roster' ? 'background:#0f766e;' : 'color:#0f766e;'}" onclick="openAdminCustodyAndTimesheetWindowModal('workers_roster')">
+            👷📋 4️⃣ تكويد العمالة وبيانات شيت الإكسيل (${activeWorkersList.length} نشط${suspendedWorkersCount > 0 ? ` / ${suspendedWorkersCount} موقوف` : ''})
           </button>
           <button type="button" class="btn ${_adminCustodyModalSubTab === 'settlement' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;border-color:#d97706;${_adminCustodyModalSubTab === 'settlement' ? 'background:#d97706;' : 'color:#b45309;'}" onclick="openAdminCustodyAndTimesheetWindowModal('settlement')">
-            ⚖️🔒 4️⃣ تسوية العهدة وتقفيل التسوية والبدء من جديد${allSettlements.length > 0 ? ` (${allSettlements.length} تسوية مقفلة)` : ''}
+            ⚖️🔒 5️⃣ تسوية العهدة وتقفيل التسوية${allSettlements.length > 0 ? ` (${allSettlements.length} مقفلة)` : ''}
           </button>
         </div>
 
@@ -33121,77 +33608,116 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
             </table>
           </div>
         ` : _adminCustodyModalSubTab === 'timesheet' ? `
-          <!-- Tab 3: Worker Timesheet & Overtime Recorded by Admin Manager -> Auto-Calculates Payroll for Accounts Manager -->
-          <div style="background:rgba(2,132,199,0.07);border:1.5px solid #0284c7;border-radius:12px;padding:12px 14px;margin-bottom:14px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+          <!-- Tab 3: Paper-Replica Daily Timesheet (ص / م across 5 departments, 8-hour day & 30-day month rule) -->
+          <div style="background:rgba(2,132,199,0.07);border:2px solid #0284c7;border-radius:14px;padding:12px 14px;margin-bottom:14px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;border-bottom:1px solid rgba(2,132,199,0.25);padding-bottom:10px;">
               <div>
-                <div style="font-weight:900;color:#0369a1;font-size:0.95rem;">
-                  👷⏱️ التايم شيت اليومي للعمال (يسجله المدير الإداري ويسمّع تلقائياً في شيت المرتبات عند مدير الحسابات):
+                <div style="font-weight:900;color:#0369a1;font-size:1rem;">
+                  👷⏱️ كشف التايم شيت الورقي اليومي والإضافي للعمالة (ص = صباحاً / م = مساءً — اليوم 8 ساعات والشهر 30 يوماً)
                 </div>
                 <small style="color:var(--text-muted);font-weight:700;">
-                  سجل يومية العامل وساعات الإضافي وأي سلفة أو خصم؛ وإذا تم صرف الإضافي أو اليومية نقداً من عهدة المدير الإداري علّم على خيار (صُرف من العهدة) ليُخصم من العهدة فوراً.
+                  • يسجله <strong>المدير الإداري</strong> أو <strong>المحاسب</strong> | أول 8 ساعات = اليومية الأساسية، وما يزيد عن 8 ساعات يُحسب إضافياً بسعر ساعة العامل، وأقل من 8 ساعات يُخصم الفرق، والعمل يوم الجمعة يُحسب بالكامل إضافياً. (العمال الموقوفون لا يظهرون في القائمة).
                 </small>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <div style="display:flex;align-items:center;gap:6px;background:var(--bg-card);padding:6px 10px;border-radius:10px;border:1.5px solid #0284c7;">
+                  <strong style="font-size:0.84rem;color:#0369a1;">📅 اليوم والتاريخ:</strong>
+                  <span class="badge" style="background:${selectedDayIsFriday ? '#d97706' : '#0284c7'};color:#fff;font-weight:900;font-size:0.86rem;padding:5px 10px;">
+                    اليوم/ ${selectedDayName} ${selectedDayIsFriday ? ' (جمعة — العمل إضافي)' : ''}
+                  </span>
+                  <input id="ts-paper-day-date" type="date" class="form-control" style="max-width:155px;font-weight:900;border-color:#0284c7;" value="${_timesheetSelectedDayDate}" onchange="onTimesheetPaperDateChanged(this.value)" />
+                </div>
+                <button type="button" class="btn btn-sm btn-primary" style="background:#0284c7;border-color:#0284c7;font-weight:900;" onclick="printDailyPaperTimesheetPdf('${_timesheetSelectedDayDate}')">
+                  🖨️ طباعة كشف التايم شيت الورقي لليوم (${dayTimesheetRows.length} سطر) PDF
+                </button>
+                <button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;font-weight:800;" onclick="sendReportViaWhatsAppImage(() => printDailyPaperTimesheetPdf('${_timesheetSelectedDayDate}'))">
+                  🖼️ واتساب صورة للكشف
+                </button>
               </div>
             </div>
 
-            ${canEdit ? `
-              <!-- Quick Add Worker to Roster -->
-              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:var(--bg-card);padding:8px 12px;border-radius:10px;border:1px dashed #0284c7;margin-bottom:10px;">
-                <strong style="font-size:0.8rem;color:#0369a1;">➕ تكويد عامل جديد في قائمة العمال:</strong>
-                <input id="ts-new-worker-name" class="form-control" style="max-width:180px;padding:4px 8px;font-size:0.8rem;" placeholder="اسم العامل..." />
-                <input id="ts-new-worker-job" class="form-control" style="max-width:150px;padding:4px 8px;font-size:0.8rem;" placeholder="المهنة (مثال: فني مقشرة)" />
-                <input id="ts-new-worker-daily" type="number" step="1" min="0" class="form-control" style="max-width:130px;padding:4px 8px;font-size:0.8rem;" placeholder="اليومية (ج.م)" />
-                <input id="ts-new-worker-otrate" type="number" step="1" min="0" class="form-control" style="max-width:130px;padding:4px 8px;font-size:0.8rem;" placeholder="ساعة الإضافي (ج.م)" />
-                <button type="button" class="btn btn-sm btn-primary" onclick="addNewWorkerToRosterFromTimesheet()">+ إضافة العامل</button>
-              </div>
-
-              <!-- Record Daily Timesheet / Overtime Entry -->
-              <form onsubmit="submitWorkerTimesheetEntryForm(event)">
-                <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;align-items:end;">
-                  <div class="form-group" style="margin:0;">
-                    <label style="font-weight:800;font-size:0.78rem;">👷 اختر العامل أو اكتب اسمه</label>
-                    <input id="ts-worker-name-input" list="ts-workers-datalist" class="form-control" placeholder="اسم العامل..." required oninput="onTimesheetWorkerInputChanged()" style="font-weight:800;" />
-                    <datalist id="ts-workers-datalist">
-                      ${(state?.workerRoster || []).map(w => `<option value="${w.name}">${w.jobTitle || ''} — يومية: ${w.dailyRate || 0} ج</option>`).join('')}
-                    </datalist>
-                  </div>
-                  <div class="form-group" style="margin:0;">
-                    <label style="font-weight:800;font-size:0.78rem;">📅 التاريخ</label>
-                    <input id="ts-entry-date" type="date" class="form-control" value="${todayStr()}" required style="font-weight:800;" />
-                  </div>
-                  <div class="form-group" style="margin:0;">
-                    <label style="font-weight:800;font-size:0.78rem;">📆 عدد الأيام</label>
-                    <input id="ts-days-count" type="number" step="0.5" min="0" class="form-control" value="1" oninput="recalcTimesheetFormLive()" style="font-weight:800;" />
-                  </div>
-                  <div class="form-group" style="margin:0;">
-                    <label style="font-weight:800;font-size:0.78rem;color:var(--primary);">💵 أجر اليومية الأساسي (ج)</label>
-                    <input id="ts-daily-wage" type="number" step="1" min="0" class="form-control" value="0" placeholder="اليومية..." style="font-weight:800;" />
-                  </div>
-                  <div class="form-group" style="margin:0;">
-                    <label style="font-weight:800;font-size:0.78rem;color:#0284c7;">⏱️ ساعات الإضافي</label>
-                    <input id="ts-ot-hours" type="number" step="0.5" min="0" class="form-control" value="0" oninput="recalcTimesheetFormLive()" style="font-weight:800;" />
-                  </div>
-                  <div class="form-group" style="margin:0;">
-                    <label style="font-weight:800;font-size:0.78rem;color:#0284c7;">💰 قيمة الإضافي (ج.م)</label>
-                    <input id="ts-ot-amount" type="number" step="1" min="0" class="form-control" value="0" style="font-weight:900;border-color:#0284c7;" />
-                  </div>
-                  <div class="form-group" style="margin:0;">
-                    <label style="font-weight:800;font-size:0.78rem;color:#dc2626;">➖ سلفة / خصم (ج)</label>
-                    <input id="ts-deduction" type="number" step="1" min="0" class="form-control" value="0" style="font-weight:800;" />
-                  </div>
-                  <div class="form-group" style="margin:0;">
-                    <label style="font-weight:800;font-size:0.78rem;">📝 ملاحظات</label>
-                    <input id="ts-notes" class="form-control" placeholder="ساعات سهر / وردية..." />
-                  </div>
+            ${canEditTimesheet ? `
+              <!-- Paper-Replica Shift Entry Form -->
+              <form onsubmit="submitWorkerTimesheetEntryForm(event)" style="background:var(--bg-card);padding:12px;border-radius:12px;border:1.5px solid var(--border-color);">
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;align-items:end;margin-bottom:10px;">
                   <div class="form-group" style="margin:0;grid-column: span 2;">
-                    <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:800;font-size:0.8rem;color:#5b21b6;padding-top:6px;">
-                      <input id="ts-paid-from-custody" type="checkbox" checked />
-                      <span>💼 خصم قيمة الإضافي فوراً من عهدة المدير الإداري (بند أجور إضافية وتايم شيت)</span>
-                    </label>
+                    <label style="font-weight:900;font-size:0.82rem;color:#0369a1;">👷 اختر العامل بالكود أو الاسم (يظهر العمال النشطون فقط: ${activeWorkersList.length} عامل)</label>
+                    <select id="ts-worker-select" class="form-control" required onchange="onTimesheetWorkerSelectChanged()" style="font-weight:900;border:2px solid #0284c7;font-size:0.9rem;">
+                      <option value="">-- اختر العامل بالكود أو الاسم --</option>
+                      ${activeWorkersList.map(w => `
+                        <option value="${w.id}">[${w.code || 'بدون كود'}] ${w.name} — (${w.jobTitle || 'عامل'} | الراتب: ${fmtNum(w.totalSalary || 0, 0)} ج | س الإضافي: ${fmtNum(w.hourlyRate || w.hourlyOvertimeRate || 0, 1)} ج)</option>
+                      `).join('')}
+                    </select>
                   </div>
-                  <div>
-                    <button type="submit" class="btn btn-primary" style="width:100%;font-weight:900;padding:9px;">
-                      💾 تسجيل في التايم شيت
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-weight:800;font-size:0.8rem;">📌 حالة الحضور / التوقيع</label>
+                    <select id="ts-attendance-status" class="form-control" onchange="recalcPaperTimesheetFormLive()" style="font-weight:900;">
+                      <option value="present">✅ حاضر (بالساعات من / إلى)</option>
+                      <option value="absent">❌ غ — غياب (خصم اليوم)</option>
+                      <option value="paid_leave">🏖️ إجازة / راحة مدفوعة</option>
+                    </select>
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-weight:800;font-size:0.8rem;color:#dc2626;">⚠️ جزاء باليوم (مثل: خصم 2 يوم)</label>
+                    <input id="ts-penalty-days" type="number" step="0.5" min="0" class="form-control" value="0" oninput="recalcPaperTimesheetFormLive()" placeholder="عدد أيام الخصم..." style="font-weight:900;" />
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-weight:800;font-size:0.8rem;color:#dc2626;">➖ سلفة / خصم نقدي (ج.م)</label>
+                    <input id="ts-deduction" type="number" step="1" min="0" class="form-control" value="0" oninput="recalcPaperTimesheetFormLive()" style="font-weight:800;" />
+                  </div>
+                </div>
+
+                <!-- The 5 Department Columns (من ص/م ⬅ إلى ص/م) matching the paper photo -->
+                <div style="margin-bottom:10px;">
+                  <div style="font-weight:900;font-size:0.82rem;color:#0f172a;margin-bottom:6px;">
+                    ⏱️ أقسام العمل الـ 5 كما في الكشف الورقي (اكتب الساعة واختر <strong>ص</strong> صباحاً أو <strong>م</strong> مساءً — ويمكن للعامل العمل في أكثر من قسم في نفس اليوم مثل: 7 ص إلى 1 م مجفف + 1 م إلى 10 م مقص):
+                  </div>
+                  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:8px;">
+                    ${TIMESHEET_DEPARTMENTS.map(dept => `
+                      <div style="background:var(--bg-elevated);border:1.5px solid #cbd5e1;border-radius:10px;padding:8px;">
+                        <div style="font-weight:900;text-align:center;color:#0369a1;font-size:0.84rem;border-bottom:1px solid #cbd5e1;padding-bottom:4px;margin-bottom:6px;">
+                          ${dept.label}
+                        </div>
+                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+                          <div>
+                            <small style="font-weight:800;display:block;text-align:center;margin-bottom:2px;">من</small>
+                            <div style="display:flex;gap:2px;">
+                              <input id="ts-dept-${dept.key}-from" type="text" class="form-control" placeholder="مثال 7 أو 8.5" oninput="recalcPaperTimesheetFormLive()" style="padding:4px 6px;font-weight:900;text-align:center;font-size:0.84rem;" />
+                              <select id="ts-dept-${dept.key}-from-p" class="form-control" onchange="recalcPaperTimesheetFormLive()" style="padding:2px 4px;font-weight:900;max-width:46px;background:#e0f2fe;color:#0369a1;">
+                                <option value="ص" selected>ص</option>
+                                <option value="م">م</option>
+                              </select>
+                            </div>
+                          </div>
+                          <div>
+                            <small style="font-weight:800;display:block;text-align:center;margin-bottom:2px;">إلى</small>
+                            <div style="display:flex;gap:2px;">
+                              <input id="ts-dept-${dept.key}-to" type="text" class="form-control" placeholder="مثال 10" oninput="recalcPaperTimesheetFormLive()" style="padding:4px 6px;font-weight:900;text-align:center;font-size:0.84rem;" />
+                              <select id="ts-dept-${dept.key}-to-p" class="form-control" onchange="recalcPaperTimesheetFormLive()" style="padding:2px 4px;font-weight:900;max-width:46px;background:#fef3c7;color:#b45309;">
+                                <option value="ص">ص</option>
+                                <option value="م" selected>م</option>
+                              </select>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    `).join('')}
+                  </div>
+                </div>
+
+                <!-- Live Automatic Calculation Banner & Submit -->
+                <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;background:rgba(2,132,199,0.08);padding:10px 12px;border-radius:10px;border:1px solid #0284c7;">
+                  <div id="ts-live-calc-preview" style="font-size:0.84rem;font-weight:800;color:#0f172a;flex:1;min-width:260px;">
+                    💡 اختر العامل وأدخل ساعات الحضور (من / إلى) لحساب الـ 8 ساعات الأساسية وساعات الإضافي أو خصم نقص الساعات تلقائياً.
+                  </div>
+                  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                    <input id="ts-notes" class="form-control" style="max-width:190px;font-weight:700;" placeholder="ملاحظات / التوقيع..." />
+                    <label style="display:flex;align-items:center;gap:5px;cursor:pointer;font-weight:800;font-size:0.8rem;color:#5b21b6;">
+                      <input id="ts-paid-from-custody" type="checkbox" />
+                      <span>💼 صُرف الإضافي نقداً من عهدة الإداري</span>
+                    </label>
+                    <button type="submit" class="btn btn-primary" style="background:#0284c7;border-color:#0284c7;font-weight:900;padding:8px 16px;">
+                      💾 إضافة لجدول التايم شيت اليومي
                     </button>
                   </div>
                 </div>
@@ -33199,77 +33725,309 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
             ` : ''}
           </div>
 
-          <!-- Monthly Payroll Aggregation per Worker -->
-          <div style="margin-bottom:12px;">
-            <div style="font-weight:900;color:var(--primary);font-size:0.9rem;margin-bottom:6px;">
-              📋 شيت تجميع مستحقات ومرتبات العمال من التايم شيت عن شهر (${_adminCustodySelectedMonth}):
+          <!-- Paper-Replica Table for the Selected Day (Matches the exact columns of the user's photo!) -->
+          <div style="background:var(--bg-card);border:2px solid #0f172a;border-radius:12px;padding:12px;margin-bottom:16px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;border-bottom:2px solid #0f172a;padding-bottom:8px;">
+              <div style="font-weight:900;font-size:0.96rem;color:#0f172a;">
+                📄 نموذج كشف التايم شيت الورقي ليوم: <span style="color:#0284c7;">${selectedDayName}</span> — الموافق: <span style="color:#0284c7;">${_timesheetSelectedDayDate}</span> (${dayTimesheetRows.length} عامل مسجل في هذا اليوم)
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-sm btn-outline" style="font-weight:800;" onclick="openAdminCustodyAndTimesheetWindowModal('workers_roster')">
+                  👷📋 فتح تكويد العمالة ووقف/تشغيل عامل
+                </button>
+                <button type="button" class="btn btn-sm btn-primary" style="font-weight:900;" onclick="printDailyPaperTimesheetPdf('${_timesheetSelectedDayDate}')">
+                  🖨️ طباعة الكشف الورقي لليوم PDF
+                </button>
+              </div>
             </div>
-            <div class="table-responsive" style="max-height:220px;overflow-y:auto;">
-              <table>
+
+            <div class="table-responsive" style="max-height:330px;overflow-y:auto;">
+              <table style="border-collapse:collapse;width:100%;text-align:center;font-size:0.81rem;">
                 <thead>
-                  <tr>
-                    <th>اسم العامل</th>
-                    <th>المهنة</th>
-                    <th>إجمالي أيام الحضور</th>
-                    <th>إجمالي الأجر الأساسي</th>
-                    <th>ساعات الإضافي</th>
-                    <th>إجمالي قيمة الإضافي</th>
-                    <th>السلف والخصومات</th>
-                    <th>المصروف من عهدة الإداري</th>
-                    <th>صافي المستحق للصرف (عند مدير الحسابات)</th>
+                  <tr style="background:#e2e8f0;color:#0f172a;font-weight:900;">
+                    <th rowspan="2" style="border:1.5px solid #334155;padding:6px;">م</th>
+                    <th rowspan="2" style="border:1.5px solid #334155;padding:6px;">الكود</th>
+                    <th rowspan="2" style="border:1.5px solid #334155;padding:6px;min-width:140px;">الاسم</th>
+                    ${TIMESHEET_DEPARTMENTS.map(d => `<th colspan="2" style="border:1.5px solid #334155;padding:4px;">${d.label}</th>`).join('')}
+                    <th rowspan="2" style="border:1.5px solid #334155;padding:6px;">إجمالي الساعات</th>
+                    <th rowspan="2" style="border:1.5px solid #334155;padding:6px;">إضافي / نقص ساعات</th>
+                    <th rowspan="2" style="border:1.5px solid #334155;padding:6px;">مستحق اليوم (ج)</th>
+                    <th rowspan="2" style="border:1.5px solid #334155;padding:6px;">توقيع / الحالة</th>
+                    <th rowspan="2" style="border:1.5px solid #334155;padding:6px;">ملاحظات</th>
+                    ${canEditTimesheet ? '<th rowspan="2" style="border:1.5px solid #334155;padding:6px;">حذف</th>' : ''}
+                  </tr>
+                  <tr style="background:#f1f5f9;color:#0f172a;font-weight:900;">
+                    ${TIMESHEET_DEPARTMENTS.map(() => `<th style="border:1.5px solid #334155;padding:3px;">من</th><th style="border:1.5px solid #334155;padding:3px;">إلى</th>`).join('')}
                   </tr>
                 </thead>
                 <tbody>
-                  ${m.workerSummaries.filter(w => w.daysWorked > 0 || w.totalOvertimeAmount > 0 || w.totalDailyWages > 0).map(w => `
-                    <tr>
-                      <td><strong>${w.workerName}</strong></td>
-                      <td>${w.jobTitle}</td>
-                      <td><strong>${fmtNum(w.daysWorked, 1)} يوم</strong></td>
-                      <td>${fmtMoney(w.totalDailyWages)}</td>
-                      <td><strong>${fmtNum(w.totalOvertimeHours, 1)} ساعة</strong></td>
-                      <td style="color:#0284c7;font-weight:800;">${fmtMoney(w.totalOvertimeAmount)}</td>
-                      <td style="color:#dc2626;">${fmtMoney(w.totalDeductions)}</td>
-                      <td style="color:#5b21b6;font-weight:800;">${fmtMoney(w.paidFromAdminCustody)}</td>
-                      <td><strong style="color:#16a34a;font-size:0.95rem;">${fmtMoney(w.netPayableByAccounts)}</strong></td>
-                    </tr>
-                  `).join('') || `<tr><td colspan="9" style="text-align:center;padding:12px;color:var(--text-muted);">لم يتم تسجيل أيام حضور أو إضافي للعمال في هذا الشهر بعد.</td></tr>`}
+                  ${dayTimesheetRows.length === 0 ? `
+                    <tr><td colspan="20" style="padding:18px;text-align:center;color:var(--text-muted);font-weight:800;">لا توجد سجلات مسجلة لتاريخ (${_timesheetSelectedDayDate}) بعد — اختر العامل بالأعلى وسجل مواعيد حضوره وانصرافه (ص / م).</td></tr>
+                  ` : dayTimesheetRows.map((ts, idx) => {
+                    const shMap = ts.shifts || {};
+                    const isAbs = ts.attendanceStatus === 'absent';
+                    return `
+                      <tr style="${isAbs ? 'background:rgba(220,38,38,0.08);' : ''}">
+                        <td style="border:1px solid #64748b;font-weight:900;">${idx + 1}</td>
+                        <td style="border:1px solid #64748b;font-weight:900;color:#0369a1;">${ts.workerCode || '—'}</td>
+                        <td style="border:1px solid #64748b;font-weight:900;text-align:right;padding:4px 8px;">${ts.workerName}</td>
+                        ${TIMESHEET_DEPARTMENTS.map(d => {
+                          const sh = shMap[d.key];
+                          if (isAbs && d.key === 'driver') {
+                            return `<td style="border:1px solid #64748b;color:#dc2626;font-weight:900;">غ</td><td style="border:1px solid #64748b;color:#dc2626;font-weight:900;">غ</td>`;
+                          }
+                          const fTxt = (sh && sh.from) ? `${sh.from} ${/[صم]/.test(String(sh.from)) ? '' : (sh.fromPeriod || 'ص')}`.trim() : '—';
+                          const tTxt = (sh && sh.to) ? `${sh.to} ${/[صم]/.test(String(sh.to)) ? '' : (sh.toPeriod || 'م')}`.trim() : '—';
+                          return `<td style="border:1px solid #64748b;font-weight:800;">${fTxt}</td><td style="border:1px solid #64748b;font-weight:800;">${tTxt}</td>`;
+                        }).join('')}
+                        <td style="border:1px solid #64748b;font-weight:900;">${isAbs ? '0 س (غياب)' : `${fmtNum(ts.totalWorkedHours || 0, 1)} س`}</td>
+                        <td style="border:1px solid #64748b;font-weight:800;">
+                          ${ts.overtimeHours > 0
+                            ? `<span style="color:#0284c7;">+${fmtNum(ts.overtimeHours, 1)} س إضافي (${fmtMoney(ts.overtimeAmount)})</span>`
+                            : ts.shortageHours > 0 && !isAbs
+                              ? `<span style="color:#dc2626;">−${fmtNum(ts.shortageHours, 1)} س نقص (−${fmtMoney(ts.shortageDeductionAmount)})</span>`
+                              : isAbs
+                                ? `<span style="color:#dc2626;">خصم غياب ${ts.penaltyDays > 0 ? `+ جزاء ${ts.penaltyDays} يوم` : ''} (−${fmtMoney(ts.absenceAndPenaltyDeductionAmount)})</span>`
+                                : '<span style="color:#16a34a;">8 س كاملة</span>'}
+                        </td>
+                        <td style="border:1px solid #64748b;font-weight:900;color:${(ts.netDayEntitlement || 0) >= 0 ? '#15803d' : '#dc2626'};">
+                          ${fmtMoney(ts.netDayEntitlement !== undefined ? ts.netDayEntitlement : (Number(ts.dailyWageAmount || 0) + Number(ts.overtimeAmount || 0) - Number(ts.deductionAmount || 0)))}
+                        </td>
+                        <td style="border:1px solid #64748b;font-weight:900;color:${isAbs || ts.penaltyDays > 0 ? '#dc2626' : '#0f172a'};">
+                          ${ts.penaltyDays > 0 ? `خصم ${ts.penaltyDays} يوم` : isAbs ? 'غ (غياب)' : (ts.signatureText || ts.workerName.split(' ').slice(0, 2).join(' '))}
+                        </td>
+                        <td style="border:1px solid #64748b;">${ts.notes || '—'} ${ts.paidFromCustody ? '<span class="badge badge-info">صُرف من العهدة</span>' : ''}</td>
+                        ${canEditTimesheet ? `<td style="border:1px solid #64748b;"><button type="button" class="btn btn-sm btn-danger" style="padding:2px 6px;" onclick="deleteWorkerTimesheetEntry('${ts.id}')">🗑️</button></td>` : ''}
+                      </tr>
+                    `;
+                  }).join('')}
                 </tbody>
               </table>
             </div>
           </div>
 
-          <!-- Daily Timesheet Log -->
-          <div class="table-responsive" style="max-height:240px;overflow-y:auto;">
-            <table>
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>التاريخ</th>
-                  <th>العامل</th>
-                  <th>الأيام واليومية</th>
-                  <th>الإضافي (ساعات ومبلغ)</th>
-                  <th>سلفة / خصم</th>
-                  <th>صُرف من العهدة؟</th>
-                  <th>ملاحظات</th>
-                  ${canEdit ? '<th>حذف</th>' : ''}
-                </tr>
-              </thead>
-              <tbody>
-                ${m.scopedTs.map((ts, idx) => `
+          <!-- Monthly Payroll Aggregation per Worker (30-Day Monthly Basis + Overtime - <8h Shortage - Absence/Penalties - Insurance) -->
+          <div style="margin-bottom:12px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px;">
+              <div style="font-weight:900;color:var(--primary);font-size:0.92rem;">
+                📋 شيت تجميع رواتب ومستحقات العمالة عن شهر (${_adminCustodySelectedMonth}) — (محسوب على 30 يوماً و8 ساعات يومياً):
+              </div>
+              <button type="button" class="btn btn-sm btn-primary" style="font-weight:800;" onclick="printWorkersMonthlyPayrollSheetPdf('${_adminCustodySelectedMonth}')">
+                🖨️ طباعة كشف مرتبات العمالة الشهري PDF
+              </button>
+            </div>
+            <div class="table-responsive" style="max-height:260px;overflow-y:auto;">
+              <table>
+                <thead>
                   <tr>
-                    <td>${idx + 1}</td>
-                    <td><strong>${ts.date}</strong></td>
-                    <td><strong>${ts.workerName}</strong></td>
-                    <td>${ts.daysCount} يوم (${fmtMoney(ts.dailyWageAmount)})</td>
-                    <td><strong style="color:#0284c7;">${ts.overtimeHours || 0} س = ${fmtMoney(ts.overtimeAmount || 0)}</strong></td>
-                    <td style="color:#dc2626;">${ts.deductionAmount ? fmtMoney(ts.deductionAmount) : '-'}</td>
-                    <td>${ts.paidFromCustody ? `<span class="badge badge-info">✅ من عهدة الإداري (${fmtMoney(ts.paidCustodyAmount || ts.overtimeAmount || 0)})</span>` : `<span class="badge">يُصرف مع المرتب الشهري</span>`}</td>
-                    <td>${ts.notes || '-'}</td>
-                    ${canEdit ? `<td><button type="button" class="btn btn-sm btn-danger" style="padding:2px 7px;" onclick="deleteWorkerTimesheetEntry('${ts.id}')">🗑️</button></td>` : ''}
+                    <th>الكود</th>
+                    <th>اسم العامل</th>
+                    <th>الوظيفة</th>
+                    <th>إجمالي الراتب (30 يوم)</th>
+                    <th>أيام مسجلة</th>
+                    <th>الإضافي (ساعات وقيمة)</th>
+                    <th>خصم نقص الساعات (&lt;8 س)</th>
+                    <th>خصم الغياب والجزاءات والسلف</th>
+                    <th>التأمين</th>
+                    <th>المصروف من عهدة الإداري</th>
+                    <th>صافي المستحق للصرف</th>
                   </tr>
-                `).join('') || `<tr><td colspan="9" style="text-align:center;padding:12px;color:var(--text-muted);">لا توجد سجلات تايم شيت يومية.</td></tr>`}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  ${m.workerSummaries.filter(w => w.active || w.daysWorked > 0 || w.totalOvertimeAmount > 0).map(w => `
+                    <tr>
+                      <td><strong style="color:#0369a1;">${w.workerCode || '—'}</strong></td>
+                      <td><strong>${w.workerName}</strong></td>
+                      <td>${w.jobTitle}</td>
+                      <td><strong>${fmtMoney(w.totalSalary)}</strong> <small style="color:var(--text-muted);">(${fmtNum(w.dailyRate, 1)} ج/يوم)</small></td>
+                      <td><strong>${fmtNum(w.daysWorked, 0)} يوم</strong> ${w.absentDays > 0 ? `<span class="badge badge-danger">غياب/جزاء: ${w.absentDays}</span>` : ''}</td>
+                      <td style="color:#0284c7;font-weight:900;">${w.totalOvertimeHours > 0 ? `${fmtNum(w.totalOvertimeHours, 1)} س = +${fmtMoney(w.totalOvertimeAmount)}` : '—'}</td>
+                      <td style="color:#dc2626;font-weight:800;">${w.totalShortageDeduction > 0 ? `−${fmtMoney(w.totalShortageDeduction)} (${fmtNum(w.totalShortageHours, 1)} س)` : '—'}</td>
+                      <td style="color:#dc2626;font-weight:800;">${(w.totalAbsencePenaltyDeduction + w.totalManualDeductions) > 0 ? `−${fmtMoney(w.totalAbsencePenaltyDeduction + w.totalManualDeductions)}` : '—'}</td>
+                      <td>${w.insuranceAmount > 0 ? `−${fmtMoney(w.insuranceAmount)}` : '—'}</td>
+                      <td style="color:#5b21b6;font-weight:800;">${w.paidFromAdminCustody > 0 ? `−${fmtMoney(w.paidFromAdminCustody)}` : '—'}</td>
+                      <td><strong style="color:#16a34a;font-size:0.95rem;">${fmtMoney(w.netPayableByAccounts)}</strong></td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ` : _adminCustodyModalSubTab === 'workers_roster' ? `
+          <!-- Tab 4: Worker Coding & Full Excel Database (34 Pre-seeded Workers + Phone & Address + Suspend/Reactivate) -->
+          <div style="background:rgba(15,118,110,0.06);border:2px solid #0f766e;border-radius:14px;padding:12px 14px;margin-bottom:14px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+              <div>
+                <div style="font-weight:900;color:#0f766e;font-size:1rem;">
+                  👷📋 قاعدة بيانات وتكويد العمالة المعتمدة (مطابقة لشيت الإكسيل + العنوان ورقم التليفون + وقف/تشغيل حساب عامل)
+                </div>
+                <small style="color:var(--text-muted);font-weight:700;">
+                  • المسؤول عن مرتبات وتكويد العمالة: <strong>المحاسب ومدير الحسابات والشركاء</strong> | عند الضغط على <strong>(⏸️ وقف حساب العامل)</strong> يتم إيقاف حسابه مؤقتاً ولا يظهر اسمه في التايم شيت اليومي حتى تتم إعادة تشغيله.
+                </small>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-sm btn-primary" style="background:#0f766e;border-color:#0f766e;font-weight:900;" onclick="printWorkersRosterExcelSheetPdf()">
+                  🖨️ طباعة قاعدة بيانات العمالة (شيت الإكسيل) PDF
+                </button>
+                <button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;font-weight:800;" onclick="sendReportViaWhatsAppImage(() => printWorkersRosterExcelSheetPdf())">
+                  🖼️ واتساب صورة للشيت
+                </button>
+              </div>
+            </div>
+
+            ${canManageWorkers ? `
+              <form onsubmit="submitWorkerRosterExcelForm(event)" style="background:var(--bg-card);padding:12px;border-radius:12px;border:1.5px solid #0f766e;margin-bottom:12px;">
+                <div style="font-weight:900;color:#0f766e;font-size:0.9rem;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;">
+                  <span>${editingWorkerObj ? `✏️ تعديل بيانات العامل: [${editingWorkerObj.code || ''}] ${editingWorkerObj.name}` : '➕ تكويد عامل جديد أو تحديث بيانات عامل في قاعدة البيانات:'}</span>
+                  ${editingWorkerObj ? `<button type="button" class="btn btn-sm btn-outline" onclick="cancelEditWorkerRoster()">✖ إلغاء التعديل</button>` : ''}
+                </div>
+                <input type="hidden" id="wrk-form-id" value="${editingWorkerObj ? editingWorkerObj.id : ''}" />
+                <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;align-items:end;">
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-weight:800;font-size:0.78rem;">كود العامل</label>
+                    <input id="wrk-form-code" class="form-control" placeholder="مثال: G028 أو R003" value="${editingWorkerObj ? (editingWorkerObj.code || '') : ''}" required style="font-weight:900;color:#0369a1;" />
+                  </div>
+                  <div class="form-group" style="margin:0;grid-column: span 2;">
+                    <label style="font-weight:800;font-size:0.78rem;">الاسم رباعي</label>
+                    <input id="wrk-form-name" class="form-control" placeholder="اسم العامل..." value="${editingWorkerObj ? (editingWorkerObj.name || '') : ''}" required style="font-weight:900;" />
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-weight:800;font-size:0.78rem;">الرقم القومي (14 رقم)</label>
+                    <input id="wrk-form-natid" class="form-control" placeholder="الرقم القومي..." value="${editingWorkerObj ? (editingWorkerObj.nationalId || '') : ''}" style="font-weight:800;" />
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-weight:800;font-size:0.78rem;">الوظيفة / القسم</label>
+                    <input id="wrk-form-job" class="form-control" placeholder="مثال: بلر / مجفف / مقصات" value="${editingWorkerObj ? (editingWorkerObj.jobTitle || '') : ''}" required style="font-weight:800;" />
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-weight:800;font-size:0.78rem;">نظام العمل</label>
+                    <select id="wrk-form-sys" class="form-control" style="font-weight:800;">
+                      <option value="شهرى" ${(!editingWorkerObj || editingWorkerObj.workSystem === 'شهرى') ? 'selected' : ''}>شهرى (30 يوم)</option>
+                      <option value="يومي" ${(editingWorkerObj && editingWorkerObj.workSystem === 'يومي') ? 'selected' : ''}>يومي</option>
+                    </select>
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-weight:800;font-size:0.78rem;">التحميل المحاسبي</label>
+                    <select id="wrk-form-alloc" class="form-control" style="font-weight:800;">
+                      <option value="مباشر" ${(!editingWorkerObj || editingWorkerObj.costAllocation === 'مباشر') ? 'selected' : ''}>مباشر</option>
+                      <option value="غير مباشر" ${(editingWorkerObj && editingWorkerObj.costAllocation === 'غير مباشر') ? 'selected' : ''}>غير مباشر</option>
+                      <option value="خدمة مصنع" ${(editingWorkerObj && editingWorkerObj.costAllocation === 'خدمة مصنع') ? 'selected' : ''}>خدمة مصنع</option>
+                    </select>
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-weight:800;font-size:0.78rem;color:#0f766e;">الراتب الأساسي (ج)</label>
+                    <input id="wrk-form-basic" type="number" step="1" min="0" class="form-control" value="${editingWorkerObj ? Number(editingWorkerObj.basicSalary || 0) : 5000}" oninput="recalcWorkerRosterFormTotalLive()" required style="font-weight:900;" />
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-weight:800;font-size:0.78rem;color:#0f766e;">البدلات (ج)</label>
+                    <input id="wrk-form-allow" type="number" step="1" min="0" class="form-control" value="${editingWorkerObj ? Number(editingWorkerObj.allowances || 0) : 2500}" oninput="recalcWorkerRosterFormTotalLive()" style="font-weight:900;" />
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-weight:900;font-size:0.78rem;color:#15803d;">إجمالي الراتب (30 يوم)</label>
+                    <input id="wrk-form-total" type="number" step="1" min="0" class="form-control" value="${editingWorkerObj ? Number(editingWorkerObj.totalSalary || 0) : 7500}" readonly style="font-weight:900;background:#f0fdf4;border-color:#16a34a;" />
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-weight:800;font-size:0.78rem;color:#dc2626;">خصم التأمين (ج)</label>
+                    <input id="wrk-form-ins" type="number" step="1" min="0" class="form-control" value="${editingWorkerObj ? Number(editingWorkerObj.insuranceAmount || 0) : 0}" style="font-weight:800;" />
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-weight:800;font-size:0.78rem;color:#0284c7;">سعر ساعة الإضافي (ج)</label>
+                    <input id="wrk-form-hr" type="number" step="0.01" min="0" class="form-control" value="${editingWorkerObj ? Number(editingWorkerObj.hourlyRate ?? editingWorkerObj.hourlyOvertimeRate ?? 20) : 20}" style="font-weight:900;border-color:#0284c7;" />
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-weight:800;font-size:0.78rem;">📞 رقم التليفون</label>
+                    <input id="wrk-form-phone" class="form-control" placeholder="010..." value="${editingWorkerObj ? (editingWorkerObj.phone || '') : ''}" style="font-weight:800;" />
+                  </div>
+                  <div class="form-group" style="margin:0;grid-column: span 2;">
+                    <label style="font-weight:800;font-size:0.78rem;">📍 العنوان</label>
+                    <input id="wrk-form-addr" class="form-control" placeholder="عنوان إقامة العامل..." value="${editingWorkerObj ? (editingWorkerObj.address || '') : ''}" style="font-weight:800;" />
+                  </div>
+                  <div>
+                    <button type="submit" class="btn btn-success" style="width:100%;font-weight:900;padding:9px;">
+                      💾 ${editingWorkerObj ? 'حفظ التعديلات' : 'إضافة العامل'}
+                    </button>
+                  </div>
+                </div>
+              </form>
+            ` : ''}
+
+            <!-- Search & Status Filter Bar -->
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                <strong style="font-size:0.82rem;">عرض:</strong>
+                <button type="button" class="btn btn-sm ${_workerRosterStatusFilter === 'all' ? 'btn-primary' : 'btn-outline'}" onclick="_workerRosterStatusFilter='all';openAdminCustodyAndTimesheetWindowModal('workers_roster')">الكل (${m.workerSummaries.length})</button>
+                <button type="button" class="btn btn-sm ${_workerRosterStatusFilter === 'active' ? 'btn-success' : 'btn-outline'}" onclick="_workerRosterStatusFilter='active';openAdminCustodyAndTimesheetWindowModal('workers_roster')">✅ النشطين فقط (${activeWorkersList.length})</button>
+                <button type="button" class="btn btn-sm ${_workerRosterStatusFilter === 'suspended' ? 'btn-danger' : 'btn-outline'}" onclick="_workerRosterStatusFilter='suspended';openAdminCustodyAndTimesheetWindowModal('workers_roster')">⏸️ الموقوفين (${suspendedWorkersCount})</button>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <input type="text" class="form-control" style="max-width:240px;font-weight:800;" placeholder="🔍 بحث بالكود أو الاسم أو الوظيفة..." value="${_workerRosterSearchQuery}" oninput="_workerRosterSearchQuery=this.value;openAdminCustodyAndTimesheetWindowModal('workers_roster')" />
+                <span class="badge" style="background:#0f766e;color:#fff;font-weight:900;padding:6px 10px;">
+                  إجمالي رواتب العمالة النشطة: ${fmtMoney(m.activeWorkersRosterTotalMonthlySalaries)} / شهرياً
+                </span>
+              </div>
+            </div>
+
+            <div class="table-responsive" style="max-height:380px;overflow-y:auto;">
+              <table style="font-size:0.81rem;">
+                <thead>
+                  <tr>
+                    <th>م</th>
+                    <th>كود العامل</th>
+                    <th>الرقم القومي</th>
+                    <th>الاسم</th>
+                    <th>الوظيفة</th>
+                    <th>نظام العمل</th>
+                    <th>التحميل</th>
+                    <th>أساسي</th>
+                    <th>بدلات</th>
+                    <th>إجمالي الراتب</th>
+                    <th>أجر اليوم (÷30)</th>
+                    <th>تأمين</th>
+                    <th>سعر الساعة</th>
+                    <th>رقم التليفون</th>
+                    <th>العنوان</th>
+                    <th>الحالة بالتايم شيت</th>
+                    ${canManageWorkers ? '<th>تعديل / وقف الحساب</th>' : ''}
+                  </tr>
+                </thead>
+                <tbody>
+                  ${filteredWorkerSummaries.map((w, idx) => `
+                    <tr style="${!w.active ? 'background:rgba(220,38,38,0.08);opacity:0.78;' : ''}">
+                      <td>${idx + 1}</td>
+                      <td><strong style="color:#0369a1;">${w.workerCode || '—'}</strong></td>
+                      <td><small style="font-weight:800;">${w.nationalId || '—'}</small></td>
+                      <td><strong>${w.workerName}</strong></td>
+                      <td>${w.jobTitle}</td>
+                      <td>${w.workSystem}</td>
+                      <td><span class="badge ${w.costAllocation === 'مباشر' ? 'badge-info' : 'badge-warning'}">${w.costAllocation}</span></td>
+                      <td>${fmtNum(w.basicSalary, 0)}</td>
+                      <td>${fmtNum(w.allowances, 0)}</td>
+                      <td><strong style="color:#0f766e;">${fmtNum(w.totalSalary, 0)} ج</strong></td>
+                      <td>${fmtNum(w.dailyRate, 1)} ج</td>
+                      <td>${w.insuranceAmount > 0 ? fmtNum(w.insuranceAmount, 0) : '0'}</td>
+                      <td><strong style="color:#0284c7;">${fmtNum(w.hourlyOvertimeRate, 2)} ج</strong></td>
+                      <td>${w.phone || '—'}</td>
+                      <td>${w.address || '—'}</td>
+                      <td>
+                        ${w.active
+                          ? `<span class="badge badge-success">✅ نشط (يظهر بالتايم شيت)</span>`
+                          : `<span class="badge badge-danger">⏸️ موقوف (مخفي من التايم شيت)</span>`}
+                      </td>
+                      ${canManageWorkers ? `
+                        <td>
+                          <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                            <button type="button" class="btn btn-sm btn-outline" style="padding:2px 7px;font-weight:800;" onclick="startEditWorkerRoster('${w.workerId}')">✏️ تعديل</button>
+                            <button type="button" class="btn btn-sm ${w.active ? 'btn-danger' : 'btn-success'}" style="padding:2px 7px;font-weight:800;" onclick="toggleWorkerActiveStatus('${w.workerId}')">
+                              ${w.active ? '⏸️ وقف' : '▶️ تشغيل'}
+                            </button>
+                          </div>
+                        </td>
+                      ` : ''}
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
           </div>
         ` : `
           <!-- Tab 4: Formal Custody Settlement Between Scrap Sales, Custody Feeds & Expenses + Close & Start Fresh Settlement -->
@@ -33668,142 +34426,192 @@ function deleteAdminCustodyTransaction(txId) {
   openAdminCustodyAndTimesheetWindowModal();
 }
 
-function addNewWorkerToRosterFromTimesheet() {
-  if (!canEditAdminCustodyRecords(currentUser)) return;
-  const name = (document.getElementById('ts-new-worker-name')?.value || '').trim();
-  const jobTitle = (document.getElementById('ts-new-worker-job')?.value || 'عامل إنتاج').trim();
-  const dailyRate = Math.max(0, Number(document.getElementById('ts-new-worker-daily')?.value || 0));
-  const hourlyOvertimeRate = Math.max(0, Number(document.getElementById('ts-new-worker-otrate')?.value || 0));
-  if (!name) {
-    alert('يرجى كتابة اسم العامل أولاً!');
+function onTimesheetPaperDateChanged(newDateStr) {
+  if (!newDateStr) return;
+  _timesheetSelectedDayDate = newDateStr;
+  openAdminCustodyAndTimesheetWindowModal('timesheet', newDateStr.slice(0, 7));
+}
+
+function onTimesheetWorkerSelectChanged() {
+  recalcPaperTimesheetFormLive();
+}
+
+function readCurrentPaperTimesheetFormInput() {
+  const workerId = document.getElementById('ts-worker-select')?.value || '';
+  const workerObj = (state?.workerRoster || []).find(w => w && w.id === workerId);
+  const date = document.getElementById('ts-paper-day-date')?.value || _timesheetSelectedDayDate || todayStr();
+  const attendanceStatus = document.getElementById('ts-attendance-status')?.value || 'present';
+  const penaltyDays = Math.max(0, Number(document.getElementById('ts-penalty-days')?.value || 0));
+  const manualCashDeduction = Math.max(0, Number(document.getElementById('ts-deduction')?.value || 0));
+  const notes = (document.getElementById('ts-notes')?.value || '').trim();
+  const paidFromCustody = Boolean(document.getElementById('ts-paid-from-custody')?.checked);
+
+  const shifts = {};
+  for (const dept of TIMESHEET_DEPARTMENTS) {
+    const fVal = (document.getElementById(`ts-dept-${dept.key}-from`)?.value || '').trim();
+    const fPer = document.getElementById(`ts-dept-${dept.key}-from-p`)?.value || 'ص';
+    const tVal = (document.getElementById(`ts-dept-${dept.key}-to`)?.value || '').trim();
+    const tPer = document.getElementById(`ts-dept-${dept.key}-to-p`)?.value || 'م';
+    if (fVal && tVal && fVal !== '-' && tVal !== '-') {
+      shifts[dept.key] = { from: fVal, fromPeriod: fPer, to: tVal, toPeriod: tPer };
+    }
+  }
+
+  return {
+    workerId,
+    workerObj,
+    date,
+    attendanceStatus,
+    penaltyDays,
+    manualCashDeduction,
+    notes,
+    paidFromCustody,
+    shifts
+  };
+}
+
+function recalcPaperTimesheetFormLive() {
+  const previewEl = document.getElementById('ts-live-calc-preview');
+  if (!previewEl) return;
+  const inp = readCurrentPaperTimesheetFormInput();
+  if (!inp.workerObj) {
+    previewEl.innerHTML = '💡 اختر العامل أولاً من القائمة بالأعلى ثم أدخل ساعات الحضور (من ص/م ⬅ إلى ص/م).';
     return;
   }
-  const now = getMonotonicIso();
-  state.workerRoster = state.workerRoster || [];
-  let existing = state.workerRoster.find(w => w.name.trim() === name);
-  if (existing) {
-    existing.jobTitle = jobTitle;
-    existing.dailyRate = dailyRate;
-    existing.hourlyOvertimeRate = hourlyOvertimeRate;
-    existing.updatedAt = now;
-  } else {
-    state.workerRoster.push({
-      id: uid('wrk'),
-      name,
-      jobTitle,
-      dailyRate,
-      hourlyOvertimeRate,
-      createdAt: now,
-      updatedAt: now
-    });
-  }
-  saveState(`👷 تكويد / تحديث بيانات العامل (${name} — اليومية: ${dailyRate} ج)`);
-  openAdminCustodyAndTimesheetWindowModal('timesheet');
-}
 
-function onTimesheetWorkerInputChanged() {
-  const val = (document.getElementById('ts-worker-name-input')?.value || '').trim();
-  const w = (state?.workerRoster || []).find(x => x.name.trim() === val);
-  if (w) {
-    const days = Math.max(0, Number(document.getElementById('ts-days-count')?.value || 1));
-    const wageEl = document.getElementById('ts-daily-wage');
-    if (wageEl && w.dailyRate > 0) wageEl.value = +(days * w.dailyRate).toFixed(2);
-    recalcTimesheetFormLive();
-  }
-}
+  const calc = evaluateWorkerTimesheetDayCalc(inp.workerObj, inp);
+  const w = inp.workerObj;
 
-function recalcTimesheetFormLive() {
-  const val = (document.getElementById('ts-worker-name-input')?.value || '').trim();
-  const w = (state?.workerRoster || []).find(x => x.name.trim() === val);
-  if (!w) return;
-  const days = Math.max(0, Number(document.getElementById('ts-days-count')?.value || 1));
-  const wageEl = document.getElementById('ts-daily-wage');
-  if (wageEl && w.dailyRate > 0) {
-    wageEl.value = +(days * w.dailyRate).toFixed(2);
+  if (inp.attendanceStatus === 'absent') {
+    previewEl.innerHTML = `
+      <span style="color:#dc2626;font-weight:900;">
+        ❌ غياب (غ) للعامل [${w.code || ''}] ${w.name}:
+        خصم يوم غياب (${fmtMoney(calc.dailyBaseWage)}) ${calc.penaltyDays > 0 ? `+ جزاء ${calc.penaltyDays} يوم ` : ''}= إجمالي خصم اليوم: −${fmtMoney(calc.totalDeductionAmount)}
+      </span>
+    `;
+    return;
   }
-  const otHours = Math.max(0, Number(document.getElementById('ts-ot-hours')?.value || 0));
-  const otAmtEl = document.getElementById('ts-ot-amount');
-  if (otAmtEl && w.hourlyOvertimeRate > 0 && otHours > 0) {
-    otAmtEl.value = +(otHours * w.hourlyOvertimeRate).toFixed(2);
+
+  if (inp.attendanceStatus === 'paid_leave') {
+    previewEl.innerHTML = `
+      <span style="color:#16a34a;font-weight:900;">
+        🏖️ إجازة / راحة مدفوعة للعامل [${w.code || ''}] ${w.name}:
+        يستحق أجر اليوم الأساسي (${fmtMoney(calc.earnedBasicDayWage)})
+      </span>
+    `;
+    return;
   }
+
+  if (calc.totalWorkedHours <= 0) {
+    previewEl.innerHTML = `
+      <span>
+        👷 العامل: <strong>[${w.code || ''}] ${w.name}</strong> (أجر اليوم 8 ساعات = <strong>${fmtMoney(calc.dailyBaseWage)}</strong> | ساعة الأساسي: <strong>${fmtNum(calc.baseHourWage, 2)} ج</strong> | ساعة الإضافي: <strong>${fmtNum(calc.overtimeHourRate, 2)} ج</strong>) — أدخل الساعة في قسم أو أكثر (من / إلى).
+      </span>
+    `;
+    return;
+  }
+
+  previewEl.innerHTML = `
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+      <span class="badge" style="background:#0f172a;color:#fff;font-weight:900;">⏱️ إجمالي ساعات العمل: ${fmtNum(calc.totalWorkedHours, 2)} ساعة (${calc.activeDeptsSummary})</span>
+      ${calc.isFriday
+        ? `<span class="badge" style="background:#d97706;color:#fff;font-weight:900;">🕌 يوم جمعة: كل الساعات إضافي (${fmtNum(calc.overtimeHours, 2)} س × ${fmtNum(calc.overtimeHourRate, 2)} ج = +${fmtMoney(calc.overtimeAmount)})</span>`
+        : calc.overtimeHours > 0
+          ? `<span class="badge badge-success" style="font-weight:900;">✅ 8 س أساسي (${fmtMoney(calc.earnedBasicDayWage)}) + إضافي ${fmtNum(calc.overtimeHours, 2)} س × ${fmtNum(calc.overtimeHourRate, 2)} ج = +${fmtMoney(calc.overtimeAmount)}</span>`
+          : calc.shortageHours > 0
+            ? `<span class="badge badge-danger" style="font-weight:900;">⚠️ أقل من 8 ساعات: اشتغل ${fmtNum(calc.regularHours, 2)} س فقط ⬅ خصم فرق ${fmtNum(calc.shortageHours, 2)} س (−${fmtMoney(calc.shortageDeductionAmount)})</span>`
+            : `<span class="badge badge-success" style="font-weight:900;">✅ 8 ساعات عمل كاملة (${fmtMoney(calc.earnedBasicDayWage)})</span>`}
+      ${calc.totalDeductionAmount > 0 ? `<span class="badge badge-danger" style="font-weight:900;">إجمالي خصم اليوم: −${fmtMoney(calc.totalDeductionAmount)}</span>` : ''}
+      <span class="badge" style="background:#16a34a;color:#fff;font-weight:900;font-size:0.86rem;">💰 صافي مستحق اليوم: ${fmtMoney(calc.netDayEntitlement)}</span>
+    </div>
+  `;
 }
 
 function submitWorkerTimesheetEntryForm(e) {
   if (e) e.preventDefault();
-  if (!canEditAdminCustodyRecords(currentUser)) return;
-  const workerName = (document.getElementById('ts-worker-name-input')?.value || '').trim();
-  if (!workerName) return;
-  const date = document.getElementById('ts-entry-date')?.value || todayStr();
-  const daysCount = Math.max(0, Number(document.getElementById('ts-days-count')?.value || 1));
-  const dailyWageAmount = Math.max(0, Number(document.getElementById('ts-daily-wage')?.value || 0));
-  const overtimeHours = Math.max(0, Number(document.getElementById('ts-ot-hours')?.value || 0));
-  const overtimeAmount = Math.max(0, Number(document.getElementById('ts-ot-amount')?.value || 0));
-  const deductionAmount = Math.max(0, Number(document.getElementById('ts-deduction')?.value || 0));
-  const notes = (document.getElementById('ts-notes')?.value || '').trim();
-  const paidFromCustody = Boolean(document.getElementById('ts-paid-from-custody')?.checked);
-  const now = getMonotonicIso();
-
-  state.workerRoster = state.workerRoster || [];
-  let workerObj = state.workerRoster.find(w => w.name.trim() === workerName);
-  if (!workerObj) {
-    workerObj = {
-      id: uid('wrk'),
-      name: workerName,
-      jobTitle: 'عامل إنتاج',
-      dailyRate: daysCount > 0 ? +(dailyWageAmount / daysCount).toFixed(2) : dailyWageAmount,
-      hourlyOvertimeRate: overtimeHours > 0 ? +(overtimeAmount / overtimeHours).toFixed(2) : 0,
-      createdAt: now,
-      updatedAt: now
-    };
-    state.workerRoster.push(workerObj);
+  if (!canEditWorkerTimesheetAndOvertime(currentUser)) {
+    alert('⛔ عفواً، تسجيل التايم شيت والإضافي مسموح للمدير الإداري والمحاسب ومدير الحسابات والشركاء فقط.');
+    return;
+  }
+  const inp = readCurrentPaperTimesheetFormInput();
+  if (!inp.workerObj) {
+    alert('⚠️ يرجى اختيار العامل من قائمة العمالة النشطة أولاً!');
+    return;
   }
 
-  const paidCustodyAmount = paidFromCustody ? (overtimeAmount > 0 ? overtimeAmount : dailyWageAmount) : 0;
+  const calc = evaluateWorkerTimesheetDayCalc(inp.workerObj, inp);
+  if (inp.attendanceStatus === 'present' && calc.totalWorkedHours <= 0) {
+    alert('⚠️ يرجى إدخال ساعة الحضور والانصراف (من / إلى) في قسم واحد على الأقل من الأقسام الخمسة، أو اختيار (غ — غياب)!');
+    return;
+  }
+
+  const now = getMonotonicIso();
+  const w = inp.workerObj;
+  const paidCustodyAmount = inp.paidFromCustody ? (calc.overtimeAmount > 0 ? calc.overtimeAmount : Math.max(0, calc.netDayEntitlement)) : 0;
   const tsId = uid('ts');
 
   state.workerTimesheetEntries = state.workerTimesheetEntries || [];
   state.workerTimesheetEntries.unshift({
     id: tsId,
-    date,
-    workerId: workerObj.id,
-    workerName: workerObj.name,
-    jobTitle: workerObj.jobTitle,
-    daysCount,
-    dailyWageAmount,
-    overtimeHours,
-    overtimeAmount,
-    deductionAmount,
-    paidFromCustody,
+    date: inp.date,
+    dayName: getArabicDayNameFromDate(inp.date),
+    isFriday: calc.isFriday,
+    workerId: w.id,
+    workerCode: w.code || '',
+    workerName: w.name,
+    jobTitle: w.jobTitle || 'عامل',
+    attendanceStatus: inp.attendanceStatus,
+    shifts: inp.shifts,
+    activeDeptsSummary: calc.activeDeptsSummary,
+    totalWorkedHours: calc.totalWorkedHours,
+    regularHours: calc.regularHours,
+    overtimeHours: calc.overtimeHours,
+    shortageHours: calc.shortageHours,
+    daysCount: calc.daysCount,
+    dailyBaseWage: calc.dailyBaseWage,
+    baseHourWage: calc.baseHourWage,
+    overtimeHourRate: calc.overtimeHourRate,
+    dailyWageAmount: calc.earnedBasicDayWage,
+    overtimeAmount: calc.overtimeAmount,
+    shortageDeductionAmount: calc.shortageDeductionAmount,
+    penaltyDays: calc.penaltyDays,
+    absenceAndPenaltyDeductionAmount: calc.absenceAndPenaltyDeductionAmount,
+    manualCashDeduction: calc.manualCashDeduction,
+    deductionAmount: calc.totalDeductionAmount,
+    netDayEntitlement: calc.netDayEntitlement,
+    paidFromCustody: inp.paidFromCustody,
     paidCustodyAmount,
-    notes,
+    signatureText: inp.penaltyDays > 0 ? `خصم ${inp.penaltyDays} يوم` : inp.attendanceStatus === 'absent' ? 'غ' : w.name.split(' ').slice(0, 2).join(' '),
+    notes: inp.notes,
     createdBy: currentUser?.name || 'المدير الإداري',
     createdAt: now,
     updatedAt: now
   });
 
-  if (paidFromCustody && paidCustodyAmount > 0) {
+  if (inp.paidFromCustody && paidCustodyAmount > 0) {
     state.adminCustodyTransactions = state.adminCustodyTransactions || [];
     state.adminCustodyTransactions.unshift({
       id: uid('admcust'),
       linkedTimesheetId: tsId,
-      date,
+      date: inp.date,
       direction: 'out',
       categoryKey: 'overtime_timesheet',
       categoryLabel: '3️⃣ أجور إضافية والتايم شيت (إضافي ويوميات العمال)',
       amount: +paidCustodyAmount.toFixed(2),
-      notes: `تايم شيت العامل (${workerObj.name}): ${overtimeHours > 0 ? overtimeHours + ' ساعة إضافي' : daysCount + ' يومية'}${notes ? ' — ' + notes : ''}`,
+      notes: `تايم شيت العامل [${w.code || ''}] (${w.name}): ${calc.overtimeHours > 0 ? calc.overtimeHours + ' ساعة إضافي' : calc.totalWorkedHours + ' ساعة عمل'}${inp.notes ? ' — ' + inp.notes : ''}`,
       createdBy: currentUser?.name || 'المدير الإداري',
       createdAt: now,
       updatedAt: now
     });
   }
 
-  saveState(`👷⏱️ تسجيل تايم شيت للعامل (${workerObj.name}) بتاريخ ${date}: يومية ${fmtMoney(dailyWageAmount)} + إضافي ${fmtMoney(overtimeAmount)}`);
-  openAdminCustodyAndTimesheetWindowModal('timesheet', date.slice(0, 7));
+  _timesheetSelectedDayDate = inp.date;
+  saveState(`👷⏱️ تسجيل تايم شيت للعامل [${w.code || ''}] (${w.name}) بتاريخ ${inp.date}: (${calc.totalWorkedHours} س | إضافي: ${fmtMoney(calc.overtimeAmount)} | صافي اليوم: ${fmtMoney(calc.netDayEntitlement)})`);
+  openAdminCustodyAndTimesheetWindowModal('timesheet', inp.date.slice(0, 7));
 }
 
 function deleteWorkerTimesheetEntry(tsId) {
-  if (!canEditAdminCustodyRecords(currentUser)) return;
+  if (!canEditWorkerTimesheetAndOvertime(currentUser)) return;
   const ts = (state?.workerTimesheetEntries || []).find(x => x.id === tsId);
   if (!ts) return;
   const linkedTx = (state?.adminCustodyTransactions || []).find(x => x.linkedTimesheetId === tsId);
@@ -33816,13 +34624,323 @@ function deleteWorkerTimesheetEntry(tsId) {
   state.deletedIds.push(tsId);
   state.workerTimesheetEntries = (state.workerTimesheetEntries || []).filter(x => x.id !== tsId);
 
-  // Also remove linked custody transaction if any
   if (linkedTx) {
     state.deletedIds.push(linkedTx.id);
     state.adminCustodyTransactions = state.adminCustodyTransactions.filter(x => x.id !== linkedTx.id);
   }
   saveState(`🗑️ حذف سجل تايم شيت للعامل (${ts.workerName})`);
   openAdminCustodyAndTimesheetWindowModal('timesheet');
+}
+
+function recalcWorkerRosterFormTotalLive() {
+  const b = Math.max(0, Number(document.getElementById('wrk-form-basic')?.value || 0));
+  const a = Math.max(0, Number(document.getElementById('wrk-form-allow')?.value || 0));
+  const totEl = document.getElementById('wrk-form-total');
+  if (totEl) totEl.value = +(b + a).toFixed(2);
+}
+
+function startEditWorkerRoster(workerId) {
+  if (!canManageWorkerRoster(currentUser)) return;
+  _editingWorkerRosterId = workerId;
+  openAdminCustodyAndTimesheetWindowModal('workers_roster');
+}
+
+function cancelEditWorkerRoster() {
+  _editingWorkerRosterId = '';
+  openAdminCustodyAndTimesheetWindowModal('workers_roster');
+}
+
+function submitWorkerRosterExcelForm(e) {
+  if (e) e.preventDefault();
+  if (!canManageWorkerRoster(currentUser)) return;
+  const editId = (document.getElementById('wrk-form-id')?.value || '').trim();
+  const code = (document.getElementById('wrk-form-code')?.value || '').trim().toUpperCase();
+  const name = (document.getElementById('wrk-form-name')?.value || '').trim();
+  const nationalId = (document.getElementById('wrk-form-natid')?.value || '').trim();
+  const jobTitle = (document.getElementById('wrk-form-job')?.value || 'عامل إنتاج').trim();
+  const workSystem = document.getElementById('wrk-form-sys')?.value || 'شهرى';
+  const costAllocation = document.getElementById('wrk-form-alloc')?.value || 'مباشر';
+  const basicSalary = Math.max(0, Number(document.getElementById('wrk-form-basic')?.value || 0));
+  const allowances = Math.max(0, Number(document.getElementById('wrk-form-allow')?.value || 0));
+  const totalSalary = +(basicSalary + allowances).toFixed(2);
+  const insuranceAmount = Math.max(0, Number(document.getElementById('wrk-form-ins')?.value || 0));
+  const hourlyRate = Math.max(0, Number(document.getElementById('wrk-form-hr')?.value || 0));
+  const phone = (document.getElementById('wrk-form-phone')?.value || '').trim();
+  const address = (document.getElementById('wrk-form-addr')?.value || '').trim();
+
+  if (!name || !code) {
+    alert('⚠️ يرجى إدخال كود العامل واسم العامل!');
+    return;
+  }
+
+  const now = getMonotonicIso();
+  const dailyRate = +(totalSalary / 30).toFixed(2);
+  const baseHourRate = +(dailyRate / 8).toFixed(2);
+  state.workerRoster = Array.isArray(state.workerRoster) ? state.workerRoster : [];
+
+  let target = editId
+    ? state.workerRoster.find(w => w && w.id === editId)
+    : state.workerRoster.find(w => w && (String(w.code || '').toUpperCase() === code || w.name.trim() === name));
+
+  if (target) {
+    target.code = code;
+    target.name = name;
+    target.nationalId = nationalId;
+    target.jobTitle = jobTitle;
+    target.workSystem = workSystem;
+    target.costAllocation = costAllocation;
+    target.basicSalary = basicSalary;
+    target.allowances = allowances;
+    target.totalSalary = totalSalary;
+    target.dailyRate = dailyRate;
+    target.baseHourRate = baseHourRate;
+    target.insuranceAmount = insuranceAmount;
+    target.hourlyRate = hourlyRate;
+    target.hourlyOvertimeRate = hourlyRate;
+    target.phone = phone;
+    target.address = address;
+    target.updatedAt = now;
+  } else {
+    state.workerRoster.push({
+      id: uid('wrk'),
+      code,
+      name,
+      nationalId,
+      jobTitle,
+      workSystem,
+      costAllocation,
+      basicSalary,
+      allowances,
+      totalSalary,
+      dailyRate,
+      baseHourRate,
+      insuranceAmount,
+      hourlyRate,
+      hourlyOvertimeRate: hourlyRate,
+      phone,
+      address,
+      active: true,
+      createdAt: now,
+      updatedAt: now
+    });
+  }
+
+  _editingWorkerRosterId = '';
+  saveState(`👷📋 حفظ بيانات وتكويد العامل [${code}] (${name} — الوظيفة: ${jobTitle} — إجمالي الراتب: ${fmtMoney(totalSalary)})`);
+  openAdminCustodyAndTimesheetWindowModal('workers_roster');
+}
+
+function toggleWorkerActiveStatus(workerId) {
+  if (!canManageWorkerRoster(currentUser)) return;
+  const w = (state?.workerRoster || []).find(x => x && x.id === workerId);
+  if (!w) return;
+  const newActive = w.active === false;
+  const confirmMsg = newActive
+    ? `▶️ هل تريد إعادة تشغيل حساب العامل [${w.code || ''}] (${w.name}) ليظهر مرة أخرى في التايم شيت اليومي والمرتبات؟`
+    : `⏸️ هل تريد وقف حساب العامل [${w.code || ''}] (${w.name})؟\n\nملاحظة: عند وقفه لن يظهر اسمه في قائمة التايم شيت اليومي حتى تقوم بإعادة تشغيله.`;
+  if (!confirm(confirmMsg)) return;
+
+  w.active = newActive;
+  w.updatedAt = getMonotonicIso();
+  saveState(`${newActive ? '▶️ إعادة تشغيل' : '⏸️ وقف'} حساب العامل [${w.code || ''}] (${w.name})`);
+  openAdminCustodyAndTimesheetWindowModal('workers_roster');
+}
+
+function printDailyPaperTimesheetPdf(dateStr = '') {
+  const dStr = dateStr || _timesheetSelectedDayDate || todayStr();
+  _lastActiveReportGeneratorFn = () => printDailyPaperTimesheetPdf(dStr);
+  ensureDefaultWorkersAndManagementRosterSeeded();
+  const dayName = getArabicDayNameFromDate(dStr);
+  const rows = (state?.workerTimesheetEntries || []).filter(ts => ts && ts.date === dStr);
+
+  // Format date as YYYY / MM / DD matching the paper header
+  const formattedDate = dStr.replace(/-/g, ' / ');
+
+  const minPaperRows = Math.max(14, rows.length);
+  let tableRowsHtml = '';
+  for (let i = 0; i < minPaperRows; i++) {
+    const ts = rows[i];
+    if (!ts) {
+      tableRowsHtml += `
+        <tr style="height:28px;">
+          <td style="border:1.5px solid #0f172a;font-weight:900;">${i + 1}</td>
+          <td style="border:1.5px solid #0f172a;"></td>
+          <td style="border:1.5px solid #0f172a;"></td>
+          ${TIMESHEET_DEPARTMENTS.map(() => `<td style="border:1.5px solid #0f172a;">—</td><td style="border:1.5px solid #0f172a;">—</td>`).join('')}
+          <td style="border:1.5px solid #0f172a;"></td>
+          <td style="border:1.5px solid #0f172a;"></td>
+        </tr>
+      `;
+    } else {
+      const shMap = ts.shifts || {};
+      const isAbs = ts.attendanceStatus === 'absent';
+      tableRowsHtml += `
+        <tr style="height:28px;">
+          <td style="border:1.5px solid #0f172a;font-weight:900;">${i + 1}</td>
+          <td style="border:1.5px solid #0f172a;font-weight:900;">${ts.workerCode || ''}</td>
+          <td style="border:1.5px solid #0f172a;font-weight:900;text-align:right;padding:4px 8px;">${ts.workerName || ''}</td>
+          ${TIMESHEET_DEPARTMENTS.map(d => {
+            const sh = shMap[d.key];
+            if (isAbs && d.key === 'driver') {
+              return `<td style="border:1.5px solid #0f172a;color:#dc2626;font-weight:900;">غ</td><td style="border:1.5px solid #0f172a;color:#dc2626;font-weight:900;">غ</td>`;
+            }
+            const fTxt = (sh && sh.from) ? `${sh.from} ${/[صم]/.test(String(sh.from)) ? '' : (sh.fromPeriod || 'ص')}`.trim() : '—';
+            const tTxt = (sh && sh.to) ? `${sh.to} ${/[صم]/.test(String(sh.to)) ? '' : (sh.toPeriod || 'م')}`.trim() : '—';
+            return `<td style="border:1.5px solid #0f172a;font-weight:900;">${fTxt}</td><td style="border:1.5px solid #0f172a;font-weight:900;">${tTxt}</td>`;
+          }).join('')}
+          <td style="border:1.5px solid #0f172a;font-weight:900;">
+            ${ts.penaltyDays > 0 ? `خصم ${ts.penaltyDays} يوم` : isAbs ? 'غ' : (ts.signatureText || ts.workerName)}
+          </td>
+          <td style="border:1.5px solid #0f172a;font-size:11px;">
+            ${!isAbs ? `${fmtNum(ts.totalWorkedHours || 0, 1)} س` : 'غياب'}
+            ${ts.overtimeHours > 0 ? ` (+${fmtNum(ts.overtimeHours, 1)} س إضافي = ${fmtMoney(ts.overtimeAmount)})` : ''}
+            ${ts.shortageHours > 0 && !isAbs ? ` (−${fmtNum(ts.shortageHours, 1)} س نقص)` : ''}
+            ${ts.notes ? ' — ' + ts.notes : ''}
+          </td>
+        </tr>
+      `;
+    }
+  }
+
+  triggerOfficialReportPdf(
+    `📋 كشف حضور وانصراف وتايم شيت العمالة اليومي — اليوم/ ${dayName} — التاريخ/ ${formattedDate}`,
+    `عدد العمال المسجلين باليوم: ${rows.length} عامل | إجمالي ساعات الإضافي لليوم: ${fmtNum(rows.reduce((s, r) => s + Number(r.overtimeHours || 0), 0), 1)} ساعة | إجمالي قيمة إضافي اليوم: ${fmtMoney(rows.reduce((s, r) => s + Number(r.overtimeAmount || 0), 0))}`,
+    `
+      <div style="display:flex;justify-content:space-between;align-items:center;font-weight:900;font-size:15px;margin-bottom:10px;padding:6px 12px;border:2px solid #0f172a;border-radius:8px;background:#f8fafc;">
+        <div>اليوم / <span style="font-size:17px;color:#0369a1;">${dayName}</span></div>
+        <div>التاريخ / <span style="font-size:17px;color:#0369a1;" dir="ltr">${formattedDate}</span></div>
+      </div>
+      <table class="pdf-report-table" style="border-collapse:collapse;width:100%;text-align:center;border:2px solid #0f172a;">
+        <thead>
+          <tr style="background:#e2e8f0;color:#0f172a;">
+            <th rowspan="2" style="border:1.5px solid #0f172a;width:32px;">م</th>
+            <th rowspan="2" style="border:1.5px solid #0f172a;width:58px;">الكود</th>
+            <th rowspan="2" style="border:1.5px solid #0f172a;min-width:140px;">الاسم</th>
+            ${TIMESHEET_DEPARTMENTS.map(d => `<th colspan="2" style="border:1.5px solid #0f172a;">${d.label}</th>`).join('')}
+            <th rowspan="2" style="border:1.5px solid #0f172a;width:95px;">توقيع</th>
+            <th rowspan="2" style="border:1.5px solid #0f172a;width:135px;">ملاحظات</th>
+          </tr>
+          <tr style="background:#f1f5f9;color:#0f172a;">
+            ${TIMESHEET_DEPARTMENTS.map(() => `<th style="border:1.5px solid #0f172a;width:44px;">من</th><th style="border:1.5px solid #0f172a;width:44px;">إلى</th>`).join('')}
+          </tr>
+        </thead>
+        <tbody>
+          ${tableRowsHtml}
+        </tbody>
+      </table>
+      <div style="display:flex;justify-content:space-between;margin-top:18px;font-weight:900;font-size:13px;padding:0 20px;">
+        <div>توقيع المدير الإداري / ...............................</div>
+        <div>مراجعة المحاسب / ...............................</div>
+        <div>اعتماد مدير الحسابات / ...............................</div>
+      </div>
+    `,
+    true
+  );
+}
+
+function printWorkersRosterExcelSheetPdf() {
+  _lastActiveReportGeneratorFn = () => printWorkersRosterExcelSheetPdf();
+  const m = computeAdminCustodyAndTimesheetMetrics(_adminCustodySelectedMonth || getCurrentYearMonthStr());
+  const rowsHtml = m.workerSummaries.map((w, i) => `
+    <tr>
+      <td>${i + 1}</td>
+      <td><strong>${w.workerCode || '—'}</strong></td>
+      <td>${w.nationalId || '—'}</td>
+      <td style="text-align:right;font-weight:900;">${w.workerName}</td>
+      <td>${w.jobTitle}</td>
+      <td>${w.workSystem}</td>
+      <td>${w.costAllocation}</td>
+      <td>${fmtNum(w.basicSalary, 0)}</td>
+      <td>${fmtNum(w.allowances, 0)}</td>
+      <td><strong>${fmtNum(w.totalSalary, 0)}</strong></td>
+      <td>${w.insuranceAmount > 0 ? fmtNum(w.insuranceAmount, 0) : '0'}</td>
+      <td><strong>${fmtNum(w.hourlyOvertimeRate, 2)}</strong></td>
+      <td>${w.phone || '—'}</td>
+      <td>${w.address || '—'}</td>
+      <td>${w.active ? 'نشط' : 'موقوف'}</td>
+    </tr>
+  `).join('');
+
+  triggerOfficialReportPdf(
+    `👷📋 قاعدة بيانات وتكويد العاملين بمصنع العاصمة (شيت الإكسيل المعتمد)`,
+    `إجمالي العاملين: ${m.workerSummaries.length} عامل | النشطون: ${m.workerSummaries.filter(w => w.active).length} عامل | إجمالي الرواتب الشهرية للنشطين: ${fmtMoney(m.activeWorkersRosterTotalMonthlySalaries)}`,
+    `
+      <table class="pdf-report-table">
+        <thead>
+          <tr>
+            <th>م</th>
+            <th>كود العامل</th>
+            <th>الرقم القومي</th>
+            <th>الاسم</th>
+            <th>الوظيفة</th>
+            <th>نظام العمل</th>
+            <th>التحميل</th>
+            <th>أساسي</th>
+            <th>بدلات</th>
+            <th>إجمالي الراتب</th>
+            <th>تأمين</th>
+            <th>سعر الساعة</th>
+            <th>رقم التليفون</th>
+            <th>العنوان</th>
+            <th>الحالة</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    `,
+    true
+  );
+}
+
+function printWorkersMonthlyPayrollSheetPdf(monthStr = '') {
+  const mStr = monthStr || _adminCustodySelectedMonth || getCurrentYearMonthStr();
+  _lastActiveReportGeneratorFn = () => printWorkersMonthlyPayrollSheetPdf(mStr);
+  const m = computeAdminCustodyAndTimesheetMetrics(mStr);
+  const activeOrWorked = m.workerSummaries.filter(w => w.active || w.daysWorked > 0 || w.totalOvertimeAmount > 0);
+
+  const rowsHtml = activeOrWorked.map((w, i) => `
+    <tr>
+      <td>${i + 1}</td>
+      <td><strong>${w.workerCode || '—'}</strong></td>
+      <td style="text-align:right;font-weight:900;">${w.workerName}</td>
+      <td>${w.jobTitle}</td>
+      <td><strong>${fmtMoney(w.totalSalary)}</strong></td>
+      <td>${fmtNum(w.daysWorked, 0)} يوم ${w.absentDays > 0 ? `(غياب: ${w.absentDays})` : ''}</td>
+      <td>${w.totalOvertimeHours > 0 ? `${fmtNum(w.totalOvertimeHours, 1)} س (+${fmtMoney(w.totalOvertimeAmount)})` : '—'}</td>
+      <td>${w.totalShortageDeduction > 0 ? `−${fmtMoney(w.totalShortageDeduction)}` : '—'}</td>
+      <td>${(w.totalAbsencePenaltyDeduction + w.totalManualDeductions) > 0 ? `−${fmtMoney(w.totalAbsencePenaltyDeduction + w.totalManualDeductions)}` : '—'}</td>
+      <td>${w.insuranceAmount > 0 ? `−${fmtMoney(w.insuranceAmount)}` : '—'}</td>
+      <td>${w.paidFromAdminCustody > 0 ? `−${fmtMoney(w.paidFromAdminCustody)}` : '—'}</td>
+      <td style="font-weight:900;color:#15803d;">${fmtMoney(w.netPayableByAccounts)}</td>
+    </tr>
+  `).join('');
+
+  triggerOfficialReportPdf(
+    `👷💵 كشف رواتب ومستحقات العمالة الشهري (محسوب على 30 يوماً و8 ساعات يومياً) — شهر (${mStr})`,
+    `عدد العمالة بالكشف: ${activeOrWorked.length} عامل | إجمالي الرواتب الأساسية: ${fmtMoney(m.activeWorkersRosterTotalMonthlySalaries)} | صافي المستحق للصرف: ${fmtMoney(m.activeWorkersNetPayableTotal)}`,
+    `
+      <table class="pdf-report-table">
+        <thead>
+          <tr>
+            <th>م</th>
+            <th>الكود</th>
+            <th>الاسم</th>
+            <th>الوظيفة</th>
+            <th>إجمالي الراتب (30 يوم)</th>
+            <th>أيام الحضور</th>
+            <th>الإضافي</th>
+            <th>خصم نقص الساعات</th>
+            <th>خصم الغياب والسلف</th>
+            <th>التأمين</th>
+            <th>مصروف من العهدة</th>
+            <th>صافي المستحق للصرف</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    `,
+    true
+  );
 }
 
 function printAdminCustodyAndTimesheetReportPdf(monthStr = '') {
@@ -34201,7 +35319,7 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
             🤝👑 3️⃣ جاري الشركاء (المدير التنفيذي ومدير المشروعات)
           </button>
           <button type="button" class="btn ${_acctExpModalSubTab === 'payroll' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openAccountsManagerBreakEvenWindowModal('payroll')">
-            👷💵 4️⃣ اعتماد وصرف مرتبات العمال (من تايم شيت الإداري)
+            👷👔 4️⃣ الأجور والمرتبات (مرتبات الإدارة + مرتبات العمالة والتايم شيت)
           </button>
           <button type="button" class="btn ${_acctExpModalSubTab === 'admin_custody_view' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openAccountsManagerBreakEvenWindowModal('admin_custody_view')">
             👁️💼 5️⃣ مراجعة حسابات وعهدة ومبيعات هوالك المدير الإداري
@@ -34482,57 +35600,213 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
             </table>
           </div>
         ` : _acctExpModalSubTab === 'payroll' ? `
-          <!-- Tab 4: Payroll Settlement from Admin Manager's Timesheet -->
-          <div style="background:rgba(2,132,199,0.08);border:1.5px solid #0284c7;border-radius:12px;padding:12px 14px;margin-bottom:14px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
-              <div>
-                <div style="font-weight:900;color:#0369a1;font-size:0.96rem;">
-                  👷💵 شيت المرتبات المجمّع تلقائياً من (التايم شيت اليومي والإضافي) المسجل بواسطة المدير الإداري:
+          <!-- Tab 4: Two-Section Payroll System (1. Management Salaries + 2. Labor Salaries & Timesheet) -> Included in Break-Even -->
+          ${(() => {
+            const editingMgmtObj = _editingMgmtStaffId ? (state?.managementStaffRoster || []).find(m => m && m.id === _editingMgmtStaffId) : null;
+            return `
+              <!-- Break-Even Integration Banner -->
+              <div style="background:linear-gradient(135deg,rgba(5,150,105,0.1),rgba(2,132,199,0.08));border:2px solid #059669;border-radius:12px;padding:12px 14px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+                <div>
+                  <div style="font-weight:900;color:#047857;font-size:0.98rem;">
+                    ⚖️💵 إجمالي الأجور والمرتبات الداخلة في نقطة التعادل الشهرية (540,000 ج.م): <strong style="color:#dc2626;font-size:1.05rem;">${fmtMoney(bm.managementNetSalaries + bm.laborNetSalaries)}</strong>
+                  </div>
+                  <small style="color:var(--text-muted);font-weight:800;">
+                    • القسم الأول (مرتبات الإدارة): <strong>${fmtMoney(bm.managementNetSalaries)}</strong> ${bm.postedMgmtPayroll > 0 ? `<span class="badge badge-success">✅ مرحّلة (${fmtMoney(bm.postedMgmtPayroll)})</span>` : `<span class="badge badge-info">مدرجة تلقائياً في التعادل</span>`}
+                    &nbsp;|&nbsp;
+                    • القسم الثاني (صافي مرتبات العمالة والتايم شيت): <strong>${fmtMoney(bm.laborNetSalaries)}</strong> ${bm.postedLaborPayroll > 0 ? `<span class="badge badge-success">✅ مرحّلة (${fmtMoney(bm.postedLaborPayroll)})</span>` : `<span class="badge badge-info">مدرجة تلقائياً في التعادل</span>`}
+                  </small>
                 </div>
-                <small style="color:var(--text-muted);font-weight:700;">
-                  يمكن لمدير الحسابات مراجعة أيام الحضور والإضافي لكل عامل، واعتماد صرف صافي المرتبات المتبقية لتُسجل تلقائياً في بند (1️⃣ الأجور الأساسية).
-                </small>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-sm btn-outline" style="font-weight:900;border-color:#0f766e;color:#0f766e;" onclick="openAdminCustodyAndTimesheetWindowModal('workers_roster', '${_acctExpSelectedMonth}')">
+                    👷📋 تكويد العمالة ووقف/تشغيل عامل (${am.workerSummaries.length})
+                  </button>
+                  <button type="button" class="btn btn-sm btn-outline" style="font-weight:900;border-color:#0284c7;color:#0284c7;" onclick="openAdminCustodyAndTimesheetWindowModal('timesheet', '${_acctExpSelectedMonth}')">
+                    ⏱️ فتح التايم شيت اليومي (ص / م)
+                  </button>
+                </div>
               </div>
-              ${canEdit ? `
-                <button type="button" class="btn btn-success" style="font-weight:900;" onclick="approveAndPostMonthlyPayrollFromTimesheet('${_acctExpSelectedMonth}')">
-                  ✅ اعتماد وترحيل صافي المرتبات (${fmtMoney(am.workerSummaries.reduce((s, w) => s + w.netPayableByAccounts, 0))}) لبند الأجور الأساسية
-                </button>
-              ` : ''}
-            </div>
-          </div>
 
-          <div class="table-responsive" style="max-height:360px;overflow-y:auto;">
-            <table>
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>اسم العامل</th>
-                  <th>المهنة</th>
-                  <th>أيام الحضور</th>
-                  <th>إجمالي الأجر الأساسي</th>
-                  <th>ساعات وقيمة الإضافي</th>
-                  <th>السلف والخصومات</th>
-                  <th>ما صُرف من عهدة الإداري</th>
-                  <th>صافي المرتب المتبقي للصرف</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${am.workerSummaries.map((w, idx) => `
-                  <tr>
-                    <td>${idx + 1}</td>
-                    <td><strong>${w.workerName}</strong></td>
-                    <td>${w.jobTitle}</td>
-                    <td><strong>${fmtNum(w.daysWorked, 1)} يوم</strong></td>
-                    <td>${fmtMoney(w.totalDailyWages)}</td>
-                    <td style="color:#0284c7;font-weight:800;">${fmtNum(w.totalOvertimeHours, 1)} ساعة (${fmtMoney(w.totalOvertimeAmount)})</td>
-                    <td style="color:#dc2626;">${fmtMoney(w.totalDeductions)}</td>
-                    <td style="color:#5b21b6;font-weight:800;">${fmtMoney(w.paidFromAdminCustody)}</td>
-                    <td><strong style="color:#16a34a;font-size:0.96rem;">${fmtMoney(w.netPayableByAccounts)}</strong></td>
-                  </tr>
-                `).join('') || `<tr><td colspan="9" style="text-align:center;padding:16px;color:var(--text-muted);">لا توجد سجلات عمال في التايم شيت.</td></tr>`}
-              </tbody>
-            </table>
-          </div>
+              <!-- SECTION 1: MANAGEMENT SALARIES (مرتبات الإدارة: مدير الحسابات، المحاسب، المدير الإداري، وما يستجد) -->
+              <div style="background:rgba(124,58,237,0.06);border:2px solid #7c3aed;border-radius:14px;padding:12px 14px;margin-bottom:16px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+                  <div>
+                    <div style="font-weight:900;color:#5b21b6;font-size:0.98rem;">
+                      👔 أولاً: قسم مرتبات الإدارة (مدير الحسابات، المحاسب، المدير الإداري، وما يستجد)
+                    </div>
+                    <small style="color:var(--text-muted);font-weight:700;">
+                      المسؤول عنها: <strong>المحاسب ومدير الحسابات والشركاء</strong> (سرية ولا تظهر للمدير الإداري) — إجمالي صافي مرتبات الإدارة: <strong style="color:#5b21b6;">${fmtMoney(bm.managementNetSalaries)}</strong>
+                    </small>
+                  </div>
+                  ${canEdit ? `
+                    <button type="button" class="btn btn-sm btn-primary" style="background:#7c3aed;border-color:#7c3aed;font-weight:900;" onclick="approveAndPostManagementPayroll('${_acctExpSelectedMonth}')">
+                      ✅ اعتماد وصرف مرتبات الإدارة (${fmtMoney(bm.managementNetSalaries)}) لبند الأجور الأساسية
+                    </button>
+                  ` : ''}
+                </div>
+
+                ${canEdit ? `
+                  <form onsubmit="submitManagementStaffRosterForm(event)" style="background:var(--bg-card);padding:10px 12px;border-radius:10px;border:1px solid #7c3aed;margin-bottom:10px;">
+                    <div style="font-weight:900;color:#5b21b6;font-size:0.84rem;margin-bottom:6px;display:flex;justify-content:space-between;">
+                      <span>${editingMgmtObj ? `✏️ تعديل بيانات كادر الإدارة: ${editingMgmtObj.name}` : '➕ إضافة / تعديل كادر في مرتبات الإدارة (مدير الحسابات / المحاسب / المدير الإداري / ما يستجد):'}</span>
+                      ${editingMgmtObj ? `<button type="button" class="btn btn-sm btn-outline" onclick="_editingMgmtStaffId='';openAccountsManagerBreakEvenWindowModal('payroll')">✖ إلغاء</button>` : ''}
+                    </div>
+                    <input type="hidden" id="mgmt-form-id" value="${editingMgmtObj ? editingMgmtObj.id : ''}" />
+                    <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px;align-items:end;">
+                      <div class="form-group" style="margin:0;">
+                        <label style="font-weight:800;font-size:0.76rem;">الكود</label>
+                        <input id="mgmt-form-code" class="form-control" placeholder="M004" value="${editingMgmtObj ? (editingMgmtObj.code || '') : ''}" required style="font-weight:900;" />
+                      </div>
+                      <div class="form-group" style="margin:0;grid-column: span 2;">
+                        <label style="font-weight:800;font-size:0.76rem;">الاسم</label>
+                        <input id="mgmt-form-name" class="form-control" placeholder="الاسم..." value="${editingMgmtObj ? (editingMgmtObj.name || '') : ''}" required style="font-weight:900;" />
+                      </div>
+                      <div class="form-group" style="margin:0;">
+                        <label style="font-weight:800;font-size:0.76rem;">المسمى الوظيفي</label>
+                        <input id="mgmt-form-job" class="form-control" placeholder="مدير الحسابات / المحاسب..." value="${editingMgmtObj ? (editingMgmtObj.jobTitle || '') : ''}" required style="font-weight:800;" />
+                      </div>
+                      <div class="form-group" style="margin:0;">
+                        <label style="font-weight:800;font-size:0.76rem;">الأساسي (ج)</label>
+                        <input id="mgmt-form-basic" type="number" step="1" min="0" class="form-control" value="${editingMgmtObj ? Number(editingMgmtObj.basicSalary || 0) : 0}" required style="font-weight:900;" />
+                      </div>
+                      <div class="form-group" style="margin:0;">
+                        <label style="font-weight:800;font-size:0.76rem;">البدلات (ج)</label>
+                        <input id="mgmt-form-allow" type="number" step="1" min="0" class="form-control" value="${editingMgmtObj ? Number(editingMgmtObj.allowances || 0) : 0}" style="font-weight:900;" />
+                      </div>
+                      <div class="form-group" style="margin:0;">
+                        <label style="font-weight:800;font-size:0.76rem;color:#dc2626;">التأمين (ج)</label>
+                        <input id="mgmt-form-ins" type="number" step="1" min="0" class="form-control" value="${editingMgmtObj ? Number(editingMgmtObj.insuranceAmount || 0) : 0}" style="font-weight:800;" />
+                      </div>
+                      <div class="form-group" style="margin:0;">
+                        <label style="font-weight:800;font-size:0.76rem;">📞 التليفون</label>
+                        <input id="mgmt-form-phone" class="form-control" placeholder="010..." value="${editingMgmtObj ? (editingMgmtObj.phone || '') : ''}" />
+                      </div>
+                      <div class="form-group" style="margin:0;">
+                        <label style="font-weight:800;font-size:0.76rem;">📍 العنوان</label>
+                        <input id="mgmt-form-addr" class="form-control" placeholder="العنوان..." value="${editingMgmtObj ? (editingMgmtObj.address || '') : ''}" />
+                      </div>
+                      <div>
+                        <button type="submit" class="btn btn-primary" style="width:100%;background:#7c3aed;border-color:#7c3aed;font-weight:900;padding:8px;">
+                          💾 ${editingMgmtObj ? 'حفظ التعديل' : 'حفظ بالإدارة'}
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+                ` : ''}
+
+                <div class="table-responsive" style="max-height:200px;overflow-y:auto;">
+                  <table style="font-size:0.82rem;">
+                    <thead>
+                      <tr>
+                        <th>الكود</th>
+                        <th>الاسم</th>
+                        <th>الوظيفة</th>
+                        <th>الأساسي</th>
+                        <th>البدلات</th>
+                        <th>إجمالي الراتب</th>
+                        <th>التأمين</th>
+                        <th>صافي المستحق</th>
+                        <th>التليفون والعنوان</th>
+                        <th>الحالة</th>
+                        ${canEdit ? '<th>إجراء</th>' : ''}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${am.managementStaff.map(mStaff => {
+                        const tot = +(Number(mStaff.basicSalary || 0) + Number(mStaff.allowances || 0) || Number(mStaff.totalSalary || 0)).toFixed(2);
+                        const net = +Math.max(0, tot - Number(mStaff.insuranceAmount || 0)).toFixed(2);
+                        const isAct = mStaff.active !== false;
+                        return `
+                          <tr style="${!isAct ? 'opacity:0.65;background:rgba(220,38,38,0.06);' : ''}">
+                            <td><strong style="color:#5b21b6;">${mStaff.code || '—'}</strong></td>
+                            <td><strong>${mStaff.name}</strong></td>
+                            <td>${mStaff.jobTitle}</td>
+                            <td>${fmtMoney(mStaff.basicSalary || 0)}</td>
+                            <td>${fmtMoney(mStaff.allowances || 0)}</td>
+                            <td><strong>${fmtMoney(tot)}</strong></td>
+                            <td style="color:#dc2626;">${mStaff.insuranceAmount > 0 ? fmtMoney(mStaff.insuranceAmount) : '0'}</td>
+                            <td><strong style="color:#16a34a;">${fmtMoney(net)}</strong></td>
+                            <td><small>${[mStaff.phone, mStaff.address].filter(Boolean).join(' — ') || '—'}</small></td>
+                            <td>${isAct ? '<span class="badge badge-success">نشط</span>' : '<span class="badge badge-danger">موقوف</span>'}</td>
+                            ${canEdit ? `
+                              <td>
+                                <div style="display:flex;gap:4px;">
+                                  <button type="button" class="btn btn-sm btn-outline" style="padding:2px 6px;" onclick="_editingMgmtStaffId='${mStaff.id}';openAccountsManagerBreakEvenWindowModal('payroll')">✏️</button>
+                                  <button type="button" class="btn btn-sm ${isAct ? 'btn-danger' : 'btn-success'}" style="padding:2px 6px;" onclick="toggleManagementStaffActiveStatus('${mStaff.id}')">${isAct ? '⏸️' : '▶️'}</button>
+                                </div>
+                              </td>
+                            ` : ''}
+                          </tr>
+                        `;
+                      }).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- SECTION 2: LABOR / WORKERS SALARIES & TIMESHEET (مرتبات العمالة والتايم شيت والإضافي) -->
+              <div style="background:rgba(2,132,199,0.07);border:2px solid #0284c7;border-radius:14px;padding:12px 14px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+                  <div>
+                    <div style="font-weight:900;color:#0369a1;font-size:0.98rem;">
+                      👷💵 ثانياً: قسم مرتبات العمالة والتايم شيت والإضافي (محسوب على 30 يوماً و8 ساعات عمل يومياً)
+                    </div>
+                    <small style="color:var(--text-muted);font-weight:700;">
+                      المسؤول عن المرتبات: <strong>المحاسب ومدير الحسابات والشركاء</strong> | التايم شيت والإضافي يسجله: <strong>المدير الإداري والمحاسب</strong>
+                    </small>
+                  </div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <button type="button" class="btn btn-sm btn-primary" style="background:#0284c7;border-color:#0284c7;font-weight:900;" onclick="printWorkersMonthlyPayrollSheetPdf('${_acctExpSelectedMonth}')">
+                      🖨️ طباعة كشف مرتبات العمالة PDF
+                    </button>
+                    ${canEdit ? `
+                      <button type="button" class="btn btn-sm btn-success" style="font-weight:900;" onclick="approveAndPostMonthlyPayrollFromTimesheet('${_acctExpSelectedMonth}')">
+                        ✅ اعتماد وصرف مرتبات العمالة (${fmtMoney(bm.laborNetSalaries)}) لبند الأجور الأساسية
+                      </button>
+                    ` : ''}
+                  </div>
+                </div>
+
+                <div class="table-responsive" style="max-height:310px;overflow-y:auto;">
+                  <table style="font-size:0.81rem;">
+                    <thead>
+                      <tr>
+                        <th>#</th>
+                        <th>الكود</th>
+                        <th>اسم العامل</th>
+                        <th>المهنة</th>
+                        <th>الراتب الشهري (30 يوم)</th>
+                        <th>أيام الحضور</th>
+                        <th>الإضافي (&gt;8 س أو جمعة)</th>
+                        <th>خصم نقص الساعات (&lt;8 س)</th>
+                        <th>خصم الغياب والجزاءات والسلف</th>
+                        <th>التأمين</th>
+                        <th>مصروف من عهدة الإداري</th>
+                        <th>صافي المرتب المستحق للصرف</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${am.workerSummaries.filter(w => w.active || w.daysWorked > 0 || w.totalOvertimeAmount > 0).map((w, idx) => `
+                        <tr>
+                          <td>${idx + 1}</td>
+                          <td><strong style="color:#0369a1;">${w.workerCode || '—'}</strong></td>
+                          <td><strong>${w.workerName}</strong></td>
+                          <td>${w.jobTitle}</td>
+                          <td><strong>${fmtMoney(w.totalSalary)}</strong> <small style="color:var(--text-muted);">(${fmtNum(w.dailyRate, 1)} ج/ي)</small></td>
+                          <td><strong>${fmtNum(w.daysWorked, 0)} يوم</strong> ${w.absentDays > 0 ? `<span class="badge badge-danger">غياب: ${w.absentDays}</span>` : ''}</td>
+                          <td style="color:#0284c7;font-weight:900;">${w.totalOvertimeHours > 0 ? `${fmtNum(w.totalOvertimeHours, 1)} س (+${fmtMoney(w.totalOvertimeAmount)})` : '—'}</td>
+                          <td style="color:#dc2626;font-weight:800;">${w.totalShortageDeduction > 0 ? `−${fmtMoney(w.totalShortageDeduction)} (${fmtNum(w.totalShortageHours, 1)} س)` : '—'}</td>
+                          <td style="color:#dc2626;font-weight:800;">${(w.totalAbsencePenaltyDeduction + w.totalManualDeductions) > 0 ? `−${fmtMoney(w.totalAbsencePenaltyDeduction + w.totalManualDeductions)}` : '—'}</td>
+                          <td>${w.insuranceAmount > 0 ? `−${fmtMoney(w.insuranceAmount)}` : '—'}</td>
+                          <td style="color:#5b21b6;font-weight:800;">${w.paidFromAdminCustody > 0 ? `−${fmtMoney(w.paidFromAdminCustody)}` : '—'}</td>
+                          <td><strong style="color:#16a34a;font-size:0.95rem;">${fmtMoney(w.netPayableByAccounts)}</strong></td>
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            `;
+          })()}
         ` : `
           <!-- Tab 5: Full Oversight on Admin Manager's Custody & Scrap Sales -->
           <div style="background:rgba(124,58,237,0.08);border:1.5px solid #7c3aed;border-radius:12px;padding:12px 14px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
@@ -34691,16 +35965,88 @@ function deleteAccountsManagerExpense(expId) {
   openAccountsManagerBreakEvenWindowModal();
 }
 
-function approveAndPostMonthlyPayrollFromTimesheet(monthStr = '') {
+function submitManagementStaffRosterForm(e) {
+  if (e) e.preventDefault();
   if (!canEditAccountsManagerConfidentialRecords(currentUser)) return;
-  const mStr = monthStr || _acctExpSelectedMonth || getCurrentYearMonthStr();
-  const am = computeAdminCustodyAndTimesheetMetrics(mStr);
-  const totalNetPayroll = +am.workerSummaries.reduce((s, w) => s + Number(w.netPayableByAccounts || 0), 0).toFixed(2);
-  if (totalNetPayroll <= 0) {
-    alert('لا توجد مبالغ مرتبات متبقية للصرف من التايم شيت في هذا الشهر!');
+  const editId = (document.getElementById('mgmt-form-id')?.value || '').trim();
+  const code = (document.getElementById('mgmt-form-code')?.value || '').trim().toUpperCase();
+  const name = (document.getElementById('mgmt-form-name')?.value || '').trim();
+  const jobTitle = (document.getElementById('mgmt-form-job')?.value || '').trim();
+  const basicSalary = Math.max(0, Number(document.getElementById('mgmt-form-basic')?.value || 0));
+  const allowances = Math.max(0, Number(document.getElementById('mgmt-form-allow')?.value || 0));
+  const totalSalary = +(basicSalary + allowances).toFixed(2);
+  const insuranceAmount = Math.max(0, Number(document.getElementById('mgmt-form-ins')?.value || 0));
+  const phone = (document.getElementById('mgmt-form-phone')?.value || '').trim();
+  const address = (document.getElementById('mgmt-form-addr')?.value || '').trim();
+
+  if (!name || !code) {
+    alert('⚠️ يرجى إدخال الكود والاسم لكادر الإدارة!');
     return;
   }
-  if (!confirm(`هل تريد اعتماد وترحيل صافي مرتبات العمال عن شهر (${mStr}) بإجمالي (${fmtMoney(totalNetPayroll)}) إلى بند (1️⃣ الأجور الأساسية)؟`)) return;
+
+  const now = getMonotonicIso();
+  state.managementStaffRoster = Array.isArray(state.managementStaffRoster) ? state.managementStaffRoster : [];
+  let target = editId
+    ? state.managementStaffRoster.find(m => m && m.id === editId)
+    : state.managementStaffRoster.find(m => m && (String(m.code || '').toUpperCase() === code || m.name.trim() === name));
+
+  if (target) {
+    target.code = code;
+    target.name = name;
+    target.jobTitle = jobTitle;
+    target.basicSalary = basicSalary;
+    target.allowances = allowances;
+    target.totalSalary = totalSalary;
+    target.insuranceAmount = insuranceAmount;
+    target.phone = phone;
+    target.address = address;
+    target.updatedAt = now;
+  } else {
+    state.managementStaffRoster.push({
+      id: uid('mgmt'),
+      code,
+      name,
+      jobTitle,
+      workSystem: 'شهرى',
+      basicSalary,
+      allowances,
+      totalSalary,
+      insuranceAmount,
+      phone,
+      address,
+      active: true,
+      createdAt: now,
+      updatedAt: now
+    });
+  }
+
+  _editingMgmtStaffId = '';
+  saveState('');
+  openAccountsManagerBreakEvenWindowModal('payroll');
+}
+
+function toggleManagementStaffActiveStatus(staffId) {
+  if (!canEditAccountsManagerConfidentialRecords(currentUser)) return;
+  const m = (state?.managementStaffRoster || []).find(x => x && x.id === staffId);
+  if (!m) return;
+  const newActive = m.active === false;
+  if (!confirm(`${newActive ? '▶️ هل تريد إعادة تفعيل' : '⏸️ هل تريد إيقاف'} راتب كادر الإدارة (${m.name})؟`)) return;
+  m.active = newActive;
+  m.updatedAt = getMonotonicIso();
+  saveState('');
+  openAccountsManagerBreakEvenWindowModal('payroll');
+}
+
+function approveAndPostManagementPayroll(monthStr = '') {
+  if (!canEditAccountsManagerConfidentialRecords(currentUser)) return;
+  const mStr = monthStr || _acctExpSelectedMonth || getCurrentYearMonthStr();
+  const bm = computeAccountsManagerAndBreakEvenMetrics(mStr);
+  const totalMgmtNet = bm.managementNetSalaries;
+  if (totalMgmtNet <= 0) {
+    alert('⚠️ يرجى تحديد رواتب كوادر الإدارة أولاً!');
+    return;
+  }
+  if (!confirm(`هل تريد اعتماد وترحيل صافي مرتبات الإدارة عن شهر (${mStr}) بإجمالي (${fmtMoney(totalMgmtNet)}) إلى بند (1️⃣ الأجور الأساسية) ونقطة التعادل؟`)) return;
 
   const now = getMonotonicIso();
   state.accountsManagerExpenses = state.accountsManagerExpenses || [];
@@ -34709,16 +36055,48 @@ function approveAndPostMonthlyPayrollFromTimesheet(monthStr = '') {
     date: todayStr(),
     categoryKey: 'basic_wages',
     categoryLabel: '1️⃣ الأجور الأساسية (المرتبات الشهرية)',
-    amount: totalNetPayroll,
-    notes: `صرف صافي مرتبات العمال المجمعة من التايم شيت عن شهر (${mStr})`,
+    payrollSection: 'management',
+    amount: totalMgmtNet,
+    notes: `صرف صافي مرتبات الإدارة (مدير الحسابات / المحاسب / المدير الإداري) عن شهر (${mStr})`,
     createdBy: currentUser?.name || 'مدير الحسابات',
     createdAt: now,
     updatedAt: now
   });
 
   saveState('');
-  alert(`✅ تم ترحيل صافي مرتبات العمال (${fmtMoney(totalNetPayroll)}) إلى بند الأجور الأساسية بنجاح!`);
-  openAccountsManagerBreakEvenWindowModal('expenses', mStr);
+  alert(`✅ تم اعتماد وترحيل صافي مرتبات الإدارة (${fmtMoney(totalMgmtNet)}) إلى بند الأجور الأساسية ونقطة التعادل!`);
+  openAccountsManagerBreakEvenWindowModal('payroll', mStr);
+}
+
+function approveAndPostMonthlyPayrollFromTimesheet(monthStr = '') {
+  if (!canEditAccountsManagerConfidentialRecords(currentUser)) return;
+  const mStr = monthStr || _acctExpSelectedMonth || getCurrentYearMonthStr();
+  const bm = computeAccountsManagerAndBreakEvenMetrics(mStr);
+  const totalNetPayroll = bm.laborNetSalaries;
+  if (totalNetPayroll <= 0) {
+    alert('لا توجد مبالغ مرتبات متبقية للصرف للعمالة في هذا الشهر!');
+    return;
+  }
+  if (!confirm(`هل تريد اعتماد وترحيل صافي مرتبات العمالة والتايم شيت عن شهر (${mStr}) بإجمالي (${fmtMoney(totalNetPayroll)}) إلى بند (1️⃣ الأجور الأساسية) ونقطة التعادل؟`)) return;
+
+  const now = getMonotonicIso();
+  state.accountsManagerExpenses = state.accountsManagerExpenses || [];
+  state.accountsManagerExpenses.unshift({
+    id: uid('acctexp'),
+    date: todayStr(),
+    categoryKey: 'basic_wages',
+    categoryLabel: '1️⃣ الأجور الأساسية (المرتبات الشهرية)',
+    payrollSection: 'labor',
+    amount: totalNetPayroll,
+    notes: `صرف صافي مرتبات العمالة المجمعة من التايم شيت (على أساس 30 يوماً و8 ساعات) عن شهر (${mStr})`,
+    createdBy: currentUser?.name || 'مدير الحسابات',
+    createdAt: now,
+    updatedAt: now
+  });
+
+  saveState('');
+  alert(`✅ تم ترحيل صافي مرتبات العمالة (${fmtMoney(totalNetPayroll)}) إلى بند الأجور الأساسية ونقطة التعادل بنجاح!`);
+  openAccountsManagerBreakEvenWindowModal('payroll', mStr);
 }
 
 function printBreakEvenAndAllExpensesReportPdf(monthStr = '') {
