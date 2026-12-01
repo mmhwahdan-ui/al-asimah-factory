@@ -21272,9 +21272,9 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=130', window.location.href);
+  const urlObj = new URL('./print.html?v=131', window.location.href);
   urlObj.searchParams.set('job', jobId);
-  urlObj.searchParams.set('v', '130');
+  urlObj.searchParams.set('v', '131');
   if (landscape) urlObj.searchParams.set('l', '1');
   if (extraOptions && extraOptions.orderId) {
     urlObj.searchParams.set('orderId', extraOptions.orderId);
@@ -33194,6 +33194,11 @@ function canEditAdminCustodyRecords(user = currentUser) {
   return ['admin_manager', 'accountant', 'accounts_manager', 'accounting_manager'].includes(user.roleKey);
 }
 
+// صلاحية حصرية للشركاء فقط (المدير التنفيذي + مدير المشروعات): تعديل أو حذف البنود التفصيلية داخل التسويات القديمة المقفلة للمدير الإداري
+function canPartnerEditOrDeleteSettledCustody(user = currentUser) {
+  return Boolean(user && isFullAdmin(user));
+}
+
 // صلاحية تسجيل التايم شيت اليومي والإضافي للعمالة: للمدير الإداري + المحاسب + مدير الحسابات + الشركاء
 function canEditWorkerTimesheetAndOvertime(user = currentUser) {
   if (!user || isWarehouseKeeperOnly(user) || isReadOnlyObserverRole(user)) return false;
@@ -34087,6 +34092,7 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
   if (!modalRoot) return;
 
   const canEdit = canEditAdminCustodyRecords(currentUser);
+  const isPartnerFullControl = canPartnerEditOrDeleteSettledCustody(currentUser);
   const canEditTimesheet = canEditWorkerTimesheetAndOvertime(currentUser);
   const canManageWorkers = canManageWorkerRoster(currentUser);
   const canSeeConfidentialAcct = canAccessAccountsManagerConfidentialWindow(currentUser);
@@ -34354,8 +34360,16 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                     ${canEdit ? `
                       <td>
                         ${isLocked
-                          ? `<span title="لا يمكن تعديل أو حذف بند بعد تقفيل التسوية" style="font-size:0.75rem;color:var(--text-muted);font-weight:800;">🔒 مقفل</span>`
-                          : `<button type="button" class="btn btn-sm btn-danger" style="padding:2px 7px;" onclick="deleteAdminCustodyTransaction('${tx.id}')">🗑️</button>`}
+                          ? (isPartnerFullControl
+                            ? `<div style="display:inline-flex;gap:4px;align-items:center;">
+                                 <button type="button" class="btn btn-sm btn-outline" style="padding:2px 6px;border-color:#d97706;color:#b45309;font-weight:800;" onclick="openEditAdminCustodyTxModal('${tx.id}')" title="صلاحية الشركاء فقط: تعديل بند داخل تسوية مقفلة">👑✏️</button>
+                                 <button type="button" class="btn btn-sm btn-danger" style="padding:2px 6px;font-weight:800;" onclick="deleteAdminCustodyTransaction('${tx.id}')" title="صلاحية الشركاء فقط: حذف بند داخل تسوية مقفلة">👑🗑️</button>
+                               </div>`
+                            : `<span title="تعديل أو حذف بنود التسويات المقفلة متاح للشركاء فقط" style="font-size:0.75rem;color:var(--text-muted);font-weight:800;">🔒 مقفل</span>`)
+                          : `<div style="display:inline-flex;gap:4px;align-items:center;">
+                               <button type="button" class="btn btn-sm btn-outline" style="padding:2px 6px;" onclick="openEditAdminCustodyTxModal('${tx.id}')" title="تعديل الحركة">✏️</button>
+                               <button type="button" class="btn btn-sm btn-danger" style="padding:2px 6px;" onclick="deleteAdminCustodyTransaction('${tx.id}')" title="حذف الحركة">🗑️</button>
+                             </div>`}
                       </td>
                     ` : ''}
                   </tr>
@@ -34451,7 +34465,11 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                     </td>
                     <td>${tx.notes || '—'}</td>
                     <td>${isLocked ? `<span class="badge" style="background:#475569;color:#fff;">🔒 مقفلة (${tx.settlementCode || ''})</span>` : `<span class="badge badge-warning">⏳ جارية</span>`}</td>
-                    ${canEdit ? `<td>${isLocked ? '<span style="font-size:0.75rem;color:var(--text-muted);">🔒 مقفل</span>' : `<button type="button" class="btn btn-sm btn-danger" style="padding:2px 7px;" onclick="deleteAdminCustodyTransaction('${tx.id}')">🗑️</button>`}</td>` : ''}
+                    ${canEdit ? `<td>${isLocked
+                      ? (isPartnerFullControl
+                        ? `<div style="display:inline-flex;gap:4px;"><button type="button" class="btn btn-sm btn-outline" style="padding:2px 6px;border-color:#d97706;color:#b45309;" onclick="openEditAdminCustodyTxModal('${tx.id}')" title="صلاحية الشركاء فقط: تعديل">👑✏️</button><button type="button" class="btn btn-sm btn-danger" style="padding:2px 6px;" onclick="deleteAdminCustodyTransaction('${tx.id}')" title="صلاحية الشركاء فقط: حذف">👑🗑️</button></div>`
+                        : '<span style="font-size:0.75rem;color:var(--text-muted);">🔒 مقفل</span>')
+                      : `<div style="display:inline-flex;gap:4px;"><button type="button" class="btn btn-sm btn-outline" style="padding:2px 6px;" onclick="openEditAdminCustodyTxModal('${tx.id}')">✏️</button><button type="button" class="btn btn-sm btn-danger" style="padding:2px 6px;" onclick="deleteAdminCustodyTransaction('${tx.id}')">🗑️</button></div>`}</td>` : ''}
                   </tr>
                 `;}).join('') || `<tr><td colspan="9" style="text-align:center;padding:16px;color:var(--text-muted);">لا توجد عمليات بيع هوالك أو شراء خشب حريق مسجلة في هذه الفترة.</td></tr>`}
               </tbody>
@@ -34947,18 +34965,29 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;">
               <div>
                 <div style="font-weight:900;color:#15803d;font-size:0.86rem;margin-bottom:6px;">♻️ بيان مبيعات الهوالك والعهد المستلمة في هذه التسوية:</div>
-                <div class="table-responsive" style="max-height:230px;overflow-y:auto;">
+                <div class="table-responsive" style="max-height:260px;overflow-y:auto;">
                   <table>
-                    <thead><tr><th>التاريخ</th><th>البيان</th><th>الوزن</th><th>المبلغ (+)</th></tr></thead>
+                    <thead><tr><th>التاريخ</th><th>البيان</th><th>الوزن</th><th>المبلغ (+)</th>${canEdit ? '<th>إجراء</th>' : ''}</tr></thead>
                     <tbody>
-                      ${m.scopedTxs.filter(x => x.direction === 'in' && Number(x.amount || 0) > 0).map(tx => `
+                      ${m.scopedTxs.filter(x => x.direction === 'in' && Number(x.amount || 0) > 0).map(tx => {
+                        const isTxLocked = Boolean(tx.settlementId || tx.isSettled);
+                        return `
                         <tr>
                           <td><strong>${tx.date}</strong></td>
                           <td>${tx.categoryLabel}${tx.notes ? ' — ' + tx.notes : ''}</td>
                           <td>${tx.quantityTon ? fmtNum(tx.quantityTon, 3) + ' طن' : '—'}</td>
                           <td><strong style="color:#16a34a;">+ ${fmtMoney(tx.amount)}</strong></td>
+                          ${canEdit ? `
+                            <td style="white-space:nowrap;">
+                              ${isTxLocked
+                                ? (isPartnerFullControl
+                                  ? `<button type="button" class="btn btn-sm btn-outline" style="padding:1px 5px;border-color:#d97706;color:#b45309;" onclick="openEditAdminCustodyTxModal('${tx.id}')" title="صلاحية الشركاء فقط: تعديل">👑✏️</button> <button type="button" class="btn btn-sm btn-danger" style="padding:1px 5px;" onclick="deleteAdminCustodyTransaction('${tx.id}')" title="صلاحية الشركاء فقط: حذف">👑🗑️</button>`
+                                  : `<span style="font-size:0.72rem;color:var(--text-muted);">🔒 مقفل</span>`)
+                                : `<button type="button" class="btn btn-sm btn-outline" style="padding:1px 5px;" onclick="openEditAdminCustodyTxModal('${tx.id}')">✏️</button> <button type="button" class="btn btn-sm btn-danger" style="padding:1px 5px;" onclick="deleteAdminCustodyTransaction('${tx.id}')">🗑️</button>`}
+                            </td>
+                          ` : ''}
                         </tr>
-                      `).join('') || `<tr><td colspan="4" style="text-align:center;color:var(--text-muted);">لا توجد مبيعات هوالك أو دفعات عهدة في هذه التسوية</td></tr>`}
+                      `;}).join('') || `<tr><td colspan="${canEdit ? 5 : 4}" style="text-align:center;color:var(--text-muted);">لا توجد مبيعات هوالك أو دفعات عهدة في هذه التسوية</td></tr>`}
                     </tbody>
                   </table>
                 </div>
@@ -34966,7 +34995,7 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
 
               <div>
                 <div style="font-weight:900;color:#b91c1c;font-size:0.86rem;margin-bottom:6px;">📤 بيان بنود المصروفات الفعلية المنصرفة في هذه التسوية (بدون البنود الصفرية):</div>
-                <div class="table-responsive" style="max-height:230px;overflow-y:auto;">
+                <div class="table-responsive" style="max-height:260px;overflow-y:auto;">
                   <table>
                     <thead><tr><th>البند</th><th>الحركات</th><th>الإجمالي (-)</th></tr></thead>
                     <tbody>
@@ -34983,11 +35012,65 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
               </div>
             </div>
 
+            <!-- Detailed Outflow Transactions Table for this Settlement (Partners can edit/delete even inside old closed settlements!) -->
+            ${(() => {
+              const outTxsInScope = m.scopedTxs.filter(x => x.direction === 'out' && Number(x.amount || 0) > 0);
+              if (outTxsInScope.length === 0) return '';
+              const anyLockedOut = outTxsInScope.some(x => Boolean(x.settlementId || x.isSettled));
+              return `
+                <div style="margin-top:12px;">
+                  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+                    <div style="font-weight:900;color:#b91c1c;font-size:0.88rem;">
+                      📋 الكشف التفصيلي للمصروفات المنصرفة في هذه التسوية (${outTxsInScope.length} حركة):
+                    </div>
+                    ${anyLockedOut && isPartnerFullControl ? `<span class="badge" style="background:#fef3c7;color:#92400e;border:1px solid #d97706;font-weight:900;">👑 صلاحية الشركاء: يمكنك تعديل أو حذف أي بند تفصيلي داخل التسوية المقفلة</span>` : ''}
+                  </div>
+                  <div class="table-responsive" style="max-height:280px;overflow-y:auto;">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>#</th>
+                          <th>التاريخ</th>
+                          <th>البند</th>
+                          <th>البيان والتفاصيل</th>
+                          <th>المبلغ (-)</th>
+                          ${canEdit ? '<th>إجراء</th>' : ''}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        ${outTxsInScope.map((tx, idx) => {
+                          const isTxLocked = Boolean(tx.settlementId || tx.isSettled);
+                          return `
+                            <tr>
+                              <td>${idx + 1}</td>
+                              <td><strong>${tx.date}</strong></td>
+                              <td><strong>${tx.categoryLabel || '—'}</strong></td>
+                              <td>${tx.notes || '—'}${tx.quantityTon ? ` <span class="badge badge-info">${fmtNum(tx.quantityTon, 3)} ${tx.unitLabel || 'طن'}</span>` : ''}</td>
+                              <td><strong style="color:#dc2626;white-space:nowrap;">− ${fmtMoney(tx.amount)}</strong></td>
+                              ${canEdit ? `
+                                <td style="white-space:nowrap;">
+                                  ${isTxLocked
+                                    ? (isPartnerFullControl
+                                      ? `<button type="button" class="btn btn-sm btn-outline" style="padding:1px 6px;border-color:#d97706;color:#b45309;font-weight:800;" onclick="openEditAdminCustodyTxModal('${tx.id}')" title="صلاحية الشركاء فقط: تعديل بند تسوية مقفلة">👑✏️ تعديل</button> <button type="button" class="btn btn-sm btn-danger" style="padding:1px 6px;font-weight:800;" onclick="deleteAdminCustodyTransaction('${tx.id}')" title="صلاحية الشركاء فقط: حذف بند تسوية مقفلة">👑🗑️ حذف</button>`
+                                      : `<span title="تعديل أو حذف بنود التسويات المقفلة متاح للشركاء فقط" style="font-size:0.74rem;color:var(--text-muted);font-weight:800;">🔒 مقفل</span>`)
+                                    : `<button type="button" class="btn btn-sm btn-outline" style="padding:1px 6px;" onclick="openEditAdminCustodyTxModal('${tx.id}')">✏️ تعديل</button> <button type="button" class="btn btn-sm btn-danger" style="padding:1px 6px;" onclick="deleteAdminCustodyTransaction('${tx.id}')">🗑️ حذف</button>`}
+                                </td>
+                              ` : ''}
+                            </tr>
+                          `;
+                        }).join('')}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              `;
+            })()}
+
             <!-- Closed Settlements History Table (Print & WhatsApp Each Settlement Individually) -->
             ${allSettlements.length > 0 ? `
               <div style="margin-top:16px;padding-top:12px;border-top:2px dashed #d97706;">
                 <div style="font-weight:900;color:#b45309;font-size:0.94rem;margin-bottom:8px;">
-                  📚 سجل محاضر التسويات السابقة المقفلة (${allSettlements.length} تسوية — لا يمكن تعديل أو حذف بنودها ويمكن طباعة وإرسال كل تسوية على حدة):
+                  📚 سجل محاضر التسويات السابقة المقفلة (${allSettlements.length} تسوية — ${isPartnerFullControl ? '👑 بصفتك شريكاً يمكنك عرض وتعديل أو حذف أي بند تفصيلي داخلها' : 'تعديل أو حذف بنودها متاح للشركاء فقط'}):
                 </div>
                 <div class="table-responsive">
                   <table>
@@ -35293,19 +35376,260 @@ function submitAdminScrapOrFirewoodForm(e) {
   openAdminCustodyAndTimesheetWindowModal('scrap_sale', date.slice(0, 7));
 }
 
-function deleteAdminCustodyTransaction(txId) {
-  if (!canEditAdminCustodyRecords(currentUser)) return;
-  const tx = (state?.adminCustodyTransactions || []).find(x => x.id === txId);
+function recalculateAdminCustodySettlementChain() {
+  const settlements = Array.isArray(state?.adminCustodySettlements) ? state.adminCustodySettlements : [];
+  if (settlements.length === 0) return;
+  const now = getMonotonicIso();
+
+  // Process chronologically from oldest closed settlement to newest so carryovers cascade accurately
+  const ordered = [...settlements].sort((a, b) =>
+    String(a.closedAt || a.closedDate || '').localeCompare(String(b.closedAt || b.closedDate || ''))
+  );
+
+  for (const st of ordered) {
+    if (!st || !st.id) continue;
+    const txs = (state.adminCustodyTransactions || []).filter(t => t && t.settlementId === st.id);
+    const isCarry = (t) => Boolean(t.isCarryover) || ['opening_balance', 'settlement_carryover', 'opening_deficit_carryover', 'settlement_deficit_carryover'].includes(t.categoryKey);
+
+    let scrapEgp = 0;
+    let scrapTon = 0;
+    let carryIn = 0;
+    let directFeeds = 0;
+    let opExp = 0;
+    let carryDefOut = 0;
+
+    for (const t of txs) {
+      const amt = Number(t.amount || 0);
+      if (t.direction === 'in') {
+        if (t.categoryKey === 'scrap_sale') {
+          scrapEgp += amt;
+          scrapTon += Number(t.quantityTon || 0);
+        } else if (isCarry(t)) {
+          carryIn += amt;
+        } else {
+          directFeeds += amt;
+        }
+      } else {
+        if (isCarry(t)) carryDefOut += amt;
+        else opExp += amt;
+      }
+    }
+
+    const custodyFeeds = +(carryIn + directFeeds).toFixed(2);
+    const totalIn = +(scrapEgp + custodyFeeds).toFixed(2);
+    const totalOut = +(opExp + carryDefOut).toFixed(2);
+    const netBal = +(totalIn - totalOut).toFixed(2);
+
+    const dates = txs.map(t => t.date).filter(Boolean).sort();
+    st.txCount = txs.length;
+    if (dates.length > 0) {
+      st.fromDate = dates[0];
+      st.toDate = dates[dates.length - 1];
+    }
+    st.scrapSalesEgp = +scrapEgp.toFixed(2);
+    st.scrapSalesTon = +scrapTon.toFixed(3);
+    st.carryoverInflowsEgp = +carryIn.toFixed(2);
+    st.directCustodyFeedsEgp = +directFeeds.toFixed(2);
+    st.custodyFeedsEgp = custodyFeeds;
+    st.totalInflowsEgp = totalIn;
+    st.operatingExpensesOnlyEgp = +opExp.toFixed(2);
+    st.carryoverDeficitOutflowsEgp = +carryDefOut.toFixed(2);
+    st.totalExpensesEgp = totalOut;
+    st.netBalanceEgp = netBal;
+    st.carriedForwardToNextSettlement = Math.abs(netBal) >= 0.01;
+    st.updatedAt = now;
+
+    // Update linked automatic carryover tx in the next settlement (if it exists)
+    const carryTx = (state.adminCustodyTransactions || []).find(t =>
+      t && (t.carriedFromSettlementId === st.id || (st.carryoverTxId && t.id === st.carryoverTxId))
+    );
+    if (carryTx) {
+      if (Math.abs(netBal) < 0.01) {
+        state.deletedIds = state.deletedIds || [];
+        state.deletedIds.push(carryTx.id);
+        state.adminCustodyTransactions = (state.adminCustodyTransactions || []).filter(t => t && t.id !== carryTx.id);
+        st.carryoverTxId = '';
+      } else {
+        const isSurplus = netBal > 0;
+        carryTx.direction = isSurplus ? 'in' : 'out';
+        carryTx.categoryKey = isSurplus ? 'settlement_carryover' : 'settlement_deficit_carryover';
+        carryTx.categoryLabel = isSurplus
+          ? '🔄 رصيد مرحّل أوتوماتيك من التسوية السابقة'
+          : '🔄 عجز عهدة مرحّل أوتوماتيك من التسوية السابقة (مستحق للمدير الإداري)';
+        carryTx.amount = +Math.abs(netBal).toFixed(2);
+        carryTx.notes = isSurplus
+          ? `فرق عهدة مرحّل أوتوماتيك (متبقي من التسوية ${st.code} بتاريخ ${st.closedDate})`
+          : `فرق عجز مصروفات مرحّل أوتوماتيك (مستحق للمدير الإداري من التسوية ${st.code} بتاريخ ${st.closedDate})`;
+        carryTx.updatedAt = now;
+      }
+    }
+  }
+}
+
+function toggleEditAdminCustodyCategoryOptions(presetKey = '') {
+  const dirEl = document.getElementById('edit-adm-cust-dir');
+  const catEl = document.getElementById('edit-adm-cust-cat');
+  if (!dirEl || !catEl) return;
+  const list = dirEl.value === 'in' ? ADMIN_CUSTODY_INFLOW_CATEGORIES : ADMIN_CUSTODY_EXPENSE_CATEGORIES;
+  catEl.innerHTML = list.map(c => `<option value="${c.key}" ${c.key === presetKey ? 'selected' : ''}>${c.label}</option>`).join('');
+}
+
+function openEditAdminCustodyTxModal(txId) {
+  const tx = (state?.adminCustodyTransactions || []).find(x => x && x.id === txId);
   if (!tx) return;
-  if (tx.settlementId || tx.isSettled) {
-    alert(`🔒 لا يمكن حذف أو تعديل هذا البند لأنه تم تقفيله ضمن التسوية (${tx.settlementCode || 'تسوية مقفلة'})!`);
+  const isLocked = Boolean(tx.settlementId || tx.isSettled);
+  if (isLocked) {
+    if (!canPartnerEditOrDeleteSettledCustody(currentUser)) {
+      alert(`⛔ عفواً، تعديل بنود التسويات المقفلة (${tx.settlementCode || 'تسوية قديمة'}) صلاحية حصرية للشركاء فقط (المدير التنفيذي ومدير المشروعات)!`);
+      return;
+    }
+  } else if (!canEditAdminCustodyRecords(currentUser)) {
+    alert('⛔ عفواً، غير مسموح لك بتعديل حركات عهدة المدير الإداري.');
     return;
   }
-  if (!confirm(`هل أنت متأكد من حذف حركة العهدة (${tx.categoryLabel} — ${fmtMoney(tx.amount)})؟`)) return;
+
+  const modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) return;
+  const catList = tx.direction === 'in' ? ADMIN_CUSTODY_INFLOW_CATEGORIES : ADMIN_CUSTODY_EXPENSE_CATEGORIES;
+
+  modalRoot.innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)openAdminCustodyAndTimesheetWindowModal()">
+      <div class="modal-box" style="max-width:620px;">
+        <div class="card-header" style="border-bottom:2px solid ${isLocked ? '#d97706' : '#0284c7'};padding-bottom:10px;margin-bottom:12px;">
+          <div>
+            <div class="card-title" style="color:${isLocked ? '#b45309' : '#0369a1'};font-size:1.05rem;">
+              ${isLocked ? `👑✏️ تعديل بند داخل تسوية مقفلة (${tx.settlementCode || ''})` : '✏️ تعديل حركة عهدة المدير الإداري'}
+            </div>
+            ${isLocked ? `<small style="color:#92400e;font-weight:800;">صلاحية حصرية للشركاء — سيتم إعادة احتساب إجماليات التسوية وترحيل الفرق للتسوية التالية تلقائياً بعد الحفظ</small>` : ''}
+          </div>
+          <button type="button" class="btn btn-sm btn-outline" onclick="openAdminCustodyAndTimesheetWindowModal()">✕</button>
+        </div>
+
+        <form onsubmit="submitEditAdminCustodyTxForm(event, '${tx.id}')">
+          <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;">
+            <div class="form-group">
+              <label style="font-weight:800;">📅 التاريخ</label>
+              <input id="edit-adm-cust-date" type="date" class="form-control" value="${tx.date || todayStr()}" required style="font-weight:800;" />
+            </div>
+            <div class="form-group">
+              <label style="font-weight:800;">نوع الحركة</label>
+              <select id="edit-adm-cust-dir" class="form-control" style="font-weight:800;" onchange="toggleEditAdminCustodyCategoryOptions()">
+                <option value="in" ${tx.direction === 'in' ? 'selected' : ''}>📥 وارد / إيراد للعهدة (+)</option>
+                <option value="out" ${tx.direction === 'out' ? 'selected' : ''}>📤 منصرف / مصروف من العهدة (-)</option>
+              </select>
+            </div>
+            <div class="form-group" style="grid-column:1 / -1;">
+              <label style="font-weight:800;">البند</label>
+              <select id="edit-adm-cust-cat" class="form-control" style="font-weight:800;">
+                ${catList.map(c => `<option value="${c.key}" ${c.key === tx.categoryKey ? 'selected' : ''}>${c.label}</option>`).join('')}
+              </select>
+            </div>
+            <div class="form-group">
+              <label style="font-weight:900;color:var(--primary);">💰 المبلغ (ج.م)</label>
+              <input id="edit-adm-cust-amt" type="number" step="0.01" min="0.01" class="form-control" value="${Number(tx.amount || 0)}" required style="font-weight:900;border:2px solid var(--primary);" />
+            </div>
+            <div class="form-group">
+              <label style="font-weight:800;">⚖️ الوزن / الكمية (اختياري)</label>
+              <input id="edit-adm-cust-qty" type="number" step="0.001" min="0" class="form-control" value="${Number(tx.quantityTon || 0)}" style="font-weight:800;" />
+            </div>
+            <div class="form-group" style="grid-column:1 / -1;">
+              <label style="font-weight:800;">📝 البيان والملاحظات</label>
+              <input id="edit-adm-cust-notes" class="form-control" value="${String(tx.notes || '').replace(/"/g, '&quot;')}" placeholder="البيان والتفاصيل..." />
+            </div>
+          </div>
+
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
+            <button type="button" class="btn btn-outline" onclick="openAdminCustodyAndTimesheetWindowModal()">إلغاء</button>
+            <button type="submit" class="btn btn-success" style="font-weight:900;padding:8px 20px;">💾 حفظ التعديل وإعادة الاحتساب</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  `;
+}
+
+function submitEditAdminCustodyTxForm(e, txId) {
+  if (e) e.preventDefault();
+  const tx = (state?.adminCustodyTransactions || []).find(x => x && x.id === txId);
+  if (!tx) return;
+  const isLocked = Boolean(tx.settlementId || tx.isSettled);
+  if (isLocked) {
+    if (!canPartnerEditOrDeleteSettledCustody(currentUser)) {
+      alert('⛔ عفواً، تعديل بنود التسويات المقفلة صلاحية حصرية للشركاء فقط (المدير التنفيذي ومدير المشروعات)!');
+      return;
+    }
+  } else if (!canEditAdminCustodyRecords(currentUser)) {
+    return;
+  }
+
+  const newDate = document.getElementById('edit-adm-cust-date')?.value || tx.date || todayStr();
+  const newDir = document.getElementById('edit-adm-cust-dir')?.value || tx.direction;
+  const newCatKey = document.getElementById('edit-adm-cust-cat')?.value || tx.categoryKey;
+  const newAmt = Math.max(0, Number(document.getElementById('edit-adm-cust-amt')?.value || 0));
+  const newQty = Math.max(0, Number(document.getElementById('edit-adm-cust-qty')?.value || 0));
+  const newNotes = (document.getElementById('edit-adm-cust-notes')?.value || '').trim();
+  if (newAmt <= 0) {
+    alert('⚠️ يرجى إدخال مبلغ صحيح أكبر من صفر!');
+    return;
+  }
+
+  const allCats = [...ADMIN_CUSTODY_INFLOW_CATEGORIES, ...ADMIN_CUSTODY_EXPENSE_CATEGORIES];
+  const catObj = allCats.find(c => c.key === newCatKey);
+  const oldAmt = Number(tx.amount || 0);
+  const now = getMonotonicIso();
+
+  tx.date = newDate;
+  tx.direction = newDir;
+  tx.categoryKey = newCatKey;
+  tx.categoryLabel = catObj ? catObj.label : (tx.categoryLabel || newCatKey);
+  tx.isCarryover = Boolean(catObj?.isCarryover || tx.carriedFromSettlementId);
+  tx.amount = +newAmt.toFixed(2);
+  if (newQty > 0) {
+    tx.quantityTon = +newQty.toFixed(3);
+    if (!tx.unitLabel) tx.unitLabel = 'طن';
+  } else {
+    tx.quantityTon = 0;
+  }
+  tx.notes = newNotes;
+  tx.editedBy = currentUser?.name || '';
+  tx.updatedAt = now;
+
+  if (isLocked || tx.carriedFromSettlementId) {
+    recalculateAdminCustodySettlementChain();
+  }
+
+  saveState(
+    `${isLocked ? `👑✏️ تعديل شريك لبند داخل تسوية مقفلة (${tx.settlementCode || ''})` : '✏️ تعديل حركة عهدة المدير الإداري'}: (${tx.categoryLabel}) من ${fmtMoney(oldAmt)} إلى ${fmtMoney(tx.amount)} بواسطة ${currentUser?.name}`
+  );
+  openAdminCustodyAndTimesheetWindowModal();
+}
+
+function deleteAdminCustodyTransaction(txId) {
+  const tx = (state?.adminCustodyTransactions || []).find(x => x.id === txId);
+  if (!tx) return;
+  const isLocked = Boolean(tx.settlementId || tx.isSettled);
+  if (isLocked) {
+    if (!canPartnerEditOrDeleteSettledCustody(currentUser)) {
+      alert(`🔒 لا يمكن حذف أو تعديل هذا البند لأنه تم تقفيله ضمن التسوية (${tx.settlementCode || 'تسوية مقفلة'}) — هذه الصلاحية حصرية للشركاء فقط (المدير التنفيذي ومدير المشروعات)!`);
+      return;
+    }
+    if (!confirm(`👑 تأكيد صلاحية الشركاء:\nهل أنت متأكد من حذف هذا البند من التسوية المقفلة (${tx.settlementCode || ''})؟\n• البند: ${tx.categoryLabel}\n• المبلغ: ${fmtMoney(tx.amount)}\n• التاريخ: ${tx.date}\n\nسيتم إعادة احتساب إجماليات التسوية وترحيل الفرق للتسوية التالية تلقائياً.`)) return;
+  } else {
+    if (!canEditAdminCustodyRecords(currentUser)) return;
+    if (!confirm(`هل أنت متأكد من حذف حركة العهدة (${tx.categoryLabel} — ${fmtMoney(tx.amount)})؟`)) return;
+  }
+
   state.deletedIds = state.deletedIds || [];
   state.deletedIds.push(txId);
   state.adminCustodyTransactions = (state.adminCustodyTransactions || []).filter(x => x.id !== txId);
-  saveState(`🗑️ حذف حركة من عهدة المدير الإداري (${tx.categoryLabel})`);
+
+  if (isLocked || tx.carriedFromSettlementId) {
+    recalculateAdminCustodySettlementChain();
+  }
+
+  saveState(
+    `${isLocked ? `👑🗑️ حذف شريك لبند من تسوية مقفلة (${tx.settlementCode || ''})` : '🗑️ حذف حركة من عهدة المدير الإداري'} (${tx.categoryLabel} — ${fmtMoney(tx.amount)}) بواسطة ${currentUser?.name}`
+  );
   openAdminCustodyAndTimesheetWindowModal();
 }
 
