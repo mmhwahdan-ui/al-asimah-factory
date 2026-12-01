@@ -32827,11 +32827,11 @@ const DEFAULT_MANAGEMENT_STAFF_ROSTER = [
 ];
 
 const TIMESHEET_DEPARTMENTS = [
-  { key: 'driver', label: 'سائق' },
-  { key: 'quality_wh', label: 'جوده+مخازن+تحميل' },
-  { key: 'peeler', label: 'بلر' },
-  { key: 'dryer', label: 'مجفف' },
-  { key: 'clipper', label: 'مقص' }
+  { key: 'driver', label: 'سائق', hdrBg: '#bae6fd', hdrText: '#0c4a6e', subBg: '#e0f2fe', cellBg: '#f0f9ff', borderClr: '#0284c7' },
+  { key: 'quality_wh', label: 'جوده+مخازن+تحميل', hdrBg: '#bbf7d0', hdrText: '#14532d', subBg: '#dcfce7', cellBg: '#f0fdf4', borderClr: '#16a34a' },
+  { key: 'peeler', label: 'بلر', hdrBg: '#fde68a', hdrText: '#78350f', subBg: '#fef3c7', cellBg: '#fffbeb', borderClr: '#d97706' },
+  { key: 'dryer', label: 'مجفف', hdrBg: '#fed7aa', hdrText: '#7c2d12', subBg: '#ffedd5', cellBg: '#fff7ed', borderClr: '#ea580c' },
+  { key: 'clipper', label: 'مقص', hdrBg: '#e9d5ff', hdrText: '#581c87', subBg: '#f3e8ff', cellBg: '#faf5ff', borderClr: '#7c3aed' }
 ];
 
 function ensureDefaultWorkersAndManagementRosterSeeded() {
@@ -34042,23 +34042,23 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                 </div>
               </div>
 
-              <!-- Full-Screen Fit Table: table-layout:fixed & 100% width with no horizontal or inner vertical scrollbars -->
+              <!-- Full-Screen Fit Table: table-layout:fixed & 100% width with color-coded columns to prevent data entry mixups -->
               <div style="width:100%;overflow:visible;border:2px solid #0f172a;border-radius:8px;background:var(--bg-card);">
-                <table style="border-collapse:collapse;width:100%;table-layout:fixed;text-align:center;font-size:0.73rem;">
+                <table class="ts-paper-grid" style="border-collapse:collapse;width:100%;table-layout:fixed;text-align:center;font-size:0.73rem;">
                   <thead>
                     <tr style="background:#e2e8f0;color:#0f172a;font-weight:900;">
-                      <th rowspan="2" style="border:1px solid #334155;padding:2px;width:2%;">م</th>
-                      <th rowspan="2" style="border:1px solid #334155;padding:2px;width:3.8%;">الكود</th>
-                      <th rowspan="2" style="border:1px solid #334155;padding:2px;width:13.2%;">الاسم (العمالة النشطة)</th>
-                      ${TIMESHEET_DEPARTMENTS.map(d => `<th colspan="2" style="border:1px solid #334155;padding:2px;width:10.4%;background:#dbeafe;color:#1e3a8a;font-size:0.72rem;">${d.label}</th>`).join('')}
-                      <th rowspan="2" style="border:1px solid #334155;padding:2px;width:6.2%;">الحالة</th>
-                      <th rowspan="2" style="border:1px solid #334155;padding:2px;width:3.4%;">جزاء</th>
-                      <th rowspan="2" style="border:1px solid #334155;padding:2px;width:3.8%;">سلفة</th>
-                      <th rowspan="2" style="border:1px solid #334155;padding:2px;width:9.6%;background:#dcfce7;color:#14532d;">الساعات والمستحق</th>
-                      <th rowspan="2" style="border:1px solid #334155;padding:2px;width:6%;">ملاحظات</th>
+                      <th rowspan="2" style="border:1px solid #334155;padding:2px;width:2%;background:#cbd5e1;color:#0f172a;">م</th>
+                      <th rowspan="2" style="border:1px solid #334155;padding:2px;width:3.8%;background:#e2e8f0;color:#0f172a;">الكود</th>
+                      <th rowspan="2" style="border:1px solid #334155;padding:2px;width:13.2%;background:#f1f5f9;color:#0f172a;">الاسم (العمالة النشطة)</th>
+                      ${TIMESHEET_DEPARTMENTS.map(d => `<th colspan="2" style="border:1px solid #334155;border-right:2px solid ${d.borderClr};padding:2px;width:10.4%;background:${d.hdrBg};color:${d.hdrText};font-size:0.72rem;font-weight:900;">${d.label}</th>`).join('')}
+                      <th rowspan="2" style="border:1px solid #334155;border-right:2px solid #4f46e5;padding:2px;width:6.2%;background:#c7d2fe;color:#312e81;">الحالة</th>
+                      <th rowspan="2" style="border:1px solid #334155;border-right:2px solid #e11d48;padding:2px;width:3.4%;background:#fecdd3;color:#881337;">جزاء</th>
+                      <th rowspan="2" style="border:1px solid #334155;border-right:2px solid #ca8a04;padding:2px;width:3.8%;background:#fef08a;color:#713f12;">سلفة</th>
+                      <th rowspan="2" style="border:1px solid #334155;border-right:2px solid #059669;padding:2px;width:9.6%;background:#a7f3d0;color:#064e3b;">الساعات والمستحق</th>
+                      <th rowspan="2" style="border:1px solid #334155;border-right:2px solid #475569;padding:2px;width:6%;background:#e2e8f0;color:#0f172a;">ملاحظات</th>
                     </tr>
-                    <tr style="background:#f1f5f9;color:#0f172a;font-weight:900;font-size:0.7rem;">
-                      ${TIMESHEET_DEPARTMENTS.map(() => `<th style="border:1px solid #334155;padding:1px;">من</th><th style="border:1px solid #334155;padding:1px;">إلى</th>`).join('')}
+                    <tr style="color:#0f172a;font-weight:900;font-size:0.7rem;">
+                      ${TIMESHEET_DEPARTMENTS.map(d => `<th style="border:1px solid #334155;border-right:2px solid ${d.borderClr};padding:1px;background:${d.subBg};color:${d.hdrText};">من</th><th style="border:1px solid #334155;padding:1px;background:${d.subBg};color:${d.hdrText};">إلى</th>`).join('')}
                     </tr>
                   </thead>
                   <tbody>
@@ -34072,10 +34072,10 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                       const disAttr = canEditTimesheet ? '' : 'disabled';
 
                       return `
-                        <tr id="ts-batch-row-${w.id}" style="background:${existingTs ? (stVal === 'absent' ? 'rgba(220,38,38,0.1)' : 'rgba(22,163,74,0.08)') : (idx % 2 === 1 ? 'rgba(148,163,184,0.06)' : '')};">
-                          <td style="border:1px solid #94a3b8;font-weight:900;padding:1px;">${idx + 1}</td>
-                          <td style="border:1px solid #94a3b8;font-weight:900;color:#0369a1;padding:1px;font-size:0.72rem;">${w.code || '—'}</td>
-                          <td style="border:1px solid #94a3b8;font-weight:900;text-align:right;padding:1px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${w.name} — ${w.jobTitle || ''} (اليومية: ${fmtNum(w.dailyRate || 0, 1)} ج | س إضافي: ${fmtNum(w.hourlyRate || w.hourlyOvertimeRate || 0, 1)} ج)">
+                        <tr id="ts-batch-row-${w.id}">
+                          <td style="border:1px solid #94a3b8;font-weight:900;padding:1px;background:#e2e8f0;color:#0f172a;">${idx + 1}</td>
+                          <td style="border:1px solid #94a3b8;font-weight:900;color:#0369a1;padding:1px;font-size:0.72rem;background:#f1f5f9;">${w.code || '—'}</td>
+                          <td style="border:1px solid #94a3b8;font-weight:900;text-align:right;padding:1px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:${existingTs ? (stVal === 'absent' ? '#fee2e2' : '#dcfce7') : '#ffffff'};color:#0f172a;" title="${w.name} — ${w.jobTitle || ''} (اليومية: ${fmtNum(w.dailyRate || 0, 1)} ج | س إضافي: ${fmtNum(w.hourlyRate || w.hourlyOvertimeRate || 0, 1)} ج)">
                             ${w.name}
                           </td>
                           ${TIMESHEET_DEPARTMENTS.map(d => {
@@ -34085,18 +34085,18 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                             const tVal = sh.to || '';
                             const tPer = sh.toPeriod || 'م';
                             return `
-                              <td style="border:1px solid #cbd5e1;padding:1px;">
+                              <td style="border:1px solid #cbd5e1;border-right:2px solid ${d.borderClr};padding:1px;background:${d.cellBg};">
                                 <div style="display:flex;gap:1px;align-items:center;">
-                                  <input id="ts-b-${w.id}-${d.key}-from" type="text" value="${fVal}" placeholder="—" ${disAttr} oninput="recalcBatchWorkerRowLive('${w.id}')" style="width:56%;padding:0 1px;font-weight:900;text-align:center;font-size:0.74rem;height:21px;border:1px solid #cbd5e1;border-radius:3px;background:var(--bg-surface);color:var(--text-main);" />
+                                  <input id="ts-b-${w.id}-${d.key}-from" type="text" value="${fVal}" placeholder="—" ${disAttr} oninput="recalcBatchWorkerRowLive('${w.id}')" style="width:56%;padding:0 1px;font-weight:900;text-align:center;font-size:0.74rem;height:21px;border:1px solid ${d.borderClr};border-radius:3px;background:#ffffff;color:#0f172a;" />
                                   <select id="ts-b-${w.id}-${d.key}-from-p" ${disAttr} onchange="recalcBatchWorkerRowLive('${w.id}')" style="width:44%;padding:0;font-weight:900;height:21px;font-size:0.68rem;border:1px solid #93c5fd;border-radius:3px;background:#e0f2fe;color:#0369a1;cursor:pointer;">
                                     <option value="ص" ${fPer === 'ص' ? 'selected' : ''}>ص</option>
                                     <option value="م" ${fPer === 'م' ? 'selected' : ''}>م</option>
                                   </select>
                                 </div>
                               </td>
-                              <td style="border:1px solid #cbd5e1;padding:1px;">
+                              <td style="border:1px solid #cbd5e1;padding:1px;background:${d.cellBg};">
                                 <div style="display:flex;gap:1px;align-items:center;">
-                                  <input id="ts-b-${w.id}-${d.key}-to" type="text" value="${tVal}" placeholder="—" ${disAttr} oninput="recalcBatchWorkerRowLive('${w.id}')" style="width:56%;padding:0 1px;font-weight:900;text-align:center;font-size:0.74rem;height:21px;border:1px solid #cbd5e1;border-radius:3px;background:var(--bg-surface);color:var(--text-main);" />
+                                  <input id="ts-b-${w.id}-${d.key}-to" type="text" value="${tVal}" placeholder="—" ${disAttr} oninput="recalcBatchWorkerRowLive('${w.id}')" style="width:56%;padding:0 1px;font-weight:900;text-align:center;font-size:0.74rem;height:21px;border:1px solid ${d.borderClr};border-radius:3px;background:#ffffff;color:#0f172a;" />
                                   <select id="ts-b-${w.id}-${d.key}-to-p" ${disAttr} onchange="recalcBatchWorkerRowLive('${w.id}')" style="width:44%;padding:0;font-weight:900;height:21px;font-size:0.68rem;border:1px solid #fcd34d;border-radius:3px;background:#fef3c7;color:#b45309;cursor:pointer;">
                                     <option value="ص" ${tPer === 'ص' ? 'selected' : ''}>ص</option>
                                     <option value="م" ${tPer === 'م' ? 'selected' : ''}>م</option>
@@ -34105,24 +34105,24 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                               </td>
                             `;
                           }).join('')}
-                          <td style="border:1px solid #94a3b8;padding:1px;">
-                            <select id="ts-b-${w.id}-status" ${disAttr} onchange="recalcBatchWorkerRowLive('${w.id}')" style="width:100%;padding:0 1px;font-weight:900;font-size:0.7rem;height:21px;border:1px solid #cbd5e1;border-radius:3px;background:var(--bg-surface);color:var(--text-main);">
+                          <td style="border:1px solid #94a3b8;border-right:2px solid #4f46e5;padding:1px;background:#eef2ff;">
+                            <select id="ts-b-${w.id}-status" ${disAttr} onchange="recalcBatchWorkerRowLive('${w.id}')" style="width:100%;padding:0 1px;font-weight:900;font-size:0.7rem;height:21px;border:1px solid #a5b4fc;border-radius:3px;background:#ffffff;color:#0f172a;">
                               <option value="present" ${stVal === 'present' ? 'selected' : ''}>حضور</option>
                               <option value="absent" ${stVal === 'absent' ? 'selected' : ''}>غ غياب</option>
                               <option value="paid_leave" ${stVal === 'paid_leave' ? 'selected' : ''}>إجازة</option>
                             </select>
                           </td>
-                          <td style="border:1px solid #94a3b8;padding:1px;">
-                            <input id="ts-b-${w.id}-penalty" type="number" step="0.5" min="0" value="${penVal > 0 ? penVal : ''}" placeholder="0" ${disAttr} oninput="recalcBatchWorkerRowLive('${w.id}')" style="width:100%;padding:0 1px;font-weight:900;text-align:center;font-size:0.72rem;height:21px;color:#dc2626;border:1px solid #cbd5e1;border-radius:3px;background:var(--bg-surface);" />
+                          <td style="border:1px solid #94a3b8;border-right:2px solid #e11d48;padding:1px;background:#fff1f2;">
+                            <input id="ts-b-${w.id}-penalty" type="number" step="0.5" min="0" value="${penVal > 0 ? penVal : ''}" placeholder="0" ${disAttr} oninput="recalcBatchWorkerRowLive('${w.id}')" style="width:100%;padding:0 1px;font-weight:900;text-align:center;font-size:0.72rem;height:21px;color:#dc2626;border:1px solid #fda4af;border-radius:3px;background:#ffffff;" />
                           </td>
-                          <td style="border:1px solid #94a3b8;padding:1px;">
-                            <input id="ts-b-${w.id}-ded" type="number" step="1" min="0" value="${dedVal > 0 ? dedVal : ''}" placeholder="0" ${disAttr} oninput="recalcBatchWorkerRowLive('${w.id}')" style="width:100%;padding:0 1px;font-weight:900;text-align:center;font-size:0.72rem;height:21px;color:#dc2626;border:1px solid #cbd5e1;border-radius:3px;background:var(--bg-surface);" />
+                          <td style="border:1px solid #94a3b8;border-right:2px solid #ca8a04;padding:1px;background:#fefce8;">
+                            <input id="ts-b-${w.id}-ded" type="number" step="1" min="0" value="${dedVal > 0 ? dedVal : ''}" placeholder="0" ${disAttr} oninput="recalcBatchWorkerRowLive('${w.id}')" style="width:100%;padding:0 1px;font-weight:900;text-align:center;font-size:0.72rem;height:21px;color:#dc2626;border:1px solid #fde047;border-radius:3px;background:#ffffff;" />
                           </td>
-                          <td id="ts-b-${w.id}-summary" style="border:1px solid #94a3b8;padding:1px 2px;font-weight:900;font-size:0.69rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-                            ${existingTs ? formatBatchRowCalcBadgeHtml(existingTs) : '<span style="color:var(--text-muted);">—</span>'}
+                          <td id="ts-b-${w.id}-summary" style="border:1px solid #94a3b8;border-right:2px solid #059669;padding:1px 2px;font-weight:900;font-size:0.69rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:#ecfdf5;">
+                            ${existingTs ? formatBatchRowCalcBadgeHtml(existingTs) : '<span style="color:#64748b;">—</span>'}
                           </td>
-                          <td style="border:1px solid #94a3b8;padding:1px;">
-                            <input id="ts-b-${w.id}-notes" type="text" value="${notesVal}" placeholder="..." ${disAttr} style="width:100%;padding:0 3px;font-weight:700;font-size:0.7rem;height:21px;border:1px solid #cbd5e1;border-radius:3px;background:var(--bg-surface);color:var(--text-main);" />
+                          <td style="border:1px solid #94a3b8;border-right:2px solid #475569;padding:1px;background:#f8fafc;">
+                            <input id="ts-b-${w.id}-notes" type="text" value="${notesVal}" placeholder="..." ${disAttr} style="width:100%;padding:0 3px;font-weight:700;font-size:0.7rem;height:21px;border:1px solid #cbd5e1;border-radius:3px;background:#ffffff;color:#0f172a;" />
                           </td>
                         </tr>
                       `;
@@ -35230,9 +35230,9 @@ function printDailyPaperTimesheetPdf(dateStr = '') {
           <td style="border:1.5px solid #0f172a;font-weight:900;">${i + 1}</td>
           <td style="border:1.5px solid #0f172a;"></td>
           <td style="border:1.5px solid #0f172a;"></td>
-          ${TIMESHEET_DEPARTMENTS.map(() => `<td style="border:1.5px solid #0f172a;">—</td><td style="border:1.5px solid #0f172a;">—</td>`).join('')}
-          <td style="border:1.5px solid #0f172a;"></td>
-          <td style="border:1.5px solid #0f172a;"></td>
+          ${TIMESHEET_DEPARTMENTS.map(d => `<td style="border:1.5px solid #0f172a;border-right:2px solid ${d.borderClr};background:${d.cellBg};">—</td><td style="border:1.5px solid #0f172a;background:${d.cellBg};">—</td>`).join('')}
+          <td style="border:1.5px solid #0f172a;background:#eef2ff;"></td>
+          <td style="border:1.5px solid #0f172a;background:#f8fafc;"></td>
         </tr>
       `;
     } else {
@@ -35240,22 +35240,22 @@ function printDailyPaperTimesheetPdf(dateStr = '') {
       const isAbs = ts.attendanceStatus === 'absent';
       tableRowsHtml += `
         <tr style="height:28px;">
-          <td style="border:1.5px solid #0f172a;font-weight:900;">${i + 1}</td>
-          <td style="border:1.5px solid #0f172a;font-weight:900;">${ts.workerCode || ''}</td>
+          <td style="border:1.5px solid #0f172a;font-weight:900;background:#e2e8f0;">${i + 1}</td>
+          <td style="border:1.5px solid #0f172a;font-weight:900;background:#f1f5f9;">${ts.workerCode || ''}</td>
           <td style="border:1.5px solid #0f172a;font-weight:900;text-align:right;padding:4px 8px;">${ts.workerName || ''}</td>
           ${TIMESHEET_DEPARTMENTS.map(d => {
             const sh = shMap[d.key];
             if (isAbs && d.key === 'driver') {
-              return `<td style="border:1.5px solid #0f172a;color:#dc2626;font-weight:900;">غ</td><td style="border:1.5px solid #0f172a;color:#dc2626;font-weight:900;">غ</td>`;
+              return `<td style="border:1.5px solid #0f172a;border-right:2px solid ${d.borderClr};background:${d.cellBg};color:#dc2626;font-weight:900;">غ</td><td style="border:1.5px solid #0f172a;background:${d.cellBg};color:#dc2626;font-weight:900;">غ</td>`;
             }
             const fTxt = (sh && sh.from) ? `${sh.from} ${/[صم]/.test(String(sh.from)) ? '' : (sh.fromPeriod || 'ص')}`.trim() : '—';
             const tTxt = (sh && sh.to) ? `${sh.to} ${/[صم]/.test(String(sh.to)) ? '' : (sh.toPeriod || 'م')}`.trim() : '—';
-            return `<td style="border:1.5px solid #0f172a;font-weight:900;">${fTxt}</td><td style="border:1.5px solid #0f172a;font-weight:900;">${tTxt}</td>`;
+            return `<td style="border:1.5px solid #0f172a;border-right:2px solid ${d.borderClr};background:${d.cellBg};font-weight:900;">${fTxt}</td><td style="border:1.5px solid #0f172a;background:${d.cellBg};font-weight:900;">${tTxt}</td>`;
           }).join('')}
-          <td style="border:1.5px solid #0f172a;font-weight:900;">
+          <td style="border:1.5px solid #0f172a;font-weight:900;background:#eef2ff;">
             ${ts.penaltyDays > 0 ? `خصم ${ts.penaltyDays} يوم` : isAbs ? 'غ' : (ts.signatureText || ts.workerName)}
           </td>
-          <td style="border:1.5px solid #0f172a;font-size:11px;">
+          <td style="border:1.5px solid #0f172a;font-size:11px;background:#f8fafc;">
             ${!isAbs ? `${fmtNum(ts.totalWorkedHours || 0, 1)} س` : 'غياب'}
             ${ts.overtimeHours > 0 ? ` (+${fmtNum(ts.overtimeHours, 1)} س إضافي = ${fmtMoney(ts.overtimeAmount)})` : ''}
             ${ts.shortageHours > 0 && !isAbs ? ` (−${fmtNum(ts.shortageHours, 1)} س نقص)` : ''}
@@ -35277,15 +35277,15 @@ function printDailyPaperTimesheetPdf(dateStr = '') {
       <table class="pdf-report-table" style="border-collapse:collapse;width:100%;text-align:center;border:2px solid #0f172a;">
         <thead>
           <tr style="background:#e2e8f0;color:#0f172a;">
-            <th rowspan="2" style="border:1.5px solid #0f172a;width:32px;">م</th>
-            <th rowspan="2" style="border:1.5px solid #0f172a;width:58px;">الكود</th>
-            <th rowspan="2" style="border:1.5px solid #0f172a;min-width:140px;">الاسم</th>
-            ${TIMESHEET_DEPARTMENTS.map(d => `<th colspan="2" style="border:1.5px solid #0f172a;">${d.label}</th>`).join('')}
-            <th rowspan="2" style="border:1.5px solid #0f172a;width:95px;">توقيع</th>
-            <th rowspan="2" style="border:1.5px solid #0f172a;width:135px;">ملاحظات</th>
+            <th rowspan="2" style="border:1.5px solid #0f172a;width:32px;background:#cbd5e1;">م</th>
+            <th rowspan="2" style="border:1.5px solid #0f172a;width:58px;background:#e2e8f0;">الكود</th>
+            <th rowspan="2" style="border:1.5px solid #0f172a;min-width:140px;background:#f1f5f9;">الاسم</th>
+            ${TIMESHEET_DEPARTMENTS.map(d => `<th colspan="2" style="border:1.5px solid #0f172a;border-right:2px solid ${d.borderClr};background:${d.hdrBg};color:${d.hdrText};">${d.label}</th>`).join('')}
+            <th rowspan="2" style="border:1.5px solid #0f172a;width:95px;background:#c7d2fe;color:#312e81;">توقيع</th>
+            <th rowspan="2" style="border:1.5px solid #0f172a;width:135px;background:#e2e8f0;">ملاحظات</th>
           </tr>
           <tr style="background:#f1f5f9;color:#0f172a;">
-            ${TIMESHEET_DEPARTMENTS.map(() => `<th style="border:1.5px solid #0f172a;width:44px;">من</th><th style="border:1.5px solid #0f172a;width:44px;">إلى</th>`).join('')}
+            ${TIMESHEET_DEPARTMENTS.map(d => `<th style="border:1.5px solid #0f172a;border-right:2px solid ${d.borderClr};width:44px;background:${d.subBg};color:${d.hdrText};">من</th><th style="border:1.5px solid #0f172a;width:44px;background:${d.subBg};color:${d.hdrText};">إلى</th>`).join('')}
           </tr>
         </thead>
         <tbody>

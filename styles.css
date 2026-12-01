@@ -1786,3 +1786,13 @@ body.is-printing-mode #print-area {
     display: none !important;
   }
 }
+
+/* Paper Timesheet Active Row Guide Highlight (keeps vertical column colors clearly visible) */
+.ts-paper-grid tbody tr:hover td,
+.ts-paper-grid tbody tr:focus-within td {
+  box-shadow: inset 0 0 0 999px rgba(15, 23, 42, 0.08);
+}
+.ts-paper-grid tbody tr:focus-within {
+  outline: 2px solid #0f172a;
+  outline-offset: -1px;
+}
