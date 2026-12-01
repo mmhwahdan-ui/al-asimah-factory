@@ -520,9 +520,35 @@ function formatCompactOrderItemsHtml(items = [], opts = {}) {
 function buildCompactOrderInvoiceDescription(ord) {
   if (!ord) return '';
   const items = Array.isArray(ord.items) ? ord.items : [];
-  const itemsText = items.map((it, idx) => formatCompactOrderItemText(it, idx, true)).join(' | ');
+  const lines = items.map((it, idx) => formatCompactOrderItemText(it, idx, true));
   const discAmt = Number(ord.discountAmount || 0);
-  return `فاتورة ${ord.orderNumber}: ${itemsText}${discAmt > 0 ? ' — خصم ' + fmtMoney(discAmt) : ''}`;
+  if (discAmt > 0) lines.push(`خصم: ${fmtMoney(discAmt)}`);
+  return lines.join('\n');
+}
+
+function formatFinancialTxDescriptionHtml(tx, isPdf = false) {
+  if (!tx) return '-';
+  if (tx.type === 'sales_invoice') {
+    const orders = Array.isArray(state?.productionOrders) ? state.productionOrders : [];
+    const matchedOrd = orders.find(o =>
+      o && (
+        (tx.orderId && o.id === tx.orderId) ||
+        (tx.voucherNo && tx.voucherNo === `INV-${o.orderNumber}` && (!tx.partnerId || !o.clientId || tx.partnerId === o.clientId))
+      )
+    );
+    if (matchedOrd && Array.isArray(matchedOrd.items) && matchedOrd.items.length > 0) {
+      const itemsHtml = formatCompactOrderItemsHtml(matchedOrd.items, { includePrice: true, isPdf });
+      const discAmt = Number(matchedOrd.discountAmount || 0);
+      const discHtml = discAmt > 0
+        ? `<div style="margin-top:3px;font-weight:800;color:#b91c1c;${isPdf ? 'font-size:11px;' : 'font-size:0.73rem;'}">خصم: ${fmtMoney(discAmt)}</div>`
+        : '';
+      return `${itemsHtml}${discHtml}`;
+    }
+  }
+  let raw = String(tx.description || tx.typeLabel || '-').trim();
+  raw = raw.replace(/^فاتورة(?:\s+الطلبية)?\s*\(?ORD-[^\s:)]+\)?\s*:?\s*/i, '').trim();
+  if (!raw) return '-';
+  return raw.replace(/\r?\n/g, '<br/>');
 }
 
 function formatCompactCarDispatchHtml(ord, isPdf = false) {
@@ -10197,7 +10223,7 @@ function renderAccounting() {
                   <td><strong>${tx.voucherNo}</strong></td>
                   <td>${tx.date}</td>
                   <td><strong>${tx.partnerName || '-'}</strong></td>
-                  <td>${tx.description}</td>
+                  <td>${formatFinancialTxDescriptionHtml(tx, false)}</td>
                   <td><strong>${fmtMoney(tx.totalAmount)}</strong></td>
                   <td style="color:var(--success);font-weight:700;">${fmtMoney(tx.paidAmount)}</td>
                   <td style="color:${Number(tx.remainingAmount) > 0 ? 'var(--danger)' : 'var(--success)'};font-weight:700;">
@@ -16200,7 +16226,7 @@ function openClientFullHistoryModal(clientId, activeSection = 'all') {
                         <td><strong>${tx.voucherNo}</strong></td>
                         <td>${tx.date}</td>
                         <td><span class="badge ${isInv ? 'badge-warning' : 'badge-success'}">${tx.typeLabel}</span></td>
-                        <td>${tx.description}</td>
+                        <td>${formatFinancialTxDescriptionHtml(tx, false)}</td>
                         <td style="color:var(--danger);font-weight:700;">${isInv ? fmtMoney(tx.totalAmount) : fmtMoney(0)}</td>
                         <td style="color:var(--success);font-weight:700;">${fmtMoney(tx.paidAmount || (!isInv ? tx.totalAmount : 0))}</td>
                         ${isFullAdmin(currentUser) ? `
@@ -22138,7 +22164,7 @@ function printClientFullStatement(clientId) {
               <tr>
                 <td style="border:1.5px solid #000;padding:5px 3px;text-align:center;font-weight:800;direction:ltr;white-space:nowrap;font-size:10.5px;">${tx.voucherNo || '-'}</td>
                 <td style="border:1.5px solid #000;padding:5px 3px;text-align:center;direction:ltr;white-space:nowrap;font-size:10.5px;">${tx.date || '-'}</td>
-                <td style="border:1.5px solid #000;padding:5px 6px;text-align:right;line-height:1.45;">${(tx.description || tx.typeLabel || '-')}</td>
+                <td style="border:1.5px solid #000;padding:5px 6px;text-align:right;line-height:1.45;">${formatFinancialTxDescriptionHtml(tx, true)}</td>
                 <td style="border:1.5px solid #000;padding:5px 3px;text-align:center;font-weight:700;">${fmtMoney(tx.totalAmount || 0)}</td>
                 <td style="border:1.5px solid #000;padding:5px 3px;text-align:center;font-weight:800;color:#15803d;">${fmtMoney(tx.paidAmount || 0)}</td>
                 <td style="border:1.5px solid #000;padding:5px 3px;text-align:center;font-weight:800;">${fmtMoney(tx.remainingAmount || 0)}</td>
@@ -22182,7 +22208,7 @@ function printFinancialInvoice(txId) {
       </div>
       <p><strong>التاريخ:</strong> ${tx.date}</p>
       <p><strong>العميل / الجهة:</strong> ${tx.partnerName}</p>
-      <p><strong>البيان:</strong> ${tx.description}</p>
+      <div style="margin:8px 0;"><strong>البيان:</strong><div style="margin-top:4px;">${formatFinancialTxDescriptionHtml(tx, true)}</div></div>
       <p><strong>إجمالي المبلغ:</strong> ${fmtMoney(tx.totalAmount)}</p>
       <p><strong>المدفوع:</strong> ${fmtMoney(tx.paidAmount)} | <strong>المتبقي:</strong> ${fmtMoney(tx.remainingAmount)}</p>
       <div style="display:flex;justify-content:space-between;margin-top:40px;font-weight:700;">
@@ -22936,7 +22962,7 @@ function printAllFinancialTransactionsReportPdf() {
             <td>${tx.date}</td>
             <td><strong>${tx.partnerName || '-'}</strong></td>
             <td>${tx.typeLabel || '-'}</td>
-            <td style="text-align:right;">${tx.description || '-'}</td>
+            <td style="text-align:right;">${formatFinancialTxDescriptionHtml(tx, true)}</td>
             <td><strong>${fmtMoney(tx.totalAmount)}</strong></td>
             <td>${fmtMoney(tx.paidAmount)}</td>
             <td><strong>${fmtMoney(tx.remainingAmount)}</strong></td>
