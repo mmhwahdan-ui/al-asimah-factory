@@ -21272,9 +21272,9 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=129', window.location.href);
+  const urlObj = new URL('./print.html?v=130', window.location.href);
   urlObj.searchParams.set('job', jobId);
-  urlObj.searchParams.set('v', '129');
+  urlObj.searchParams.set('v', '130');
   if (landscape) urlObj.searchParams.set('l', '1');
   if (extraOptions && extraOptions.orderId) {
     urlObj.searchParams.set('orderId', extraOptions.orderId);
@@ -33402,13 +33402,23 @@ function parseArabicTimeTokenTo24Hour(rawVal, defaultAmPm = '') {
 }
 
 // Compute duration in hours between a "from" time and "to" time (with ص / م)
+// Automatically excludes the factory midday break window: 12:00 PM (12 م) to 1:00 PM (1 م) = [12.0 .. 13.0]
 function computeShiftDurationHours(fromTimeStr, fromPeriod, toTimeStr, toPeriod) {
   const start24 = parseArabicTimeTokenTo24Hour(fromTimeStr, fromPeriod);
   const end24 = parseArabicTimeTokenTo24Hour(toTimeStr, toPeriod);
   if (start24 === null || end24 === null) return 0;
-  let diff = end24 - start24;
-  if (diff < 0) diff += 24;
-  return +diff.toFixed(2);
+  let endAdj = end24;
+  if (endAdj < start24) endAdj += 24;
+  const rawDiff = endAdj - start24;
+  if (rawDiff <= 0) return 0;
+
+  // Deduct any overlap with the 12:00 PM -> 1:00 PM midday break ([12, 13] and [36, 37] if crossing next day noon)
+  let breakOverlap = 0;
+  breakOverlap += Math.max(0, Math.min(endAdj, 13) - Math.max(start24, 12));
+  breakOverlap += Math.max(0, Math.min(endAdj, 37) - Math.max(start24, 36));
+
+  const netHours = Math.max(0, rawDiff - breakOverlap);
+  return +netHours.toFixed(2);
 }
 
 // Evaluate a full worker timesheet row across the 5 departments + attendance status + Friday rule + 8-hour rule
@@ -34465,6 +34475,9 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                 </div>
 
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <span style="font-weight:900;font-size:0.74rem;color:#92400e;background:#fef3c7;padding:3px 8px;border-radius:7px;border:1px solid #f59e0b;" title="أي توقيت مسجل بين الساعة 12:00 م و 1:00 م يتم خصمه تلقائياً من ساعات العمل">
+                    ☕ راحة 12 م ⬅ 1 م تُخصم تلقائياً
+                  </span>
                   ${canEditTimesheet ? `
                     <label style="display:flex;align-items:center;gap:4px;cursor:pointer;font-weight:900;font-size:0.76rem;color:#5b21b6;background:rgba(124,58,237,0.08);padding:3px 8px;border-radius:7px;border:1px solid #7c3aed;">
                       <input id="ts-batch-paid-from-custody" type="checkbox" ${dayTimesheetRows.some(r => r.paidFromCustody) ? 'checked' : ''} />
