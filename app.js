@@ -20099,17 +20099,17 @@ async function buildCenteredJsPdfFromElement(contentEl, isLandscape = false, saf
   let pdfObj = null;
   const JsPdfCtor = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
   if (typeof JsPdfCtor === 'function') {
-    pdfObj = new JsPdfCtor({ unit: 'mm', format: 'a4', orientation });
+    pdfObj = new JsPdfCtor({ unit: 'mm', format: 'a4', orientation, compress: true });
   } else if (typeof window.html2pdf === 'function') {
     const dummy = document.createElement('div');
     dummy.style.cssText = 'width:4px;height:4px;background:#ffffff;';
     const worker = window.html2pdf().set({
-      jsPDF: { unit: 'mm', format: 'a4', orientation }
+      jsPDF: { unit: 'mm', format: 'a4', orientation, compress: true }
     }).from(dummy).toPdf();
     const protoPdf = await worker.get('pdf');
     if (protoPdf && typeof protoPdf.constructor === 'function') {
       try {
-        pdfObj = new protoPdf.constructor({ unit: 'mm', format: 'a4', orientation });
+        pdfObj = new protoPdf.constructor({ unit: 'mm', format: 'a4', orientation, compress: true });
       } catch (_) {
         pdfObj = protoPdf;
       }
@@ -20141,8 +20141,8 @@ async function buildCenteredJsPdfFromElement(contentEl, isLandscape = false, saf
     }
     const offsetX = +((pageW - drawW) / 2).toFixed(2);
     const offsetY = +((pageH - drawH) / 2).toFixed(2);
-    const imgDataUrl = centeredCanvas.toDataURL('image/jpeg', 0.98);
-    pdfObj.addImage(imgDataUrl, 'JPEG', offsetX, offsetY, drawW, drawH);
+    const imgDataUrl = centeredCanvas.toDataURL('image/jpeg', 0.92);
+    pdfObj.addImage(imgDataUrl, 'JPEG', offsetX, offsetY, drawW, drawH, undefined, 'FAST');
   } else {
     let curY = 0;
     let pageIdx = 0;
@@ -20184,7 +20184,7 @@ async function buildCenteredJsPdfFromElement(contentEl, isLandscape = false, saf
       const drawH = +(drawW * (sliceH / imgW)).toFixed(2);
       const offsetX = +((pageW - drawW) / 2).toFixed(2);
       const offsetY = marginMm;
-      pdfObj.addImage(sliceCanvas.toDataURL('image/jpeg', 0.98), 'JPEG', offsetX, offsetY, drawW, drawH);
+      pdfObj.addImage(sliceCanvas.toDataURL('image/jpeg', 0.92), 'JPEG', offsetX, offsetY, drawW, drawH, undefined, 'FAST');
       curY += sliceH;
       pageIdx++;
     }
@@ -20998,14 +20998,235 @@ function sendReportViaWhatsAppImage(printTriggerFn, presetPhone = '', presetReci
   sendReportViaWhatsApp(printTriggerFn, presetPhone, presetRecipientName, 'image');
 }
 
+function sanitizePrintJobTitle(rawTitle) {
+  const cleaned = String(rawTitle || '')
+    .replace(/[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}\u{200D}]/gu, '')
+    .replace(/[:/\\*?"<>|]+/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 64);
+  return cleaned || 'Al-Asimah-Factory-Report';
+}
+
+function triggerCleanDirectPrint() {
+  try {
+    const contentEl = document.getElementById('print-document-content');
+    const rawHtml = (contentEl && contentEl.innerHTML.trim()) ? contentEl.innerHTML : (_lastPrintDocumentHtml || '');
+    if (!rawHtml) {
+      window.focus();
+      window.print();
+      return;
+    }
+
+    const isLand = Boolean(_lastPrintLandscape);
+    const safeTitle = sanitizePrintJobTitle(_lastPrintDocumentTitle || 'تقرير مصنع العاصمة');
+
+    // Remove previous print iframe if any
+    const prevIframe = document.getElementById('direct-print-iframe');
+    if (prevIframe) {
+      try { prevIframe.remove(); } catch (_) {}
+    }
+
+    const iframe = document.createElement('iframe');
+    iframe.id = 'direct-print-iframe';
+    iframe.setAttribute('aria-hidden', 'true');
+    iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;opacity:0;pointer-events:none;z-index:-1;';
+    document.body.appendChild(iframe);
+
+    const iDoc = iframe.contentDocument || (iframe.contentWindow && iframe.contentWindow.document);
+    if (!iDoc || !iframe.contentWindow) {
+      window.focus();
+      window.print();
+      return;
+    }
+
+    const cleanPrintHtml = `<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <title>${safeTitle.replace(/[<>&"]/g, '')}</title>
+  <style>
+    @page {
+      size: ${isLand ? 'A4 landscape' : 'A4 portrait'};
+      margin: 6mm;
+    }
+    * {
+      box-sizing: border-box;
+      font-family: 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif;
+      letter-spacing: normal !important;
+      word-spacing: normal !important;
+      overflow-wrap: normal !important;
+      word-wrap: normal !important;
+      word-break: normal !important;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    html, body {
+      display: block !important;
+      background: #ffffff !important;
+      color: #000000 !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      width: 100% !important;
+      height: auto !important;
+      min-height: 0 !important;
+      overflow: visible !important;
+      direction: rtl !important;
+      text-align: right !important;
+    }
+    .no-print-bar { display: none !important; }
+    .pdf-report-wrap {
+      border: 1.5px solid #0f172a;
+      border-radius: 6px;
+      padding: 6px 9px;
+      direction: rtl;
+      color: #0f172a;
+      background: #ffffff;
+      width: 100%;
+      max-width: 100%;
+      margin: 0 auto !important;
+    }
+    .pdf-report-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 2px solid #0f172a;
+      padding-bottom: 4px;
+      margin-bottom: 5px;
+    }
+    .pdf-report-wrap h2, .pdf-report-wrap h3, .pdf-report-wrap h4 {
+      margin: 7px 0 4px 0 !important;
+      font-size: 12px;
+      page-break-after: avoid !important;
+      break-after: avoid !important;
+    }
+    table {
+      width: 100% !important;
+      border-collapse: collapse !important;
+      page-break-inside: auto;
+      break-inside: auto;
+    }
+    thead { display: table-header-group !important; }
+    tfoot { display: table-footer-group !important; }
+    tr {
+      page-break-inside: avoid !important;
+      break-inside: avoid !important;
+      page-break-after: auto;
+    }
+    .pdf-report-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 10px;
+      margin-bottom: 5px;
+    }
+    .pdf-report-table th, .pdf-report-table td {
+      border: 1px solid #334155;
+      padding: 2.5px 4.5px;
+      text-align: center;
+      vertical-align: middle;
+      line-height: 1.2;
+    }
+    .pdf-report-table th {
+      background: #e2e8f0;
+      font-weight: 800;
+      color: #0f172a;
+    }
+    .pdf-report-footer {
+      display: flex;
+      justify-content: space-between;
+      margin-top: 6px;
+      padding-top: 5px;
+      border-top: 1px dashed #64748b;
+      font-size: 10px;
+      font-weight: 700;
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+    img { max-width: 100%; }
+  </style>
+</head>
+<body>${rawHtml}</body>
+</html>`;
+
+    iDoc.open();
+    iDoc.write(cleanPrintHtml);
+    iDoc.close();
+
+    const executeIframePrint = () => {
+      try {
+        const win = iframe.contentWindow;
+        if (!win) return;
+        const origTitle = document.title;
+        try { document.title = safeTitle; } catch (_) {}
+        win.focus();
+        win.print();
+        setTimeout(() => {
+          try { document.title = origTitle; } catch (_) {}
+        }, 1200);
+      } catch (_) {
+        try { window.focus(); window.print(); } catch (__) {}
+      }
+    };
+
+    const imgs = Array.from(iDoc.querySelectorAll('img'));
+    if (imgs.length > 0) {
+      let printed = false;
+      const fireOnce = () => {
+        if (printed) return;
+        printed = true;
+        setTimeout(executeIframePrint, 60);
+      };
+      Promise.all(imgs.map(img => {
+        if (img.complete) return Promise.resolve();
+        return new Promise(r => {
+          img.addEventListener('load', r, { once: true });
+          img.addEventListener('error', r, { once: true });
+        });
+      })).then(fireOnce);
+      setTimeout(fireOnce, 600);
+    } else {
+      setTimeout(executeIframePrint, 60);
+    }
+  } catch (_) {
+    try { window.focus(); window.print(); } catch (__) {}
+  }
+}
+
+async function openGeneratedPdfForDirectPrint(btnEl = null) {
+  const oldTxt = btnEl ? btnEl.innerHTML : '';
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.innerHTML = '⏳ جاري تجهيز الـ PDF...';
+  }
+  try {
+    const res = await generateCurrentReportPdfBlobAndUpload();
+    if (res && res.blob) {
+      const pdfUrl = URL.createObjectURL(res.blob);
+      const w = window.open(pdfUrl, '_blank');
+      if (!w) {
+        triggerBlobDownload(res.blob, res.safeName);
+      }
+      setTimeout(() => { try { URL.revokeObjectURL(pdfUrl); } catch (_) {} }, 120000);
+    } else {
+      triggerCleanDirectPrint();
+    }
+  } catch (_) {
+    triggerCleanDirectPrint();
+  } finally {
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.innerHTML = oldTxt;
+    }
+  }
+}
+
 async function downloadInPagePdfFile() {
   const res = await generateCurrentReportPdfBlobAndUpload();
   if (res && res.blob) {
     triggerBlobDownload(res.blob, res.safeName);
     return;
   }
-  window.focus();
-  window.print();
+  triggerCleanDirectPrint();
 }
 
 function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null) {
@@ -21051,9 +21272,9 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=127', window.location.href);
+  const urlObj = new URL('./print.html?v=128', window.location.href);
   urlObj.searchParams.set('job', jobId);
-  urlObj.searchParams.set('v', '85');
+  urlObj.searchParams.set('v', '128');
   if (landscape) urlObj.searchParams.set('l', '1');
   if (extraOptions && extraOptions.orderId) {
     urlObj.searchParams.set('orderId', extraOptions.orderId);
@@ -21082,8 +21303,7 @@ function openStandalonePrintPopup() {
     w = typeof window.open === 'function' ? window.open(targetUrl, '_blank') : null;
   } catch (_) {}
   if (!w) {
-    window.focus();
-    window.print();
+    triggerCleanDirectPrint();
   }
 }
 
@@ -21271,8 +21491,11 @@ function openUniversalPrintDocument(docHtml, docTitle = 'طباعة مستند �
           ${getWhatsAppSvgIconHtml(20)}
           <span>📄 إرسال واتساب PDF</span>
         </button>
-        <button type="button" onclick="window.focus(); window.print();" style="background:#10b981;color:#fff;border:none;padding:8px 16px;border-radius:8px;font-weight:800;font-size:13px;cursor:pointer;font-family:'Cairo',sans-serif;">
-          🖨️ طباعة الآن / حفظ كـ PDF
+        <button type="button" onclick="triggerCleanDirectPrint()" style="background:#10b981;color:#fff;border:none;padding:8px 16px;border-radius:8px;font-weight:800;font-size:13px;cursor:pointer;font-family:'Cairo',sans-serif;">
+          🖨️ طباعة مباشرة على الطابعة
+        </button>
+        <button type="button" onclick="openGeneratedPdfForDirectPrint(this)" style="background:#0ea5e9;color:#fff;border:none;padding:8px 14px;border-radius:8px;font-weight:800;font-size:13px;cursor:pointer;font-family:'Cairo',sans-serif;" title="فتح ملف PDF قياسي جاهز للطباعة على أي طابعة بدون أخطاء">
+          📄 فتح PDF للطباعة
         </button>
         <button type="button" onclick="downloadInPageImageFile()" style="background:#0d9488;color:#fff;border:none;padding:8px 14px;border-radius:8px;font-weight:800;font-size:13px;cursor:pointer;font-family:'Cairo',sans-serif;">
           🖼️ تحميل كصورة PNG
