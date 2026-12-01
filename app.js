@@ -29831,8 +29831,8 @@ function createDefaultAiLogPalletRow(overrides = {}) {
     gradeId: chosenGrade.id,
     gradeCode: chosenGrade.code || 'C',
     gradeName: chosenGrade.name || 'جودة C',
-    palletsCount: Math.max(1, Number(overrides.palletsCount || 1)),
-    sheetsCount: Math.max(1, Number(overrides.sheetsCount || 400)),
+    palletsCount: overrides.palletsCount !== undefined ? Math.max(0, Number(overrides.palletsCount)) : 0,
+    sheetsCount: overrides.sheetsCount !== undefined ? Math.max(0, Number(overrides.sheetsCount)) : 0,
     unitPrice: overrides.unitPrice !== undefined ? Number(overrides.unitPrice) : autoPrice,
     notes: overrides.notes || ''
   };
@@ -30395,22 +30395,22 @@ function openAiLogToMultiPalletProductionModal(preselectedLogs = '', prefilledPa
         palletCode: `PLT-2026-${String(baseSeq).padStart(3, '0')}`,
         thkObj: sortedThk.find(t => Number(t.mm) === 1.5 && t.direction === 'qas') || sortedThk[0],
         gradeObj: grades.find(g => g.code === 'ABC+') || grades[0],
-        palletsCount: 1,
-        sheetsCount: 250
+        palletsCount: 0,
+        sheetsCount: 0
       }),
       createDefaultAiLogPalletRow({
         palletCode: `PLT-2026-${String(baseSeq + 1).padStart(3, '0')}`,
         thkObj: sortedThk.find(t => Number(t.mm) === 1.5 && t.direction === 'qas') || sortedThk[0],
         gradeObj: grades.find(g => g.code === 'C') || grades[1] || grades[0],
-        palletsCount: 1,
-        sheetsCount: 300
+        palletsCount: 0,
+        sheetsCount: 0
       }),
       createDefaultAiLogPalletRow({
         palletCode: `PLT-2026-${String(baseSeq + 2).padStart(3, '0')}`,
         thkObj: sortedThk.find(t => Number(t.mm) === 1.2 && t.direction === 'qas') || sortedThk[1] || sortedThk[0],
         gradeObj: grades.find(g => g.code === 'R') || grades[2] || grades[0],
-        palletsCount: 1,
-        sheetsCount: 200
+        palletsCount: 0,
+        sheetsCount: 0
       })
     ];
   }
@@ -30591,8 +30591,8 @@ function addAiLogProdPalletRow() {
     palletCode: `PLT-2026-${String(nextSeq).padStart(3, '0')}`,
     thkObj,
     gradeObj,
-    palletsCount: 1,
-    sheetsCount: 300
+    palletsCount: 0,
+    sheetsCount: 0
   }));
   renderAiLogProdPalletsTable();
 }
@@ -30695,9 +30695,18 @@ function updateAiLogProdRowField(idx, field, val) {
     renderAiLogProdPalletsTable();
     return;
   } else if (field === 'palletsCount') {
-    row.palletsCount = Math.max(1, Number(val || 1));
+    row.palletsCount = Math.max(0, Number(val || 0));
   } else if (field === 'sheetsCount') {
-    row.sheetsCount = Math.max(1, Number(val || 0));
+    row.sheetsCount = Math.max(0, Number(val || 0));
+    if (row.sheetsCount > 0 && Number(row.palletsCount || 0) <= 0) {
+      row.palletsCount = 1;
+      const palEl = document.getElementById(`ailog-row-pallets-${idx}`);
+      if (palEl) palEl.value = 1;
+    } else if (row.sheetsCount <= 0) {
+      row.palletsCount = 0;
+      const palEl = document.getElementById(`ailog-row-pallets-${idx}`);
+      if (palEl) palEl.value = 0;
+    }
     const m = calculateVeneerMetrics(row.lengthCm, row.widthCm, row.thicknessMm, row.sheetsCount);
     const volEl = document.getElementById(`ailog-row-vol-${idx}`);
     if (volEl) volEl.value = m.totalVolumeM3;
@@ -30771,10 +30780,10 @@ function renderAiLogProdPalletsTable() {
                 </select>
               </td>
               <td>
-                <input type="number" min="1" class="form-control" style="padding:4px 6px;width:70px;font-weight:800;text-align:center;" value="${r.palletsCount || 1}" oninput="updateAiLogProdRowField(${idx}, 'palletsCount', this.value)" required />
+                <input id="ailog-row-pallets-${idx}" type="number" min="0" class="form-control" style="padding:4px 6px;width:70px;font-weight:800;text-align:center;" value="${Number(r.palletsCount || 0)}" oninput="updateAiLogProdRowField(${idx}, 'palletsCount', this.value)" />
               </td>
               <td>
-                <input id="ailog-row-sheets-${idx}" type="number" min="1" class="form-control" style="padding:4px 8px;width:95px;font-weight:900;color:var(--success);border-color:var(--success);" value="${r.sheetsCount}" oninput="updateAiLogProdRowField(${idx}, 'sheetsCount', this.value)" required />
+                <input id="ailog-row-sheets-${idx}" type="number" min="0" class="form-control" style="padding:4px 8px;width:95px;font-weight:900;color:${Number(r.sheetsCount || 0) > 0 ? 'var(--success)' : '#64748b'};border-color:${Number(r.sheetsCount || 0) > 0 ? 'var(--success)' : 'var(--border-color)'};" value="${Number(r.sheetsCount || 0)}" oninput="updateAiLogProdRowField(${idx}, 'sheetsCount', this.value)" />
               </td>
               ${showPrices ? `
                 <td>
@@ -30813,9 +30822,12 @@ function recalcAiLogMultiPalletSummary() {
   let totalProdVolM3 = 0;
   let totalProdAreaM2 = 0;
   let totalProdValue = 0;
+  let activeRowsCount = 0;
 
   for (const r of draftAiLogProdRows) {
     const sh = Math.max(0, Number(r.sheetsCount || 0));
+    if (sh <= 0) continue;
+    activeRowsCount++;
     const pals = Math.max(1, Number(r.palletsCount || 1));
     const m = calculateVeneerMetrics(r.lengthCm || 250, r.widthCm || 125, r.thicknessMm || 1.5, sh);
     totalPalletsCnt += pals;
@@ -30842,7 +30854,7 @@ function recalcAiLogMultiPalletSummary() {
     </div>
     <div class="calc-preview-item">
       <span>🪵 إجمالي البالتات والقطع الداخلة للمخزن</span>
-      <strong style="color:var(--success);">${totalPalletsCnt} بالتة | ${fmtNum(totalSheetsCnt, 0)} قطعة (${draftAiLogProdRows.length} صنف)</strong>
+      <strong style="color:var(--success);">${totalPalletsCnt} بالتة | ${fmtNum(totalSheetsCnt, 0)} قطعة (${activeRowsCount} صنف فعّال)</strong>
     </div>
     <div class="calc-preview-item">
       <span>📐 إجمالي تكعيب القشرة المنتجة (م³)</span>
@@ -30871,8 +30883,9 @@ function recalcAiLogMultiPalletSummary() {
 
 function submitAiLogToMultiPalletProduction(e) {
   if (e) e.preventDefault();
-  if (!draftAiLogProdRows || draftAiLogProdRows.length === 0) {
-    alert('يرجى إضافة بالتة واحدة على الأقل في جدول الإنتاج!');
+  const activeRows = (draftAiLogProdRows || []).filter(r => Number(r.sheetsCount || 0) > 0);
+  if (activeRows.length === 0) {
+    alert('⚠️ يرجى إدخال عدد القطع (أكبر من صفر) لبند واحد على الأقل قبل الإضافة للمخزن!');
     return;
   }
   const opDate = document.getElementById('ailog-op-date')?.value || todayStr();
@@ -30881,7 +30894,7 @@ function submitAiLogToMultiPalletProduction(e) {
 
   const res = executeLogAndMultiPalletProductionBatch({
     logIds: draftAiLogProdSelectedIds,
-    palletRows: draftAiLogProdRows,
+    palletRows: activeRows,
     opDate,
     recordScrap,
     batchNotes
