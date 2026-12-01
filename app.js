@@ -1866,13 +1866,19 @@ function normalizeState(s) {
         tx.orderId = 'ord-mwnd26kc-s2ki';
       }
       if (tx.type === 'sales_invoice') {
+        const vNo = String(tx.voucherNo || '');
+        const isOrderLinkedVoucher = Boolean(tx.orderId) || vNo.startsWith('INV-ORD-');
+        const isStandaloneDebitVoucher = Boolean(tx.isStandaloneDebit || tx.isPriceAdjustment) ||
+          vNo.startsWith('ADJ-') || vNo.startsWith('INV-OUT-') || vNo.startsWith('DEBIT-') ||
+          !isOrderLinkedVoucher;
+
         if (tx.orderId && !activeOrdersById.has(tx.orderId)) {
           delTxSet.add(tx.id);
           continue;
         }
-        if (!tx.orderId) {
+        if (!tx.orderId && !isStandaloneDebitVoucher) {
           const matchedOrd = (s.productionOrders || []).find(o =>
-            o && `INV-${o.orderNumber}` === tx.voucherNo &&
+            o && `INV-${o.orderNumber}` === vNo &&
             ((o.clientId && tx.partnerId === o.clientId) || (o.clientName && tx.partnerName && o.clientName.trim() === tx.partnerName.trim()))
           );
           if (matchedOrd) {
@@ -4090,7 +4096,10 @@ function computeClientLivePreviousBalance(clientObj, currentOrderId = null, curr
       if (currentOrderId && tx.orderId === currentOrderId) continue;
       if (currentOrderNumber && !tx.orderId && tx.voucherNo === `INV-${currentOrderNumber}`) continue;
       if (curOrdIdx >= 0) {
-        const isPrior = (tx.orderId && priorOrderIds.has(tx.orderId)) || (!tx.orderId && priorOrderInvVouchers.has(tx.voucherNo));
+        const isStandaloneDebit = !tx.orderId && !String(tx.voucherNo || '').startsWith('INV-ORD-');
+        const isPrior = (tx.orderId && priorOrderIds.has(tx.orderId)) ||
+          (!tx.orderId && priorOrderInvVouchers.has(tx.voucherNo)) ||
+          (isStandaloneDebit && String(tx.date || '') <= curOrdDate);
         if (!isPrior) continue;
       }
       otherInvoicesTotal += Number(tx.totalAmount || 0);
@@ -16344,6 +16353,7 @@ function submitClientPayment(e, clientId) {
       voucherNo: vchNo,
       date: opDate,
       type: 'sales_invoice',
+      isStandaloneDebit: true,
       typeLabel: 'إثبات مديونية / مطالبة على العميل',
       partnerId: pt.id,
       partnerName: pt.name,
@@ -24808,6 +24818,8 @@ function submitClientPiecePriceDiffAdjustment(e, clientId) {
       voucherNo: `ADJ-${Date.now().toString().slice(-5)}`,
       date: opDate,
       type: isReduction ? 'client_credit' : 'sales_invoice',
+      isStandaloneDebit: !isReduction,
+      isPriceAdjustment: true,
       typeLabel: isReduction ? 'إشعار دائن (تخفيض فرق سعر قطعة)' : 'إشعار مدين (إضافة فرق سعر قطعة)',
       partnerId: pt.id,
       partnerName: pt.name,
