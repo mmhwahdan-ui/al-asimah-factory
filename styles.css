@@ -1788,11 +1788,17 @@ body.is-printing-mode #print-area {
 }
 
 /* Paper Timesheet Active Row Guide Highlight (keeps vertical column colors clearly visible) */
-.ts-paper-grid tbody tr:hover td,
-.ts-paper-grid tbody tr:focus-within td {
-  box-shadow: inset 0 0 0 999px rgba(15, 23, 42, 0.08);
+.ts-paper-grid tbody tr:hover td {
+  box-shadow: inset 0 0 0 999px rgba(15, 23, 42, 0.06);
 }
-.ts-paper-grid tbody tr:focus-within {
-  outline: 2px solid #0f172a;
+.ts-paper-grid tbody tr.ts-row-selected-red td {
+  background-color: #fca5a5 !important;
+  box-shadow: inset 0 0 0 999px rgba(239, 68, 68, 0.28) !important;
+  border-top: 2px solid #dc2626 !important;
+  border-bottom: 2px solid #dc2626 !important;
+  color: #450a0a !important;
+}
+.ts-paper-grid tbody tr.ts-row-selected-red {
+  outline: 2px solid #dc2626;
   outline-offset: -1px;
 }

@@ -34072,10 +34072,10 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                       const disAttr = canEditTimesheet ? '' : 'disabled';
 
                       return `
-                        <tr id="ts-batch-row-${w.id}">
-                          <td style="border:1px solid #94a3b8;font-weight:900;padding:1px;background:#e2e8f0;color:#0f172a;">${idx + 1}</td>
-                          <td style="border:1px solid #94a3b8;font-weight:900;color:#0369a1;padding:1px;font-size:0.72rem;background:#f1f5f9;">${w.code || '—'}</td>
-                          <td style="border:1px solid #94a3b8;font-weight:900;text-align:right;padding:1px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:${existingTs ? (stVal === 'absent' ? '#fee2e2' : '#dcfce7') : '#ffffff'};color:#0f172a;" title="${w.name} — ${w.jobTitle || ''} (اليومية: ${fmtNum(w.dailyRate || 0, 1)} ج | س إضافي: ${fmtNum(w.hourlyRate || w.hourlyOvertimeRate || 0, 1)} ج)">
+                        <tr id="ts-batch-row-${w.id}" onclick="highlightActiveTimesheetWorkerRow('${w.id}')" onfocusin="highlightActiveTimesheetWorkerRow('${w.id}')">
+                          <td style="border:1px solid #94a3b8;font-weight:900;padding:1px;background:#e2e8f0;color:#0f172a;cursor:pointer;">${idx + 1}</td>
+                          <td style="border:1px solid #94a3b8;font-weight:900;color:#0369a1;padding:1px;font-size:0.72rem;background:#f1f5f9;cursor:pointer;">${w.code || '—'}</td>
+                          <td style="border:1px solid #94a3b8;font-weight:900;text-align:right;padding:1px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;background:${existingTs ? (stVal === 'absent' ? '#fee2e2' : '#dcfce7') : '#ffffff'};color:#0f172a;" title="اضغط لتظليل صف العامل باللون الأحمر أثناء التسجيل — ${w.name} (${w.jobTitle || ''} | اليومية: ${fmtNum(w.dailyRate || 0, 1)} ج | س إضافي: ${fmtNum(w.hourlyRate || w.hourlyOvertimeRate || 0, 1)} ج)">
                             ${w.name}
                           </td>
                           ${TIMESHEET_DEPARTMENTS.map(d => {
@@ -34922,6 +34922,13 @@ function readBatchRowInputForWorker(workerObj, dateStr) {
     hasAnyShift,
     hasData
   };
+}
+
+function highlightActiveTimesheetWorkerRow(workerId) {
+  const rows = document.querySelectorAll('.ts-paper-grid tbody tr');
+  rows.forEach(tr => tr.classList.remove('ts-row-selected-red'));
+  const target = document.getElementById(`ts-batch-row-${workerId}`);
+  if (target) target.classList.add('ts-row-selected-red');
 }
 
 function recalcBatchWorkerRowLive(workerId) {
