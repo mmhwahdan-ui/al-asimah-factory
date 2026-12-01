@@ -21272,9 +21272,9 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=128', window.location.href);
+  const urlObj = new URL('./print.html?v=129', window.location.href);
   urlObj.searchParams.set('job', jobId);
-  urlObj.searchParams.set('v', '128');
+  urlObj.searchParams.set('v', '129');
   if (landscape) urlObj.searchParams.set('l', '1');
   if (extraOptions && extraOptions.orderId) {
     urlObj.searchParams.set('orderId', extraOptions.orderId);
@@ -31232,6 +31232,21 @@ function computeDailyFactorySummaryMetrics(dateStr) {
   ) : [];
   const totalCollectedMoney = +finTxs.reduce((s, tx) => s + Number(tx.paidAmount || 0), 0).toFixed(2);
 
+  // 6. Admin Manager Custody Revenues & Expenses on date d (strictly respecting canAccessAdminCustodyWindow)
+  const showAdminCustody = canAccessAdminCustodyWindow(currentUser);
+  const adminCustodyTxs = showAdminCustody ? (state?.adminCustodyTransactions || []).filter(tx =>
+    tx && String(tx.date || '').slice(0, 10) === d && Number(tx.amount || 0) > 0
+  ) : [];
+  const adminCustodyInflowsTotal = +adminCustodyTxs
+    .filter(tx => tx.direction === 'in')
+    .reduce((s, tx) => s + Number(tx.amount || 0), 0)
+    .toFixed(2);
+  const adminCustodyOutflowsTotal = +adminCustodyTxs
+    .filter(tx => tx.direction === 'out')
+    .reduce((s, tx) => s + Number(tx.amount || 0), 0)
+    .toFixed(2);
+  const adminCustodyNetDay = +(adminCustodyInflowsTotal - adminCustodyOutflowsTotal).toFixed(2);
+
   return {
     date: d,
     processedLogs,
@@ -31247,7 +31262,12 @@ function computeDailyFactorySummaryMetrics(dateStr) {
     palletsDelivered,
     palletsReceived,
     finTxs,
-    totalCollectedMoney
+    totalCollectedMoney,
+    showAdminCustody,
+    adminCustodyTxs,
+    adminCustodyInflowsTotal,
+    adminCustodyOutflowsTotal,
+    adminCustodyNetDay
   };
 }
 
@@ -31307,6 +31327,19 @@ function openDailyFactorySummaryWindowModal(selectedDate = '') {
               <small style="color:var(--text-muted);font-weight:800;">💵 التحصيلات والمبيعات</small>
               <div style="font-weight:900;font-size:1.08rem;color:#16a34a;">محصل: ${fmtMoney(s.totalCollectedMoney)}</div>
               <small style="font-weight:700;">قيمة طلبيات اليوم: ${fmtMoney(s.totalOrdersAmount)}</small>
+            </div>
+          ` : ''}
+
+          ${s.showAdminCustody ? `
+            <div style="background:var(--bg-elevated);padding:12px;border-radius:10px;border-right:4px solid #be185d;">
+              <small style="color:var(--text-muted);font-weight:800;">💼 إيرادات ومصروفات المدير الإداري</small>
+              <div style="font-weight:900;font-size:0.95rem;display:flex;gap:8px;flex-wrap:wrap;margin-top:2px;">
+                <span style="color:#15803d;">وارد: +${fmtMoney(s.adminCustodyInflowsTotal)}</span>
+                <span style="color:#dc2626;">مصروف: -${fmtMoney(s.adminCustodyOutflowsTotal)}</span>
+              </div>
+              <small style="font-weight:800;color:${s.adminCustodyNetDay >= 0 ? '#15803d' : '#b91c1c'};">
+                صافي اليوم: ${s.adminCustodyNetDay >= 0 ? '+' : '−'} ${fmtMoney(Math.abs(s.adminCustodyNetDay))} (${s.adminCustodyTxs.length} حركة)
+              </small>
             </div>
           ` : ''}
         </div>
@@ -31433,6 +31466,57 @@ function openDailyFactorySummaryWindowModal(selectedDate = '') {
               </div>
             `}
           </div>
+
+          ${s.showAdminCustody ? `
+            <!-- Admin Manager Custody Revenues & Expenses Section (Authorized roles only) -->
+            <div style="background:var(--bg-card);padding:10px 12px;border-radius:10px;border:1.5px solid #be185d;">
+              <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+                <div style="font-weight:900;color:#be185d;">
+                  4️⃣ إيرادات ومصروفات عهدة المدير الإداري في هذا اليوم (${s.adminCustodyTxs.length} حركة):
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;font-size:0.8rem;font-weight:900;">
+                  <span style="color:#15803d;">وارد: +${fmtMoney(s.adminCustodyInflowsTotal)}</span>
+                  <span style="color:#dc2626;">منصرف: -${fmtMoney(s.adminCustodyOutflowsTotal)}</span>
+                  <span style="color:${s.adminCustodyNetDay >= 0 ? '#15803d' : '#b91c1c'};">الصافي: ${s.adminCustodyNetDay >= 0 ? '+' : '−'} ${fmtMoney(Math.abs(s.adminCustodyNetDay))}</span>
+                </div>
+              </div>
+              ${s.adminCustodyTxs.length === 0 ? `<small style="color:var(--text-muted);">لا توجد إيرادات أو مصروفات مسجلة لعهدة المدير الإداري في هذا التاريخ.</small>` : `
+                <div class="table-responsive">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>#</th>
+                        <th>النوع</th>
+                        <th>البند</th>
+                        <th>البيان والتفاصيل</th>
+                        <th>وارد (+)</th>
+                        <th>منصرف (-)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${s.adminCustodyTxs.map((tx, idx) => `
+                        <tr>
+                          <td><strong>${idx + 1}</strong></td>
+                          <td>${tx.direction === 'in' ? '<span class="badge badge-success">📥 وارد / إيراد</span>' : '<span class="badge badge-danger">📤 مصروف</span>'}</td>
+                          <td><strong>${tx.categoryLabel || '—'}</strong></td>
+                          <td>${tx.notes || '—'}${tx.quantityTon ? ` <span style="color:#0369a1;font-weight:800;">(${fmtNum(tx.quantityTon, 3)} ${tx.unitLabel || 'طن'})</span>` : ''}</td>
+                          <td style="color:#15803d;font-weight:900;white-space:nowrap;">${tx.direction === 'in' ? '+ ' + fmtMoney(tx.amount) : '—'}</td>
+                          <td style="color:#dc2626;font-weight:900;white-space:nowrap;">${tx.direction === 'out' ? '− ' + fmtMoney(tx.amount) : '—'}</td>
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                    <tfoot>
+                      <tr style="background:rgba(190,24,93,0.08);font-weight:900;">
+                        <td colspan="4" style="text-align:center;">إجمالي حركات المدير الإداري يوم (${s.date}) — الصافي: ${s.adminCustodyNetDay >= 0 ? '+' : '−'} ${fmtMoney(Math.abs(s.adminCustodyNetDay))}</td>
+                        <td style="color:#15803d;white-space:nowrap;">+ ${fmtMoney(s.adminCustodyInflowsTotal)}</td>
+                        <td style="color:#dc2626;white-space:nowrap;">− ${fmtMoney(s.adminCustodyOutflowsTotal)}</td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              `}
+            </div>
+          ` : ''}
         </div>
 
         <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-top:14px;">
@@ -31541,9 +31625,21 @@ function printDailyFactorySummaryReportPdf(dateStr = '') {
     </tr>
   `).join('');
 
+  const adminCustodyRowsPdf = s.showAdminCustody ? s.adminCustodyTxs.map((tx, i) => `
+    <tr>
+      <td>${i + 1}</td>
+      <td>${tx.direction === 'in' ? '📥 وارد / إيراد' : '📤 مصروف'}</td>
+      <td><strong>${tx.categoryLabel || '—'}</strong></td>
+      <td>${tx.notes || '—'}${tx.quantityTon ? ` (${fmtNum(tx.quantityTon, 3)} ${tx.unitLabel || 'طن'})` : ''}</td>
+      <td style="color:#15803d;font-weight:900;white-space:nowrap;">${tx.direction === 'in' ? '+ ' + fmtMoney(tx.amount) : '—'}</td>
+      <td style="color:#dc2626;font-weight:900;white-space:nowrap;">${tx.direction === 'out' ? '− ' + fmtMoney(tx.amount) : '—'}</td>
+    </tr>
+  `).join('') : '';
+
   triggerOfficialReportPdf(
     `📅 تقرير تقفيلة وملخص حركة المصنع ليوم (${s.date})`,
-    `الجذوع المشغلة: ${s.processedLogs.length} جذع (${fmtNum(s.processedLogsVolM3, 3)} م³) | الإنتاج المضاف: ${fmtNum(s.producedSheets, 0)} قطعة (${fmtNum(s.producedVolM3, 3)} م³) | الطلبيات: ${s.ordersOnDate.length}`,
+    `الجذوع المشغلة: ${s.processedLogs.length} جذع (${fmtNum(s.processedLogsVolM3, 3)} م³) | الإنتاج المضاف: ${fmtNum(s.producedSheets, 0)} قطعة (${fmtNum(s.producedVolM3, 3)} م³) | الطلبيات: ${s.ordersOnDate.length}` +
+      (s.showAdminCustody ? ` | وارد الإداري: ${fmtMoney(s.adminCustodyInflowsTotal)} | مصروفات الإداري: ${fmtMoney(s.adminCustodyOutflowsTotal)}` : ''),
     `
       <h3 style="margin:10px 0 6px 0;">1️⃣ سيريالات الجذوع التي تم تشغيلها (${s.date}) — العدد: (${s.processedLogs.length} جذع) | التكعيب: (${fmtNum(s.processedLogsVolM3, 4)} م³):</h3>
       <table class="pdf-report-table">
@@ -31577,6 +31673,25 @@ function printDailyFactorySummaryReportPdf(dateStr = '') {
         </thead>
         <tbody>${ordRows || `<tr><td colspan="${showPrices ? 6 : 5}">لا توجد طلبيات في هذا اليوم</td></tr>`}</tbody>
       </table>
+
+      ${s.showAdminCustody ? `
+        <h3 style="margin:14px 0 6px 0;">4️⃣ إيرادات ومصروفات عهدة المدير الإداري (${s.date}) — وارد: (${fmtMoney(s.adminCustodyInflowsTotal)}) | منصرف: (${fmtMoney(s.adminCustodyOutflowsTotal)}):</h3>
+        <table class="pdf-report-table">
+          <thead>
+            <tr><th>#</th><th>النوع</th><th>البند</th><th>البيان والتفاصيل</th><th>وارد (+)</th><th>منصرف (-)</th></tr>
+          </thead>
+          <tbody>${adminCustodyRowsPdf || '<tr><td colspan="6">لا توجد إيرادات أو مصروفات لعهدة المدير الإداري في هذا اليوم</td></tr>'}</tbody>
+          ${s.adminCustodyTxs.length > 0 ? `
+            <tfoot>
+              <tr style="background:#fdf2f8;font-weight:900;">
+                <td colspan="4" style="text-align:center;">إجمالي حركات المدير الإداري يوم (${s.date}) — الصافي: ${s.adminCustodyNetDay >= 0 ? '+' : '−'} ${fmtMoney(Math.abs(s.adminCustodyNetDay))}</td>
+                <td style="color:#15803d;white-space:nowrap;">+ ${fmtMoney(s.adminCustodyInflowsTotal)}</td>
+                <td style="color:#dc2626;white-space:nowrap;">− ${fmtMoney(s.adminCustodyOutflowsTotal)}</td>
+              </tr>
+            </tfoot>
+          ` : ''}
+        </table>
+      ` : ''}
     `,
     false
   );
