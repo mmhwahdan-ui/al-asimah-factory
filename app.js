@@ -2320,6 +2320,124 @@ function normalizeState(s) {
     s.undispatchedStockRestoredV96Done = true;
   }
 
+  // v125 Permanent Dispatched-Order Stock Integrity Guard:
+  // Guarantees no completed/dispatched non-historical order can ever exist with stockDeducted=true / carDispatchVoucher
+  // while missing its actual sales_exit warehouse movements & pallet deductions (100% idempotent via deterministic mov-exit-* IDs).
+  if (Array.isArray(s.productionOrders) && Array.isArray(s.pallets) && Array.isArray(s.warehouseMovements)) {
+    const delGuardSet = new Set(Array.isArray(s.deletedIds) ? s.deletedIds : []);
+    const allExitMovs = s.warehouseMovements.filter(m => m && m.direction === 'out' && m.movementCategory === 'sales_exit');
+    for (const ord of s.productionOrders) {
+      if (!ord || ord.skipWarehouseDeduction || ord.isOldExecutedOrder) continue;
+      const isCompletedExit = Boolean(ord.carDispatchVoucher) && (ord.stage === 'completed' || ord.status === 'completed' || ord.stockDeducted === true);
+      if (!isCompletedExit || !Array.isArray(ord.items) || ord.items.length === 0) continue;
+
+      const ordNum = String(ord.orderNumber || '').trim();
+      const hasAnyExitMov = allExitMovs.some(m =>
+        (m.orderId && m.orderId === ord.id) ||
+        (ordNum && (
+          m.orderNumber === ordNum ||
+          String(m.voucherNumber || '').includes(ordNum) ||
+          String(m.itemSummary || '').includes(ordNum)
+        ))
+      );
+      if (hasAnyExitMov) continue;
+
+      // Skip if any deterministic exit movement for this order was intentionally deleted
+      const anyDetDeleted = ord.items.some((it, idx) => delGuardSet.has(`mov-exit-${ord.id}-${it.id || idx}`));
+      if (anyDetDeleted) continue;
+
+      const carV = ord.carDispatchVoucher || {};
+      const dispatchDate = String(carV.dispatchDate || ord.date || todayStr()).slice(0, 10);
+      const carVoucherNo = carV.voucherNo || `CAR-${ordNum || ord.id}`;
+      const carPlate = carV.carPlateNumber || '-';
+      const driverName = carV.driverName || '-';
+      const actor = carV.dispatchedBy || ord.executiveApprovedBy || 'النظام';
+      const nowGuard = new Date().toISOString();
+
+      for (let idx = 0; idx < ord.items.length; idx++) {
+        const it = ord.items[idx];
+        const sh = Number(it.dispatchedSheetsCount ?? it.sheetsCount ?? 0);
+        if (sh <= 0) continue;
+        const detMovId = `mov-exit-${ord.id}-${it.id || idx}`;
+        const thkMm = Number(it.thicknessMm || 1.5);
+        const dir = it.direction || 'qas';
+        const thkId = it.thicknessId || `th-${thkMm}-${dir}`;
+        const thkObj = (s.catalog?.thicknesses || []).find(t => t.id === thkId) || { id: thkId, mm: thkMm, direction: dir };
+        const len = Number(it.lengthCm || 250);
+        const wid = Number(it.widthCm || 125);
+
+        // Deduct from matching in_stock pallets in s.pallets
+        let remToDed = sh;
+        const cands = s.pallets.filter(p =>
+          p && p.status === 'in_stock' && Number(p.sheetsCount || 0) > 0 &&
+          matchPalletToThicknessRow(p, thkObj) && matchPalletToGrade(p, it.gradeId)
+        );
+        cands.sort((a, b) => {
+          const aDim = (Number(a.lengthCm || 250) === len && Number(a.widthCm || 125) === wid) || (Number(a.lengthCm || 250) === wid && Number(a.widthCm || 125) === len);
+          const bDim = (Number(b.lengthCm || 250) === len && Number(b.widthCm || 125) === wid) || (Number(b.lengthCm || 250) === wid && Number(b.widthCm || 125) === len);
+          if (aDim !== bDim) return aDim ? -1 : 1;
+          return Number(b.sheetsCount || 0) - Number(a.sheetsCount || 0);
+        });
+        for (const p of cands) {
+          if (remToDed <= 0) break;
+          const pSh = Number(p.sheetsCount || 0);
+          const monoNow = getMonotonicIso(p.updatedAt);
+          if (pSh <= remToDed) {
+            remToDed -= pSh;
+            p.sheetsCount = 0;
+            p.areaM2 = 0;
+            p.volumeM3 = 0;
+            p.totalValue = 0;
+            p.status = 'dispatched';
+            p.updatedAt = monoNow;
+          } else {
+            const newSh = pSh - remToDed;
+            remToDed = 0;
+            const newM = calculateVeneerMetrics(p.lengthCm || 250, p.widthCm || 125, p.thicknessMm || thkMm, newSh);
+            p.sheetsCount = newSh;
+            p.areaM2 = newM.totalAreaM2;
+            p.volumeM3 = newM.totalVolumeM3;
+            const effPrice = Number(it.unitPrice || p.unitSheetPrice || 0);
+            p.totalValue = effPrice > 0
+              ? +(newSh * effPrice).toFixed(2)
+              : +(newM.totalVolumeM3 * Number(p.unitPricePerM3 || 20000)).toFixed(2);
+            p.updatedAt = monoNow;
+          }
+        }
+
+        const itemM = calculateVeneerMetrics(len, wid, thkMm, sh);
+        const exitMov = {
+          id: detMovId,
+          orderId: ord.id,
+          orderNumber: ordNum,
+          voucherNumber: carVoucherNo,
+          date: dispatchDate,
+          warehouseType: 'finished_veneers',
+          warehouseLabel: 'إذن صرف وتحميل سيارة مبيعات (مطابقة تلقائية)',
+          direction: 'out',
+          directionLabel: 'صرف طلبية للسيارة',
+          movementCategory: 'sales_exit',
+          cellKey: getCellPriceKey(thkId, it.gradeId),
+          lengthCm: len,
+          widthCm: wid,
+          sheetsCount: sh,
+          unitSheetPrice: Number(it.unitPrice || 0),
+          totalSaleAmount: Number(it.totalItemAmount || +(sh * Number(it.unitPrice || 0)).toFixed(2)),
+          itemSummary: `صرف طلبية (${ordNum}) للعميل ${ord.clientName} — مقاس (${formatVeneerDimensions(len, wid, true)}) تخانة ${thkMm} مم (${dir === 'sada' ? 'سدا' : 'قص'}) × ${it.gradeName || it.gradeCode || ''} — المحمل: (${sh} ق) والباقي للعميل: (0 ق) — سيارة رقم (${carPlate}) سائق (${driverName})`,
+          referenceCode: carPlate,
+          quantitySummary: `${sh} قطعة (${formatVeneerDimensions(len, wid, false)}) | ${itemM.totalVolumeM3} م³`,
+          performedBy: actor,
+          approvedBy: ord.accountantReleaseBy || actor,
+          updatedAt: nowGuard
+        };
+        s.warehouseMovements.unshift(exitMov);
+        allExitMovs.push(exitMov);
+      }
+      ord.stockDeducted = true;
+      if (!ord.stockDeductedAt) ord.stockDeductedAt = nowGuard;
+    }
+  }
+
   return s;
 }
 
@@ -13587,6 +13705,8 @@ function saveClientOrderStatementChanges(e, orderId, alsoApproveExecutive = fals
 
       state.warehouseMovements.unshift({
         id: uid('mov'),
+        orderId: ord.id,
+        orderNumber: ord.orderNumber,
         voucherNumber: `CAR-${ord.orderNumber}`,
         date: dispatchDate,
         warehouseType: 'finished_veneers',
@@ -13740,6 +13860,8 @@ function ensureOrderStockDeducted(ord, performedBy = '', opDate = '', allowNegat
     state.warehouseMovements = state.warehouseMovements || [];
     state.warehouseMovements.unshift({
       id: uid('mov'),
+      orderId: ord.id,
+      orderNumber: ord.orderNumber,
       voucherNumber: carVoucherNo,
       date: dispatchDate,
       warehouseType: 'finished_veneers',
@@ -14602,6 +14724,8 @@ function submitVehicleDispatchVoucher(e, orderId) {
 
       state.warehouseMovements.unshift({
         id: uid('mov'),
+        orderId: ord.id,
+        orderNumber: ord.orderNumber,
         voucherNumber: carVoucherNo,
         date: dispatchDate,
         warehouseType: 'finished_veneers',
@@ -15138,6 +15262,8 @@ function submitEditLoadedVehicleDispatchModal(e, orderId, tripIndex = 0) {
 
       state.warehouseMovements.unshift({
         id: uid('mov'),
+        orderId: ord.id,
+        orderNumber: ord.orderNumber,
         voucherNumber: carVoucherNo,
         date: dispatchDate,
         warehouseType: 'finished_veneers',
