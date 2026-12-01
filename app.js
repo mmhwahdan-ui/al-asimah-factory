@@ -1829,6 +1829,30 @@ function normalizeState(s) {
     pt.finalNetPallets = Math.max(0, delSum - recSum);
   }
 
+  // Deduplicate restored ORD-2026-124 on Giza Company if an older offline device still holds another ID for the same orderNumber
+  if (Array.isArray(s.productionOrders)) {
+    const giza124s = s.productionOrders.filter(o => o && o.orderNumber === 'ORD-2026-124' && o.clientId === 'pt-mwg54aqs-ie9n');
+    if (giza124s.length > 1) {
+      giza124s.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+      const dropIds = new Set(giza124s.slice(1).map(o => o.id));
+      s.productionOrders = s.productionOrders.filter(o => !o || !dropIds.has(o.id));
+      if (Array.isArray(s.palletMovements)) {
+        const seen124Plm = new Set();
+        s.palletMovements = s.palletMovements.filter(p => {
+          if (!p || dropIds.has(p.orderId)) return false;
+          if (p.voucherNo === 'CAR-ORD-2026-124' && p.clientId === 'pt-mwg54aqs-ie9n') {
+            if (seen124Plm.has('124')) return false;
+            seen124Plm.add('124');
+          }
+          return true;
+        });
+      }
+      if (Array.isArray(s.financialTransactions)) {
+        s.financialTransactions = s.financialTransactions.filter(t => !t || !dropIds.has(t.orderId));
+      }
+    }
+  }
+
   // Fix duplicate order number collision on محمد نفاد (ord-mwnd26kc-s2ki) & deduplicate / purge orphaned sales_invoices
   const activeOrdersById = new Map();
   for (const ord of (s.productionOrders || [])) {
@@ -1842,6 +1866,16 @@ function normalizeState(s) {
         if (it && Number(it.thicknessMm) === 1.5 && Number(it.unitPrice) === 124) {
           it.unitPrice = 121;
           it.totalItemAmount = +(Number(it.sheetsCount || 0) * 121).toFixed(2);
+        }
+      }
+    }
+    // Safeguard شركه الجيزه (CL-102) piece price 148 -> 177 on ORD-2026-121 (500 pcs 1.5mm sada ABC+)
+    if (ord.id === 'ord-mx0f3rxo-tep3' && Array.isArray(ord.items)) {
+      for (const it of ord.items) {
+        if (it && it.thicknessId === 'th-1.5-sada' && Number(it.sheetsCount) === 500 && Number(it.unitPrice) === 148) {
+          it.unitPrice = 177;
+          it.totalItemAmount = 88500;
+          ord.discountAmount = 7925;
         }
       }
     }
@@ -3264,13 +3298,13 @@ async function flushPendingOfflineQueueToCloud() {
           state = smartMergeClientState(curFb, state);
           localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
         }
+        const fbRes = await fetch(FIREBASE_CLOUD_URL, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(state)
+        });
+        if (fbRes.ok) synced = true;
       }
-      const fbRes = await fetch(FIREBASE_CLOUD_URL, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(state)
-      });
-      if (fbRes.ok) synced = true;
     } catch (_) {}
 
     if (synced) {
@@ -3341,6 +3375,8 @@ async function saveState(logMessage = '', hiddenFromRoles = [], forceReplaceMode
 
       try {
         // Also sync directly with Firebase Cloud Database so Factory & Administration devices anywhere stay 100% in sync
+        // CRITICAL SAFETY RULE: NEVER execute a blind PUT unless we successfully fetched & merged with live cloud first!
+        let canSafePutToCloud = Boolean(forceReplaceMode);
         if (!forceReplaceMode) {
           try {
             const curFbRes = await fetch(FIREBASE_CLOUD_URL, { cache: 'no-store' });
@@ -3350,16 +3386,19 @@ async function saveState(logMessage = '', hiddenFromRoles = [], forceReplaceMode
                 state = smartMergeClientState(curFb, state);
                 localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
               }
+              canSafePutToCloud = true;
             }
           } catch (_) {}
         }
 
-        const fbRes = await fetch(FIREBASE_CLOUD_URL, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(state)
-        });
-        if (fbRes.ok) synced = true;
+        if (canSafePutToCloud) {
+          const fbRes = await fetch(FIREBASE_CLOUD_URL, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(state)
+          });
+          if (fbRes.ok) synced = true;
+        }
       } catch (_) {}
     }
 

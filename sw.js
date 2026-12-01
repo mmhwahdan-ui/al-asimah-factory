@@ -1,4 +1,4 @@
-const CACHE_NAME = 'al-asimah-factory-v119';
+const CACHE_NAME = 'al-asimah-factory-v120';
 const META_CACHE_NAME = 'al-asimah-sw-meta-v1';
 const FIREBASE_DEFAULT_URL = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean.json';
 
@@ -6,8 +6,8 @@ const ASSETS = [
   './',
   './index.html',
   './print.html',
-  './styles.css?v=119',
-  './app.js?v=119',
+  './styles.css?v=120',
+  './app.js?v=120',
   './manifest.webmanifest',
   './icons/logo.svg',
   './icons/icon-192.png',
@@ -189,6 +189,60 @@ async function writeSwUserContext(ctx) {
   } catch (_) {}
 }
 
+function mergeSwStateLists(cloudArr, localArr, delSet) {
+  const map = new Map();
+  const addItem = (item) => {
+    if (!item || !item.id || delSet.has(item.id)) return;
+    const prev = map.get(item.id);
+    if (!prev) {
+      map.set(item.id, item);
+      return;
+    }
+    const prevTs = String(prev.updatedAt || prev.timestamp || prev.createdAt || '');
+    const curTs = String(item.updatedAt || item.timestamp || item.createdAt || '');
+    if (curTs >= prevTs) map.set(item.id, item);
+  };
+  (Array.isArray(cloudArr) ? cloudArr : []).forEach(addItem);
+  (Array.isArray(localArr) ? localArr : []).forEach(addItem);
+  return Array.from(map.values());
+}
+
+function smartMergeInServiceWorker(cloudState, localState) {
+  if (!cloudState || !cloudState.users) return localState;
+  if (!localState || !localState.users) return cloudState;
+  const cSnap = Number(cloudState.forceSnapshotAt || 0);
+  const lSnap = Number(localState.forceSnapshotAt || 0);
+  if (cSnap > lSnap) return cloudState;
+  if (lSnap > cSnap) return localState;
+
+  const restoredIds = { ...(cloudState.restoredIds || {}), ...(localState.restoredIds || {}) };
+  const deletedIds = Array.from(new Set([...(cloudState.deletedIds || []), ...(localState.deletedIds || [])])).filter(id => !restoredIds[id]);
+  const delSet = new Set(deletedIds);
+
+  const listKeys = [
+    'users', 'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
+    'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
+    'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
+    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses',
+    'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
+    'auditLogs', 'chatMessages', 'undoHistory'
+  ];
+
+  const merged = {
+    ...cloudState,
+    forceSnapshotAt: Math.max(cSnap, lSnap),
+    lastResetAt: Math.max(Number(cloudState.lastResetAt || 0), Number(localState.lastResetAt || 0)),
+    restoredIds,
+    deletedIds,
+    _lastSavedAt: new Date().toISOString(),
+    lastModified: new Date().toISOString()
+  };
+  for (const k of listKeys) {
+    merged[k] = mergeSwStateLists(cloudState[k], localState[k], k === 'users' ? new Set() : delSet);
+  }
+  return merged;
+}
+
 async function flushPendingOfflineStateFromSw() {
   try {
     const cache = await caches.open(META_CACHE_NAME);
@@ -197,10 +251,20 @@ async function flushPendingOfflineStateFromSw() {
     const payload = await res.json();
     if (!payload || !payload.state) return;
     const fbUrl = payload.firebaseUrl || FIREBASE_DEFAULT_URL;
+
+    // CRITICAL SAFETY RULE: NEVER blind-PUT an offline snapshot over Firebase!
+    // Always fetch latest live Firebase state first; if GET fails, abort and retry later.
+    const curFbRes = await fetch(fbUrl, { cache: 'no-store' });
+    if (!curFbRes || !curFbRes.ok) return;
+    const curFb = await curFbRes.json();
+    const mergedState = (curFb && curFb.users)
+      ? smartMergeInServiceWorker(curFb, payload.state)
+      : payload.state;
+
     const putRes = await fetch(fbUrl, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload.state)
+      body: JSON.stringify(mergedState)
     });
     if (putRes && putRes.ok) {
       await cache.delete('https://al-asimah-local/pending-offline-state.json');

@@ -1761,21 +1761,23 @@ body.is-printing-mode #print-area {
   }
   .table-responsive,
   .matrix-wrapper {
-    overflow-x: hidden !important;
+    overflow-x: auto !important;
     width: 100% !important;
   }
   table {
     width: 100% !important;
-    max-width: 100% !important;
-    font-size: 0.74rem;
+    font-size: 0.76rem;
+    table-layout: auto;
   }
   th, td {
-    padding: 4px 5px;
-    word-break: break-word;
-    overflow-wrap: anywhere;
+    padding: 5px 6px;
+    word-break: normal !important;
+    overflow-wrap: normal !important;
+    white-space: normal;
   }
   th {
-    font-size: 0.72rem;
+    font-size: 0.74rem;
+    white-space: nowrap;
   }
 }
 
