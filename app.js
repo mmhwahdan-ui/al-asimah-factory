@@ -4473,6 +4473,12 @@ function render() {
           </button>
           ` : ''}
 
+          ${(canSeeFinancialPrices() || canAccessAdminCustodyWindow(currentUser)) ? `
+          <button class="nav-item" onclick="closeMobileSidebar(); openShipmentFullCostingReportModal();">
+            <span>🔥🚢 تكلفة رسائل الجذوع وخشب الحريق / م³</span>
+          </button>
+          ` : ''}
+
           <button class="nav-item ${activeTab === 'chat' ? 'active' : ''}" onclick="setTab('chat')">
             <span>💬 الشات والمهام بين الحسابات</span>
             ${openTasksForMeCount > 0 ? `<span class="nav-badge" style="background:#2563eb;">${openTasksForMeCount}</span>` : ''}
@@ -6276,6 +6282,9 @@ function renderDashboard() {
             <button class="btn btn-primary" onclick="openNewPartnerModal()">🤝 تكويد وإضافة عميل جديد بالكود</button>
           ` : ''}
           <button class="btn" style="background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff;font-weight:900;" onclick="openContainerShipmentYieldWindowModal()">🚢 حاسبة تصافي وهالك الرسائل المجمعة</button>
+          ${(canSeeFinancialPrices() || canAccessAdminCustodyWindow(currentUser)) ? `
+            <button class="btn" style="background:linear-gradient(135deg,#ea580c,#b45309);color:#fff;font-weight:900;" onclick="openShipmentFullCostingReportModal()">🔥🚢 تكلفة كل رسالة جذوع (خشب الحريق + المصروفات / م³)</button>
+          ` : ''}
         </div>
       </div>
     </div>
@@ -10931,6 +10940,8 @@ function openAddPalletModal() {
             </div>
           </div>
 
+          ${renderShipmentSelectorFieldHtml('plt-shipment-key')}
+
           <div id="plt-calc-preview" class="calc-preview-box"></div>
 
           <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px;">
@@ -11017,6 +11028,8 @@ function submitAddPallet(e) {
     state.catalog.cellPrices[getCellPriceKey(thkId, gradeId)] = piecePrice;
   }
 
+  const selectedShpTag = getSelectedShipmentObjFromDropdown('plt-shipment-key');
+
   const newPallet = {
     id: uid('plt'),
     palletCode: code,
@@ -11038,8 +11051,9 @@ function submitAddPallet(e) {
     unitPricePerM3: metrics.totalVolumeM3 > 0 ? +((sheets * piecePrice) / metrics.totalVolumeM3).toFixed(2) : 0,
     totalValue: +(sheets * piecePrice).toFixed(2),
     batchNumber: batch,
-    shipmentBatchKey: getActiveShipmentBatchTag().shipmentBatchKey,
-    shipmentBatchLabel: getActiveShipmentBatchTag().shipmentBatchLabel,
+    shipmentCostKey: selectedShpTag.shipmentCostKey,
+    shipmentBatchKey: selectedShpTag.shipmentBatchKey,
+    shipmentBatchLabel: selectedShpTag.shipmentBatchLabel,
     status: 'in_stock',
     location: loc,
     entryDate: opDate,
@@ -11063,9 +11077,10 @@ function submitAddPallet(e) {
     sheetsCount: sheets,
     unitSheetPrice: piecePrice,
     totalSaleAmount: +(sheets * piecePrice).toFixed(2),
-    shipmentBatchKey: getActiveShipmentBatchTag().shipmentBatchKey,
-    shipmentBatchLabel: getActiveShipmentBatchTag().shipmentBatchLabel,
-    sourceContainerIds: getActiveShipmentBatchTag().containerIds,
+    shipmentCostKey: selectedShpTag.shipmentCostKey,
+    shipmentBatchKey: selectedShpTag.shipmentBatchKey,
+    shipmentBatchLabel: selectedShpTag.shipmentBatchLabel,
+    sourceContainerIds: selectedShpTag.containerIds,
     itemSummary: `بالتة ${newPallet.woodTypeName} مقاس (${formatVeneerDimensions(len, wid, true)}) - تخانة ${thkMm} مم (${dirLabel}) - ${newPallet.gradeName}`,
     referenceCode: code,
     quantitySummary: `1 بالتة | ${sheets} قطعة (${formatVeneerDimensions(len, wid, false)}) | ${metrics.totalVolumeM3} م³`,
@@ -18255,6 +18270,8 @@ function renderMatrixCellModalUI(selectedWoodId, defaultSheets = 400) {
             </div>
           ` : ''}
 
+          ${ctx.op === 'in' ? renderShipmentSelectorFieldHtml('cell-shipment-key') : ''}
+
           <div class="form-group" style="margin-top:12px;">
             <label>البيان / الملاحظات (رقم التشغيلة أو اسم الشركة صاحبة المقاس أو سبب المرتجع)</label>
             <input id="cell-notes" class="form-control" placeholder="${
@@ -18630,6 +18647,7 @@ function submitMatrixCellOperation(e) {
       alert('يرجى إدخال عدد قطع أكبر من صفر!');
       return;
     }
+    const cellShpTag = getSelectedShipmentObjFromDropdown('cell-shipment-key');
     addSheetsToCellPallets(ctx.thkId, ctx.gradeId, woodId, sheets, notes || 'إضافة كميات إنتاج', opDate, unitPrice, len, wid);
     state.warehouseMovements.unshift({
       id: uid('mov'),
@@ -18657,9 +18675,10 @@ function submitMatrixCellOperation(e) {
       volumeM3: m.totalVolumeM3,
       unitSheetPrice: unitPrice,
       totalSaleAmount: totalAmount,
-      shipmentBatchKey: getActiveShipmentBatchTag().shipmentBatchKey,
-      shipmentBatchLabel: getActiveShipmentBatchTag().shipmentBatchLabel,
-      sourceContainerIds: getActiveShipmentBatchTag().containerIds,
+      shipmentCostKey: cellShpTag.shipmentCostKey,
+      shipmentBatchKey: cellShpTag.shipmentBatchKey,
+      shipmentBatchLabel: cellShpTag.shipmentBatchLabel,
+      sourceContainerIds: cellShpTag.containerIds,
       itemSummary: `إضافة كميات إنتاج قشرة ${woodObj.name} — مقاس (${dimLabel}) — تخانة ${ctx.thkMm} مم (${ctx.directionLabel}) × ${ctx.gradeName} (${notes || 'إنتاج جديد'})`,
       referenceCode: `${ctx.thkMm}mm-${ctx.direction}-${ctx.gradeCode}`,
       quantitySummary: `${sheets} قطعة (${formatVeneerDimensions(len, wid, false)}) | ${m.totalVolumeM3} م³`,
@@ -26327,6 +26346,11 @@ function renderLogContainersAndSerialsSection() {
           <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff;font-weight:900;border:2px solid #5eead4;" onclick="openContainerShipmentYieldWindowModal()">
             🚢📊 شباك حساب تصافي وهالك وفرز الرسالة المجمعة
           </button>
+          ${(canSeeFinancialPrices() || canAccessAdminCustodyWindow(currentUser)) ? `
+            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#ea580c,#b45309);color:#fff;font-weight:900;border:2px solid #fdba74;" onclick="openShipmentFullCostingReportModal()">
+              🔥🚢 تكلفة كل رسالة (خشب الحريق + كل المصروفات / م³)
+            </button>
+          ` : ''}
           <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:900;" onclick="openLogSerialsPrintAndShareWindowModal()">
             🖨️📤 طباعة وإرسال الجذوع (المُشغّلة / المتبقية / كلاهما) ▾
           </button>
@@ -29854,9 +29878,10 @@ function executeLogAndMultiPalletProductionBatch({ logIds = [], palletRows = [],
       totalSaleAmount: totalAmount,
       sourceLogSerials: processedSerials,
       sourceContainerNumber: containerNums.join(', '),
-      shipmentBatchKey: getActiveShipmentBatchTag().shipmentBatchKey,
-      shipmentBatchLabel: getActiveShipmentBatchTag().shipmentBatchLabel,
-      sourceContainerIds: matchedLogs.length > 0 ? Array.from(new Set(matchedLogs.map(l => l.containerId).filter(Boolean))) : getActiveShipmentBatchTag().containerIds,
+      shipmentCostKey: getSelectedShipmentObjFromDropdown('ailog-shipment-key').shipmentCostKey,
+      shipmentBatchKey: getSelectedShipmentObjFromDropdown('ailog-shipment-key').shipmentBatchKey,
+      shipmentBatchLabel: getSelectedShipmentObjFromDropdown('ailog-shipment-key').shipmentBatchLabel,
+      sourceContainerIds: matchedLogs.length > 0 ? Array.from(new Set(matchedLogs.map(l => l.containerId).filter(Boolean))) : getSelectedShipmentObjFromDropdown('ailog-shipment-key').containerIds,
       itemSummary: `إضافة كميات إنتاج قشرة ${woodObj.name} — مقاس (${dimLabel}) — تخانة ${thkMm} مم (${dirLabel}) × ${gradeObj.name} (${palletsCnt} بالتة — ${rowNote})`,
       referenceCode: `${thkMm}mm-${dir}-${gradeObj.code}`,
       quantitySummary: `${palletsCnt} بالتة | ${sheets} قطعة (${formatVeneerDimensions(len, wid, false)}) | ${m.totalVolumeM3} م³`,
@@ -30112,6 +30137,8 @@ function openAiLogToMultiPalletProductionModal(preselectedLogs = '', prefilledPa
               </label>
             </div>
           </div>
+
+          ${renderShipmentSelectorFieldHtml('ailog-shipment-key')}
 
           <!-- Step 4: Live Yield, Scrap & Warehouse Impact Summary -->
           <div id="ailog-live-summary-box" class="calc-preview-box" style="margin-bottom:14px;"></div>
@@ -35452,6 +35479,9 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
             <button type="button" class="btn btn-sm" style="background:#7c3aed;color:#fff;font-weight:800;" onclick="openAdminCustodyAndTimesheetWindowModal('custody', '${_acctExpSelectedMonth}')">
               💼 فتح دفتر عهدة المدير الإداري
             </button>
+            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#ea580c,#b45309);color:#fff;font-weight:900;" onclick="openShipmentFullCostingReportModal()">
+              🔥🚢 تكلفة كل رسالة جذوع (خشب الحريق + كل المصروفات / م³)
+            </button>
             <button type="button" class="btn btn-sm btn-primary" onclick="printBreakEvenAndAllExpensesReportPdf('${_acctExpSelectedMonth}')">
               🖨️ طباعة تقرير التعادل والمصروفات PDF
             </button>
@@ -36743,6 +36773,1143 @@ function printEgyptianMarketVeneerRadarPdf() {
           </tr>
         </thead>
         <tbody>${rowsHtml}</tbody>
+      </table>
+    `,
+    false
+  );
+}
+
+// ============================================================================
+// v117: PER-SHIPMENT LOG CONTAINER COSTING & FIREWOOD COST PER m³ VENEER ENGINE
+//       (تصفية وتكلفة كل رسالة حاويات جذوع على حدة — خشب الحريق + كل المصروفات لكل 1 م³ قشرة + معالجة أيام التداخل WIP)
+// ============================================================================
+
+let _shipmentCostSelectedKey = '';
+let _shipmentCostFixedMode = 'prorated_days'; // 'prorated_days' | 'exact_dates'
+
+function simpleDeterministicShipmentHash(str) {
+  const s = String(str || '');
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return 'shp_' + (h >>> 0).toString(36);
+}
+
+function shiftIsoDateStr(isoDateStr, deltaDays) {
+  if (!isoDateStr || !/^\d{4}-\d{2}-\d{2}$/.test(isoDateStr)) return todayStr();
+  const [y, m, d] = isoDateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + Number(deltaDays || 0)));
+  return dt.toISOString().slice(0, 10);
+}
+
+function enumerateIsoDatesBetween(startStr, endStr) {
+  if (!startStr || !endStr || startStr > endStr) return [];
+  const dates = [];
+  let cur = startStr;
+  let guard = 0;
+  while (cur <= endStr && guard < 730) {
+    dates.push(cur);
+    cur = shiftIsoDateStr(cur, 1);
+    guard += 1;
+  }
+  return dates;
+}
+
+function getShipmentCostMetaMap() {
+  const m = state?.factoryInfo?.shipmentCostMeta;
+  return (m && typeof m === 'object') ? m : {};
+}
+
+function getLogicalLogShipmentsList() {
+  const containers = Array.isArray(state?.logContainers) ? state.logContainers : [];
+  const allLogs = Array.isArray(state?.logItems) ? state.logItems : [];
+  const metaMap = getShipmentCostMetaMap();
+
+  const groupMap = new Map();
+  for (const c of containers) {
+    if (!c) continue;
+    const sup = String(c.supplierName || 'رسالة جذوع').trim();
+    const arr = String(c.arrivalDate || '0000-00-00').trim();
+    const groupIdStr = `${sup}__${arr}`;
+    const key = simpleDeterministicShipmentHash(groupIdStr);
+    if (!groupMap.has(key)) {
+      groupMap.set(key, {
+        shipmentKey: key,
+        supplierName: sup,
+        arrivalDate: arr,
+        label: `${sup}${arr && arr !== '0000-00-00' ? ` — وصول ${arr}` : ''}`,
+        containers: [],
+        containerIds: [],
+        containerNumbers: []
+      });
+    }
+    const grp = groupMap.get(key);
+    grp.containers.push(c);
+    grp.containerIds.push(c.id);
+    if (c.containerNumber) grp.containerNumbers.push(String(c.containerNumber).trim());
+  }
+
+  const shipments = Array.from(groupMap.values()).map(shp => {
+    const cidSet = new Set(shp.containerIds);
+    const logs = allLogs.filter(l => l && cidSet.has(l.containerId));
+    const procLogs = logs.filter(l => l.status === 'processed');
+    const procDates = procLogs
+      .map(l => String(l.processedAt || l.updatedAt || '').slice(0, 10))
+      .filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d))
+      .sort();
+
+    const totalLogsM3 = +logs.reduce((s, l) => s + Number(l.volumeM3 || 0), 0).toFixed(4);
+    const processedLogsM3 = +procLogs.reduce((s, l) => s + Number(l.volumeM3 || 0), 0).toFixed(4);
+    const remainingLogsM3 = +Math.max(0, totalLogsM3 - processedLogsM3).toFixed(4);
+    const logSerialSet = new Set(logs.map(l => String(l.serialNumber || '').trim()).filter(Boolean));
+    const contNumSet = new Set(shp.containerNumbers);
+    const meta = metaMap[shp.shipmentKey] || {};
+
+    const firstLogProcessedDate = procDates[0] || '';
+    const lastLogProcessedDate = procDates[procDates.length - 1] || '';
+    const effectiveStartDate = meta.customStartDate || firstLogProcessedDate || '';
+
+    return {
+      ...shp,
+      containersCount: shp.containers.length,
+      totalLogsCount: logs.length,
+      processedLogsCount: procLogs.length,
+      remainingLogsCount: Math.max(0, logs.length - procLogs.length),
+      totalLogsM3,
+      processedLogsM3,
+      remainingLogsM3,
+      firstLogProcessedDate,
+      lastLogProcessedDate,
+      effectiveStartDate,
+      isStarted: Boolean(effectiveStartDate),
+      isProductionClosed: Boolean(meta.isProductionClosed),
+      closedProductionDate: meta.closedProductionDate || '',
+      customStartDate: meta.customStartDate || '',
+      rawWoodUnitCost: Number(meta.rawWoodUnitCost || 0),
+      rawWoodCurrency: meta.rawWoodCurrency || 'EUR',
+      cidSet,
+      contNumSet,
+      logSerialSet,
+      procLogs
+    };
+  });
+
+  // Sort chronologically by effectiveStartDate (started first, oldest -> newest), then arrivalDate
+  shipments.sort((a, b) => {
+    if (a.isStarted !== b.isStarted) return a.isStarted ? -1 : 1;
+    if (a.effectiveStartDate && b.effectiveStartDate && a.effectiveStartDate !== b.effectiveStartDate) {
+      return a.effectiveStartDate.localeCompare(b.effectiveStartDate);
+    }
+    return String(a.arrivalDate || '').localeCompare(String(b.arrivalDate || ''));
+  });
+
+  // Match all veneer production movements (finished_veneers IN excluding sales returns)
+  const allProdMovs = (state?.warehouseMovements || []).filter(m =>
+    m && m.warehouseType === 'finished_veneers' && m.direction === 'in' && m.movementCategory !== 'sales_return_in'
+  );
+
+  // Initialize matched production arrays on each shipment
+  const prodByShipmentKey = new Map();
+  shipments.forEach(s => prodByShipmentKey.set(s.shipmentKey, []));
+
+  const untaggedMovs = [];
+  for (const mov of allProdMovs) {
+    let matchedShp = null;
+    if (mov.shipmentCostKey) {
+      matchedShp = shipments.find(s => s.shipmentKey === mov.shipmentCostKey) || null;
+    }
+    if (!matchedShp && Array.isArray(mov.sourceContainerIds) && mov.sourceContainerIds.length > 0) {
+      matchedShp = shipments.find(s => mov.sourceContainerIds.some(cid => s.cidSet.has(cid))) || null;
+    }
+    if (!matchedShp && mov.sourceContainerNumber) {
+      const parts = String(mov.sourceContainerNumber).split(',').map(x => x.trim()).filter(Boolean);
+      matchedShp = shipments.find(s => parts.some(p => s.contNumSet.has(p))) || null;
+    }
+    if (!matchedShp && Array.isArray(mov.sourceLogSerials) && mov.sourceLogSerials.length > 0) {
+      matchedShp = shipments.find(s => mov.sourceLogSerials.some(ser => s.logSerialSet.has(String(ser).trim()))) || null;
+    }
+    if (!matchedShp && mov.shipmentBatchLabel) {
+      const lbl = String(mov.shipmentBatchLabel).trim();
+      matchedShp = shipments.find(s => lbl.includes(s.supplierName)) || null;
+    }
+    if (matchedShp) {
+      prodByShipmentKey.get(matchedShp.shipmentKey).push(mov);
+    } else {
+      untaggedMovs.push(mov);
+    }
+  }
+
+  // Compute nextShipmentStartDate for each started shipment
+  const startedShipments = shipments.filter(s => s.isStarted);
+  for (let i = 0; i < startedShipments.length; i++) {
+    const cur = startedShipments[i];
+    const nextShp = startedShipments.slice(i + 1).find(ns => ns.effectiveStartDate > cur.effectiveStartDate);
+    cur.nextShipmentStartDate = nextShp ? nextShp.effectiveStartDate : '';
+    cur.nextShipmentLabel = nextShp ? nextShp.label : '';
+  }
+
+  // Assign untagged historical production movements by date window [effectiveStartDate, nextShipmentStartDate - 1]
+  for (const mov of untaggedMovs) {
+    const dStr = String(mov.operationDate || mov.date || mov.updatedAt || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dStr)) continue;
+    let owner = null;
+    for (let i = startedShipments.length - 1; i >= 0; i--) {
+      const shp = startedShipments[i];
+      if (dStr >= shp.effectiveStartDate) {
+        owner = shp;
+        break;
+      }
+    }
+    if (owner) {
+      prodByShipmentKey.get(owner.shipmentKey).push(mov);
+    }
+  }
+
+  // Finalize effectiveEndDate & production totals for each shipment
+  const today = todayStr();
+  for (const shp of shipments) {
+    const movs = prodByShipmentKey.get(shp.shipmentKey) || [];
+    shp.matchedProductionMovs = movs;
+    let totalProdM3 = 0;
+    let totalProdSheets = 0;
+    let totalProdSaleValue = 0;
+    const prodByDateMap = new Map();
+    const prodDates = [];
+
+    for (const mov of movs) {
+      const det = extractProductionEntryDetails(mov);
+      if (!det) continue;
+      const vol = Number(det.volumeM3 || 0);
+      const sh = Number(det.sheetsCount || 0);
+      const val = Number(det.totalAmount || 0);
+      const dStr = String(mov.operationDate || mov.date || mov.updatedAt || '').slice(0, 10);
+      totalProdM3 += vol;
+      totalProdSheets += sh;
+      totalProdSaleValue += val;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(dStr)) {
+        prodDates.push(dStr);
+        prodByDateMap.set(dStr, +(Number(prodByDateMap.get(dStr) || 0) + vol).toFixed(4));
+      }
+    }
+
+    prodDates.sort();
+    shp.producedVeneerM3 = +totalProdM3.toFixed(4);
+    shp.producedSheets = Math.round(totalProdSheets);
+    shp.producedEstimatedSaleValueEgp = +totalProdSaleValue.toFixed(2);
+    shp.prodByDateMap = prodByDateMap;
+    shp.firstProductionDate = prodDates[0] || '';
+    shp.lastProductionDate = prodDates[prodDates.length - 1] || '';
+
+    // Logs operated per date (fallback weight for overlap days if no veneer entered on that exact day)
+    const logsByDateMap = new Map();
+    for (const l of shp.procLogs) {
+      const dStr = String(l.processedAt || l.updatedAt || '').slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(dStr)) {
+        logsByDateMap.set(dStr, +(Number(logsByDateMap.get(dStr) || 0) + Number(l.volumeM3 || 0)).toFixed(4));
+      }
+    }
+    shp.logsByDateMap = logsByDateMap;
+
+    if (!shp.isStarted) {
+      shp.effectiveEndDate = '';
+      shp.statusBadge = '⏳ لم يبدأ التشغيل بعد';
+    } else if (shp.isProductionClosed && shp.closedProductionDate) {
+      shp.effectiveEndDate = shp.closedProductionDate >= shp.effectiveStartDate ? shp.closedProductionDate : shp.effectiveStartDate;
+      shp.statusBadge = `🔒 مقفلة الإنتاج (${shp.effectiveEndDate})`;
+    } else if (shp.nextShipmentStartDate) {
+      // If production from this older shipment continued entering warehouse AFTER next shipment started peeling (WIP overlap!), extend endDate to lastProductionDate!
+      const dayBeforeNext = shiftIsoDateStr(shp.nextShipmentStartDate, -1);
+      if (shp.lastProductionDate && shp.lastProductionDate >= shp.nextShipmentStartDate) {
+        shp.effectiveEndDate = shp.lastProductionDate;
+        shp.statusBadge = `🔄 متداخلة WIP حتى ${shp.lastProductionDate}`;
+      } else {
+        shp.effectiveEndDate = dayBeforeNext >= shp.effectiveStartDate ? dayBeforeNext : shp.effectiveStartDate;
+        shp.statusBadge = `✅ منتهية قبل الرسالة التالية`;
+      }
+    } else {
+      shp.effectiveEndDate = today >= shp.effectiveStartDate ? today : shp.effectiveStartDate;
+      shp.statusBadge = '🟢 قيد التشغيل حالياً';
+    }
+
+    shp.operatingDates = (shp.effectiveStartDate && shp.effectiveEndDate)
+      ? enumerateIsoDatesBetween(shp.effectiveStartDate, shp.effectiveEndDate)
+      : [];
+    shp.operatingCalendarDays = shp.operatingDates.length;
+    shp.actualYieldPct = (shp.processedLogsM3 > 0 && shp.producedVeneerM3 > 0)
+      ? +((shp.producedVeneerM3 / shp.processedLogsM3) * 100).toFixed(2)
+      : 0;
+  }
+
+  return shipments;
+}
+
+function getSelectedShipmentObjFromDropdown(selectId) {
+  const el = document.getElementById(selectId);
+  const val = el ? String(el.value || '').trim() : '';
+  if (val) {
+    const allShps = getLogicalLogShipmentsList();
+    const matched = allShps.find(s => s.shipmentKey === val);
+    if (matched) {
+      return {
+        shipmentCostKey: matched.shipmentKey,
+        shipmentBatchKey: matched.shipmentKey,
+        shipmentBatchLabel: matched.label,
+        containerIds: matched.containerIds
+      };
+    }
+  }
+  const activeTag = getActiveShipmentBatchTag();
+  // Try matching activeTag to a logical shipment key as well
+  const allShps = getLogicalLogShipmentsList();
+  const matchedActive = allShps.find(s =>
+    activeTag.containerIds.length > 0 && activeTag.containerIds.some(cid => s.cidSet.has(cid))
+  );
+  return {
+    shipmentCostKey: matchedActive ? matchedActive.shipmentKey : activeTag.shipmentBatchKey,
+    shipmentBatchKey: activeTag.shipmentBatchKey || (matchedActive ? matchedActive.shipmentKey : ''),
+    shipmentBatchLabel: activeTag.shipmentBatchLabel || (matchedActive ? matchedActive.label : ''),
+    containerIds: activeTag.containerIds.length > 0 ? activeTag.containerIds : (matchedActive ? matchedActive.containerIds : [])
+  };
+}
+
+function renderShipmentSelectorFieldHtml(selectId, labelText = '🚢 تابعة لرسالة حاويات الجذوع (لمنع خلط الإنتاج عند تداخل رسالتين):') {
+  const shipments = getLogicalLogShipmentsList();
+  if (shipments.length === 0) return '';
+  const activeTag = getActiveShipmentBatchTag();
+  const defaultShp = shipments.find(s =>
+    activeTag.containerIds.length > 0 && activeTag.containerIds.some(cid => s.cidSet.has(cid))
+  ) || shipments.find(s => s.isStarted && !s.isProductionClosed) || shipments[0];
+
+  const openCount = shipments.filter(s => s.isStarted && !s.isProductionClosed).length;
+  return `
+    <div class="form-group" style="margin-top:8px;background:rgba(15,118,110,0.07);border:1.5px solid #0f766e;border-radius:10px;padding:8px 10px;">
+      <label style="font-weight:900;color:#0f766e;font-size:0.82rem;margin-bottom:4px;">
+        ${labelText}
+        ${openCount > 1 ? `<span class="badge badge-warning" style="margin-right:6px;">⚠️ يوجد ${openCount} رسائل مفتوحة متداخلة — اختر الرسالة الصحيحة</span>` : ''}
+      </label>
+      <select id="${selectId}" class="form-control" style="font-weight:800;border-color:#0f766e;font-size:0.84rem;">
+        ${shipments.map(s => `
+          <option value="${s.shipmentKey}" ${defaultShp && defaultShp.shipmentKey === s.shipmentKey ? 'selected' : ''}>
+            🚢 ${s.label} (${s.containersCount} حاوية) — ${s.statusBadge}
+          </option>
+        `).join('')}
+      </select>
+    </div>
+  `;
+}
+
+function computeShipmentDateOverlapWeights(allShipments) {
+  // For every date 'YYYY-MM-DD', compute the exact share weight [0..1] for each active shipment
+  // If only 1 shipment is active on date d => weight = 1.0 (100%)
+  // If 2+ shipments overlap on date d (WIP overlap: peeling new while drying/clipping old) => split proportionally by produced veneer m³!
+  const dateActiveMap = new Map();
+  for (const shp of allShipments) {
+    if (!shp.isStarted || shp.operatingDates.length === 0) continue;
+    for (const d of shp.operatingDates) {
+      if (!dateActiveMap.has(d)) dateActiveMap.set(d, []);
+      dateActiveMap.get(d).push(shp);
+    }
+  }
+
+  // Group consecutive/shared overlap dates per pair/set of shipments so if no production was entered on one exact day of a 3-day overlap,
+  // we use each shipment's total produced veneer m³ across all overlap days they share!
+  const overlapProdSumByShp = new Map();
+  const overlapLogsSumByShp = new Map();
+  for (const [d, activeList] of dateActiveMap.entries()) {
+    if (activeList.length <= 1) continue;
+    for (const shp of activeList) {
+      overlapProdSumByShp.set(shp.shipmentKey, +(Number(overlapProdSumByShp.get(shp.shipmentKey) || 0) + Number(shp.prodByDateMap.get(d) || 0)).toFixed(4));
+      overlapLogsSumByShp.set(shp.shipmentKey, +(Number(overlapLogsSumByShp.get(shp.shipmentKey) || 0) + Number(shp.logsByDateMap.get(d) || 0)).toFixed(4));
+    }
+  }
+
+  const weightsByDate = new Map(); // date -> Map(shipmentKey -> weight)
+  for (const [d, activeList] of dateActiveMap.entries()) {
+    const wMap = new Map();
+    if (activeList.length === 1) {
+      wMap.set(activeList[0].shipmentKey, 1);
+    } else {
+      // Priority 1: Exact day produced veneer m³
+      let sumDayProd = activeList.reduce((s, x) => s + Number(x.prodByDateMap.get(d) || 0), 0);
+      if (sumDayProd > 0) {
+        for (const x of activeList) {
+          wMap.set(x.shipmentKey, Number(x.prodByDateMap.get(d) || 0) / sumDayProd);
+        }
+      } else {
+        // Priority 2: Total produced veneer m³ across shared overlap days
+        let sumWinProd = activeList.reduce((s, x) => s + Number(overlapProdSumByShp.get(x.shipmentKey) || 0), 0);
+        if (sumWinProd > 0) {
+          for (const x of activeList) {
+            wMap.set(x.shipmentKey, Number(overlapProdSumByShp.get(x.shipmentKey) || 0) / sumWinProd);
+          }
+        } else {
+          // Priority 3: Operated logs m³ on overlap days
+          let sumWinLogs = activeList.reduce((s, x) => s + Number(overlapLogsSumByShp.get(x.shipmentKey) || 0), 0);
+          if (sumWinLogs > 0) {
+            for (const x of activeList) {
+              wMap.set(x.shipmentKey, Number(overlapLogsSumByShp.get(x.shipmentKey) || 0) / sumWinLogs);
+            }
+          } else {
+            // Priority 4: Equal split
+            const eq = 1 / activeList.length;
+            for (const x of activeList) wMap.set(x.shipmentKey, eq);
+          }
+        }
+      }
+    }
+    weightsByDate.set(d, { activeList, wMap });
+  }
+  return weightsByDate;
+}
+
+function computeShipmentDetailedCostingMetrics(shipmentKey, fixedMode = 'prorated_days') {
+  const allShipments = getLogicalLogShipmentsList();
+  const shp = allShipments.find(s => s.shipmentKey === shipmentKey) || allShipments[0] || null;
+  if (!shp) return null;
+
+  const weightsByDate = computeShipmentDateOverlapWeights(allShipments);
+  const startStr = shp.effectiveStartDate;
+  const endStr = shp.effectiveEndDate;
+
+  // Compute overlap diagnostics & effective equivalent days per month
+  const overlapDates = [];
+  const overlappingOtherLabelsSet = new Set();
+  let effectiveDaysTotal = 0;
+  let overlapWeightSum = 0;
+  const effectiveDaysByMonth = new Map(); // 'YYYY-MM' -> float days
+
+  for (const d of shp.operatingDates) {
+    const info = weightsByDate.get(d);
+    const w = info ? Number(info.wMap.get(shp.shipmentKey) ?? 1) : 1;
+    effectiveDaysTotal += w;
+    const ym = d.slice(0, 7);
+    effectiveDaysByMonth.set(ym, Number(effectiveDaysByMonth.get(ym) || 0) + w);
+    if (info && info.activeList.length > 1) {
+      overlapDates.push({ date: d, weightPct: +(w * 100).toFixed(1) });
+      overlapWeightSum += w;
+      info.activeList.forEach(o => {
+        if (o.shipmentKey !== shp.shipmentKey) overlappingOtherLabelsSet.add(o.label);
+      });
+    }
+  }
+  effectiveDaysTotal = +effectiveDaysTotal.toFixed(2);
+  const avgOverlapSharePct = overlapDates.length > 0 ? +((overlapWeightSum / overlapDates.length) * 100).toFixed(1) : 100;
+
+  // 1) Admin Custody Operating Expenses (All 12 categories, excluding carryovers) + Firewood Tonnage + Scrap Sales Deduction
+  const adminCatMap = new Map();
+  for (const c of ADMIN_CUSTODY_EXPENSE_CATEGORIES) {
+    if (c.isCarryover) continue;
+    adminCatMap.set(c.key, { ...c, totalAmount: 0, totalTon: 0, count: 0, txs: [] });
+  }
+
+  let totalAdminOperatingExpensesEgp = 0;
+  let totalScrapSalesDeductedEgp = 0;
+  let totalScrapSalesTon = 0;
+  let firewoodTotalEgp = 0;
+  let firewoodTotalTon = 0;
+  let firewoodTxCount = 0;
+  const firewoodTxs = [];
+
+  if (startStr && endStr) {
+    const allAdminTxs = Array.isArray(state?.adminCustodyTransactions) ? state.adminCustodyTransactions : [];
+    for (const tx of allAdminTxs) {
+      if (!tx) continue;
+      const d = String(tx.date || '').slice(0, 10);
+      if (!d || d < startStr || d > endStr) continue;
+      if (tx.isCarryover || tx.categoryKey === 'opening_balance' || tx.categoryKey === 'settlement_carryover' || tx.categoryKey === 'opening_deficit_carryover' || tx.categoryKey === 'settlement_deficit_carryover') continue;
+
+      const info = weightsByDate.get(d);
+      const w = info ? Number(info.wMap.get(shp.shipmentKey) ?? 1) : 1;
+      if (w <= 0) continue;
+
+      const rawAmt = Math.max(0, Number(tx.amount || 0));
+      const allocAmt = +(rawAmt * w).toFixed(2);
+      const rawTon = Math.max(0, Number(tx.quantityTon || 0));
+      const allocTon = +(rawTon * w).toFixed(3);
+
+      if (tx.direction === 'in') {
+        if (tx.categoryKey === 'scrap_sale' || tx.categoryKey === 'firewood_sale') {
+          totalScrapSalesDeductedEgp = +(totalScrapSalesDeductedEgp + allocAmt).toFixed(2);
+          totalScrapSalesTon = +(totalScrapSalesTon + allocTon).toFixed(3);
+        }
+      } else {
+        totalAdminOperatingExpensesEgp = +(totalAdminOperatingExpensesEgp + allocAmt).toFixed(2);
+        const entry = adminCatMap.get(tx.categoryKey) || adminCatMap.get('overtime_timesheet');
+        if (entry) {
+          entry.totalAmount = +(entry.totalAmount + allocAmt).toFixed(2);
+          entry.totalTon = +(entry.totalTon + allocTon).toFixed(3);
+          entry.count += 1;
+          entry.txs.push({ ...tx, allocAmt, allocTon, weightPct: +(w * 100).toFixed(1) });
+        }
+        if (tx.categoryKey === 'firewood_buy') {
+          firewoodTotalEgp = +(firewoodTotalEgp + allocAmt).toFixed(2);
+          firewoodTotalTon = +(firewoodTotalTon + allocTon).toFixed(3);
+          firewoodTxCount += 1;
+          firewoodTxs.push({ ...tx, allocAmt, allocTon, weightPct: +(w * 100).toFixed(1) });
+        }
+      }
+    }
+  }
+
+  // 2) Accounts Manager Expenses (22 categories including Management & Labor Salaries, Rent, Insurance, etc.)
+  const acctCatMap = new Map();
+  for (const c of ACCOUNTS_MANAGER_EXPENSE_CATEGORIES) {
+    acctCatMap.set(c.key, { ...c, totalAmount: 0, count: 0 });
+  }
+  let totalAcctAllocatedExpensesEgp = 0;
+  const touchedMonthsInfo = [];
+
+  if (startStr && endStr) {
+    if (fixedMode === 'exact_dates') {
+      const allAcctExps = Array.isArray(state?.accountsManagerExpenses) ? state.accountsManagerExpenses : [];
+      for (const e of allAcctExps) {
+        if (!e) continue;
+        if (e.categoryKey === 'partners_current' && e.partnerTxType === 'deposit') continue;
+        const d = String(e.date || '').slice(0, 10);
+        if (!d || d < startStr || d > endStr) continue;
+        const info = weightsByDate.get(d);
+        const w = info ? Number(info.wMap.get(shp.shipmentKey) ?? 1) : 1;
+        if (w <= 0) continue;
+        const allocAmt = +(Math.max(0, Number(e.amount || 0)) * w).toFixed(2);
+        totalAcctAllocatedExpensesEgp = +(totalAcctAllocatedExpensesEgp + allocAmt).toFixed(2);
+        const entry = acctCatMap.get(e.categoryKey);
+        if (entry) {
+          entry.totalAmount = +(entry.totalAmount + allocAmt).toFixed(2);
+          entry.count += 1;
+        }
+      }
+    } else {
+      // Recommended Prorated Days Mode: For every month touched by this shipment, allocate (effectiveDaysInMonth / 30) of monthly Accounts Manager operating expenses (including accrued payroll!)
+      for (const [ym, effDays] of effectiveDaysByMonth.entries()) {
+        const ratio = Math.min(1, effDays / 30);
+        const bmMonth = computeAccountsManagerAndBreakEvenMetrics(ym);
+        touchedMonthsInfo.push({ monthStr: ym, effectiveDays: +effDays.toFixed(2), ratioPct: +(ratio * 100).toFixed(1) });
+        for (const cat of bmMonth.acctCategories) {
+          const baseAmt = Number(cat.totalAmount || 0);
+          if (baseAmt <= 0) continue;
+          const allocAmt = +(baseAmt * ratio).toFixed(2);
+          totalAcctAllocatedExpensesEgp = +(totalAcctAllocatedExpensesEgp + allocAmt).toFixed(2);
+          const entry = acctCatMap.get(cat.key);
+          if (entry) {
+            entry.totalAmount = +(entry.totalAmount + allocAmt).toFixed(2);
+            entry.count += Math.max(1, Number(cat.count || 0));
+          }
+        }
+      }
+    }
+  }
+
+  // 3) Raw Wood Cost for Operated Logs in this Shipment (optional, supports EGP / EUR / USD via live CIB rate)
+  const cib = getEffectiveCibExchangeRates();
+  const rawWoodRateEgp = shp.rawWoodUnitCost > 0
+    ? (shp.rawWoodCurrency === 'EUR' ? +(shp.rawWoodUnitCost * Number(cib.eurSell || 52.6)).toFixed(2)
+      : shp.rawWoodCurrency === 'USD' ? +(shp.rawWoodUnitCost * Number(cib.usdSell || 49.75)).toFixed(2)
+      : +shp.rawWoodUnitCost.toFixed(2))
+    : 0;
+  const operatedRawWoodTotalCostEgp = +(shp.processedLogsM3 * rawWoodRateEgp).toFixed(2);
+
+  // 4) Combine & Compute Exact Per-m³ Veneer & Per-m³ Raw Logs Costs
+  const grossOperatingExpensesEgp = +(totalAdminOperatingExpensesEgp + totalAcctAllocatedExpensesEgp).toFixed(2);
+  const netOperatingExpensesAfterScrapEgp = +Math.max(0, grossOperatingExpensesEgp - totalScrapSalesDeductedEgp).toFixed(2);
+  const grandTotalCostWithWoodEgp = +(operatedRawWoodTotalCostEgp + netOperatingExpensesAfterScrapEgp).toFixed(2);
+
+  const veneerM3 = Number(shp.producedVeneerM3 || 0);
+  const logsM3 = Number(shp.processedLogsM3 || 0);
+  const perVeneerM3 = (val) => veneerM3 > 0 ? +(Number(val || 0) / veneerM3).toFixed(2) : 0;
+  const perLogM3 = (val) => logsM3 > 0 ? +(Number(val || 0) / logsM3).toFixed(2) : 0;
+
+  const firewoodCostPerVeneerM3 = perVeneerM3(firewoodTotalEgp);
+  const firewoodKgPerVeneerM3 = veneerM3 > 0 ? +((firewoodTotalTon * 1000) / veneerM3).toFixed(1) : 0;
+  const firewoodCostPerLogM3 = perLogM3(firewoodTotalEgp);
+
+  const adminCostPerVeneerM3 = perVeneerM3(totalAdminOperatingExpensesEgp);
+  const acctCostPerVeneerM3 = perVeneerM3(totalAcctAllocatedExpensesEgp);
+  const scrapSavingsPerVeneerM3 = perVeneerM3(totalScrapSalesDeductedEgp);
+  const netOperatingCostPerVeneerM3 = perVeneerM3(netOperatingExpensesAfterScrapEgp);
+  const rawWoodCostPerVeneerM3 = perVeneerM3(operatedRawWoodTotalCostEgp);
+  const grandTotalCostPerVeneerM3 = perVeneerM3(grandTotalCostWithWoodEgp);
+
+  const avgSellingPricePerVeneerM3 = veneerM3 > 0 ? +(shp.producedEstimatedSaleValueEgp / veneerM3).toFixed(2) : 0;
+  const estProfitPerVeneerM3 = avgSellingPricePerVeneerM3 > 0 && grandTotalCostPerVeneerM3 > 0
+    ? +(avgSellingPricePerVeneerM3 - grandTotalCostPerVeneerM3).toFixed(2)
+    : 0;
+
+  const nonZeroAdminCats = Array.from(adminCatMap.values())
+    .filter(c => c.totalAmount > 0)
+    .map(c => ({
+      ...c,
+      costPerVeneerM3: perVeneerM3(c.totalAmount),
+      costPerLogM3: perLogM3(c.totalAmount),
+      pctOfOperating: grossOperatingExpensesEgp > 0 ? +((c.totalAmount / grossOperatingExpensesEgp) * 100).toFixed(1) : 0
+    }))
+    .sort((a, b) => b.totalAmount - a.totalAmount);
+
+  const nonZeroAcctCats = Array.from(acctCatMap.values())
+    .filter(c => c.totalAmount > 0)
+    .map(c => ({
+      ...c,
+      costPerVeneerM3: perVeneerM3(c.totalAmount),
+      costPerLogM3: perLogM3(c.totalAmount),
+      pctOfOperating: grossOperatingExpensesEgp > 0 ? +((c.totalAmount / grossOperatingExpensesEgp) * 100).toFixed(1) : 0
+    }))
+    .sort((a, b) => b.totalAmount - a.totalAmount);
+
+  return {
+    allShipments,
+    shipment: shp,
+    fixedMode,
+    startStr,
+    endStr,
+    effectiveDaysTotal,
+    overlapDates,
+    overlappingOtherLabels: Array.from(overlappingOtherLabelsSet),
+    avgOverlapSharePct,
+    touchedMonthsInfo,
+    firewoodTotalEgp,
+    firewoodTotalTon,
+    firewoodTxCount,
+    firewoodTxs,
+    firewoodCostPerVeneerM3,
+    firewoodKgPerVeneerM3,
+    firewoodCostPerLogM3,
+    totalAdminOperatingExpensesEgp,
+    totalAcctAllocatedExpensesEgp,
+    grossOperatingExpensesEgp,
+    totalScrapSalesDeductedEgp,
+    totalScrapSalesTon,
+    netOperatingExpensesAfterScrapEgp,
+    rawWoodRateEgp,
+    operatedRawWoodTotalCostEgp,
+    grandTotalCostWithWoodEgp,
+    adminCostPerVeneerM3,
+    acctCostPerVeneerM3,
+    scrapSavingsPerVeneerM3,
+    netOperatingCostPerVeneerM3,
+    rawWoodCostPerVeneerM3,
+    grandTotalCostPerVeneerM3,
+    avgSellingPricePerVeneerM3,
+    estProfitPerVeneerM3,
+    nonZeroAdminCats,
+    nonZeroAcctCats
+  };
+}
+
+function saveShipmentCostMetaSettings(shipmentKey) {
+  if (!canAccessAccountsManagerConfidentialWindow(currentUser) && !canEditAdminCustodyRecords(currentUser)) return;
+  const customStart = (document.getElementById('shpc-start-date')?.value || '').trim();
+  const closedDate = (document.getElementById('shpc-closed-date')?.value || '').trim();
+  const isClosed = Boolean(document.getElementById('shpc-is-closed')?.checked);
+  const rawCost = Math.max(0, Number(document.getElementById('shpc-raw-wood-cost')?.value || 0));
+  const rawCurr = document.getElementById('shpc-raw-wood-curr')?.value || 'EUR';
+
+  state.factoryInfo = state.factoryInfo || {};
+  state.factoryInfo.shipmentCostMeta = state.factoryInfo.shipmentCostMeta || {};
+  state.factoryInfo.shipmentCostMeta[shipmentKey] = {
+    ...(state.factoryInfo.shipmentCostMeta[shipmentKey] || {}),
+    customStartDate: customStart,
+    isProductionClosed: isClosed,
+    closedProductionDate: isClosed ? (closedDate || todayStr()) : closedDate,
+    rawWoodUnitCost: rawCost,
+    rawWoodCurrency: rawCurr,
+    updatedAt: getMonotonicIso(),
+    updatedBy: currentUser?.name || 'الإدارة'
+  };
+  state.factoryInfo.updatedAt = getMonotonicIso();
+  saveState(`🔥🚢 تحديث إعدادات وتقفيل تكلفة رسالة الجذوع (${isClosed ? 'مقفلة الإنتاج بتاريخ ' + (closedDate || todayStr()) : 'مفتوحة'}${rawCost > 0 ? ' — تكلفة المتر الخام: ' + rawCost + ' ' + rawCurr : ''})`);
+  openShipmentFullCostingReportModal(shipmentKey, _shipmentCostFixedMode);
+}
+
+function toggleShipmentProductionClosedState(shipmentKey, shouldClose) {
+  if (!canAccessAccountsManagerConfidentialWindow(currentUser) && !canEditAdminCustodyRecords(currentUser)) return;
+  const allShps = getLogicalLogShipmentsList();
+  const shp = allShps.find(s => s.shipmentKey === shipmentKey);
+  if (!shp) return;
+  const closeDt = shp.lastProductionDate || todayStr();
+
+  state.factoryInfo = state.factoryInfo || {};
+  state.factoryInfo.shipmentCostMeta = state.factoryInfo.shipmentCostMeta || {};
+  const prev = state.factoryInfo.shipmentCostMeta[shipmentKey] || {};
+  state.factoryInfo.shipmentCostMeta[shipmentKey] = {
+    ...prev,
+    isProductionClosed: Boolean(shouldClose),
+    closedProductionDate: shouldClose ? (prev.closedProductionDate || closeDt) : '',
+    updatedAt: getMonotonicIso(),
+    updatedBy: currentUser?.name || 'الإدارة'
+  };
+  state.factoryInfo.updatedAt = getMonotonicIso();
+  saveState(`${shouldClose ? '🔒 تقفيل إنتاج' : '🔓 إعادة فتح'} رسالة الجذوع (${shp.label})${shouldClose ? ' بتاريخ ' + (prev.closedProductionDate || closeDt) : ''}`);
+  openShipmentFullCostingReportModal(shipmentKey, _shipmentCostFixedMode);
+}
+
+function openShipmentFullCostingReportModal(shipmentKeyOverride = '', fixedModeOverride = '') {
+  if (!canSeeFinancialPrices(currentUser) && !canAccessAdminCustodyWindow(currentUser)) {
+    alert('⛔ هذا التقرير متاح للإدارة والحسابات والمدير الإداري فقط.');
+    return;
+  }
+  const allShps = getLogicalLogShipmentsList();
+  if (allShps.length === 0) {
+    alert('⚠️ لا توجد رسائل حاويات جذوع مسجلة بالمخزن بعد!');
+    return;
+  }
+  if (shipmentKeyOverride) _shipmentCostSelectedKey = shipmentKeyOverride;
+  if (fixedModeOverride) _shipmentCostFixedMode = fixedModeOverride;
+  if (!_shipmentCostSelectedKey || !allShps.some(s => s.shipmentKey === _shipmentCostSelectedKey)) {
+    _shipmentCostSelectedKey = (allShps.find(s => s.isStarted) || allShps[0]).shipmentKey;
+  }
+
+  const m = computeShipmentDetailedCostingMetrics(_shipmentCostSelectedKey, _shipmentCostFixedMode);
+  if (!m) return;
+  const shp = m.shipment;
+  const canSeeConfidential = canAccessAccountsManagerConfidentialWindow(currentUser);
+  const canEditMeta = canSeeConfidential || canEditAdminCustodyRecords(currentUser);
+  const cib = getEffectiveCibExchangeRates();
+
+  const modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) return;
+
+  modalRoot.innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+      <div class="modal-box" style="max-width:1240px;">
+        <div class="card-header" style="border-bottom:2px solid #b45309;padding-bottom:10px;">
+          <div>
+            <div class="card-title" style="color:#b45309;font-size:1.1rem;">
+              🔥🚢 تصفية وتكلفة كل رسالة حاويات جذوع على حدة (خشب الحريق + كل المصروفات لكل 1 م³ قشرة)
+            </div>
+            <small style="color:var(--text-muted);font-weight:700;">
+              يبدأ الحساب أوتوماتيك مع تشغيل أول جذع في الرسالة حتى تقفيل إنتاجها أو بداية الرسالة التالية — مع تقسيم أيام التداخل (WIP) أوتوماتيك بنسبة إنتاج القشرة (م³)
+            </small>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm btn-primary" style="background:#b45309;border-color:#b45309;font-weight:900;" onclick="printShipmentFullCostingReportPdf('${shp.shipmentKey}', '${_shipmentCostFixedMode}')">
+              🖨️ طباعة تقرير تكلفة الرسالة PDF
+            </button>
+            <button type="button" class="btn btn-sm" style="background:#0284c7;color:#fff;font-weight:900;" onclick="sendReportViaWhatsAppImage(() => printShipmentFullCostingReportPdf('${shp.shipmentKey}', '${_shipmentCostFixedMode}'))">
+              🖼️ واتساب صورة
+            </button>
+            <button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;font-weight:900;" onclick="sendReportViaWhatsApp(() => printShipmentFullCostingReportPdf('${shp.shipmentKey}', '${_shipmentCostFixedMode}'))">
+              📄 واتساب PDF
+            </button>
+            <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕ إغلاق</button>
+          </div>
+        </div>
+
+        <!-- Shipment Selector + Fixed Expenses Mode Toggle -->
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;background:var(--bg-elevated);padding:10px 14px;border-radius:12px;margin:10px 0;border:1.5px solid #d97706;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:1;min-width:260px;">
+            <label style="font-weight:900;color:#b45309;font-size:0.86rem;">🚢 اختر رسالة الحاويات:</label>
+            <select class="form-control" style="max-width:460px;font-weight:900;border-color:#d97706;" onchange="openShipmentFullCostingReportModal(this.value, '${_shipmentCostFixedMode}')">
+              ${m.allShipments.map(s => `
+                <option value="${s.shipmentKey}" ${s.shipmentKey === shp.shipmentKey ? 'selected' : ''}>
+                  ${s.label} (${s.containersCount} حاوية | مشغّل: ${fmtNum(s.processedLogsM3, 2)} م³ | قشرة: ${fmtNum(s.producedVeneerM3, 2)} م³) — ${s.statusBadge}
+                </option>
+              `).join('')}
+            </select>
+          </div>
+
+          ${canSeeConfidential ? `
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <span style="font-size:0.78rem;font-weight:900;color:var(--text-muted);">توزيع المرتبات والإيجار:</span>
+              <button type="button" class="btn btn-sm ${_shipmentCostFixedMode === 'prorated_days' ? 'btn-primary' : 'btn-outline'}" style="font-weight:800;" onclick="openShipmentFullCostingReportModal('${shp.shipmentKey}', 'prorated_days')">
+                ⚖️ نسبي بعدد أيام الرسالة (الأدق)
+              </button>
+              <button type="button" class="btn btn-sm ${_shipmentCostFixedMode === 'exact_dates' ? 'btn-primary' : 'btn-outline'}" style="font-weight:800;" onclick="openShipmentFullCostingReportModal('${shp.shipmentKey}', 'exact_dates')">
+                📅 المسجل بالتاريخ فقط
+              </button>
+            </div>
+          ` : ''}
+        </div>
+
+        <!-- Operating Window, WIP Overlap Banner & Quick Close/Raw Wood Settings -->
+        <div style="background:rgba(15,118,110,0.06);border:1.5px solid #0f766e;border-radius:12px;padding:10px 14px;margin-bottom:12px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+            <div style="font-weight:900;color:#0f766e;font-size:0.9rem;">
+              📅 فترة تشغيل الرسالة:
+              ${m.startStr
+                ? `<span class="badge" style="background:#0f766e;color:#fff;font-size:0.84rem;padding:4px 9px;">من أول جذع: ${m.startStr} ⬅ حتى: ${m.endStr} (${shp.operatingCalendarDays} يوم / صافي مكافئ: ${m.effectiveDaysTotal} يوم)</span>`
+                : `<span class="badge badge-warning">لم يتم تشغيل أي جذع من هذه الرسالة بعد</span>`}
+              <span class="badge" style="background:#334155;color:#fff;margin-right:4px;">${shp.statusBadge}</span>
+            </div>
+
+            ${canEditMeta && shp.isStarted ? `
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                ${!shp.isProductionClosed ? `
+                  <button type="button" class="btn btn-sm btn-danger" style="font-weight:900;" onclick="toggleShipmentProductionClosedState('${shp.shipmentKey}', true)" title="اضغط هنا بعد انتهاء تجفيف وقص ورص آخر قشرة من هذه الرسالة ودخولها المخزن">
+                    🔒 تقفيل إنتاج الرسالة الآن (انتهاء التجفيف والقص)
+                  </button>
+                ` : `
+                  <button type="button" class="btn btn-sm btn-outline" style="font-weight:900;border-color:#0f766e;color:#0f766e;" onclick="toggleShipmentProductionClosedState('${shp.shipmentKey}', false)">
+                    🔓 إعادة فتح إنتاج الرسالة
+                  </button>
+                `}
+              </div>
+            ` : ''}
+          </div>
+
+          ${m.overlapDates.length > 0 ? `
+            <div style="background:rgba(217,119,6,0.12);border:1.5px solid #d97706;border-radius:9px;padding:7px 10px;margin-bottom:8px;font-size:0.82rem;font-weight:800;color:#92400e;">
+              🔄 <strong>معالجة التداخل التلقائية (WIP Overlap):</strong> يوجد <strong>(${m.overlapDates.length} أيام تداخل)</strong> مع (${m.overlappingOtherLabels.join(' + ')}) أثناء استكمال تجفيف وقص الرسالة القديمة بالتوازي مع بدء تقشير الرسالة الجديدة — تم تقسيم خشب الحريق وكل المصروفات اليومية في أيام التداخل أوتوماتيك بنسبة إنتاج القشرة الفعلي (م³) لكل رسالة (متوسط نصيب هذه الرسالة في أيام التداخل: <strong>${m.avgOverlapSharePct}%</strong>).
+            </div>
+          ` : ''}
+
+          ${canEditMeta ? `
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;align-items:end;padding-top:6px;border-top:1px dashed rgba(15,118,110,0.3);">
+              <div class="form-group" style="margin:0;">
+                <label style="font-size:0.75rem;font-weight:800;">تاريخ البداية (أوتوماتيك أول جذع)</label>
+                <input id="shpc-start-date" type="date" class="form-control" style="padding:4px 8px;font-weight:800;" value="${shp.customStartDate || shp.firstLogProcessedDate || ''}" />
+              </div>
+              <div class="form-group" style="margin:0;">
+                <label style="font-size:0.75rem;font-weight:800;">تاريخ تقفيل إنتاج الرسالة</label>
+                <input id="shpc-closed-date" type="date" class="form-control" style="padding:4px 8px;font-weight:800;" value="${shp.closedProductionDate || shp.lastProductionDate || ''}" />
+              </div>
+              <div class="form-group" style="margin:0;">
+                <label style="font-size:0.75rem;font-weight:800;display:flex;align-items:center;gap:5px;cursor:pointer;padding:6px 8px;background:var(--bg-card);border-radius:7px;border:1px solid var(--border-color);">
+                  <input id="shpc-is-closed" type="checkbox" ${shp.isProductionClosed ? 'checked' : ''} />
+                  <span>🔒 الرسالة مقفلة الإنتاج</span>
+                </label>
+              </div>
+              ${canSeeConfidential ? `
+                <div class="form-group" style="margin:0;">
+                  <label style="font-size:0.75rem;font-weight:800;">🪵 تكلفة 1 م³ جذوع خام (اختياري)</label>
+                  <div style="display:flex;gap:4px;">
+                    <input id="shpc-raw-wood-cost" type="number" step="0.01" min="0" class="form-control" style="padding:4px 7px;font-weight:900;" placeholder="مثال: 210" value="${shp.rawWoodUnitCost || ''}" />
+                    <select id="shpc-raw-wood-curr" class="form-control" style="width:74px;padding:4px;font-weight:900;">
+                      <option value="EUR" ${shp.rawWoodCurrency === 'EUR' ? 'selected' : ''}>€ يورو</option>
+                      <option value="USD" ${shp.rawWoodCurrency === 'USD' ? 'selected' : ''}>$ دولار</option>
+                      <option value="EGP" ${shp.rawWoodCurrency === 'EGP' ? 'selected' : ''}>ج.م</option>
+                    </select>
+                  </div>
+                </div>
+              ` : ''}
+              <div>
+                <button type="button" class="btn btn-sm btn-primary" style="width:100%;background:#0f766e;border-color:#0f766e;font-weight:900;padding:7px;" onclick="saveShipmentCostMetaSettings('${shp.shipmentKey}')">
+                  💾 حفظ وإعادة الحساب
+                </button>
+              </div>
+            </div>
+            ${canSeeConfidential && shp.rawWoodUnitCost > 0 ? `
+              <div style="font-size:0.74rem;color:var(--text-muted);margin-top:5px;font-weight:700;">
+                * تحويل سعر المتر الخام بسعر بنك CIB المعتمد (${shp.rawWoodCurrency === 'EUR' ? `1€ = ${fmtNum(cib.eurSell, 2)} ج` : shp.rawWoodCurrency === 'USD' ? `1$ = ${fmtNum(cib.usdSell, 2)} ج` : 'بالجنيه'}) = <strong>${fmtMoney(m.rawWoodRateEgp)} / م³ جذوع خام</strong>
+              </div>
+            ` : ''}
+          ` : ''}
+        </div>
+
+        <!-- TOP KPI CARDS: Firewood per m³, Production & Yield, Operating Cost per m³, Grand Total Cost per m³ -->
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:14px;">
+          <!-- KPI 1: Firewood Cost Per m³ Veneer (Hero Highlight) -->
+          <div style="background:linear-gradient(135deg,rgba(234,88,12,0.12),rgba(217,119,6,0.08));padding:12px;border-radius:12px;border:2px solid #ea580c;">
+            <small style="color:#9a3412;font-weight:900;">🔥 تكلفة خشب الحريق لكل 1 م³ قشرة</small>
+            <div style="font-weight:900;font-size:1.3rem;color:#c2410c;margin-top:3px;">
+              ${shp.producedVeneerM3 > 0 ? `${fmtMoney(m.firewoodCostPerVeneerM3)} / م³` : 'بانتظار تسجيل إنتاج قشرة'}
+            </div>
+            <small style="color:#9a3412;font-weight:800;display:block;margin-top:2px;">
+              إجمالي خشب الحريق بالرسالة: ${fmtMoney(m.firewoodTotalEgp)}${m.firewoodTotalTon > 0 ? ` (${fmtNum(m.firewoodTotalTon, 2)} طن | ${fmtNum(m.firewoodKgPerVeneerM3, 1)} كجم/م³)` : ''}
+            </small>
+            ${shp.processedLogsM3 > 0 ? `<small style="color:var(--text-muted);font-weight:700;">نصيب 1 م³ جذوع خام: ${fmtMoney(m.firewoodCostPerLogM3)}</small>` : ''}
+          </div>
+
+          <!-- KPI 2: Logs Operated vs Actual Veneer Produced & Yield -->
+          <div style="background:var(--bg-card);padding:12px;border-radius:12px;border:2px solid #0284c7;">
+            <small style="color:#0369a1;font-weight:900;">🌲 الجذوع المشغّلة × إنتاج القشرة التامة</small>
+            <div style="font-weight:900;font-size:1.12rem;color:#0284c7;margin-top:3px;">
+              ${fmtNum(shp.producedVeneerM3, 3)} م³ قشرة (${fmtNum(shp.producedSheets, 0)} فرخ)
+            </div>
+            <small style="color:var(--text-main);font-weight:800;display:block;margin-top:2px;">
+              جذوع مشغّلة: ${fmtNum(shp.processedLogsM3, 3)} م³ (${shp.processedLogsCount}/${shp.totalLogsCount} جذع)
+            </small>
+            <small style="color:${shp.actualYieldPct >= 60 ? '#16a34a' : '#d97706'};font-weight:900;">
+              نسبة التصافي الفعلية: ${fmtNum(shp.actualYieldPct, 1)}%
+            </small>
+          </div>
+
+          <!-- KPI 3: Net Operating Cost Per m³ Veneer (All Admin + Accounts Expenses - Scrap Sales) -->
+          <div style="background:var(--bg-card);padding:12px;border-radius:12px;border:2px solid #7c3aed;">
+            <small style="color:#5b21b6;font-weight:900;">⚙️ صافي مصروفات التشغيل لكل 1 م³ قشرة</small>
+            <div style="font-weight:900;font-size:1.25rem;color:#5b21b6;margin-top:3px;">
+              ${shp.producedVeneerM3 > 0 ? `${fmtMoney(m.netOperatingCostPerVeneerM3)} / م³` : fmtMoney(m.netOperatingExpensesAfterScrapEgp)}
+            </div>
+            <small style="color:var(--text-muted);font-weight:700;display:block;margin-top:2px;">
+              الإداري: ${fmtMoney(m.totalAdminOperatingExpensesEgp)}${canSeeConfidential ? ` + الحسابات: ${fmtMoney(m.totalAcctAllocatedExpensesEgp)}` : ''}
+            </small>
+            ${m.totalScrapSalesDeductedEgp > 0 ? `
+              <small style="color:#16a34a;font-weight:900;">♻️ خُصم بيع هوالك: −${fmtMoney(m.totalScrapSalesDeductedEgp)} (−${fmtMoney(m.scrapSavingsPerVeneerM3)}/م³)</small>
+            ` : ''}
+          </div>
+
+          <!-- KPI 4: Grand Total Full Cost Per m³ Veneer (Raw Wood + All Operating Costs - Scrap) -->
+          <div style="background:linear-gradient(135deg,rgba(5,150,105,0.12),rgba(15,118,110,0.08));padding:12px;border-radius:12px;border:2px solid #059669;">
+            <small style="color:#065f46;font-weight:900;">🎯 إجمالي تكلفة 1 م³ قشرة (من كل حاجة)</small>
+            <div style="font-weight:900;font-size:1.3rem;color:#047857;margin-top:3px;">
+              ${shp.producedVeneerM3 > 0 ? `${fmtMoney(m.grandTotalCostPerVeneerM3)} / م³` : fmtMoney(m.grandTotalCostWithWoodEgp)}
+            </div>
+            <small style="color:#065f46;font-weight:800;display:block;margin-top:2px;">
+              ${m.operatedRawWoodTotalCostEgp > 0
+                ? `🪵 خشب خام: ${fmtMoney(m.rawWoodCostPerVeneerM3)}/م³ + مصروفات: ${fmtMoney(m.netOperatingCostPerVeneerM3)}/م³`
+                : `أدخل تكلفة 1 م³ جذوع خام بالأعلى لإضافة تكلفة الخشب الخام`}
+            </small>
+            ${m.avgSellingPricePerVeneerM3 > 0 && shp.producedVeneerM3 > 0 ? `
+              <small style="color:${m.estProfitPerVeneerM3 >= 0 ? '#15803d' : '#dc2626'};font-weight:900;">
+                متوسط سعر البيع: ${fmtMoney(m.avgSellingPricePerVeneerM3)}/م³ (الفرق: ${m.estProfitPerVeneerM3 >= 0 ? '+' : ''}${fmtMoney(m.estProfitPerVeneerM3)}/م³)
+              </small>
+            ` : ''}
+          </div>
+        </div>
+
+        <!-- Complete Per-m³ Cost Breakdown Tables -->
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:14px;margin-bottom:14px;">
+          <!-- Table 1: Admin Custody Operating Items (Including Firewood Highlighted) -->
+          <div style="background:var(--bg-card);border:1.5px solid #7c3aed;border-radius:12px;padding:12px;">
+            <div style="font-weight:900;color:#5b21b6;font-size:0.94rem;margin-bottom:8px;">
+              1️⃣ تفصيل بنود التشغيل وخشب الحريق (عهدة الإداري) — نصيب 1 م³ قشرة:
+            </div>
+            <div class="table-responsive" style="max-height:290px;overflow-y:auto;">
+              <table style="font-size:0.81rem;">
+                <thead>
+                  <tr>
+                    <th>البند</th>
+                    <th>الإجمالي بالرسالة</th>
+                    <th>تكلفة 1 م³ قشرة</th>
+                    <th>تكلفة 1 م³ جذوع</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${m.nonZeroAdminCats.map(c => `
+                    <tr style="${c.key === 'firewood_buy' ? 'background:rgba(234,88,12,0.12);font-weight:900;' : ''}">
+                      <td>
+                        <strong>${c.label}</strong>
+                        ${c.totalTon > 0 ? `<br/><small style="color:#c2410c;">الوزن: ${fmtNum(c.totalTon, 2)} طن</small>` : ''}
+                      </td>
+                      <td style="color:#dc2626;font-weight:900;">${fmtMoney(c.totalAmount)}</td>
+                      <td style="color:#5b21b6;font-weight:900;font-size:0.88rem;">${shp.producedVeneerM3 > 0 ? fmtMoney(c.costPerVeneerM3) : '—'}</td>
+                      <td style="color:var(--text-muted);font-weight:700;">${shp.processedLogsM3 > 0 ? fmtMoney(c.costPerLogM3) : '—'}</td>
+                    </tr>
+                  `).join('') || `<tr><td colspan="4" style="text-align:center;color:var(--text-muted);padding:14px;">لا توجد مصروفات تشغيل مسجلة في فترة هذه الرسالة بعد.</td></tr>`}
+                  ${m.totalScrapSalesDeductedEgp > 0 ? `
+                    <tr style="background:rgba(22,163,74,0.12);">
+                      <td><strong style="color:#15803d;">♻️ يخصم: مبيعات الهوالك والقصاقيص</strong></td>
+                      <td style="color:#15803d;font-weight:900;">− ${fmtMoney(m.totalScrapSalesDeductedEgp)}</td>
+                      <td style="color:#15803d;font-weight:900;">${shp.producedVeneerM3 > 0 ? '− ' + fmtMoney(m.scrapSavingsPerVeneerM3) : '—'}</td>
+                      <td style="color:#15803d;font-weight:700;">—</td>
+                    </tr>
+                  ` : ''}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Table 2: Accounts Manager Fixed & Payroll Items (Only visible to confidential roles) -->
+          ${canSeeConfidential ? `
+            <div style="background:var(--bg-card);border:1.5px solid #059669;border-radius:12px;padding:12px;">
+              <div style="font-weight:900;color:#047857;font-size:0.94rem;margin-bottom:4px;">
+                2️⃣ تفصيل المرتبات والإيجار ومصروفات الإدارة (الـ 22 بنداً) — نصيب 1 م³ قشرة:
+              </div>
+              ${_shipmentCostFixedMode === 'prorated_days' && m.touchedMonthsInfo.length > 0 ? `
+                <small style="display:block;color:var(--text-muted);font-weight:700;margin-bottom:6px;">
+                  * موزعة بنسبة أيام تشغيل الرسالة من الشهر: ${m.touchedMonthsInfo.map(t => `شهر ${t.monthStr} (${t.effectiveDays} يوم = ${t.ratioPct}%)`).join(' + ')}
+                </small>
+              ` : ''}
+              <div class="table-responsive" style="max-height:290px;overflow-y:auto;">
+                <table style="font-size:0.81rem;">
+                  <thead>
+                    <tr>
+                      <th>البند</th>
+                      <th>نصيب الرسالة</th>
+                      <th>تكلفة 1 م³ قشرة</th>
+                      <th>تكلفة 1 م³ جذوع</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${m.nonZeroAcctCats.map(c => `
+                      <tr>
+                        <td><strong>${c.label}</strong></td>
+                        <td style="color:#dc2626;font-weight:900;">${fmtMoney(c.totalAmount)}</td>
+                        <td style="color:#047857;font-weight:900;font-size:0.88rem;">${shp.producedVeneerM3 > 0 ? fmtMoney(c.costPerVeneerM3) : '—'}</td>
+                        <td style="color:var(--text-muted);font-weight:700;">${shp.processedLogsM3 > 0 ? fmtMoney(c.costPerLogM3) : '—'}</td>
+                      </tr>
+                    `).join('') || `<tr><td colspan="4" style="text-align:center;color:var(--text-muted);padding:14px;">لا توجد مصروفات إدارة مسجلة في هذه الفترة بعد.</td></tr>`}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ` : ''}
+        </div>
+
+        <!-- Firewood Purchases Detail Log inside This Shipment -->
+        ${m.firewoodTxs.length > 0 ? `
+          <div style="background:rgba(234,88,12,0.06);border:1.5px solid #ea580c;border-radius:12px;padding:10px 12px;margin-bottom:12px;">
+            <div style="font-weight:900;color:#c2410c;font-size:0.88rem;margin-bottom:6px;">
+              🔥 سجل حركات خشب الحريق المحمّلة على هذه الرسالة (${m.firewoodTxs.length} حركة = ${fmtMoney(m.firewoodTotalEgp)}${m.firewoodTotalTon > 0 ? ` / ${fmtNum(m.firewoodTotalTon, 2)} طن` : ''}):
+            </div>
+            <div class="table-responsive" style="max-height:190px;overflow-y:auto;">
+              <table style="font-size:0.8rem;">
+                <thead>
+                  <tr>
+                    <th>التاريخ</th>
+                    <th>الوزن المحمّل</th>
+                    <th>نسبة التحميل (التداخل)</th>
+                    <th>المبلغ المحمّل للرسالة</th>
+                    <th>البيان</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${m.firewoodTxs.map(tx => `
+                    <tr>
+                      <td><strong>${tx.date}</strong></td>
+                      <td>${tx.allocTon > 0 ? `${fmtNum(tx.allocTon, 3)} طن` : '—'}</td>
+                      <td><span class="badge ${tx.weightPct < 100 ? 'badge-warning' : 'badge-success'}">${tx.weightPct}%</span></td>
+                      <td style="color:#c2410c;font-weight:900;">${fmtMoney(tx.allocAmt)}</td>
+                      <td>${tx.notes || '—'}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ` : ''}
+
+        <!-- Quick Comparison Table Across ALL Shipments -->
+        ${m.allShipments.length > 1 ? `
+          <div style="background:var(--bg-elevated);border:1px solid var(--border-color);border-radius:12px;padding:10px 12px;">
+            <div style="font-weight:900;color:var(--primary);font-size:0.88rem;margin-bottom:6px;">
+              📊 مقارنة سريعة بين جميع رسائل حاويات الجذوع بالمصنع:
+            </div>
+            <div class="table-responsive">
+              <table style="font-size:0.8rem;">
+                <thead>
+                  <tr>
+                    <th>الرسالة</th>
+                    <th>الفترة</th>
+                    <th>جذوع مشغلة</th>
+                    <th>قشرة منتجة</th>
+                    <th>التصافي</th>
+                    <th>🔥 خشب حريق / م³</th>
+                    <th>⚙️ صافي المصروفات / م³</th>
+                    <th>🎯 التكلفة الكاملة / م³</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${m.allShipments.map(s => {
+                    const sm = computeShipmentDetailedCostingMetrics(s.shipmentKey, _shipmentCostFixedMode);
+                    return `
+                      <tr style="cursor:pointer;${s.shipmentKey === shp.shipmentKey ? 'background:rgba(217,119,6,0.14);font-weight:900;' : ''}" onclick="openShipmentFullCostingReportModal('${s.shipmentKey}', '${_shipmentCostFixedMode}')">
+                        <td><strong>🚢 ${s.label}</strong><br/><small>${s.statusBadge}</small></td>
+                        <td>${sm.startStr ? `${sm.startStr} ⬅ ${sm.endStr}` : 'لم تبدأ'}</td>
+                        <td>${fmtNum(s.processedLogsM3, 2)} م³</td>
+                        <td><strong>${fmtNum(s.producedVeneerM3, 2)} م³</strong></td>
+                        <td>${s.actualYieldPct > 0 ? fmtNum(s.actualYieldPct, 1) + '%' : '—'}</td>
+                        <td style="color:#c2410c;font-weight:900;">${s.producedVeneerM3 > 0 ? fmtMoney(sm.firewoodCostPerVeneerM3) : '—'}</td>
+                        <td style="color:#5b21b6;font-weight:900;">${s.producedVeneerM3 > 0 ? fmtMoney(sm.netOperatingCostPerVeneerM3) : '—'}</td>
+                        <td style="color:#047857;font-weight:900;">${s.producedVeneerM3 > 0 ? fmtMoney(sm.grandTotalCostPerVeneerM3) : '—'}</td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ` : ''}
+      </div>
+    </div>
+  `;
+}
+
+function printShipmentFullCostingReportPdf(shipmentKey = '', fixedMode = 'prorated_days') {
+  const m = computeShipmentDetailedCostingMetrics(shipmentKey || _shipmentCostSelectedKey, fixedMode || _shipmentCostFixedMode);
+  if (!m) return;
+  const shp = m.shipment;
+  const canSeeConfidential = canAccessAccountsManagerConfidentialWindow(currentUser);
+  _lastActiveReportGeneratorFn = () => printShipmentFullCostingReportPdf(shp.shipmentKey, m.fixedMode);
+
+  const adminRowsHtml = m.nonZeroAdminCats.map((c, i) => `
+    <tr style="${c.key === 'firewood_buy' ? 'background:#fff7ed;font-weight:900;' : ''}">
+      <td>${i + 1}</td>
+      <td><strong>${c.label}</strong>${c.totalTon > 0 ? ` (${fmtNum(c.totalTon, 2)} طن)` : ''}</td>
+      <td>${fmtMoney(c.totalAmount)}</td>
+      <td style="font-weight:900;color:#5b21b6;">${shp.producedVeneerM3 > 0 ? fmtMoney(c.costPerVeneerM3) : '—'}</td>
+      <td>${shp.processedLogsM3 > 0 ? fmtMoney(c.costPerLogM3) : '—'}</td>
+    </tr>
+  `).join('');
+
+  const acctRowsHtml = canSeeConfidential ? m.nonZeroAcctCats.map((c, i) => `
+    <tr>
+      <td>${i + 1}</td>
+      <td><strong>${c.label}</strong></td>
+      <td>${fmtMoney(c.totalAmount)}</td>
+      <td style="font-weight:900;color:#047857;">${shp.producedVeneerM3 > 0 ? fmtMoney(c.costPerVeneerM3) : '—'}</td>
+      <td>${shp.processedLogsM3 > 0 ? fmtMoney(c.costPerLogM3) : '—'}</td>
+    </tr>
+  `).join('') : '';
+
+  triggerOfficialReportPdf(
+    `🔥🚢 تقرير تصفية وتكلفة المتر المكعب قشرة — ${shp.label}`,
+    `فترة التشغيل: من ${m.startStr || '—'} إلى ${m.endStr || '—'} (${shp.operatingCalendarDays} يوم) | الجذوع المشغلة: ${fmtNum(shp.processedLogsM3, 3)} م³ | القشرة المنتجة: ${fmtNum(shp.producedVeneerM3, 3)} م³ (تصافي ${fmtNum(shp.actualYieldPct, 1)}%)`,
+    `
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:14px;">
+        <div style="border:2px solid #ea580c;padding:9px;border-radius:8px;text-align:center;background:#fff7ed;">
+          <small style="font-weight:900;color:#9a3412;">🔥 خشب الحريق / 1 م³ قشرة</small>
+          <div style="font-weight:900;font-size:16px;color:#c2410c;">${shp.producedVeneerM3 > 0 ? fmtMoney(m.firewoodCostPerVeneerM3) : '—'}</div>
+          <small>الإجمالي: ${fmtMoney(m.firewoodTotalEgp)}${m.firewoodTotalTon > 0 ? ` (${fmtNum(m.firewoodTotalTon, 2)} طن)` : ''}</small>
+        </div>
+        <div style="border:2px solid #0284c7;padding:9px;border-radius:8px;text-align:center;">
+          <small style="font-weight:900;">🌲 الجذوع × القشرة المنتجة</small>
+          <div style="font-weight:900;font-size:15px;color:#0284c7;">${fmtNum(shp.producedVeneerM3, 3)} م³ قشرة</div>
+          <small>من ${fmtNum(shp.processedLogsM3, 3)} م³ جذوع (تصافي ${fmtNum(shp.actualYieldPct, 1)}%)</small>
+        </div>
+        <div style="border:2px solid #7c3aed;padding:9px;border-radius:8px;text-align:center;">
+          <small style="font-weight:900;">⚙️ صافي المصروفات / 1 م³ قشرة</small>
+          <div style="font-weight:900;font-size:16px;color:#5b21b6;">${shp.producedVeneerM3 > 0 ? fmtMoney(m.netOperatingCostPerVeneerM3) : '—'}</div>
+          <small>الإجمالي الصافي: ${fmtMoney(m.netOperatingExpensesAfterScrapEgp)}</small>
+        </div>
+        <div style="border:2px solid #059669;padding:9px;border-radius:8px;text-align:center;background:#ecfdf5;">
+          <small style="font-weight:900;color:#065f46;">🎯 التكلفة الكاملة / 1 م³ قشرة</small>
+          <div style="font-weight:900;font-size:16px;color:#047857;">${shp.producedVeneerM3 > 0 ? fmtMoney(m.grandTotalCostPerVeneerM3) : '—'}</div>
+          <small>${m.operatedRawWoodTotalCostEgp > 0 ? `شاملة الخشب الخام (${fmtMoney(m.rawWoodCostPerVeneerM3)}/م³)` : 'مصروفات التشغيل والإدارة فقط'}</small>
+        </div>
+      </div>
+
+      ${m.overlapDates.length > 0 ? `
+        <div style="border:1.5px solid #d97706;background:#fffbeb;padding:8px 10px;border-radius:8px;margin-bottom:12px;font-size:12px;font-weight:800;">
+          🔄 معالجة أيام التداخل (WIP): شملت فترة الرسالة (${m.overlapDates.length} أيام تداخل) مع (${m.overlappingOtherLabels.join(' + ')}) وتم توزيع مصروفات أيام التداخل بنسبة إنتاج القشرة الفعلي (م³) لكل رسالة (متوسط نصيب الرسالة: ${m.avgOverlapSharePct}%).
+        </div>
+      ` : ''}
+
+      <h3 style="margin:10px 0 6px 0;">1️⃣ تفصيل مصروفات التشغيل وخشب الحريق (عهدة المدير الإداري) — نصيب 1 م³ قشرة:</h3>
+      <table class="pdf-report-table">
+        <thead><tr><th>#</th><th>البند</th><th>الإجمالي بالرسالة</th><th>تكلفة 1 م³ قشرة</th><th>تكلفة 1 م³ جذوع</th></tr></thead>
+        <tbody>
+          ${adminRowsHtml || `<tr><td colspan="5">لا توجد مصروفات تشغيل مسجلة في فترة الرسالة</td></tr>`}
+          ${m.totalScrapSalesDeductedEgp > 0 ? `
+            <tr style="background:#f0fdf4;font-weight:900;">
+              <td>♻️</td>
+              <td>يخصم: إيراد بيع الهوالك والقصاقيص</td>
+              <td>− ${fmtMoney(m.totalScrapSalesDeductedEgp)}</td>
+              <td>${shp.producedVeneerM3 > 0 ? '− ' + fmtMoney(m.scrapSavingsPerVeneerM3) : '—'}</td>
+              <td>—</td>
+            </tr>
+          ` : ''}
+        </tbody>
+      </table>
+
+      ${acctRowsHtml ? `
+        <h3 style="margin:14px 0 6px 0;">2️⃣ تفصيل المرتبات والإيجار ومصروفات الإدارة (${m.fixedMode === 'prorated_days' ? 'موزعة بنسبة أيام الرسالة من الشهر' : 'المسجلة بالتاريخ فقط'}):</h3>
+        <table class="pdf-report-table">
+          <thead><tr><th>#</th><th>البند</th><th>نصيب الرسالة</th><th>تكلفة 1 م³ قشرة</th><th>تكلفة 1 م³ جذوع</th></tr></thead>
+          <tbody>${acctRowsHtml}</tbody>
+        </table>
+      ` : ''}
+
+      <h3 style="margin:14px 0 6px 0;">3️⃣ الخلاصة النهائية لتكلفة 1 م³ قشرة منتجة في هذه الرسالة:</h3>
+      <table class="pdf-report-table">
+        <tbody>
+          ${m.operatedRawWoodTotalCostEgp > 0 ? `<tr><td><strong>🪵 تكلفة الخشب الخام (الجذوع المشغلة)</strong></td><td>${fmtMoney(m.operatedRawWoodTotalCostEgp)}</td><td><strong>${fmtMoney(m.rawWoodCostPerVeneerM3)} / م³ قشرة</strong></td></tr>` : ''}
+          <tr><td><strong>🔥 تكلفة خشب الحريق للغلاية</strong></td><td>${fmtMoney(m.firewoodTotalEgp)}</td><td><strong>${fmtMoney(m.firewoodCostPerVeneerM3)} / م³ قشرة</strong></td></tr>
+          <tr><td><strong>💼 إجمالي مصروفات التشغيل (الإداري شاملة خشب الحريق)</strong></td><td>${fmtMoney(m.totalAdminOperatingExpensesEgp)}</td><td><strong>${fmtMoney(m.adminCostPerVeneerM3)} / م³ قشرة</strong></td></tr>
+          ${canSeeConfidential ? `<tr><td><strong>🏦 نصيب المرتبات والإيجار ومصروفات الإدارة</strong></td><td>${fmtMoney(m.totalAcctAllocatedExpensesEgp)}</td><td><strong>${fmtMoney(m.acctCostPerVeneerM3)} / م³ قشرة</strong></td></tr>` : ''}
+          ${m.totalScrapSalesDeductedEgp > 0 ? `<tr><td><strong>♻️ يخصم: مبيعات الهوالك والقصاقيص</strong></td><td>− ${fmtMoney(m.totalScrapSalesDeductedEgp)}</td><td><strong>− ${fmtMoney(m.scrapSavingsPerVeneerM3)} / م³ قشرة</strong></td></tr>` : ''}
+          <tr style="background:#fef3c7;font-size:14px;"><td><strong>🎯 صافي التكلفة الكاملة للرسالة</strong></td><td><strong>${fmtMoney(m.grandTotalCostWithWoodEgp)}</strong></td><td><strong>${fmtMoney(m.grandTotalCostPerVeneerM3)} / م³ قشرة</strong></td></tr>
+        </tbody>
       </table>
     `,
     false
