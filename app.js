@@ -19604,97 +19604,52 @@ function paginateTablesForPrintAndPdf(rootEl, isLandscape = false) {
   if (!rootEl) return;
   try {
     if (rootEl.getAttribute('data-paginated') === '1') return;
-    if (rootEl.querySelector('[data-single-page-statement="1"]')) return;
-    if (rootEl.querySelector('.html2pdf__page-break')) return;
 
-    const maxRowsFirstPage = isLandscape ? 11 : 18;
-    const maxRowsNextPage = isLandscape ? 12 : 20;
-
-    const tables = Array.from(rootEl.querySelectorAll('table')).filter(tbl =>
-      tbl.tHead && tbl.tBodies && tbl.tBodies.length > 0 && tbl.tBodies[0].rows.length > 1
-    );
-    if (tables.length === 0) return;
-
-    const hasTallTable = tables.some(tbl => tbl.tBodies[0].rows.length > maxRowsFirstPage);
-    if (!hasTallTable && tables.length === 1) {
-      // Single table with <= 11 rows (Landscape) or <= 18 rows (Portrait) fits on ONE SINGLE PAGE!
-      const wrap = rootEl.querySelector('.pdf-report-wrap') || rootEl.firstElementChild;
-      if (wrap) wrap.setAttribute('data-single-page-statement', '1');
-      rootEl.setAttribute('data-paginated', '1');
-      return;
+    // v127 Natural Full-Page Flow Optimizer:
+    // NEVER force artificial 11-row or 18-row page breaks that leave huge empty whitespace at the bottom of A4 pages!
+    // Instead, let the browser print engine & smart PDF slicer fill every page naturally while:
+    //  1) Keeping table headers repeated automatically on new pages (thead { display: table-header-group })
+    //  2) Preventing individual rows from splitting mid-row (tr { break-inside: avoid })
+    //  3) Keeping section headings attached to their following table (h2/h3/h4 { break-after: avoid })
+    //  4) Keeping compact dates & currency cells on one clean line (no awkward "+ 74,006 \n ج.م" wraps)
+    const tables = Array.from(rootEl.querySelectorAll('table'));
+    for (const tbl of tables) {
+      tbl.style.pageBreakInside = 'auto';
+      tbl.style.breakInside = 'auto';
+      if (tbl.tHead) {
+        tbl.tHead.style.display = 'table-header-group';
+      }
+      if (tbl.tFoot) {
+        tbl.tFoot.style.display = 'table-footer-group';
+      }
+      const cells = tbl.querySelectorAll('td, th');
+      for (const cell of cells) {
+        const txt = (cell.textContent || '').trim();
+        if (txt.length > 0 && txt.length <= 24) {
+          if (
+            /^\d{4}-\d{2}-\d{2}$/.test(txt) ||
+            /^[+\-−]?\s*[\d,.]+\s*(ج\.م|ج|طن|م³|قطعة|حركة)$/.test(txt) ||
+            /^\d+$/.test(txt)
+          ) {
+            cell.style.whiteSpace = 'nowrap';
+          }
+        }
+      }
     }
 
-    for (const tbl of tables) {
-      const thead = tbl.tHead;
-      const tbody = tbl.tBodies[0];
-      const tfoot = tbl.tFoot;
-      const allRows = Array.from(tbody.rows);
-      if (allRows.length <= maxRowsFirstPage) continue;
+    const headings = rootEl.querySelectorAll('h2, h3, h4');
+    for (const h of headings) {
+      h.style.pageBreakAfter = 'avoid';
+      h.style.breakAfter = 'avoid';
+    }
 
-      const chunks = [];
-      let currentChunk = [];
-      let isFirstChunk = true;
-
-      for (let i = 0; i < allRows.length; i++) {
-        const rowEl = allRows[i];
-        // Count a row with many lines (e.g. 4+ items inside one cell) as 2 row units so it doesn't overflow
-        const brCount = rowEl.querySelectorAll('br, div').length;
-        const rowWeight = brCount >= 6 ? 2 : 1;
-        const rowLimit = isFirstChunk ? maxRowsFirstPage : maxRowsNextPage;
-
-        if (currentChunk.length > 0 && (currentChunk.reduce((s, x) => s + x.weight, 0) + rowWeight > rowLimit)) {
-          chunks.push(currentChunk.map(x => x.row));
-          currentChunk = [];
-          isFirstChunk = false;
-        }
-        currentChunk.push({ row: rowEl, weight: rowWeight });
-      }
-      if (currentChunk.length > 0) {
-        chunks.push(currentChunk.map(x => x.row));
-      }
-
-      if (chunks.length <= 1) continue;
-
-      const frag = document.createDocumentFragment();
-      const prevTitleHeading = tbl.previousElementSibling;
-      const sectionHeadingText = (prevTitleHeading && /^H[2345]$/i.test(prevTitleHeading.tagName))
-        ? prevTitleHeading.textContent.trim()
-        : '';
-
-      chunks.forEach((chunkRows, cIdx) => {
-        if (cIdx > 0) {
-          const brk = document.createElement('div');
-          brk.className = 'html2pdf__page-break';
-          brk.style.cssText = 'page-break-before:always;break-before:page;height:0;margin:0;padding:0;';
-          frag.appendChild(brk);
-
-          const contHeader = document.createElement('div');
-          contHeader.style.cssText = 'display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0f172a;padding:6px 0 6px;margin:4px 0 8px;font-size:12px;font-weight:800;color:#0f172a;direction:rtl;';
-          const docTitleText = (typeof _lastPrintDocumentTitle !== 'undefined' && _lastPrintDocumentTitle)
-            ? _lastPrintDocumentTitle
-            : (document.title || 'تقرير مصنع العاصمة للصناعات المتخصصة');
-          contHeader.innerHTML = `
-            <div>🏭 مصنع العاصمة للصناعات المتخصصة — <span style="color:#0f766e;">${sectionHeadingText || docTitleText}</span></div>
-            <div style="background:#e2e8f0;border:1px solid #0f172a;padding:2px 10px;border-radius:5px;font-weight:900;">
-              صفحة ${cIdx + 1} من ${chunks.length}
-            </div>
-          `;
-          frag.appendChild(contHeader);
-        }
-
-        const newTbl = tbl.cloneNode(false);
-        newTbl.appendChild(thead.cloneNode(true));
-        const newTbody = document.createElement('tbody');
-        chunkRows.forEach(r => newTbody.appendChild(r));
-        newTbl.appendChild(newTbody);
-        if (tfoot && cIdx === chunks.length - 1) {
-          newTbl.appendChild(tfoot.cloneNode(true));
-        }
-        frag.appendChild(newTbl);
-      });
-
-      if (tbl.parentNode) {
-        tbl.parentNode.replaceChild(frag, tbl);
+    // Only auto-mark as single-page if there is a single compact table and no explicit manual page breaks
+    if (!rootEl.querySelector('[data-single-page-statement="1"]') && !rootEl.querySelector('.html2pdf__page-break')) {
+      const dataTables = tables.filter(tbl => tbl.tHead && tbl.tBodies && tbl.tBodies.length > 0 && tbl.tBodies[0].rows.length > 1);
+      const maxSinglePageRows = isLandscape ? 22 : 28;
+      if (dataTables.length === 1 && dataTables[0].tBodies[0].rows.length <= maxSinglePageRows) {
+        const wrap = rootEl.querySelector('.pdf-report-wrap') || rootEl.firstElementChild;
+        if (wrap) wrap.setAttribute('data-single-page-statement', '1');
       }
     }
 
@@ -20166,7 +20121,7 @@ async function buildCenteredJsPdfFromElement(contentEl, isLandscape = false, saf
 
   const pageW = isLandscape ? 297 : 210;
   const pageH = isLandscape ? 210 : 297;
-  const marginMm = 6;
+  const marginMm = 4.5;
   const availW = pageW - marginMm * 2;
   const availH = pageH - marginMm * 2;
 
@@ -21096,7 +21051,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html', window.location.href);
+  const urlObj = new URL('./print.html?v=127', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '85');
   if (landscape) urlObj.searchParams.set('l', '1');
@@ -21155,7 +21110,7 @@ function openUniversalPrintDocument(docHtml, docTitle = 'طباعة مستند �
 
   printEl.innerHTML = `
     <style>
-      @page { size: ${landscape ? 'A4 landscape' : 'A4 portrait'}; margin: 7mm; }
+      @page { size: ${landscape ? 'A4 landscape' : 'A4 portrait'}; margin: 5mm; }
       body.is-printing-mode {
         background: #ffffff !important;
         color: #000000 !important;
@@ -21217,9 +21172,9 @@ function openUniversalPrintDocument(docHtml, docTitle = 'طباعة مستند �
         }
       }
       .pdf-report-wrap {
-        border: 2px solid #0f172a;
-        border-radius: 8px;
-        padding: 8px 12px;
+        border: 1.5px solid #0f172a;
+        border-radius: 6px;
+        padding: 6px 9px;
         font-family: 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif;
         direction: rtl;
         color: #0f172a;
@@ -21234,8 +21189,14 @@ function openUniversalPrintDocument(docHtml, docTitle = 'طباعة مستند �
         justify-content: space-between;
         align-items: center;
         border-bottom: 2px solid #0f172a;
-        padding-bottom: 5px;
-        margin-bottom: 6px;
+        padding-bottom: 4px;
+        margin-bottom: 5px;
+      }
+      .pdf-report-wrap h2, .pdf-report-wrap h3, .pdf-report-wrap h4 {
+        margin: 7px 0 4px 0 !important;
+        font-size: 12px;
+        page-break-after: avoid !important;
+        break-after: avoid !important;
       }
       #print-area *, #print-document-content * {
         overflow-wrap: normal !important;
@@ -21247,15 +21208,15 @@ function openUniversalPrintDocument(docHtml, docTitle = 'طباعة مستند �
       .pdf-report-table {
         width: 100%;
         border-collapse: collapse;
-        font-size: 10.5px;
-        margin-bottom: 6px;
+        font-size: 10px;
+        margin-bottom: 5px;
       }
       .pdf-report-table th, .pdf-report-table td {
         border: 1px solid #334155;
-        padding: 3px 5px;
+        padding: 2.5px 4.5px;
         text-align: center;
         vertical-align: middle;
-        line-height: 1.25;
+        line-height: 1.2;
         overflow-wrap: normal !important;
         word-wrap: normal !important;
         word-break: normal !important;
@@ -21268,6 +21229,7 @@ function openUniversalPrintDocument(docHtml, docTitle = 'طباعة مستند �
       }
       #print-area table {
         page-break-inside: auto;
+        break-inside: auto;
       }
       #print-area tr {
         page-break-inside: avoid !important;
@@ -21283,11 +21245,13 @@ function openUniversalPrintDocument(docHtml, docTitle = 'طباعة مستند �
       .pdf-report-footer {
         display: flex;
         justify-content: space-between;
-        margin-top: 8px;
-        padding-top: 6px;
+        margin-top: 6px;
+        padding-top: 5px;
         border-top: 1px dashed #64748b;
-        font-size: 10.5px;
+        font-size: 10px;
         font-weight: 700;
+        page-break-inside: avoid;
+        break-inside: avoid;
       }
     </style>
     <div class="no-print-bar" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;background:#0f172a;color:#fff;padding:12px 18px;border-radius:10px;margin-bottom:16px;font-family:'Cairo',sans-serif;direction:rtl;">
@@ -35713,8 +35677,8 @@ function printAdminCustodySettlementVoucherPdf(monthStr = '', settlementScope = 
     `مبيعات الهوالك: ${fmtMoney(m.monthTotalScrapAndFirewoodRevenue)} | دفعات العهدة: ${fmtMoney(m.monthCustodyFeeds)} | إجمالي المصروفات: ${fmtMoney(m.monthTotalExpenses)} | صافي التسوية: ${fmtMoney(periodNetBalance)}`,
     `
       <!-- Top Settlement Reconciliation Box (Zero lines automatically hidden) -->
-      <div style="border:2px solid #0f172a;border-radius:10px;padding:12px;margin-bottom:14px;background:#f8fafc;">
-        <h3 style="margin:0 0 10px 0;color:#0f172a;text-align:center;border-bottom:1.5px solid #cbd5e1;padding-bottom:6px;">
+      <div style="border:1.5px solid #0f172a;border-radius:8px;padding:7px 9px;margin-bottom:8px;background:#f8fafc;">
+        <h3 style="margin:0 0 6px 0;color:#0f172a;text-align:center;border-bottom:1.5px solid #cbd5e1;padding-bottom:4px;font-size:12.5px;">
           ⚖️ ملخص المقاصة وتسوية عهدة المدير الإداري بين مبيعات الهوالك والمصروفات ${matchedSettlement ? `(${matchedSettlement.code})` : ''}
         </h3>
         <table class="pdf-report-table" style="margin-bottom:0;">
@@ -35818,10 +35782,10 @@ function printAdminCustodySettlementVoucherPdf(monthStr = '', settlementScope = 
         </table>
       ` : ''}
 
-      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:24px;text-align:center;font-weight:900;font-size:13px;">
-        <div style="border-top:1.5px solid #0f172a;padding-top:8px;">توقيع المدير الإداري (صاحب العهدة)</div>
-        <div style="border-top:1.5px solid #0f172a;padding-top:8px;">مراجعة واعتماد مدير الحسابات</div>
-        <div style="border-top:1.5px solid #0f172a;padding-top:8px;">اعتماد الشركاء (المدير التنفيذي / مدير المشروعات)</div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:14px;text-align:center;font-weight:900;font-size:11.5px;page-break-inside:avoid;break-inside:avoid;">
+        <div style="border-top:1.5px solid #0f172a;padding-top:6px;">توقيع المدير الإداري (صاحب العهدة)</div>
+        <div style="border-top:1.5px solid #0f172a;padding-top:6px;">مراجعة واعتماد مدير الحسابات</div>
+        <div style="border-top:1.5px solid #0f172a;padding-top:6px;">اعتماد الشركاء (المدير التنفيذي / مدير المشروعات)</div>
       </div>
     `,
     false

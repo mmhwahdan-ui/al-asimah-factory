@@ -9,7 +9,7 @@
   <title>طباعة مستند رسمي - مصنع العاصمة للصناعات المتخصصة</title>
   <link rel="icon" type="image/svg+xml" href="./icons/logo.svg" />
   <style id="page-orientation-style">
-    @page { size: A4 portrait; margin: 7mm; }
+    @page { size: A4 portrait; margin: 5mm; }
   </style>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap');
@@ -54,9 +54,9 @@
       border-collapse: collapse;
     }
     .pdf-report-wrap {
-      border: 2px solid #0f172a;
-      border-radius: 8px;
-      padding: 8px 12px;
+      border: 1.5px solid #0f172a;
+      border-radius: 6px;
+      padding: 6px 9px;
       direction: rtl;
       color: #0f172a;
       background: #ffffff;
@@ -70,21 +70,27 @@
       justify-content: space-between;
       align-items: center;
       border-bottom: 2px solid #0f172a;
-      padding-bottom: 5px;
-      margin-bottom: 6px;
+      padding-bottom: 4px;
+      margin-bottom: 5px;
+    }
+    .pdf-report-wrap h2, .pdf-report-wrap h3, .pdf-report-wrap h4 {
+      margin: 7px 0 4px 0 !important;
+      font-size: 12px;
+      page-break-after: avoid !important;
+      break-after: avoid !important;
     }
     .pdf-report-table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 10.5px;
-      margin-bottom: 6px;
+      font-size: 10px;
+      margin-bottom: 5px;
     }
     .pdf-report-table th, .pdf-report-table td {
       border: 1px solid #334155;
-      padding: 3px 5px;
+      padding: 2.5px 4.5px;
       text-align: center;
       vertical-align: middle;
-      line-height: 1.25;
+      line-height: 1.2;
     }
     .pdf-report-table th {
       background: #e2e8f0;
@@ -94,11 +100,13 @@
     .pdf-report-footer {
       display: flex;
       justify-content: space-between;
-      margin-top: 8px;
-      padding-top: 6px;
+      margin-top: 6px;
+      padding-top: 5px;
       border-top: 1px dashed #64748b;
-      font-size: 10.5px;
+      font-size: 10px;
       font-weight: 700;
+      page-break-inside: avoid;
+      break-inside: avoid;
     }
     @media print {
       html, body {
@@ -711,7 +719,7 @@
 
       const pageW = isLandscape ? 297 : 210;
       const pageH = isLandscape ? 210 : 297;
-      const marginMm = 6;
+      const marginMm = 4.5;
       const availW = pageW - marginMm * 2;
       const availH = pageH - marginMm * 2;
 
@@ -932,95 +940,45 @@
       if (!rootEl) return;
       try {
         if (rootEl.getAttribute('data-paginated') === '1') return;
-        if (rootEl.querySelector('[data-single-page-statement="1"]')) return;
-        if (rootEl.querySelector('.html2pdf__page-break')) return;
 
-        // Deterministic row-count limits per A4 page (never depend on narrow mobile screen viewport width!)
-        const maxRowsFirstPage = isLandscape ? 11 : 18;
-        const maxRowsNextPage = isLandscape ? 12 : 20;
-
-        const tables = Array.from(rootEl.querySelectorAll('table')).filter(tbl =>
-          tbl.tHead && tbl.tBodies && tbl.tBodies.length > 0 && tbl.tBodies[0].rows.length > 1
-        );
-        if (tables.length === 0) return;
-
-        const hasTallTable = tables.some(tbl => tbl.tBodies[0].rows.length > maxRowsFirstPage);
-        if (!hasTallTable) {
-          if (tables.length === 1) {
-            const mainWrap = rootEl.querySelector('.pdf-report-wrap') || rootEl.firstElementChild;
-            if (mainWrap) mainWrap.setAttribute('data-single-page-statement', '1');
+        // v127 Natural Full-Page Flow Optimizer (no artificial 11/18-row forced breaks!)
+        const tables = Array.from(rootEl.querySelectorAll('table'));
+        for (const tbl of tables) {
+          tbl.style.pageBreakInside = 'auto';
+          tbl.style.breakInside = 'auto';
+          if (tbl.tHead) {
+            tbl.tHead.style.display = 'table-header-group';
           }
-          rootEl.setAttribute('data-paginated', '1');
-          return;
+          if (tbl.tFoot) {
+            tbl.tFoot.style.display = 'table-footer-group';
+          }
+          const cells = tbl.querySelectorAll('td, th');
+          for (const cell of cells) {
+            const txt = (cell.textContent || '').trim();
+            if (txt.length > 0 && txt.length <= 24) {
+              if (
+                /^\d{4}-\d{2}-\d{2}$/.test(txt) ||
+                /^[+\-−]?\s*[\d,.]+\s*(ج\.م|ج|طن|م³|قطعة|حركة)$/.test(txt) ||
+                /^\d+$/.test(txt)
+              ) {
+                cell.style.whiteSpace = 'nowrap';
+              }
+            }
+          }
         }
 
-        for (const tbl of tables) {
-          const thead = tbl.tHead;
-          const tbody = tbl.tBodies[0];
-          const tfoot = tbl.tFoot;
-          const allRows = Array.from(tbody.rows);
-          if (allRows.length <= maxRowsFirstPage) continue;
+        const headings = rootEl.querySelectorAll('h2, h3, h4');
+        for (const h of headings) {
+          h.style.pageBreakAfter = 'avoid';
+          h.style.breakAfter = 'avoid';
+        }
 
-          const chunks = [];
-          let currentChunk = [];
-          let isFirstChunk = true;
-
-          for (let i = 0; i < allRows.length; i++) {
-            const rowLimit = isFirstChunk ? maxRowsFirstPage : maxRowsNextPage;
-
-            if (currentChunk.length >= rowLimit) {
-              chunks.push(currentChunk);
-              currentChunk = [];
-              isFirstChunk = false;
-            }
-            currentChunk.push(allRows[i]);
-          }
-          if (currentChunk.length > 0) {
-            chunks.push(currentChunk);
-          }
-
-          if (chunks.length <= 1) continue;
-
-          const frag = document.createDocumentFragment();
-          const prevTitleHeading = tbl.previousElementSibling;
-          const sectionHeadingText = (prevTitleHeading && /^H[2345]$/i.test(prevTitleHeading.tagName))
-            ? prevTitleHeading.textContent.trim()
-            : '';
-
-          chunks.forEach((chunkRows, cIdx) => {
-            if (cIdx > 0) {
-              const brk = document.createElement('div');
-              brk.className = 'html2pdf__page-break';
-              brk.style.cssText = 'page-break-before:always;break-before:page;height:0;margin:0;padding:0;';
-              frag.appendChild(brk);
-
-              const contHeader = document.createElement('div');
-              contHeader.style.cssText = 'display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0f172a;padding:6px 0 6px;margin:4px 0 8px;font-size:12px;font-weight:800;color:#0f172a;direction:rtl;';
-              const docTitleText = (typeof _currentDocTitle !== 'undefined' && _currentDocTitle)
-                ? _currentDocTitle
-                : (document.title || 'تقرير مصنع العاصمة للصناعات المتخصصة');
-              contHeader.innerHTML = `
-                <div>🏭 مصنع العاصمة للصناعات المتخصصة — <span style="color:#0f766e;">${sectionHeadingText || docTitleText}</span></div>
-                <div style="background:#e2e8f0;border:1px solid #0f172a;padding:2px 10px;border-radius:5px;font-weight:900;">
-                  صفحة ${cIdx + 1} من ${chunks.length}
-                </div>
-              `;
-              frag.appendChild(contHeader);
-            }
-
-            const newTbl = tbl.cloneNode(false);
-            newTbl.appendChild(thead.cloneNode(true));
-            const newTbody = document.createElement('tbody');
-            chunkRows.forEach(r => newTbody.appendChild(r));
-            newTbl.appendChild(newTbody);
-            if (tfoot && cIdx === chunks.length - 1) {
-              newTbl.appendChild(tfoot.cloneNode(true));
-            }
-            frag.appendChild(newTbl);
-          });
-
-          if (tbl.parentNode) {
-            tbl.parentNode.replaceChild(frag, tbl);
+        if (!rootEl.querySelector('[data-single-page-statement="1"]') && !rootEl.querySelector('.html2pdf__page-break')) {
+          const dataTables = tables.filter(tbl => tbl.tHead && tbl.tBodies && tbl.tBodies.length > 0 && tbl.tBodies[0].rows.length > 1);
+          const maxSinglePageRows = isLandscape ? 22 : 28;
+          if (dataTables.length === 1 && dataTables[0].tBodies[0].rows.length <= maxSinglePageRows) {
+            const mainWrap = rootEl.querySelector('.pdf-report-wrap') || rootEl.firstElementChild;
+            if (mainWrap) mainWrap.setAttribute('data-single-page-statement', '1');
           }
         }
 
@@ -1059,7 +1017,7 @@
 
       const styleEl = document.getElementById('page-orientation-style');
       if (styleEl) {
-        styleEl.textContent = `@page { size: ${landscape ? 'A4 landscape' : 'A4 portrait'}; margin: 7mm; }`;
+        styleEl.textContent = `@page { size: ${landscape ? 'A4 landscape' : 'A4 portrait'}; margin: 5mm; }`;
       }
 
       const loadingEl = document.getElementById('print-loading-indicator');

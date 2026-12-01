@@ -1035,7 +1035,7 @@ body.is-printing-mode #print-area {
 @media print {
   @page {
     size: A4 portrait;
-    margin: 8mm;
+    margin: 5mm;
   }
   html, body, body.is-printing-mode {
     background: #ffffff !important;
