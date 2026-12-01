@@ -448,9 +448,102 @@ function getVeneerDimensionBadgeHtml(lengthCm = 250, widthCm = 125) {
   const l = Number(lengthCm || 250);
   const w = Number(widthCm || 125);
   if (isStandardVeneerDimension(l, w)) {
-    return `<span class="badge" style="background:rgba(15,118,110,0.12);color:var(--primary);font-size:0.68rem;padding:2px 6px;">📏 125×250 سم (معتمد)</span>`;
+    return '';
   }
-  return `<span class="badge" style="background:#fef3c7;color:#b45309;border:1px solid #f59e0b;font-size:0.7rem;padding:2px 7px;font-weight:800;">📐 مقاس خاص: ${w}×${l} سم</span>`;
+  return `<span class="badge" style="background:#fef3c7;color:#b45309;border:1px solid #f59e0b;font-size:0.7rem;padding:1px 6px;font-weight:800;">(${w}×${l})</span>`;
+}
+
+function cleanGradeCodeShort(it) {
+  let raw = String(it?.gradeCode || it?.gradeName || '-').trim();
+  raw = raw.replace(/^جودة\s*/i, '').replace(/[()\[\]]/g, '').replace(/P-\s*C/gi, 'P-C').replace(/\s+/g, ' ').trim();
+  return raw || '-';
+}
+
+function formatCompactItemDimensionTag(lengthCm = 250, widthCm = 125) {
+  const l = Number(lengthCm || 250);
+  const w = Number(widthCm || 125);
+  if (isStandardVeneerDimension(l, w)) return '';
+  return `(${w}×${l})`;
+}
+
+function formatCompactOrderItemText(it, idx = 0, includePrice = false) {
+  const thk = it?.thicknessMm ?? 1.5;
+  const dir = it?.direction === 'sada' ? 'سدا' : 'قص';
+  const gr = cleanGradeCodeShort(it);
+  const dim = formatCompactItemDimensionTag(it?.lengthCm, it?.widthCm);
+  const qty = Number(it?.sheetsCount || 0);
+  const pricePart = includePrice && Number(it?.unitPrice || 0) > 0 ? ` × ${fmtNum(it.unitPrice, 2)} ج` : '';
+  return `${idx + 1}- ${thk} ${dir} ${gr}${dim ? ' ' + dim : ''} عدد ${qty}${pricePart}`;
+}
+
+function formatCompactOrderItemsHtml(items = [], opts = {}) {
+  const list = Array.isArray(items) ? items : [];
+  if (list.length === 0) return '-';
+  const includePrice = Boolean(opts.includePrice);
+  const showTotalAmt = Boolean(opts.showTotalAmt);
+  const orderStage = opts.orderStage || '';
+  const stockCheck = opts.stockCheck || null;
+  const isPdf = Boolean(opts.isPdf);
+
+  return list.map((it, idx) => {
+    const thk = it?.thicknessMm ?? 1.5;
+    const dir = it?.direction === 'sada' ? 'سدا' : 'قص';
+    const gr = cleanGradeCodeShort(it);
+    const dim = formatCompactItemDimensionTag(it?.lengthCm, it?.widthCm);
+    const qty = Number(it?.sheetsCount || 0);
+    const dSh = Math.max(0, Number(it?.dispatchedSheetsCount || 0));
+    const rSh = Math.max(0, qty - dSh);
+    const itSt = stockCheck?.itemStatuses?.[idx];
+
+    const priceHtml = includePrice && Number(it?.unitPrice || 0) > 0
+      ? ` <span style="color:#475569;font-size:0.72rem;">× ${fmtNum(it.unitPrice, 2)} ج${showTotalAmt ? ` = <strong>${fmtMoney(it.totalItemAmount || qty * Number(it.unitPrice || 0))}</strong>` : ''}</span>`
+      : '';
+    const partialHtml = (dSh > 0 && orderStage && orderStage !== 'completed')
+      ? ` <span style="color:#b45309;font-weight:800;font-size:0.68rem;">(محمّل ${fmtNum(dSh, 0)} / باقي ${fmtNum(rSh, 0)})</span>`
+      : '';
+    const stockHtml = (itSt && !itSt.alreadyDeducted)
+      ? (itSt.isCovered
+        ? ` <span class="badge badge-success" style="font-size:0.62rem;padding:1px 5px;">متوفر (${fmtNum(itSt.availSheets, 0)})</span>`
+        : ` <span class="badge badge-danger" style="font-size:0.62rem;padding:1px 5px;">⛔ عجز: ${fmtNum(itSt.deficitSheets, 0)}</span>`)
+      : '';
+
+    return `
+      <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:${isPdf ? '2px 0' : '2px 4px'};${!isPdf ? 'border-bottom:1px dashed rgba(148,163,184,0.22);font-size:0.74rem;' : ''}line-height:1.4;">
+        <span style="white-space:nowrap;"><strong>${idx + 1}-</strong> ${thk} ${dir}</span>
+        <span style="flex:1;text-align:center;font-weight:800;">${gr}${dim ? ` <span style="color:#b45309;font-weight:900;">${dim}</span>` : ''}</span>
+        <span style="white-space:nowrap;">عدد <strong>${qty}</strong>${priceHtml}${partialHtml}${stockHtml}</span>
+      </div>
+    `;
+  }).join('');
+}
+
+function buildCompactOrderInvoiceDescription(ord) {
+  if (!ord) return '';
+  const items = Array.isArray(ord.items) ? ord.items : [];
+  const itemsText = items.map((it, idx) => formatCompactOrderItemText(it, idx, true)).join(' | ');
+  const discAmt = Number(ord.discountAmount || 0);
+  return `فاتورة ${ord.orderNumber}: ${itemsText}${discAmt > 0 ? ' — خصم ' + fmtMoney(discAmt) : ''}`;
+}
+
+function formatCompactCarDispatchHtml(ord, isPdf = false) {
+  const car = ord?.carDispatchVoucher || null;
+  const dispatches = Array.isArray(ord?.carDispatches) && ord.carDispatches.length > 0
+    ? ord.carDispatches
+    : (car && car.carPlateNumber ? [car] : []);
+  if (dispatches.length === 0) {
+    return ord?.skipWarehouseDeduction ? 'طلبية قديمة بالحسابات فقط' : (isPdf ? '-' : '<span style="color:var(--text-muted);font-size:0.72rem;">لم تحمل بعد</span>');
+  }
+  const totDel = dispatches.reduce((s, d) => s + Number(d.palletsDeliveredCount || 0), 0);
+  const totRec = dispatches.reduce((s, d) => s + Number(d.palletsReceivedCount || 0), 0);
+  const plateStr = Array.from(new Set(dispatches.map(d => d.carPlateNumber).filter(Boolean))).join(' / ') || '-';
+  const driverStr = Array.from(new Set(dispatches.map(d => d.driverName).filter(Boolean))).join(' / ') || '-';
+  return `
+    <div style="line-height:1.45;">
+      <div><strong>سيارة ${plateStr}</strong>${dispatches.length > 1 ? ` <small>(${dispatches.length} نقلات)</small>` : ''}</div>
+      <div>${driverStr}</div>
+      <div>بالتات ${totDel} مسلم مستلم ${totRec}</div>
+    </div>
+  `;
 }
 
 function getPresetVeneerDimensions() {
@@ -1997,8 +2090,7 @@ function normalizeState(s) {
       if (linkedInv) {
         linkedInv.totalAmount = ord.netTotalAmount;
         linkedInv.remainingAmount = Math.max(0, +(ord.netTotalAmount - Number(linkedInv.paidAmount || 0)).toFixed(2));
-        const itemsSummary = ord.items.map(i => `${i.sheetsCount} قطعة (${i.thicknessMm}مم ${i.direction === 'sada' ? 'سدا' : 'قص'} - ${i.gradeName} [${formatVeneerDimensions(i.lengthCm, i.widthCm, false)}] × ${fmtNum(i.unitPrice || 0, 2)} ج)`).join(' + ');
-        linkedInv.description = `فاتورة الطلبية (${ord.orderNumber}): ${itemsSummary}${discAmt > 0 ? ' (شامل خصم ' + fmtMoney(discAmt) + ')' : ''}`;
+        linkedInv.description = buildCompactOrderInvoiceDescription(ord);
       }
     }
     // Completely separate pallets from veneer order statements
@@ -9160,29 +9252,14 @@ function renderProduction() {
                       ${ord.clientPhone ? `<br/><small style="color:var(--text-muted);font-size:0.68rem;">📞 ${ord.clientPhone}</small>` : ''}
                     </td>
                     <td>
-                      <div style="display:flex;flex-direction:column;gap:3px;">
-                        ${items.map((it, idx) => {
-                          const itSt = stockCheck?.itemStatuses?.[idx];
-                          const itDisp = Math.max(0, Number(it.dispatchedSheetsCount || 0));
-                          const itRem = Math.max(0, Number(it.sheetsCount || 0) - itDisp);
-                          return `
-                          <div style="font-size:0.74rem;background:var(--bg-elevated);padding:3px 6px;border-radius:5px;border-right:3px solid ${it.direction === 'sada' ? '#0284c7' : '#d97706'};">
-                            <strong>${idx + 1}.</strong> <strong>${it.thicknessMm} مم (${it.direction === 'sada' ? 'سدا' : 'قص'})</strong> × <strong>${it.gradeName}</strong>
-                            ${getVeneerDimensionBadgeHtml(it.lengthCm, it.widthCm)}
-                            — <strong>${fmtNum(it.sheetsCount, 0)} ق</strong>
-                            ${canSeeFinancialPrices() ? `× ${fmtNum(it.unitPrice, 2)} ج = <strong>${fmtMoney(it.totalItemAmount)}</strong>` : ''}
-                            ${itDisp > 0 && st !== 'completed' ? `
-                              <span class="badge" style="background:rgba(217,119,6,0.16);color:#b45309;border:1px solid #d97706;font-size:0.65rem;padding:1px 6px;margin-right:4px;font-weight:900;">
-                                🚚 محمّل: ${fmtNum(itDisp, 0)} ق | ⏳ باقي للعميل: ${fmtNum(itRem, 0)} ق
-                              </span>
-                            ` : ''}
-                            ${itSt && !itSt.alreadyDeducted ? (
-                              itSt.isCovered
-                                ? `<span class="badge badge-success" style="font-size:0.64rem;padding:1px 5px;margin-right:4px;">متوفر (${fmtNum(itSt.availSheets, 0)} ق)</span>`
-                                : `<span class="badge badge-danger" style="font-size:0.64rem;padding:1px 5px;margin-right:4px;">⛔ متاح: ${fmtNum(itSt.availSheets, 0)} | عجز: ${fmtNum(itSt.deficitSheets, 0)} ق</span>`
-                            ) : ''}
-                          </div>
-                        `;}).join('')}
+                      <div style="display:flex;flex-direction:column;gap:2px;">
+                        ${formatCompactOrderItemsHtml(items, {
+                          includePrice: canSeeFinancialPrices(),
+                          showTotalAmt: canSeeFinancialPrices(),
+                          orderStage: st,
+                          stockCheck,
+                          isPdf: false
+                        })}
                       </div>
                       <small style="color:var(--text-muted);display:block;margin-top:2px;font-size:0.7rem;">
                         الإجمالي: <strong>${fmtNum(ord.totalSheetsCount || items.reduce((s, i) => s + Number(i.sheetsCount || 0), 0), 0)} قطعة</strong>
@@ -9428,13 +9505,9 @@ function renderApprovals() {
                           </div>
                         ` : '';
                       })()}<br/>
-                      <small style="color:var(--text-muted);font-size:0.7rem;">
-                        ${items.map(i => {
-                          const dSh = Math.max(0, Number(i.dispatchedSheetsCount || 0));
-                          const rSh = Math.max(0, Number(i.sheetsCount || 0) - dSh);
-                          return `${i.thicknessMm}مم (${i.direction === 'sada' ? 'سدا' : 'قص'}) ${i.gradeName} [${formatVeneerDimensions(i.lengthCm, i.widthCm, false)}]: ${i.sheetsCount} ق${dSh > 0 && st !== 'completed' ? ` (محمل ${dSh} / باقي ${rSh})` : ''}`;
-                        }).join(' + ')}
-                      </small>
+                      <div style="margin-top:3px;">
+                        ${formatCompactOrderItemsHtml(items, { includePrice: false, orderStage: st, isPdf: false })}
+                      </div>
                     </td>
                     ${canSeeFinancialPrices() ? `
                     <td>
@@ -9458,13 +9531,13 @@ function renderApprovals() {
                         return `
                           <div style="display:flex;flex-direction:column;gap:4px;">
                             ${dispatches.map((d, dIdx) => `
-                              <div style="font-size:0.72rem;background:var(--bg-elevated);padding:3px 6px;border-radius:6px;border-right:3px solid #16a34a;display:flex;align-items:center;justify-content:space-between;gap:4px;">
-                                <div>
-                                  <strong>🚚 ${dispatches.length > 1 ? `نقلة ${d.tripNumber || (dIdx + 1)}: ` : ''}${d.carPlateNumber}</strong>
-                                  ${d.loadedSheetsCount ? `<span style="color:#15803d;font-weight:800;">(${fmtNum(d.loadedSheetsCount, 0)} ق)</span>` : ''}
-                                  <br/><small style="color:var(--text-muted);">${d.driverName || ''} | 📅 ${d.dispatchDate || ord.date}</small>
+                              <div style="font-size:0.72rem;background:var(--bg-elevated);padding:4px 6px;border-radius:6px;border-right:3px solid #16a34a;display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                                <div style="line-height:1.4;">
+                                  <div><strong>سيارة ${d.carPlateNumber || '-'}</strong>${dispatches.length > 1 ? ` <small>(نقلة ${d.tripNumber || (dIdx + 1)})</small>` : ''}</div>
+                                  <div>${d.driverName || '-'}</div>
+                                  <div style="color:#b45309;font-weight:800;">بالتات ${d.palletsDeliveredCount ?? 0} مسلم مستلم ${d.palletsReceivedCount ?? 0}</div>
                                 </div>
-                                <div style="display:flex;gap:3px;">
+                                <div style="display:flex;gap:3px;flex-shrink:0;">
                                   <button type="button" class="btn btn-sm btn-outline" style="padding:1px 5px;font-size:0.66rem;" onclick="printVehicleDispatchVoucher('${ord.id}', null, ${dIdx})" title="طباعة إذن هذه النقلة">🖨️</button>
                                   ${canEditLoadedCarDispatchStatement(currentUser) ? `
                                     <button type="button" class="btn btn-sm" style="background:#0284c7;color:#fff;padding:1px 5px;font-size:0.66rem;font-weight:900;" onclick="openEditLoadedVehicleDispatchModal('${ord.id}', ${dIdx})" title="تعديل بيان تحميل هذه النقلة (للشركاء فقط)">✏️</button>
@@ -9472,10 +9545,6 @@ function renderApprovals() {
                                 </div>
                               </div>
                             `).join('')}
-                            <div>
-                              <span class="badge badge-warning">🪵 مسلم: ${totDelPlt}</span>
-                              ${totRecPlt > 0 ? `<span class="badge badge-success">مستلم: ${totRecPlt}</span>` : ''}
-                            </div>
                           </div>
                         `;
                       })()}
@@ -14134,7 +14203,6 @@ function submitAccountantRelease(e, orderId) {
   // NOTE: Stock is NOT deducted at accountant release; it remains in the warehouse marked as "مباع منه" until submitVehicleDispatchVoucher (إذن خروج السيارة) is executed!
 
   // Record the official sales invoice in client's financial transactions
-  const itemsSummary = (ord.items || []).map(i => `${i.sheetsCount} قطعة (${i.thicknessMm}مم ${i.direction === 'sada' ? 'سدا' : 'قص'} - ${i.gradeName} [${formatVeneerDimensions(i.lengthCm, i.widthCm, false)}])`).join(' + ');
   state.financialTransactions.unshift({
     id: uid('fin'),
     voucherNo: `INV-${ord.orderNumber}`,
@@ -14144,7 +14212,7 @@ function submitAccountantRelease(e, orderId) {
     typeLabel: 'فاتورة مبيعات طلبية قشرة',
     partnerId: ord.clientId,
     partnerName: ord.clientName,
-    description: `فاتورة الطلبية (${ord.orderNumber}): ${itemsSummary}${ord.discountAmount > 0 ? ' (شامل خصم ' + fmtMoney(ord.discountAmount) + ')' : ''}`,
+    description: buildCompactOrderInvoiceDescription(ord),
     totalAmount: netTotal,
     paidAmount,
     remainingAmount: Math.max(0, remainingDebt),
@@ -16059,17 +16127,13 @@ function openClientFullHistoryModal(clientId, activeSection = 'all') {
                           </td>
                           <td>${o.date}</td>
                           <td>
-                            ${items.map(i => {
-                              const dSh = Math.max(0, Number(i.dispatchedSheetsCount || 0));
-                              const rSh = Math.max(0, Number(i.sheetsCount || 0) - dSh);
-                              return `<div style="font-size:0.73rem;">• ${i.thicknessMm}مم (${i.direction === 'sada' ? 'سدا' : 'قص'}) × ${i.gradeName} <span style="color:var(--accent);">[${formatVeneerDimensions(i.lengthCm, i.widthCm, false)}]</span>: <strong>${i.sheetsCount} ق</strong> × ${i.unitPrice} ج = ${fmtMoney(i.totalItemAmount)}${dSh > 0 && (o.stage || o.status) !== 'completed' ? ` <strong style="color:#b45309;">(محمّل: ${dSh} ق | باقي: ${rSh} ق)</strong>` : ''}</div>`;
-                            }).join('')}
+                            ${formatCompactOrderItemsHtml(items, { includePrice: true, showTotalAmt: true, orderStage: o.stage || o.status, isPdf: false })}
                           </td>
                           <td>${fmtMoney(o.subtotalAmount || o.netTotalAmount || 0)}</td>
                           <td style="color:var(--danger);">-${fmtMoney(o.discountAmount || 0)}</td>
                           <td><strong style="color:var(--primary);">${fmtMoney(o.netTotalAmount || 0)}</strong></td>
                           <td>
-                            ${car ? `<strong>${car.carPlateNumber}</strong>${ols.dispatchesCount > 1 ? ` <small>(${ols.dispatchesCount} نقلات)</small>` : ''}<br/><small>بالتات: ${car.palletsDeliveredCount}</small>` : '-'}
+                            ${formatCompactCarDispatchHtml(o, false)}
                           </td>
                           <td>
                             <div style="display:flex;flex-wrap:wrap;gap:3px;">
@@ -22025,27 +22089,17 @@ function printClientFullStatement(clientId) {
         </thead>
         <tbody>
           ${m.orders.map(o => {
-            const car = o.carDispatchVoucher || {};
-            const itemsLines = (o.items || []).map(i => {
-              const rawGr = String(i.gradeCode || i.gradeName || '-').replace(/[()\[\]]/g, ' ').replace(/P-\s*C/gi, 'P-C').replace(/\s+/g, ' ').trim();
-              const dirTxt = i.direction === 'sada' ? 'اتجاه سدا' : 'اتجاه قص';
-              const dimTxt = formatVeneerDimensions(i.lengthCm, i.widthCm, false).replace(/[()\[\]]/g, '');
-              return `<div style="padding:2px 0;">تخانة ${i.thicknessMm} مم ${dirTxt} — ${rawGr} — مقاس ${dimTxt} — عدد ${i.sheetsCount} قطعة</div>`;
-            }).join('');
+            const itemsLines = formatCompactOrderItemsHtml(o.items || [], { includePrice: false, isPdf: true });
             return `
             <tr>
-              <td style="border:1.5px solid #000;padding:6px 4px;font-weight:800;text-align:center;direction:ltr;white-space:nowrap;">${o.orderNumber}</td>
-              <td style="border:1.5px solid #000;padding:6px 4px;font-weight:700;text-align:center;direction:ltr;white-space:nowrap;">${o.date || '-'}</td>
-              <td style="border:1.5px solid #000;padding:6px 6px;text-align:right;line-height:1.5;">${itemsLines || '-'}</td>
-              <td style="border:1.5px solid #000;padding:6px 4px;text-align:center;line-height:1.5;">
-                ${car.carPlateNumber ? `
-                  <div>سيارة رقم <strong>${car.carPlateNumber}</strong></div>
-                  <div>السائق ${car.driverName || '-'}</div>
-                  <div>بالتات مسلم ${car.palletsDeliveredCount ?? 0} | مستلم ${car.palletsReceivedCount ?? 0}</div>
-                ` : (o.skipWarehouseDeduction ? 'طلبية قديمة بالحسابات فقط' : '-')}
+              <td style="border:1.5px solid #000;padding:5px 4px;font-weight:800;text-align:center;direction:ltr;white-space:nowrap;font-size:11.5px;">${o.orderNumber}</td>
+              <td style="border:1.5px solid #000;padding:5px 4px;font-weight:700;text-align:center;direction:ltr;white-space:nowrap;font-size:11.5px;">${o.date || '-'}</td>
+              <td style="border:1.5px solid #000;padding:5px 8px;text-align:right;line-height:1.45;">${itemsLines || '-'}</td>
+              <td style="border:1.5px solid #000;padding:5px 4px;text-align:center;line-height:1.45;font-size:11.5px;">
+                ${formatCompactCarDispatchHtml(o, true)}
               </td>
-              <td style="border:1.5px solid #000;padding:6px 4px;text-align:center;font-weight:700;">${fmtMoney(o.discountAmount || 0)}</td>
-              <td style="border:1.5px solid #000;padding:6px 4px;text-align:center;font-weight:900;">${fmtMoney(o.netTotalAmount || 0)}</td>
+              <td style="border:1.5px solid #000;padding:5px 4px;text-align:center;font-weight:700;">${fmtMoney(o.discountAmount || 0)}</td>
+              <td style="border:1.5px solid #000;padding:5px 4px;text-align:center;font-weight:900;">${fmtMoney(o.netTotalAmount || 0)}</td>
             </tr>
           `;}).join('')}
         </tbody>
@@ -22055,39 +22109,39 @@ function printClientFullStatement(clientId) {
         <div style="margin:12px 0 6px;font-size:14px;font-weight:900;color:#000;text-align:right;">
           ثانياً — بيان الرصيد الافتتاحي والفواتير والدفعات المسددة
         </div>
-        <table style="width:100%;table-layout:fixed;border-collapse:collapse;margin-bottom:16px;font-size:12px;direction:rtl;">
+        <table style="width:100%;table-layout:fixed;border-collapse:collapse;margin-bottom:16px;font-size:11.5px;direction:rtl;">
           <thead>
             <tr style="background:#e2e8f0;">
-              <th style="width:15%;border:1.5px solid #000;padding:5px 4px;text-align:center;font-weight:900;">رقم المستند</th>
-              <th style="width:12%;border:1.5px solid #000;padding:5px 4px;text-align:center;font-weight:900;">التاريخ</th>
+              <th style="width:17%;border:1.5px solid #000;padding:5px 3px;text-align:center;font-weight:900;">رقم المستند</th>
+              <th style="width:11%;border:1.5px solid #000;padding:5px 3px;text-align:center;font-weight:900;">التاريخ</th>
               <th style="width:41%;border:1.5px solid #000;padding:5px 6px;text-align:right;font-weight:900;">البيان والتفاصيل</th>
-              <th style="width:11%;border:1.5px solid #000;padding:5px 4px;text-align:center;font-weight:900;">إجمالي الفاتورة</th>
-              <th style="width:11%;border:1.5px solid #000;padding:5px 4px;text-align:center;font-weight:900;">المدفوع والمحصل</th>
-              <th style="width:10%;border:1.5px solid #000;padding:5px 4px;text-align:center;font-weight:900;">المتبقي</th>
+              <th style="width:11%;border:1.5px solid #000;padding:5px 3px;text-align:center;font-weight:900;">إجمالي الفاتورة</th>
+              <th style="width:10%;border:1.5px solid #000;padding:5px 3px;text-align:center;font-weight:900;">المدفوع والمحصل</th>
+              <th style="width:10%;border:1.5px solid #000;padding:5px 3px;text-align:center;font-weight:900;">المتبقي</th>
             </tr>
           </thead>
           <tbody>
             ${openAbs > 0 ? `
               <tr style="background:#fef3c7;font-weight:800;">
-                <td style="border:1.5px solid #000;padding:5px 4px;text-align:center;">رصيد افتتاحي</td>
-                <td style="border:1.5px solid #000;padding:5px 4px;text-align:center;direction:ltr;">${pt.openingBalanceDate || '-'}</td>
+                <td style="border:1.5px solid #000;padding:5px 3px;text-align:center;">رصيد افتتاحي</td>
+                <td style="border:1.5px solid #000;padding:5px 3px;text-align:center;direction:ltr;">${pt.openingBalanceDate || '-'}</td>
                 <td style="border:1.5px solid #000;padding:5px 6px;text-align:right;">
                   ${openDir === 'credit' ? 'رصيد افتتاحي سابق دائن لصالح العميل' : 'رصيد افتتاحي سابق مدين على العميل'}
                   ${pt.openingBalanceNotes ? ' — ' + pt.openingBalanceNotes : ''}
                 </td>
-                <td style="border:1.5px solid #000;padding:5px 4px;text-align:center;">${openDir === 'debit' ? fmtMoney(openAbs) : fmtMoney(0)}</td>
-                <td style="border:1.5px solid #000;padding:5px 4px;text-align:center;">${openDir === 'credit' ? fmtMoney(openAbs) : fmtMoney(0)}</td>
-                <td style="border:1.5px solid #000;padding:5px 4px;text-align:center;">${fmtMoney(openAbs)}</td>
+                <td style="border:1.5px solid #000;padding:5px 3px;text-align:center;">${openDir === 'debit' ? fmtMoney(openAbs) : fmtMoney(0)}</td>
+                <td style="border:1.5px solid #000;padding:5px 3px;text-align:center;">${openDir === 'credit' ? fmtMoney(openAbs) : fmtMoney(0)}</td>
+                <td style="border:1.5px solid #000;padding:5px 3px;text-align:center;">${fmtMoney(openAbs)}</td>
               </tr>
             ` : ''}
             ${clientTxs.map(tx => `
               <tr>
-                <td style="border:1.5px solid #000;padding:5px 4px;text-align:center;font-weight:800;direction:ltr;white-space:nowrap;">${tx.voucherNo || '-'}</td>
-                <td style="border:1.5px solid #000;padding:5px 4px;text-align:center;direction:ltr;white-space:nowrap;">${tx.date || '-'}</td>
-                <td style="border:1.5px solid #000;padding:5px 6px;text-align:right;">${(tx.description || tx.typeLabel || '-').replace(/[()\[\]]/g, ' ')}</td>
-                <td style="border:1.5px solid #000;padding:5px 4px;text-align:center;font-weight:700;">${fmtMoney(tx.totalAmount || 0)}</td>
-                <td style="border:1.5px solid #000;padding:5px 4px;text-align:center;font-weight:800;color:#15803d;">${fmtMoney(tx.paidAmount || 0)}</td>
-                <td style="border:1.5px solid #000;padding:5px 4px;text-align:center;font-weight:800;">${fmtMoney(tx.remainingAmount || 0)}</td>
+                <td style="border:1.5px solid #000;padding:5px 3px;text-align:center;font-weight:800;direction:ltr;white-space:nowrap;font-size:10.5px;">${tx.voucherNo || '-'}</td>
+                <td style="border:1.5px solid #000;padding:5px 3px;text-align:center;direction:ltr;white-space:nowrap;font-size:10.5px;">${tx.date || '-'}</td>
+                <td style="border:1.5px solid #000;padding:5px 6px;text-align:right;line-height:1.45;">${(tx.description || tx.typeLabel || '-')}</td>
+                <td style="border:1.5px solid #000;padding:5px 3px;text-align:center;font-weight:700;">${fmtMoney(tx.totalAmount || 0)}</td>
+                <td style="border:1.5px solid #000;padding:5px 3px;text-align:center;font-weight:800;color:#15803d;">${fmtMoney(tx.paidAmount || 0)}</td>
+                <td style="border:1.5px solid #000;padding:5px 3px;text-align:center;font-weight:800;">${fmtMoney(tx.remainingAmount || 0)}</td>
               </tr>
             `).join('')}
           </tbody>
@@ -22736,7 +22790,7 @@ function printAllProductionOrdersReportPdf() {
             <td>${o.date || fmtDate(o.createdAt)}</td>
             <td><strong>${o.clientName}</strong> (${o.clientCode || 'CL'})</td>
             <td style="text-align:right;">
-              ${(o.items || []).map(it => `${it.thicknessMm}مم (${it.direction === 'sada' ? 'سدا' : 'قص'}) × ${it.gradeName} [${formatVeneerDimensions(it.lengthCm, it.widthCm, false)}]: <strong>${it.sheetsCount} قطعة</strong>${showPrices ? ' × ' + fmtNum(it.unitPrice, 2) + ' ج' : ''}`).join('<br/>')}
+              ${formatCompactOrderItemsHtml(o.items || [], { includePrice: showPrices, isPdf: true })}
             </td>
             <td>
               <strong>${fmtNum(o.totalSheetsCount || 0, 0)} قطعة</strong>
@@ -22798,8 +22852,8 @@ function printAllApprovalsDispatchReportPdf() {
                 <td><strong>${fmtMoney(o.netTotalAmount || 0)}</strong></td>
                 <td>مدفوع: ${fmtMoney(o.financialSettlement?.paidAmount || 0)}<br/>متبقي: ${fmtMoney(o.financialSettlement?.remainingDebt || 0)}</td>
               ` : ''}
-              <td>${car.carPlateNumber ? `سيارة: <strong>${car.carPlateNumber}</strong><br/>سائق: ${car.driverName || '-'}` : 'لم تحمل بعد'}</td>
-              <td>مسلم: ${car.palletsDeliveredCount || 0} | مستلم: ${car.palletsReceivedCount || 0}</td>
+              <td>${formatCompactCarDispatchHtml(o, true)}</td>
+              <td>بالتات ${car.palletsDeliveredCount || 0} مسلم مستلم ${car.palletsReceivedCount || 0}</td>
               <td>${o.stage === 'completed' ? '✅ مكتمل' : o.stage === 'ready_for_car_dispatch' ? '🚚 جاهز للسيارة' : '💳 بانتظار المحاسب'}</td>
             </tr>
           `;
@@ -23984,8 +24038,7 @@ function syncOrderLinkedFinancialInvoice(ord, oldOrderNumber = '', nowIso = '') 
   const now = nowIso || getMonotonicIso(ord.updatedAt);
   const net = Number(ord.netTotalAmount || 0);
   const oldNum = oldOrderNumber || ord.orderNumber;
-  const itemsSummary = (ord.items || []).map(i => `${i.sheetsCount} قطعة (${i.thicknessMm}مم ${i.direction === 'sada' ? 'سدا' : 'قص'} - ${i.gradeName} [${formatVeneerDimensions(i.lengthCm, i.widthCm, false)}] × ${fmtNum(i.unitPrice || 0, 2)} ج)`).join(' + ');
-  const desc = `فاتورة الطلبية (${ord.orderNumber}): ${itemsSummary}${ord.discountAmount > 0 ? ' (شامل خصم ' + fmtMoney(ord.discountAmount) + ')' : ''}`;
+  const desc = buildCompactOrderInvoiceDescription(ord);
 
   const matchingTxs = (state.financialTransactions || []).filter(tx => {
     if (tx.type !== 'sales_invoice') return false;
