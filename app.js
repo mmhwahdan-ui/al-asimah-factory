@@ -20017,21 +20017,25 @@ async function generateCurrentReportPdfBlobAndUpload() {
     if (!pdfObj) return null;
 
     const pdfBlob = pdfObj.output('blob');
-    const pdfFile = new File([pdfBlob], safeName, { type: 'application/pdf' });
+    const pdfFile = new File([pdfBlob], safeName, { type: 'application/pdf', lastModified: Date.now() });
     let uploadedUrl = '';
 
-    try {
-      const dataUri = pdfObj.output('datauristring');
-      const upRes = await fetch('/api/upload-pdf', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ filename: safeName, pdfBase64: dataUri })
-      });
-      if (upRes.ok) {
-        const upJson = await upRes.json();
-        if (upJson && upJson.pdfUrl) uploadedUrl = upJson.pdfUrl;
-      }
-    } catch (_) {}
+    // Only attempt local /api/upload-pdf when running on a local Node server (skip on GitHub Pages to avoid delay/404!)
+    const isLocalHost = location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.hostname.startsWith('192.168.');
+    if (isLocalHost) {
+      try {
+        const dataUri = pdfObj.output('datauristring');
+        const upRes = await fetch('/api/upload-pdf', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ filename: safeName, pdfBase64: dataUri })
+        });
+        if (upRes.ok) {
+          const upJson = await upRes.json();
+          if (upJson && upJson.pdfUrl) uploadedUrl = upJson.pdfUrl;
+        }
+      } catch (_) {}
+    }
 
     _cachedGeneratedPdfFile = pdfFile;
     _cachedGeneratedPdfBlob = pdfBlob;
@@ -20134,18 +20138,48 @@ function saveUserWhatsAppPhone(userId, phoneVal) {
   syncToServerAndCloud();
 }
 
+function extractCleanReportDetailsForWhatsApp() {
+  const contentEl = document.getElementById('print-document-content');
+  if (!contentEl) return '';
+  const rawText = String(contentEl.innerText || contentEl.textContent || '');
+  const rawLines = rawText
+    .split(/\r?\n/)
+    .map(l => l.replace(/\s+/g, ' ').trim())
+    .filter(l => l.length >= 2 && !/^[-_=•|—]+$/.test(l));
+
+  // Deduplicate adjacent identical lines and keep concise key summary lines (without any URLs!)
+  const cleanLines = [];
+  const seen = new Set();
+  for (const line of rawLines) {
+    if (/https?:\/\//i.test(line)) continue;
+    if (line.includes('توقيع المدير') || line.includes('توقيع المستلم') || line.includes('توقيع المحاسب') || line.includes('.......')) continue;
+    if (seen.has(line)) continue;
+    seen.add(line);
+    cleanLines.push(line);
+    if (cleanLines.length >= 16) break;
+  }
+  if (cleanLines.length === 0) return '';
+  let summary = cleanLines.map(l => `• ${l}`).join('\n');
+  if (summary.length > 1100) {
+    summary = summary.slice(0, 1095) + '...';
+  }
+  return summary;
+}
+
 function buildWhatsAppReportMessageText(recipientName = '', formatType = 'pdf') {
   const factoryName = state?.factoryInfo?.name || 'مصنع العاصمة للصناعات المتخصصة';
   const docTitle = _lastPrintDocumentTitle || 'تقرير رسمي';
   const senderName = currentUser ? `${currentUser.name}` : 'إدارة المصنع';
   const greet = recipientName ? `تحية طيبة أ/ ${recipientName}،\n` : 'تحية طيبة،\n';
-  const fmtLabel = formatType === 'image' ? 'صورة عالية الدقة (PNG)' : 'تقرير (PDF)';
+  const fmtLabel = formatType === 'image' ? 'صورة عالية الدقة (PNG)' : 'ملف PDF';
+  const detailsBlock = extractCleanReportDetailsForWhatsApp();
   return (
     `🏭 *${factoryName}*\n` +
     `${greet}` +
-    `📄 مرفق لسيادتكم ${fmtLabel}: *${docTitle}*\n` +
+    `📄 مرفق لسيادتكم (${fmtLabel}): *${docTitle}*\n` +
     `📅 التاريخ: ${todayStr()}\n` +
-    `👤 مرسل بواسطة: ${senderName}`
+    `👤 مرسل بواسطة: ${senderName}` +
+    (detailsBlock ? `\n\n📋 *ملخص وتفاصيل التقرير:*\n${detailsBlock}` : '')
   );
 }
 
@@ -20163,6 +20197,38 @@ async function tryNativeShareFile(file, safeName = '', msgText = '') {
   }
   if (!canShareFiles) return { shared: false, aborted: false };
 
+  const isPdfFile = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || safeName || '');
+
+  // On Android/iOS WhatsApp, sharing { files: [pdf], text: longText } often causes WhatsApp to drop the PDF attachment and keep only the text!
+  // For PDFs, copy the detailed message to clipboard silently and share { files: [file] } cleanly so the PDF file is 100% attached!
+  if (isPdfFile) {
+    try {
+      if (msgText && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(msgText).catch(() => {});
+      }
+    } catch (_) {}
+    try {
+      await navigator.share({
+        files: [file],
+        title: safeName || file.name
+      });
+      return { shared: true, aborted: false };
+    } catch (errPdf1) {
+      if (errPdf1 && errPdf1.name === 'AbortError') {
+        return { shared: false, aborted: true };
+      }
+      try {
+        await navigator.share({ files: [file] });
+        return { shared: true, aborted: false };
+      } catch (errPdf2) {
+        if (errPdf2 && errPdf2.name === 'AbortError') {
+          return { shared: false, aborted: true };
+        }
+        return { shared: false, aborted: false };
+      }
+    }
+  }
+
   try {
     await navigator.share({
       files: [file],
@@ -20174,7 +20240,6 @@ async function tryNativeShareFile(file, safeName = '', msgText = '') {
     if (err1 && err1.name === 'AbortError') {
       return { shared: false, aborted: true };
     }
-    // Fallback for mobile browsers/WebViews that only accept { files } without text/title
     try {
       await navigator.share({ files: [file] });
       return { shared: true, aborted: false };
@@ -20552,6 +20617,9 @@ function openWhatsAppPdfShareModal(presetPhone = '', presetRecipientName = '', d
             <button type="button" onclick="downloadInPageImageFile()" style="background:#0284c7;color:#fff;border:none;padding:5px 11px;border-radius:6px;font-weight:800;font-size:0.76rem;cursor:pointer;font-family:'Cairo',sans-serif;">
               📥 تحميل الصورة (PNG)
             </button>
+            <button type="button" onclick="downloadInPagePdfFile()" style="background:#7c3aed;color:#fff;border:none;padding:5px 11px;border-radius:6px;font-weight:800;font-size:0.76rem;cursor:pointer;font-family:'Cairo',sans-serif;">
+              📥 تحميل ملف PDF
+            </button>
           </div>
         </div>
         <div style="max-height:190px;overflow-y:auto;border:1px solid #cbd5e1;border-radius:8px;background:#ffffff;padding:6px;text-align:center;">
@@ -20561,18 +20629,18 @@ function openWhatsAppPdfShareModal(presetPhone = '', presetRecipientName = '', d
 
       <!-- Quick Action 1: Direct Native Share (Image PNG + PDF) -->
       <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(230px, 1fr));gap:8px;margin-bottom:14px;">
-        <button type="button" onclick="shareGeneratedImageFileDirectly()" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;border:none;padding:11px 14px;border-radius:10px;font-weight:900;font-size:0.88rem;cursor:pointer;font-family:'Cairo',sans-serif;display:flex;align-items:center;justify-content:center;gap:6px;box-shadow:0 4px 12px rgba(2,132,199,0.35);">
+        <button type="button" class="wa-img-action-btn" onclick="shareGeneratedImageFileDirectly()" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;border:none;padding:11px 14px;border-radius:10px;font-weight:900;font-size:0.88rem;cursor:pointer;font-family:'Cairo',sans-serif;display:flex;align-items:center;justify-content:center;gap:6px;box-shadow:0 4px 12px rgba(2,132,199,0.35);">
           ${getWhatsAppSvgIconHtml(18)}
           <span>🖼️ مشاركة وإرفاق التقرير كـ (صورة PNG) عبر واتساب</span>
         </button>
-        <button type="button" onclick="shareGeneratedPdfFileDirectly()" style="background:linear-gradient(135deg,#16a34a,#15803d);color:#fff;border:none;padding:11px 14px;border-radius:10px;font-weight:900;font-size:0.88rem;cursor:pointer;font-family:'Cairo',sans-serif;display:flex;align-items:center;justify-content:center;gap:6px;box-shadow:0 4px 12px rgba(22,163,74,0.35);">
+        <button type="button" class="wa-pdf-action-btn" disabled onclick="shareGeneratedPdfFileDirectly()" style="opacity:0.65;background:linear-gradient(135deg,#16a34a,#15803d);color:#fff;border:none;padding:11px 14px;border-radius:10px;font-weight:900;font-size:0.88rem;cursor:pointer;font-family:'Cairo',sans-serif;display:flex;align-items:center;justify-content:center;gap:6px;box-shadow:0 4px 12px rgba(22,163,74,0.35);">
           ${getWhatsAppSvgIconHtml(18)}
           <span>📄 مشاركة وإرفاق التقرير كـ (ملف PDF) عبر واتساب</span>
         </button>
-        <button type="button" onclick="sendImageToAllSystemUsersWhatsApp()" style="background:linear-gradient(135deg,#0e7490,#155e75);color:#fff;border:none;padding:10px 14px;border-radius:10px;font-weight:900;font-size:0.84rem;cursor:pointer;font-family:'Cairo',sans-serif;">
+        <button type="button" class="wa-img-action-btn" onclick="sendImageToAllSystemUsersWhatsApp()" style="background:linear-gradient(135deg,#0e7490,#155e75);color:#fff;border:none;padding:10px 14px;border-radius:10px;font-weight:900;font-size:0.84rem;cursor:pointer;font-family:'Cairo',sans-serif;">
           🖼️📢 إرسال التقرير (صورة PNG) لجميع مستخدمي النظام
         </button>
-        <button type="button" onclick="sendPdfToAllSystemUsersWhatsApp()" style="background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff;border:none;padding:10px 14px;border-radius:10px;font-weight:900;font-size:0.84rem;cursor:pointer;font-family:'Cairo',sans-serif;">
+        <button type="button" class="wa-pdf-action-btn" disabled onclick="sendPdfToAllSystemUsersWhatsApp()" style="opacity:0.65;background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff;border:none;padding:10px 14px;border-radius:10px;font-weight:900;font-size:0.84rem;cursor:pointer;font-family:'Cairo',sans-serif;">
           📄📢 إرسال التقرير (ملف PDF) لجميع مستخدمي النظام
         </button>
       </div>
@@ -20658,6 +20726,13 @@ function openWhatsAppPdfShareModal(presetPhone = '', presetRecipientName = '', d
     }
   };
 
+  const unlockPdfButtons = () => {
+    document.querySelectorAll('#wa-pdf-share-overlay .wa-pdf-action-btn').forEach(btn => {
+      btn.disabled = false;
+      btn.style.opacity = '1';
+    });
+  };
+
   // Sequentially pre-generate Image and PDF (prioritizing the clicked mode first so there is zero DOM conflict!)
   (async () => {
     let imgRes = null;
@@ -20667,18 +20742,24 @@ function openWhatsAppPdfShareModal(presetPhone = '', presetRecipientName = '', d
       showImgPreviewInModal(imgRes);
       const statusEl1 = document.getElementById('wa-pdf-status-box');
       if (statusEl1 && imgRes?.file) {
-        statusEl1.innerHTML = `✅ <strong>صورة التقرير (${imgRes.safeName}) جاهزة الآن!</strong> اضغط على زر الإرسال أدناه لإرفاقها عبر الواتساب مباشرة.`;
+        statusEl1.innerHTML = `✅ <strong>صورة التقرير (${imgRes.safeName}) جاهزة الآن!</strong> (جاري تجهيز ملف الـ PDF في الخلفية...)`;
       }
       pdfRes = await generateCurrentReportPdfBlobAndUpload().catch(() => null);
+      unlockPdfButtons();
     } else {
       pdfRes = await generateCurrentReportPdfBlobAndUpload().catch(() => null);
+      unlockPdfButtons();
+      const statusElPdf = document.getElementById('wa-pdf-status-box');
+      if (statusElPdf && pdfRes?.file) {
+        statusElPdf.innerHTML = `✅ <strong>ملف الـ PDF (${pdfRes.safeName}) جاهز الآن للإرفاق المباشر في الواتساب!</strong> اضغط زر الإرسال لإرفاق الملف (مع تفاصيل التقرير كاملة بدون أي روابط).`;
+      }
       imgRes = await generateCurrentReportImageBlob().catch(() => null);
       showImgPreviewInModal(imgRes);
     }
     const statusEl = document.getElementById('wa-pdf-status-box');
     if (!statusEl) return;
     if (imgRes?.file || pdfRes?.file) {
-      statusEl.innerHTML = `✅ التقرير جاهز الآن للإرسال عبر الواتساب كـ <strong>صورة عالية الدقة (${imgRes?.safeName || 'PNG'})</strong> أو كـ <strong>ملف PDF (${pdfRes?.safeName || 'PDF'})</strong> لأي مستخدم أو عميل!`;
+      statusEl.innerHTML = `✅ جاهز للإرسال الآن: <strong>ملف PDF (${pdfRes?.safeName || 'PDF'})</strong> أو <strong>صورة عالية الدقة (${imgRes?.safeName || 'PNG'})</strong> — على الموبايل يُرفق الملف مباشرة داخل واتساب، وعلى الكمبيوتر يُحمّل الملف تلقائياً مع رسالة تفاصيل كاملة بدون روابط.`;
     } else {
       statusEl.innerHTML = `✅ التقرير جاهز للإرسال عبر الواتساب كصورة أو ملف PDF.`;
     }
