@@ -1664,3 +1664,123 @@ body.is-printing-mode #print-area {
   border: 1px solid #fca5a5;
   box-shadow: 0 0 10px rgba(220, 38, 38, 0.45);
 }
+
+/* ============================================================================
+   v118: SYSTEM-WIDE FULL-SCREEN EDGE-TO-EDGE MODE & NO-SCROLLBAR UX
+   ============================================================================ */
+@media screen {
+  html,
+  body,
+  .sidebar-nav,
+  .modal-backdrop,
+  .table-responsive,
+  .matrix-wrapper {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar,
+  .sidebar-nav::-webkit-scrollbar,
+  .modal-backdrop::-webkit-scrollbar,
+  .table-responsive::-webkit-scrollbar,
+  .matrix-wrapper::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+    display: none;
+  }
+
+  /* Remove nested inner vertical scrollbars on all tables across the system */
+  .table-responsive {
+    max-height: none !important;
+    overflow-y: visible !important;
+  }
+
+  /* Make all data/workspace modals open Full-Screen edge-to-edge */
+  .modal-backdrop:has(.modal-box:not([style*="440px"]):not([style*="480px"]):not([style*="520px"]):not([style*="560px"]):not([style*="580px"])) {
+    padding: 0 !important;
+    align-items: flex-start !important;
+    justify-content: stretch !important;
+    overflow-y: auto !important;
+  }
+  .modal-box:not([style*="440px"]):not([style*="480px"]):not([style*="520px"]):not([style*="560px"]):not([style*="580px"]) {
+    width: 100vw !important;
+    max-width: 100vw !important;
+    min-height: 100vh !important;
+    min-height: 100dvh !important;
+    max-height: none !important;
+    border-radius: 0 !important;
+    border: none !important;
+    margin: 0 !important;
+    padding: 10px 14px 28px 14px !important;
+    overflow: visible !important;
+  }
+
+  .desktop-sidebar-toggle-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 10px;
+    border-radius: 9px;
+    border: 1.5px solid var(--border-color);
+    background: var(--bg-elevated);
+    color: var(--text-main);
+    font-size: 0.78rem;
+    font-weight: 800;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.16s ease;
+  }
+  .desktop-sidebar-toggle-btn:hover {
+    border-color: var(--primary);
+    color: var(--primary);
+  }
+  .desktop-sidebar-toggle-btn.active {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: #fff;
+  }
+}
+
+@media screen and (min-width: 961px) {
+  .sidebar {
+    width: 242px;
+  }
+  .app-layout.desktop-sidebar-collapsed .sidebar {
+    display: none !important;
+  }
+  .app-layout.desktop-sidebar-collapsed .main-area {
+    width: 100vw;
+    max-width: 100vw;
+  }
+  .content-container {
+    padding: 8px 10px 24px 10px;
+  }
+  .card {
+    padding: 12px 14px;
+    margin-bottom: 12px;
+  }
+  .table-responsive,
+  .matrix-wrapper {
+    overflow-x: hidden !important;
+    width: 100% !important;
+  }
+  table {
+    width: 100% !important;
+    max-width: 100% !important;
+    font-size: 0.74rem;
+  }
+  th, td {
+    padding: 4px 5px;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+  }
+  th {
+    font-size: 0.72rem;
+  }
+}
+
+@media screen and (max-width: 960px) {
+  .desktop-only-sidebar-btn {
+    display: none !important;
+  }
+}

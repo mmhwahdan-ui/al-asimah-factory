@@ -3745,6 +3745,38 @@ function logout() {
   render();
 }
 
+let desktopSidebarCollapsed = localStorage.getItem('al_asimah_desktop_sidebar_collapsed') === '1';
+
+function toggleDesktopSidebar() {
+  desktopSidebarCollapsed = !desktopSidebarCollapsed;
+  try { localStorage.setItem('al_asimah_desktop_sidebar_collapsed', desktopSidebarCollapsed ? '1' : '0'); } catch (_) {}
+  render();
+}
+
+function toggleBrowserFullScreen() {
+  try {
+    if (!document.fullscreenElement) {
+      const el = document.documentElement;
+      if (el.requestFullscreen) el.requestFullscreen();
+      else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+    } else {
+      if (document.exitFullscreen) document.exitFullscreen();
+      else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+    }
+  } catch (_) {}
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('fullscreenchange', () => {
+    const btn = document.getElementById('browser-fullscreen-toggle-btn');
+    if (btn) {
+      const isFs = Boolean(document.fullscreenElement);
+      btn.textContent = isFs ? '🗗 خروج ملء الشاشة' : '⛶ ملء الشاشة';
+      btn.classList.toggle('active', isFs);
+    }
+  });
+}
+
 function closeMobileSidebar() {
   sidebarOpen = false;
   const sb = document.querySelector('.sidebar');
@@ -4395,8 +4427,10 @@ function render() {
   const myDelayedApprovals = getMyDelayedApprovalsList();
   const myDelayedCount = myDelayedApprovals.length;
 
+  const isBrowserFullScreen = typeof document !== 'undefined' && Boolean(document.fullscreenElement);
+
   appEl.innerHTML = `
-    <div class="app-layout">
+    <div class="app-layout ${desktopSidebarCollapsed ? 'desktop-sidebar-collapsed' : ''}">
       ${sidebarOpen ? `<div class="sidebar-backdrop open" onclick="closeMobileSidebar();"></div>` : ''}
       <!-- Sidebar -->
       <aside class="sidebar ${sidebarOpen ? 'open' : ''}">
@@ -4524,6 +4558,12 @@ function render() {
                   🚨 (${myDelayedCount})
                 </button>
               ` : ''}
+              <button type="button" class="desktop-sidebar-toggle-btn desktop-only-sidebar-btn ${desktopSidebarCollapsed ? 'active' : ''}" onclick="toggleDesktopSidebar()" title="${desktopSidebarCollapsed ? 'إظهار القائمة الجانبية' : 'إخفاء القائمة الجانبية لتوسيع الشاشة 100%'}">
+                ${desktopSidebarCollapsed ? '◨ إظهار القائمة' : '◧ توسيع الشاشة'}
+              </button>
+              <button id="browser-fullscreen-toggle-btn" type="button" class="desktop-sidebar-toggle-btn ${isBrowserFullScreen ? 'active' : ''}" onclick="toggleBrowserFullScreen()" title="تشغيل أو إنهاء وضع ملء الشاشة الكامل">
+                ${isBrowserFullScreen ? '🗗 خروج ملء الشاشة' : '⛶ ملء الشاشة'}
+              </button>
               <button type="button" class="topbar-arrow-toggle-btn" onclick="topbarExpanded = !topbarExpanded; render();" title="${topbarExpanded ? 'رفع وإخفاء الشريط العلوي لتوسيع الشاشة' : 'فتح وإظهار أدوات الشريط العلوي'}">
                 <span class="arrow-icon">${topbarExpanded ? '🔼' : '🔽'}</span>
                 <span class="arrow-label">${topbarExpanded ? 'رفع الشريط' : 'الأدوات'}</span>
