@@ -1747,7 +1747,7 @@ function normalizeState(s) {
     'users', 'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
     'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
     'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
-    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
+    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
     'auditLogs', 'chatMessages', 'deletedIds', 'undoHistory'
   ];
   for (const k of arrayKeys) {
@@ -2523,7 +2523,7 @@ function smartMergeClientState(current, incoming) {
       'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
       'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
       'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
-      'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
+      'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
       'auditLogs', 'chatMessages', 'undoHistory'
     ];
     const cleanedIncoming = {
@@ -2544,7 +2544,7 @@ function smartMergeClientState(current, incoming) {
     'users', 'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
     'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
     'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
-    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
+    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
     'auditLogs', 'chatMessages', 'undoHistory'
   ];
 
@@ -2637,7 +2637,7 @@ function getDefaultInitialState() {
     ],
     pallets: [], rawMaterials: [], logContainers: [], logItems: [], scrapItems: [], spareParts: [], productionOrders: [],
     approvalRequests: [], warehouseMovements: [], salesReturns: [], partners: [], palletMovements: [], financialTransactions: [], checksUnderCollection: [],
-    adminCustodyTransactions: [], adminCustodySettlements: [], accountsManagerExpenses: [], accountsTreasuryTransactions: [], accountsTreasurySettlements: [], partnerCustodyTransactions: [], partnerCustodySettlements: [], workerRoster: [], managementStaffRoster: [], workerTimesheetEntries: [],
+    adminCustodyTransactions: [], adminCustodySettlements: [], accountsManagerExpenses: [], accountsTreasuryTransactions: [], accountsTreasurySettlements: [], partnerCustodyTransactions: [], partnerCustodySettlements: [], deletedSettlementsArchive: [], workerRoster: [], managementStaffRoster: [], workerTimesheetEntries: [],
     treasuryBalances: { cashVault: 0, bankAccount: 0, checksUnderCollection: 0 },
     auditLogs: [], chatMessages: [], deletedIds: []
   };
@@ -2949,6 +2949,7 @@ const UNDO_COLLECTION_KEYS = [
   'accountsTreasurySettlements',
   'partnerCustodyTransactions',
   'partnerCustodySettlements',
+  'deletedSettlementsArchive',
   'workerRoster',
   'managementStaffRoster',
   'workerTimesheetEntries',
@@ -2977,6 +2978,7 @@ const UNDO_COLLECTION_LABELS = {
   accountsTreasurySettlements: 'محاضر تسويات خزينة مدير الحسابات',
   partnerCustodyTransactions: 'حركات عهد الشركاء (م. عبدالمنعم / م. وهدان)',
   partnerCustodySettlements: 'محاضر تسويات عهد الشركاء',
+  deletedSettlementsArchive: 'سلة استرجاع التسويات المحذوفة',
   workerRoster: 'سجل عمال المصنع',
   managementStaffRoster: 'سجل مرتبات الإدارة',
   workerTimesheetEntries: 'التايم شيت والأجور اليومية والإضافي للعمال',
@@ -21745,7 +21747,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=140', window.location.href);
+  const urlObj = new URL('./print.html?v=141', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '140');
   if (landscape) urlObj.searchParams.set('l', '1');
