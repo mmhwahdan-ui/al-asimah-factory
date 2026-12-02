@@ -1695,7 +1695,11 @@ function smartMergeListClient(a = [], b = [], deletedSet = new Set(), minResetTs
     } else {
       const tA = getRecordTimeMs(prev);
       const tB = ts;
-      map.set(item.id, tB >= tA ? mergeCleanStringsClient(prev, item) : mergeCleanStringsClient(item, prev));
+      let mergedItem = tB >= tA ? mergeCleanStringsClient(prev, item) : mergeCleanStringsClient(item, prev);
+      if (tA === 0 && tB === 0 && (prev.active === false || item.active === false)) {
+        mergedItem = { ...mergedItem, active: false };
+      }
+      map.set(item.id, mergedItem);
     }
   }
   return Array.from(map.values());
@@ -2861,10 +2865,19 @@ async function runLiveCloudPollTick() {
         const prevChats = state?.chatMessages || [];
         const prevOrders = state?.productionOrders || [];
         const prevReturns = state?.salesReturns || [];
+        const prevActiveWorkersSig = (state?.workerRoster || []).filter(w => w && w.active !== false).map(w => w.id).sort().join(',');
         const chatsChanged = JSON.stringify(prevChats) !== JSON.stringify(mergedFresh.chatMessages || []);
         state = mergedFresh;
         localStorage.setItem(STORAGE_KEY, newJson);
         updateUndoBaselineSnapshot(state);
+        const nextActiveWorkersSig = (state?.workerRoster || []).filter(w => w && w.active !== false).map(w => w.id).sort().join(',');
+        if (prevActiveWorkersSig !== nextActiveWorkersSig && document.getElementById('admin-custody-modal-root')) {
+          const actId = document.activeElement?.id || '';
+          const isEditingCell = actId.startsWith('ts-b-') || actId.startsWith('wrk-form-') || actId === 'worker-roster-search-input';
+          if (!isEditingCell && (_adminCustodyModalSubTab === 'timesheet' || _adminCustodyModalSubTab === 'workers_roster')) {
+            openAdminCustodyAndTimesheetWindowModal(_adminCustodyModalSubTab, _adminCustodySelectedMonth, _adminCustodySettlementFilter, true);
+          }
+        }
         if (currentUser) {
           currentUser = state.users.find(u => u.id === currentUser.id) || currentUser;
           checkIncomingNotifications(prevLogs, state.auditLogs || [], prevChats, state.chatMessages || [], prevOrders, state.productionOrders || [], prevReturns, state.salesReturns || []);
@@ -7995,20 +8008,178 @@ function renderRawMaterialsWarehouse() {
   `;
 }
 
+function resolveScrapTxWeightKgAndTon(tx) {
+  if (!tx) return { kg: 0, ton: 0, displayUnit: 'kg' };
+  const rawKg = Number(tx.quantityKg || 0);
+  const rawTon = Number(tx.quantityTon || 0);
+  const unitHint = String(tx.weightUnit || tx.unitLabel || '').trim().toLowerCase();
+
+  if (rawKg > 0 && tx.weightUnit === 'kg') {
+    return { kg: +rawKg.toFixed(2), ton: +(rawKg / 1000).toFixed(3), displayUnit: 'kg' };
+  }
+  if (rawTon > 0 && tx.weightUnit === 'ton') {
+    return { kg: +(rawTon * 1000).toFixed(2), ton: +rawTon.toFixed(3), displayUnit: 'ton' };
+  }
+  const raw = rawKg > 0 ? rawKg : rawTon;
+  if (raw <= 0) return { kg: 0, ton: 0, displayUnit: 'kg' };
+  if (unitHint === 'kg' || unitHint === 'كجم' || unitHint === 'كيلو' || raw >= 50) {
+    return { kg: +raw.toFixed(2), ton: +(raw / 1000).toFixed(3), displayUnit: 'kg' };
+  }
+  return { kg: +(raw * 1000).toFixed(2), ton: +raw.toFixed(3), displayUnit: 'ton' };
+}
+
+function getActualAdminScrapSalesSummary() {
+  const allTxs = Array.isArray(state?.adminCustodyTransactions) ? state.adminCustodyTransactions : [];
+  const sales = allTxs
+    .filter(tx => tx && (tx.categoryKey === 'scrap_sale' || tx.categoryKey === 'firewood_sale') && tx.direction === 'in')
+    .map(tx => {
+      const w = resolveScrapTxWeightKgAndTon(tx);
+      const amount = +Math.max(0, Number(tx.amount || 0)).toFixed(2);
+      const pricePerKg = w.kg > 0 ? +(amount / w.kg).toFixed(2) : 0;
+      const pricePerTon = w.ton > 0 ? +(amount / w.ton).toFixed(2) : 0;
+      return {
+        ...tx,
+        weightKg: w.kg,
+        weightTon: w.ton,
+        amount,
+        pricePerKg,
+        pricePerTon
+      };
+    })
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+
+  const totalKg = +sales.reduce((s, r) => s + r.weightKg, 0).toFixed(2);
+  const totalTon = +sales.reduce((s, r) => s + r.weightTon, 0).toFixed(3);
+  const totalAmount = +sales.reduce((s, r) => s + r.amount, 0).toFixed(2);
+  const avgPricePerKg = totalKg > 0 ? +(totalAmount / totalKg).toFixed(2) : 0;
+  const avgPricePerTon = totalTon > 0 ? +(totalAmount / totalTon).toFixed(2) : 0;
+
+  return { sales, count: sales.length, totalKg, totalTon, totalAmount, avgPricePerKg, avgPricePerTon };
+}
+
 function renderScrapWarehouse() {
+  const stockItems = (state.scrapItems || []).filter(sc => Number(sc.quantity || 0) !== 0);
+  const actualSales = getActualAdminScrapSalesSummary();
+  const showPrices = canSeeFinancialPrices();
+  const showScrapSaleMoney = showPrices || canAccessAdminCustodyWindow(currentUser);
+  const canEditWh = canEditWarehouseAndCatalog(currentUser);
+
   return `
-    <div class="card">
+    <div class="card" style="margin-bottom:16px;border:2px solid #16a34a;background:linear-gradient(135deg,rgba(22,163,74,0.05),rgba(217,119,6,0.04));">
       <div class="card-header">
         <div>
-          <div class="card-title">♻️ مخزن الهالك والدرجة الثانية والقصاقيص</div>
-          <small style="color:var(--text-muted);">إدارة القصاقيص وقلب الجذوع (الكوز/الدرافيل) وكسر القشرة المستخدم كوقود لغلاية المجفف</small>
+          <div class="card-title" style="color:#15803d;">♻️ الهالك والقصاقيص الفعلية الصادرة والمباعة (مربوطة تلقائياً بعهدة وتسوية المدير الإداري)</div>
+          <small style="color:var(--text-muted);font-weight:700;">
+            كل عملية بيع هوالك وقصاقيص مسجلة في عهدة أو تسوية المدير الإداري تظهر هنا أوتوماتيكياً ككميات هالك فعلي صادر ومباع من المصنع
+          </small>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          ${canAccessAdminCustodyWindow(currentUser) ? `
+            <button class="btn btn-sm" style="background:#16a34a;color:#fff;font-weight:900;" onclick="openAdminCustodyAndTimesheetWindowModal('scrap_sale')">
+              ➕ تسجيل بيع هوالك / قصاقيص (المدير الإداري)
+            </button>
+          ` : ''}
           <button class="btn btn-sm btn-outline" onclick="printScrapReportPdf()">🖨️ طباعة تقرير الهالك PDF</button>
           <button class="btn btn-sm" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:900;display:inline-flex;align-items:center;gap:5px;" onclick="sendReportViaWhatsAppImage(printScrapReportPdf)">${getWhatsAppSvgIconHtml(15)}<span>🖼️ إرسال واتساب صورة</span></button>
           <button class="btn btn-sm" style="background:linear-gradient(135deg,#25D366,#128C7E);color:#fff;font-weight:900;display:inline-flex;align-items:center;gap:5px;" onclick="sendReportViaWhatsApp(printScrapReportPdf)">${getWhatsAppSvgIconHtml(15)}<span>📄 إرسال واتساب PDF</span></button>
-          ${hasPerm('warehouseIssueReceive') ? `
-            <button class="btn btn-sm btn-primary" onclick="openAddScrapModal()">➕ تسجيل إضافة هالك / قصاقيص</button>
+        </div>
+      </div>
+
+      <!-- KPI Summary for Actual Sold Scrap -->
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:10px;margin-bottom:14px;">
+        <div style="background:var(--bg-card);padding:11px 13px;border-radius:10px;border-right:4px solid #16a34a;">
+          <small style="color:var(--text-muted);font-weight:800;">⚖️ إجمالي وزن الهالك الفعلي المباع</small>
+          <div style="font-weight:900;font-size:1.15rem;color:#15803d;">${fmtNum(actualSales.totalTon, 3)} طن</div>
+          <small style="color:var(--primary);font-weight:800;">(${fmtNum(actualSales.totalKg, 0)} كجم)</small>
+        </div>
+        <div style="background:var(--bg-card);padding:11px 13px;border-radius:10px;border-right:4px solid #0284c7;">
+          <small style="color:var(--text-muted);font-weight:800;">🚚 عدد نقلات / حركات بيع الهالك</small>
+          <div style="font-weight:900;font-size:1.15rem;color:#0369a1;">${actualSales.count} حركة</div>
+          <small style="color:var(--text-muted);font-weight:700;">مربوطة بتسوية وعهدة الإداري</small>
+        </div>
+        ${showScrapSaleMoney ? `
+          <div style="background:var(--bg-card);padding:11px 13px;border-radius:10px;border-right:4px solid #d97706;">
+            <small style="color:var(--text-muted);font-weight:800;">💰 إجمالي قيمة مبيعات الهالك الفعلية</small>
+            <div style="font-weight:900;font-size:1.15rem;color:#b45309;">${fmtMoney(actualSales.totalAmount)}</div>
+            <small style="color:var(--text-muted);font-weight:700;">متوسط: ${fmtMoney(actualSales.avgPricePerKg)} / كجم (${fmtMoney(actualSales.avgPricePerTon)} / طن)</small>
+          </div>
+        ` : ''}
+      </div>
+
+      <div class="table-responsive">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>التاريخ</th>
+              <th>البيان / المشتري</th>
+              <th>الوزن بالكيلو (كجم)</th>
+              <th>الوزن بالطن</th>
+              ${showScrapSaleMoney ? '<th>سعر الكيلو</th><th>إجمالي قيمة البيع</th>' : ''}
+              <th>حالة التسوية</th>
+              <th>بواسطة</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${actualSales.sales.length === 0 ? `
+              <tr>
+                <td colspan="${showScrapSaleMoney ? 9 : 7}" style="text-align:center;padding:18px;color:var(--text-muted);font-weight:700;">
+                  لا توجد حركات بيع هوالك وقصاقيص مسجلة في عهدة المدير الإداري حتى الآن.
+                </td>
+              </tr>
+            ` : actualSales.sales.map((tx, idx) => {
+              const isLocked = Boolean(tx.settlementId || tx.isSettled);
+              return `
+                <tr>
+                  <td><strong>${idx + 1}</strong></td>
+                  <td><strong>${tx.date || '—'}</strong></td>
+                  <td>
+                    <strong>${tx.categoryLabel || '♻️ بيع هوالك وقصاقيص قشرة'}</strong>
+                    ${tx.notes ? `<br/><small style="color:var(--text-muted);font-weight:700;">${tx.notes}</small>` : ''}
+                  </td>
+                  <td><strong style="color:var(--primary);">${tx.weightKg > 0 ? `${fmtNum(tx.weightKg, 0)} كجم` : '—'}</strong></td>
+                  <td><strong style="color:#15803d;">${tx.weightTon > 0 ? `${fmtNum(tx.weightTon, 3)} طن` : '—'}</strong></td>
+                  ${showScrapSaleMoney ? `
+                    <td>${tx.pricePerKg > 0 ? `${fmtMoney(tx.pricePerKg)} / كجم` : '—'}</td>
+                    <td><strong style="color:#15803d;">${fmtMoney(tx.amount)}</strong></td>
+                  ` : ''}
+                  <td>
+                    ${isLocked
+                      ? `<span class="badge" style="background:#475569;color:#fff;">🔒 مقفلة (${tx.settlementCode || 'تسوية سابقة'})</span>`
+                      : `<span class="badge badge-warning">⏳ تسوية جارية</span>`}
+                  </td>
+                  <td><small>${tx.createdBy || 'المدير الإداري'}</small></td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+          ${actualSales.sales.length > 0 ? `
+            <tfoot>
+              <tr style="background:rgba(22,163,74,0.12);font-weight:900;border-top:2px solid #16a34a;">
+                <td colspan="3" style="text-align:center;">إجمالي الهالك الفعلي المباع (${actualSales.count} حركة)</td>
+                <td style="color:var(--primary);">${fmtNum(actualSales.totalKg, 0)} كجم</td>
+                <td style="color:#15803d;">${fmtNum(actualSales.totalTon, 3)} طن</td>
+                ${showScrapSaleMoney ? `
+                  <td>متوسط ${fmtMoney(actualSales.avgPricePerKg)}/كجم</td>
+                  <td style="color:#15803d;">${fmtMoney(actualSales.totalAmount)}</td>
+                ` : ''}
+                <td colspan="2">مُرحّل ومطابق لعهدة الإداري</td>
+              </tr>
+            </tfoot>
+          ` : ''}
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">📦 أرصدة مخزن الهالك والدرجة الثانية والقصاقيص المتاحة حالياً بالمصنع</div>
+          <small style="color:var(--text-muted);">أرصدة القصاقيص وقلب الجذوع (الكوز/الدرافيل) وكسر القشرة الموجودة حالياً قبل البيع</small>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          ${canEditWh ? `
+            <button class="btn btn-sm btn-primary" onclick="openAddScrapModal()">➕ تسجيل رصيد هالك / قصاقيص متاح</button>
           ` : ''}
         </div>
       </div>
@@ -8022,24 +8193,30 @@ function renderScrapWarehouse() {
               <th>نوع الخشب</th>
               <th>التصنيف</th>
               <th>الكمية المتاحة</th>
-              ${canSeeFinancialPrices() ? '<th>السعر التقديري للوحدة</th><th>القيمة التقديرية</th>' : ''}
+              ${showPrices ? '<th>السعر التقديري للوحدة</th><th>القيمة التقديرية</th>' : ''}
               <th>ملاحظات</th>
               <th>إجراءات</th>
             </tr>
           </thead>
           <tbody>
-            ${(state.scrapItems || []).filter(sc => Number(sc.quantity || 0) !== 0).map(sc => `
+            ${stockItems.length === 0 ? `
+              <tr>
+                <td colspan="${showPrices ? 9 : 7}" style="text-align:center;padding:14px;color:var(--text-muted);">
+                  لا توجد أرصدة هالك مخزنة حالياً — جميع الكميات الفعلية المباعة مسجلة في جدول الهالك الفعلي المباع بالأعلى.
+                </td>
+              </tr>
+            ` : stockItems.map(sc => `
               <tr>
                 <td><strong>${sc.code}</strong></td>
                 <td>${sc.name}</td>
                 <td>${sc.woodTypeName}</td>
                 <td><span class="badge badge-warning">${sc.category}</span></td>
                 <td><strong>${fmtNum(sc.quantity, 2)} ${sc.unit}</strong></td>
-                ${canSeeFinancialPrices() ? `<td>${fmtMoney(sc.estimatedPricePerUnit)}</td><td>${fmtMoney(Number(sc.quantity) * Number(sc.estimatedPricePerUnit))}</td>` : ''}
+                ${showPrices ? `<td>${fmtMoney(sc.estimatedPricePerUnit)}</td><td>${fmtMoney(Number(sc.quantity) * Number(sc.estimatedPricePerUnit))}</td>` : ''}
                 <td>${sc.notes || '-'}</td>
                 <td>
                   <div style="display:flex;gap:5px;flex-wrap:wrap;">
-                    ${hasPerm('warehouseIssueReceive') ? `
+                    ${canEditWh ? `
                       <button class="btn btn-sm btn-outline" onclick="dispatchScrapItem('${sc.id}')">صرف / بيع هالك</button>
                     ` : ''}
                     ${isFullAdmin(currentUser) ? `
@@ -21412,9 +21589,9 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=134', window.location.href);
+  const urlObj = new URL('./print.html?v=135', window.location.href);
   urlObj.searchParams.set('job', jobId);
-  urlObj.searchParams.set('v', '134');
+  urlObj.searchParams.set('v', '135');
   if (landscape) urlObj.searchParams.set('l', '1');
   if (extraOptions && extraOptions.orderId) {
     urlObj.searchParams.set('orderId', extraOptions.orderId);
@@ -23149,8 +23326,61 @@ function printRawMaterialsReportPdf() {
 
 function printScrapReportPdf() {
   const showPrices = canSeeFinancialPrices();
+  const showScrapSaleMoney = showPrices || canAccessAdminCustodyWindow(currentUser);
   const items = (state.scrapItems || []).filter(sc => Number(sc.quantity || 0) !== 0);
-  const bodyHtml = `
+  const actualSales = getActualAdminScrapSalesSummary();
+
+  const salesTableHtml = `
+    <h3 style="margin:6px 0 8px 0;color:#15803d;">1️⃣ الهالك والقصاقيص الفعلية الصادرة والمباعة (من عهدة وتسوية المدير الإداري — ${actualSales.count} حركة):</h3>
+    <table class="pdf-report-table">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>التاريخ</th>
+          <th>البيان / المشتري</th>
+          <th>الوزن (كجم)</th>
+          <th>الوزن (طن)</th>
+          ${showScrapSaleMoney ? '<th>سعر الكيلو</th><th>إجمالي البيع (ج.م)</th>' : ''}
+          <th>حالة التسوية</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${actualSales.sales.length === 0 ? `
+          <tr><td colspan="${showScrapSaleMoney ? 8 : 6}">لا توجد مبيعات هوالك مسجلة حالياً</td></tr>
+        ` : actualSales.sales.map((tx, idx) => `
+          <tr>
+            <td>${idx + 1}</td>
+            <td><strong>${tx.date || '—'}</strong></td>
+            <td><strong>${tx.categoryLabel || 'بيع هوالك وقصاقيص'}</strong>${tx.notes ? ` — ${tx.notes}` : ''}</td>
+            <td><strong>${tx.weightKg > 0 ? `${fmtNum(tx.weightKg, 0)} كجم` : '—'}</strong></td>
+            <td><strong>${tx.weightTon > 0 ? `${fmtNum(tx.weightTon, 3)} طن` : '—'}</strong></td>
+            ${showScrapSaleMoney ? `
+              <td>${tx.pricePerKg > 0 ? fmtMoney(tx.pricePerKg) : '—'}</td>
+              <td><strong>${fmtMoney(tx.amount)}</strong></td>
+            ` : ''}
+            <td>${(tx.settlementId || tx.isSettled) ? `مقفلة (${tx.settlementCode || ''})` : 'تسوية جارية'}</td>
+          </tr>
+        `).join('')}
+      </tbody>
+      ${actualSales.sales.length > 0 ? `
+        <tfoot>
+          <tr style="background:#dcfce7;font-weight:900;">
+            <td colspan="3">الإجمالي الفعلي للهالك المباع (${actualSales.count} حركة)</td>
+            <td>${fmtNum(actualSales.totalKg, 0)} كجم</td>
+            <td>${fmtNum(actualSales.totalTon, 3)} طن</td>
+            ${showScrapSaleMoney ? `
+              <td>متوسط ${fmtMoney(actualSales.avgPricePerKg)}/كجم</td>
+              <td>${fmtMoney(actualSales.totalAmount)}</td>
+            ` : ''}
+            <td>—</td>
+          </tr>
+        </tfoot>
+      ` : ''}
+    </table>
+  `;
+
+  const stockTableHtml = items.length > 0 ? `
+    <h3 style="margin:14px 0 8px 0;">2️⃣ أرصدة مخزن الهالك المتاحة حالياً بالمصنع (${items.length} صنف):</h3>
     <table class="pdf-report-table">
       <thead>
         <tr>
@@ -23175,8 +23405,13 @@ function printScrapReportPdf() {
         `).join('')}
       </tbody>
     </table>
-  `;
-  triggerOfficialReportPdf('♻️ تقرير جرد مخزن الهالك ومخلفات التصنيع', `إجمالي الأصناف ذات الرصيد: ${items.length}`, bodyHtml, false);
+  ` : '';
+
+  const subtitle = `الهالك الفعلي المباع: ${fmtNum(actualSales.totalTon, 3)} طن (${fmtNum(actualSales.totalKg, 0)} كجم) في ${actualSales.count} حركة` +
+    (showScrapSaleMoney ? ` | إجمالي المبيعات: ${fmtMoney(actualSales.totalAmount)}` : '') +
+    (items.length > 0 ? ` | أرصدة متاحة بالمخزن: ${items.length} صنف` : '');
+
+  triggerOfficialReportPdf('♻️ تقرير مخزن الهالك والقصاقيص الفعلية الصادرة والمباعة', subtitle, salesTableHtml + stockTableHtml, false);
 }
 
 function printSparePartsReportPdf() {
@@ -34446,6 +34681,8 @@ let _adminCustodyModalSubTab = 'custody'; // 'custody' | 'scrap_sale' | 'timeshe
 let _adminCustodySelectedMonth = '';
 let _adminCustodySettlementFilter = 'unsettled'; // 'unsettled' | 'all' | settlementId
 let _timesheetSelectedDayDate = '';
+let _timesheetSelectedDayManuallyChosen = false;
+let _lastWorkerRosterCloudSyncAt = 0;
 let _workerRosterSearchQuery = '';
 let _workerRosterStatusFilter = 'all'; // 'all' | 'active' | 'suspended'
 let _editingWorkerRosterId = '';
@@ -34963,7 +35200,67 @@ function computeAccountsManagerAndBreakEvenMetrics(monthFilter = '') {
 // ============================================================================
 // 1. WINDOW FOR ADMIN MANAGER CUSTODY, SCRAP SALES & WORKER TIMESHEET
 // ============================================================================
-function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = '', settlementFilterOverride = '') {
+async function syncWorkerRosterLiveFromCloud(forceManual = false) {
+  const nowMs = Date.now();
+  if (!forceManual && (nowMs - _lastWorkerRosterCloudSyncAt) < 4000) return;
+  _lastWorkerRosterCloudSyncAt = nowMs;
+  try {
+    const fbRes = await fetch(FIREBASE_CLOUD_URL, { cache: 'no-store' });
+    if (!fbRes.ok) return;
+    const remote = await fbRes.json();
+    if (!remote || !Array.isArray(remote.workerRoster)) return;
+
+    const prevSig = (state?.workerRoster || []).filter(w => w && w.active !== false).map(w => `${w.id}:${w.active !== false}`).sort().join(',');
+    state.workerRoster = Array.isArray(state.workerRoster) ? state.workerRoster : [];
+
+    const remoteClean = remote.workerRoster.filter(w => w && w.id && w.id !== 'wrk-g001' && !(String(w.code || '').toUpperCase() === 'G001' && String(w.name || '').includes('محمد حمدي')));
+    const localMap = new Map(state.workerRoster.filter(w => w && w.id).map(w => [w.id, w]));
+
+    for (const rw of remoteClean) {
+      const lw = localMap.get(rw.id);
+      if (!lw) {
+        localMap.set(rw.id, { ...rw });
+      } else {
+        const tLocal = getRecordTimeMs(lw);
+        const tRemote = getRecordTimeMs(rw);
+        // Cloud wins whenever cloud timestamp >= local, or cloud explicitly suspended a seeded worker
+        if (tRemote >= tLocal || (rw.active === false && tLocal === 0)) {
+          localMap.set(rw.id, { ...lw, ...rw });
+        }
+      }
+    }
+    localMap.delete('wrk-g001');
+    state.workerRoster = Array.from(localMap.values());
+    ensureDefaultWorkersAndManagementRosterSeeded();
+
+    // Also pull latest scrap sales / admin custody if newer on cloud
+    if (Array.isArray(remote.adminCustodyTransactions) && remote.adminCustodyTransactions.length > 0) {
+      const delSet = new Set(Array.isArray(state.deletedIds) ? state.deletedIds : []);
+      state.adminCustodyTransactions = smartMergeListClient(state.adminCustodyTransactions || [], remote.adminCustodyTransactions, delSet, Number(state.lastResetAt || 0));
+    }
+
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    const nextActive = (state.workerRoster || []).filter(w => w && w.active !== false);
+    const nextSig = nextActive.map(w => `${w.id}:${w.active !== false}`).sort().join(',');
+
+    if ((prevSig !== nextSig || forceManual) && document.getElementById('admin-custody-modal-root')) {
+      const actId = document.activeElement?.id || '';
+      const isEditingCell = !forceManual && (actId.startsWith('ts-b-') || actId.startsWith('wrk-form-') || actId === 'worker-roster-search-input');
+      if (!isEditingCell) {
+        openAdminCustodyAndTimesheetWindowModal(_adminCustodyModalSubTab, _adminCustodySelectedMonth, _adminCustodySettlementFilter, true);
+      }
+    }
+    if (forceManual) {
+      showToast(`✅ تم تحديث قائمة العمالة النشطة من السحابة (${nextActive.length} عامل نشط فقط)`, 'success');
+    }
+  } catch (_) {
+    if (forceManual) {
+      showToast('⚠️ تعذر الاتصال بالسحابة حالياً — تأكد من الإنترنت ثم أعد المحاولة', 'warning');
+    }
+  }
+}
+
+function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = '', settlementFilterOverride = '', skipCloudSync = false) {
   if (!canAccessAdminCustodyWindow(currentUser)) {
     alert('⛔ عفواً، هذا الشباك خاص بالمدير الإداري والمحاسب ومدير الحسابات والشركاء فقط.');
     return;
@@ -34972,7 +35269,9 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
   if (monthOverride) _adminCustodySelectedMonth = monthOverride;
   if (!_adminCustodySelectedMonth) _adminCustodySelectedMonth = getCurrentYearMonthStr();
   if (settlementFilterOverride) _adminCustodySettlementFilter = settlementFilterOverride;
-  if (!_timesheetSelectedDayDate) _timesheetSelectedDayDate = todayStr();
+  if (!_timesheetSelectedDayDate || !_timesheetSelectedDayManuallyChosen) {
+    _timesheetSelectedDayDate = todayStr();
+  }
 
   const modalRoot = document.getElementById('modal-root');
   if (!modalRoot) return;
@@ -35010,7 +35309,7 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
   const isFullScreenTab = _adminCustodyModalSubTab === 'timesheet' || _adminCustodyModalSubTab === 'workers_roster';
 
   modalRoot.innerHTML = `
-    <div class="modal-backdrop" style="${isFullScreenTab ? 'padding:0;align-items:stretch;' : ''}" onclick="if(event.target===this)closeModal()">
+    <div id="admin-custody-modal-root" class="modal-backdrop" style="${isFullScreenTab ? 'padding:0;align-items:stretch;' : ''}" onclick="if(event.target===this)closeModal()">
       <div class="modal-box" style="${isFullScreenTab ? 'max-width:100vw;width:100vw;min-height:100vh;max-height:none;border-radius:0;margin:0;padding:8px 10px;' : 'max-width:1180px;'}">
         <div class="card-header" style="border-bottom:2px solid #7c3aed;padding-bottom:6px;margin-bottom:6px;">
           <div>
@@ -35291,12 +35590,18 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                     </select>
                   </div>
                   <div class="form-group" style="margin:0;">
-                    <label style="font-weight:800;">⚖️ الوزن / الكمية (بالطن أو المقطوعية)</label>
-                    <input id="adm-scr-qty" type="number" step="0.001" min="0" class="form-control" placeholder="مثال: 2.5 طن" oninput="recalcAdminScrapSaleTotalLive()" style="font-weight:800;" />
+                    <label style="font-weight:800;">⚖️ الوزن / الكمية والوحدة</label>
+                    <div style="display:flex;gap:5px;">
+                      <input id="adm-scr-qty" type="number" step="0.001" min="0" class="form-control" placeholder="مثال: 1020" oninput="recalcAdminScrapSaleTotalLive()" style="font-weight:800;flex:1;" />
+                      <select id="adm-scr-unit" class="form-control" style="width:92px;font-weight:900;" onchange="recalcAdminScrapSaleTotalLive()">
+                        <option value="kg" selected>كجم (كيلو)</option>
+                        <option value="ton">طن</option>
+                      </select>
+                    </div>
                   </div>
                   <div class="form-group" style="margin:0;">
-                    <label style="font-weight:800;">💲 سعر الطن / الوحدة (اختياري)</label>
-                    <input id="adm-scr-price" type="number" step="0.01" min="0" class="form-control" placeholder="سعر الطن..." oninput="recalcAdminScrapSaleTotalLive()" style="font-weight:800;" />
+                    <label style="font-weight:800;">💲 سعر الكيلو / الطن (اختياري)</label>
+                    <input id="adm-scr-price" type="number" step="0.01" min="0" class="form-control" placeholder="سعر الوحدة..." oninput="recalcAdminScrapSaleTotalLive()" style="font-weight:800;" />
                   </div>
                   <div class="form-group" style="margin:0;">
                     <label style="font-weight:900;color:#16a34a;">💰 إجمالي المبلغ (ج.م)</label>
@@ -35338,12 +35643,13 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
               <tbody>
                 ${m.scopedTxs.filter(x => ['scrap_sale', 'firewood_buy'].includes(x.categoryKey)).map((tx, idx) => {
                   const isLocked = Boolean(tx.settlementId || tx.isSettled);
+                  const wInfo = resolveScrapTxWeightKgAndTon(tx);
                   return `
                   <tr>
                     <td>${idx + 1}</td>
                     <td><strong>${tx.date}</strong></td>
                     <td><strong>${tx.categoryLabel}</strong></td>
-                    <td>${tx.quantityTon ? `${fmtNum(tx.quantityTon, 3)} طن` : '—'}</td>
+                    <td>${wInfo.kg > 0 ? `<strong>${fmtNum(wInfo.kg, 0)} كجم</strong> <small style="color:var(--text-muted);">(${fmtNum(wInfo.ton, 3)} طن)</small>` : '—'}</td>
                     <td><strong style="color:${tx.direction === 'in' ? '#16a34a' : '#dc2626'};">${fmtMoney(tx.amount)}</strong></td>
                     <td>
                       ${tx.direction === 'in'
@@ -35369,6 +35675,9 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
               <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:6px;border-bottom:1.5px solid #0f172a;padding-bottom:6px;">
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                   <strong style="color:#0369a1;font-size:0.92rem;">👷⏱️ كشف التايم شيت الورقي الكامل (${activeWorkersList.length} عامل نشط)</strong>
+                  <button type="button" class="btn btn-sm btn-outline" style="padding:2px 8px;font-size:0.74rem;font-weight:900;border-color:#0284c7;color:#0369a1;" onclick="syncWorkerRosterLiveFromCloud(true)" title="سحب أحدث قائمة للعمال النشطين فقط من السحابة فوراً">
+                    🔄 تحديث العمالة النشطة
+                  </button>
                   <div style="display:flex;align-items:center;gap:5px;background:var(--bg-card);padding:3px 8px;border-radius:8px;border:1.5px solid #0f172a;">
                     <strong style="font-size:0.8rem;color:#0f172a;">اليوم/</strong>
                     <span class="badge" style="background:${selectedDayIsFriday ? '#d97706' : '#0284c7'};color:#fff;font-weight:900;font-size:0.8rem;padding:3px 8px;">
@@ -35877,11 +36186,12 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                     <tbody>
                       ${m.scopedTxs.filter(x => x.direction === 'in' && Number(x.amount || 0) > 0).map(tx => {
                         const isTxLocked = Boolean(tx.settlementId || tx.isSettled);
+                        const wInfo = resolveScrapTxWeightKgAndTon(tx);
                         return `
                         <tr>
                           <td><strong>${tx.date}</strong></td>
                           <td>${tx.categoryLabel}${tx.notes ? ' — ' + tx.notes : ''}</td>
-                          <td>${tx.quantityTon ? fmtNum(tx.quantityTon, 3) + ' طن' : '—'}</td>
+                          <td>${wInfo.kg > 0 ? `<strong>${fmtNum(wInfo.kg, 0)} كجم</strong> <small>(${fmtNum(wInfo.ton, 3)} طن)</small>` : '—'}</td>
                           <td><strong style="color:#16a34a;">+ ${fmtMoney(tx.amount)}</strong></td>
                           ${canEdit ? `
                             <td style="white-space:nowrap;">
@@ -36028,6 +36338,9 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
       </div>
     </div>
   `;
+  if (!skipCloudSync) {
+    syncWorkerRosterLiveFromCloud(false);
+  }
 }
 
 function submitAdminOpeningCustodyCarryoverForm(e) {
@@ -36236,7 +36549,10 @@ function submitAdminScrapOrFirewoodForm(e) {
   if (!canEditAdminCustodyRecords(currentUser)) return;
   const opType = document.getElementById('adm-scr-type')?.value || 'scrap_sale';
   const scrapItemId = document.getElementById('adm-scr-item-id')?.value || '';
-  const qtyTon = Math.max(0, Number(document.getElementById('adm-scr-qty')?.value || 0));
+  const rawQty = Math.max(0, Number(document.getElementById('adm-scr-qty')?.value || 0));
+  const weightUnit = document.getElementById('adm-scr-unit')?.value || 'kg';
+  const qtyKg = weightUnit === 'kg' ? +rawQty.toFixed(2) : +(rawQty * 1000).toFixed(2);
+  const qtyTon = weightUnit === 'ton' ? +rawQty.toFixed(3) : +(rawQty / 1000).toFixed(3);
   const unitPrice = Math.max(0, Number(document.getElementById('adm-scr-price')?.value || 0));
   const totalAmount = Math.max(0, Number(document.getElementById('adm-scr-total')?.value || 0));
   const date = document.getElementById('adm-scr-date')?.value || todayStr();
@@ -36254,7 +36570,8 @@ function submitAdminScrapOrFirewoodForm(e) {
   if (!isBuy && scrapItemId && qtyTon > 0) {
     const scItem = (state?.scrapItems || []).find(s => s.id === scrapItemId);
     if (scItem) {
-      scItem.quantity = +Math.max(0, Number(scItem.quantity || 0) - qtyTon).toFixed(3);
+      const deductAmt = String(scItem.unit || '').includes('كجم') || String(scItem.unit || '').includes('كيلو') ? qtyKg : qtyTon;
+      scItem.quantity = +Math.max(0, Number(scItem.quantity || 0) - deductAmt).toFixed(3);
       scItem.updatedAt = now;
     }
   }
@@ -36266,9 +36583,11 @@ function submitAdminScrapOrFirewoodForm(e) {
     direction,
     categoryKey: opType,
     categoryLabel,
+    weightUnit,
+    quantityKg: qtyKg,
     quantityTon: qtyTon,
     unitPrice,
-    unitLabel: 'طن',
+    unitLabel: weightUnit === 'kg' ? 'كجم' : 'طن',
     scrapItemId,
     amount: +totalAmount.toFixed(2),
     notes,
@@ -36278,7 +36597,7 @@ function submitAdminScrapOrFirewoodForm(e) {
     updatedAt: now
   });
 
-  saveState(`${categoryLabel} بمبلغ ${fmtMoney(totalAmount)}${qtyTon > 0 ? ' (الوزن: ' + fmtNum(qtyTon, 3) + ' طن)' : ''} بواسطة ${currentUser?.name}`);
+  saveState(`${categoryLabel} بمبلغ ${fmtMoney(totalAmount)}${qtyKg > 0 ? ' (الوزن: ' + fmtNum(qtyKg, 0) + ' كجم / ' + fmtNum(qtyTon, 3) + ' طن)' : ''} بواسطة ${currentUser?.name}`);
   openAdminCustodyAndTimesheetWindowModal('scrap_sale', date.slice(0, 7));
 }
 
@@ -36542,7 +36861,8 @@ function deleteAdminCustodyTransaction(txId) {
 function onTimesheetPaperDateChanged(newDateStr) {
   if (!newDateStr) return;
   _timesheetSelectedDayDate = newDateStr;
-  openAdminCustodyAndTimesheetWindowModal('timesheet', newDateStr.slice(0, 7));
+  _timesheetSelectedDayManuallyChosen = true;
+  openAdminCustodyAndTimesheetWindowModal('timesheet', newDateStr.slice(0, 7), '', true);
 }
 
 function formatBatchRowCalcBadgeHtml(calcOrTs) {
