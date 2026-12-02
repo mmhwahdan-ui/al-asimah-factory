@@ -192,6 +192,12 @@ function canSeeLogPurchaseCosts(user = currentUser) {
   return isFullAdmin(user) || isAccountsManagerRole(user);
 }
 
+// صلاحية إدخال واعتماد تكلفة دخول رسائل الجذوع بالجنيه المصري (CIF + تخليص جمركي + مصاريف أخرى) — للشركاء ومدير الحسابات فقط!
+function canEditShipmentEntryCosts(user = currentUser) {
+  if (!user) return false;
+  return isFullAdmin(user) || isAccountsManagerRole(user);
+}
+
 // 1) صلاحية إصدار أوامر التجهيز الجديدة (ممنوعة عن أمين المخزن ومدير الحسابات - مدير الحسابات مشاهدة فقط بدون تشغيل)
 function canIssuePrepOrders(user = currentUser) {
   if (!user) return false;
@@ -21316,9 +21322,9 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=132', window.location.href);
+  const urlObj = new URL('./print.html?v=133', window.location.href);
   urlObj.searchParams.set('job', jobId);
-  urlObj.searchParams.set('v', '132');
+  urlObj.searchParams.set('v', '133');
   if (landscape) urlObj.searchParams.set('l', '1');
   if (extraOptions && extraOptions.orderId) {
     urlObj.searchParams.set('orderId', extraOptions.orderId);
@@ -27037,14 +27043,31 @@ function openShipmentsPeriodicReportsModal(mode = '', scopeVal = '') {
           <div style="font-weight:900;font-size:0.95rem;color:#15803d;">${shp.remainingLogsCount} جذع (${fmtNum(shp.remainingLogsM3, 3)} م³)</div>
           <small>الوزن الكلي: ${fmtNum(shp.totalWeightTon, 2)} طن</small>
         </div>
-        ${showCosts && shp.totalRawPurchaseCostEgp > 0 ? `
-          <div style="background:rgba(217,119,6,0.08);padding:9px 11px;border-radius:8px;border-right:4px solid #d97706;">
-            <small style="color:#92400e;font-weight:800;">💰 تكلفة شراء خام الرسالة</small>
-            <div style="font-weight:900;font-size:0.95rem;color:#b45309;">${fmtMoney(shp.totalRawPurchaseCostEgp)}</div>
-            <small>سعر المتر الخام: ${fmtMoney(shp.rawPurchaseCostPerM3Egp)} / م³</small>
+        ${showCosts ? `
+          <div style="background:${shp.isEntryCostApprovedEgp ? 'rgba(5,150,105,0.10)' : 'rgba(217,119,6,0.08)'};padding:9px 11px;border-radius:8px;border-right:4px solid ${shp.isEntryCostApprovedEgp ? '#059669' : '#d97706'};">
+            <small style="color:${shp.isEntryCostApprovedEgp ? '#065f46' : '#92400e'};font-weight:800;">
+              ${shp.isEntryCostApprovedEgp ? '✅ تكلفة دخول الرسالة المعتمدة (ج.م)' : '💰 تكلفة شراء خام الرسالة'}
+            </small>
+            <div style="font-weight:900;font-size:0.95rem;color:${shp.isEntryCostApprovedEgp ? '#047857' : '#b45309'};">
+              ${shp.totalRawPurchaseCostEgp > 0 ? fmtMoney(shp.totalRawPurchaseCostEgp) : 'لم تُعتمد بعد'}
+            </div>
+            <small>
+              ${shp.isEntryCostApprovedEgp
+                ? `CIF: ${fmtMoney(shp.cifPurchaseEgp)} + تخليص: ${fmtMoney(shp.customsClearanceEgp)}${shp.otherExpensesEgp > 0 ? ` + أخرى: ${fmtMoney(shp.otherExpensesEgp)}` : ''} | <strong>${fmtMoney(shp.rawPurchaseCostPerM3Egp)} / م³</strong>`
+                : (shp.rawPurchaseCostPerM3Egp > 0 ? `تقديري: ${fmtMoney(shp.rawPurchaseCostPerM3Egp)} / م³` : 'اضغط اعتماد التكلفة لإدخالها بالجنيه')}
+            </small>
           </div>
         ` : ''}
       </div>
+
+      ${showCosts && shp.isEntryCostApprovedEgp ? `
+        <div style="background:rgba(5,150,105,0.08);border:1.5px solid #059669;border-radius:10px;padding:9px 12px;margin-bottom:12px;display:flex;gap:14px;flex-wrap:wrap;font-size:0.8rem;font-weight:800;color:#065f46;">
+          <span>🚢 شراء الجذوع CIF للميناء: <strong>${fmtMoney(shp.cifPurchaseEgp)}</strong></span>
+          <span>🛃 التخليص الجمركي: <strong>${fmtMoney(shp.customsClearanceEgp)}</strong></span>
+          <span>🧾 مصاريف أخرى: <strong>${fmtMoney(shp.otherExpensesEgp)}</strong>${shp.otherExpensesNotes ? ` (${shp.otherExpensesNotes})` : ''}</span>
+          <span>✅ الإجمالي المعتمد (ج.م): <strong>${fmtMoney(shp.approvedTotalEntryCostEgp)}</strong> (${fmtMoney(shp.rawPurchaseCostPerM3Egp)} / م³)</span>
+        </div>
+      ` : ''}
 
       <div class="table-responsive">
         <table>
@@ -27206,6 +27229,7 @@ function openShipmentsPeriodicReportsModal(mode = '', scopeVal = '') {
             </small>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            ${canEditShipmentEntryCosts(currentUser) ? `<button type="button" class="btn btn-sm" style="background:#059669;color:#fff;font-weight:900;" onclick="openShipmentEntryCostEgpModal('${_shpReportMode === 'single' ? printScopeParam : ''}')">💰 اعتماد تكلفة الدخول (ج.م)</button>` : ''}
             <button type="button" class="btn btn-sm btn-primary" style="font-weight:900;" onclick="printShipmentsPeriodicReportPdf('${_shpReportMode}', '${printScopeParam}')">🖨️ طباعة PDF</button>
             <button type="button" class="btn btn-sm" style="background:#0284c7;color:#fff;font-weight:900;" onclick="sendReportViaWhatsAppImage(() => printShipmentsPeriodicReportPdf('${_shpReportMode}', '${printScopeParam}'))">🖼️ واتساب صورة</button>
             <button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;font-weight:900;" onclick="sendReportViaWhatsApp(() => printShipmentsPeriodicReportPdf('${_shpReportMode}', '${printScopeParam}'))">📄 واتساب PDF</button>
@@ -27272,8 +27296,33 @@ function printShipmentsPeriodicReportPdf(mode = 'single', scopeVal = '') {
     triggerOfficialReportPdf(
       `🚢 تقرير تفصيلي لرسالة جذوع — ${shp.supplierName}`,
       `تاريخ دخول الرسالة: ${shp.arrivalDate || '—'} | التشغيل التلقائي: ${shp.firstLogProcessedDate ? `من ${shp.firstLogProcessedDate} إلى ${shp.lastLogProcessedDate}` : 'لم يبدأ بعد'} | الحاويات: ${shp.containersCount} | الجذوع: ${shp.totalLogsCount} (${fmtNum(shp.totalLogsM3, 4)} م³)` +
-        (showCosts && shp.totalRawPurchaseCostEgp > 0 ? ` | إجمالي تكلفة الشراء: ${fmtMoney(shp.totalRawPurchaseCostEgp)}` : ''),
+        (showCosts && shp.totalRawPurchaseCostEgp > 0 ? ` | ${shp.isEntryCostApprovedEgp ? 'إجمالي تكلفة الدخول المعتمدة (ج.م)' : 'إجمالي تكلفة الشراء'}: ${fmtMoney(shp.totalRawPurchaseCostEgp)} (${fmtMoney(shp.rawPurchaseCostPerM3Egp)}/م³)` : ''),
       `
+        ${showCosts && shp.isEntryCostApprovedEgp ? `
+          <div style="border:2px solid #059669;background:#ecfdf5;padding:8px 10px;border-radius:8px;margin-bottom:12px;">
+            <div style="font-weight:900;color:#065f46;font-size:13px;margin-bottom:5px;">💰 بيان تكلفة دخول الرسالة المعتمدة (بالجنيه المصري ج.م فقط):</div>
+            <table class="pdf-report-table" style="margin:0;">
+              <thead>
+                <tr>
+                  <th>شراء الجذوع CIF للميناء (ج.م)</th>
+                  <th>التخليص الجمركي (ج.م)</th>
+                  <th>مصاريف أخرى (ج.م)</th>
+                  <th>إجمالي تكلفة الدخول المعتمدة (ج.م)</th>
+                  <th>تكلفة 1 م³ جذوع خام المعتمدة</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr style="font-weight:900;">
+                  <td>${fmtMoney(shp.cifPurchaseEgp)}</td>
+                  <td>${fmtMoney(shp.customsClearanceEgp)}</td>
+                  <td>${fmtMoney(shp.otherExpensesEgp)}${shp.otherExpensesNotes ? `<br/><small>${shp.otherExpensesNotes}</small>` : ''}</td>
+                  <td style="color:#047857;">${fmtMoney(shp.approvedTotalEntryCostEgp)}</td>
+                  <td style="color:#0369a1;">${fmtMoney(shp.rawPurchaseCostPerM3Egp)} / م³</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        ` : ''}
         <h3>1️⃣ جدول حاويات الرسالة والإجماليات (${shp.containersCount} حاوية):</h3>
         <table class="pdf-report-table">
           <thead>
@@ -27398,6 +27447,7 @@ function renderLogContainersAndSerialsSection() {
   const canOperateLogs = canManageLogSerialsAndProduction(currentUser);
   const canEditWh = canEditWarehouseAndCatalog(currentUser);
   const showLogCosts = canSeeLogPurchaseCosts(currentUser);
+  const canEditEntryCost = canEditShipmentEntryCosts(currentUser);
 
   const shipments = getLogicalLogShipmentsList();
   if (shipments.length > 0 && (!activeLogShipmentKey || !shipments.some(s => s.shipmentKey === activeLogShipmentKey))) {
@@ -27466,6 +27516,11 @@ function renderLogContainersAndSerialsSection() {
           <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff;font-weight:900;border:2px solid #5eead4;" onclick="openContainerShipmentYieldWindowModal()">
             🚢📊 حاسبة تصافي وهالك الرسالة المجمعة
           </button>
+          ${canEditEntryCost ? `
+            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#059669,#047857);color:#fff;font-weight:900;border:2px solid #6ee7b7;" onclick="openShipmentEntryCostEgpModal('${selectedShipment ? selectedShipment.shipmentKey : ''}')">
+              💰 إدخال / اعتماد تكلفة دخول الرسالة (ج.م)
+            </button>
+          ` : ''}
           ${showLogCosts ? `
             <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#ea580c,#b45309);color:#fff;font-weight:900;border:2px solid #fdba74;" onclick="openShipmentFullCostingReportModal('${selectedShipment ? selectedShipment.shipmentKey : ''}')">
               🔥🚢 تكلفة كل رسالة (خشب الحريق + كل المصروفات / م³)
@@ -27550,10 +27605,26 @@ function renderLogContainersAndSerialsSection() {
                   ${shp.firstLogProcessedDate && shp.lastLogProcessedDate && shp.lastLogProcessedDate !== shp.firstLogProcessedDate ? `
                     <div style="font-size:0.74rem;color:#5b21b6;font-weight:800;margin-top:3px;">🔄 آخر تشغيل تلقائي: ${shp.lastLogProcessedDate}</div>
                   ` : ''}
-                  ${showLogCosts && shp.totalRawPurchaseCostEgp > 0 ? `
-                    <div style="margin-top:6px;padding-top:5px;border-top:1px dashed rgba(217,119,6,0.4);font-size:0.78rem;color:#b45309;font-weight:900;display:flex;justify-content:space-between;">
-                      <span>💰 تكلفة شراء الرسالة:</span>
-                      <span>${fmtMoney(shp.totalRawPurchaseCostEgp)}</span>
+                  ${showLogCosts ? `
+                    <div style="margin-top:6px;padding-top:6px;border-top:1px dashed rgba(5,150,105,0.45);font-size:0.76rem;">
+                      ${shp.isEntryCostApprovedEgp ? `
+                        <div style="display:flex;justify-content:space-between;align-items:center;color:#047857;font-weight:900;">
+                          <span>✅ تكلفة الدخول المعتمدة (ج.م):</span>
+                          <span>${fmtMoney(shp.approvedTotalEntryCostEgp)}</span>
+                        </div>
+                        <div style="font-size:0.71rem;color:var(--text-muted);font-weight:700;margin-top:2px;">
+                          CIF: ${fmtMoney(shp.cifPurchaseEgp)} + تخليص: ${fmtMoney(shp.customsClearanceEgp)}${shp.otherExpensesEgp > 0 ? ` + أخرى: ${fmtMoney(shp.otherExpensesEgp)}` : ''} | <strong>${fmtMoney(shp.rawPurchaseCostPerM3Egp)}/م³</strong>
+                        </div>
+                      ` : `
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+                          <span style="color:#b45309;font-weight:800;">⏳ بانتظار اعتماد تكلفة الدخول (ج.م)</span>
+                          ${canEditEntryCost ? `
+                            <button type="button" class="btn btn-sm" style="padding:2px 8px;font-size:0.72rem;background:#059669;color:#fff;font-weight:900;" onclick="event.stopPropagation();openShipmentEntryCostEgpModal('${shp.shipmentKey}')">
+                              💰 إدخال التكلفة (ج.م)
+                            </button>
+                          ` : ''}
+                        </div>
+                      `}
                     </div>
                   ` : ''}
                 </div>
@@ -27595,10 +27666,27 @@ function renderLogContainersAndSerialsSection() {
                 <span>📅 تاريخ دخول الرسالة: <strong style="color:var(--primary);">${selectedShipment.arrivalDate || '—'}</strong></span>
                 <span>⚙️ تاريخ بدء التشغيل التلقائي: <strong style="color:#5b21b6;">${selectedShipment.firstLogProcessedDate || 'لم يبدأ بعد'}</strong></span>
                 <span>🔄 آخر تاريخ تشغيل: <strong style="color:#0284c7;">${selectedShipment.lastLogProcessedDate || '—'}</strong></span>
-                ${showLogCosts && selectedShipment.totalRawPurchaseCostEgp > 0 ? `<span>💰 إجمالي تكلفة شراء الرسالة: <strong style="color:#b45309;">${fmtMoney(selectedShipment.totalRawPurchaseCostEgp)}</strong> (${fmtMoney(selectedShipment.rawPurchaseCostPerM3Egp)}/م³)</span>` : ''}
+                ${showLogCosts ? (selectedShipment.isEntryCostApprovedEgp ? `
+                  <span style="color:#047857;">✅ إجمالي تكلفة الدخول المعتمدة (ج.م): <strong>${fmtMoney(selectedShipment.approvedTotalEntryCostEgp)}</strong> (${fmtMoney(selectedShipment.rawPurchaseCostPerM3Egp)}/م³)</span>
+                ` : `
+                  <span style="color:#b45309;">⏳ تكلفة الدخول (ج.م): <strong>لم تُعتمد بعد</strong>${selectedShipment.totalRawPurchaseCostEgp > 0 ? ` (تقديري: ${fmtMoney(selectedShipment.totalRawPurchaseCostEgp)})` : ''}</span>
+                `) : ''}
               </div>
+              ${showLogCosts && selectedShipment.isEntryCostApprovedEgp ? `
+                <div style="margin-top:6px;padding:6px 10px;background:rgba(5,150,105,0.09);border:1px solid rgba(5,150,105,0.35);border-radius:8px;font-size:0.78rem;font-weight:800;color:#065f46;display:flex;gap:12px;flex-wrap:wrap;">
+                  <span>🚢 شراء CIF للميناء: <strong>${fmtMoney(selectedShipment.cifPurchaseEgp)}</strong></span>
+                  <span>🛃 التخليص الجمركي: <strong>${fmtMoney(selectedShipment.customsClearanceEgp)}</strong></span>
+                  <span>🧾 مصاريف أخرى: <strong>${fmtMoney(selectedShipment.otherExpensesEgp)}</strong>${selectedShipment.otherExpensesNotes ? ` (${selectedShipment.otherExpensesNotes})` : ''}</span>
+                  <span>📦 متوسط الحاوية: <strong>${fmtMoney(selectedShipment.avgEntryCostPerContainerEgp)}</strong></span>
+                </div>
+              ` : ''}
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              ${canEditEntryCost ? `
+                <button type="button" class="btn btn-sm" style="background:#059669;color:#fff;font-weight:900;" onclick="openShipmentEntryCostEgpModal('${selectedShipment.shipmentKey}')">
+                  💰 ${selectedShipment.isEntryCostApprovedEgp ? 'تعديل تكلفة الدخول (ج.م)' : 'اعتماد تكلفة الدخول (ج.م)'}
+                </button>
+              ` : ''}
               ${(canOperateLogs || canEditWh) ? `
                 <button type="button" class="btn btn-sm btn-outline" style="font-weight:800;border-color:var(--primary);color:var(--primary);" onclick="openEditShipmentArrivalDateModal('${selectedShipment.shipmentKey}')">
                   📅 تعديل تاريخ دخول الرسالة
@@ -37191,6 +37279,9 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
             </small>
           </div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#059669,#047857);color:#fff;font-weight:900;border:2px solid #6ee7b7;" onclick="openShipmentEntryCostEgpModal('', 'accounts')">
+              💰🚢 اعتماد تكلفة دخول الرسائل (ج.م)
+            </button>
             <button type="button" class="btn btn-sm" style="background:#7c3aed;color:#fff;font-weight:800;" onclick="openAdminCustodyAndTimesheetWindowModal('custody', '${_acctExpSelectedMonth}')">
               💼 فتح دفتر عهدة المدير الإداري
             </button>
@@ -38609,27 +38700,49 @@ function getLogicalLogShipmentsList() {
       expectedVanishedM3 += cm.expectedVanishedM3;
     }
 
-    // Resolve raw purchase cost per m³ (for Partners & Accounts Manager ONLY)
+    // Resolve Official Approved EGP Entry Cost per Shipment (CIF EGP + Customs Clearance EGP + Other Expenses EGP)
+    // Exclusively visible & editable by Partners & Accounts Manager ONLY — Egyptian Pound (EGP) is the official approved currency!
+    const cifPurchaseEgp = +Math.max(0, Number(meta.cifPurchaseEgp || 0)).toFixed(2);
+    const customsClearanceEgp = +Math.max(0, Number(meta.customsClearanceEgp || 0)).toFixed(2);
+    const otherExpensesEgp = +Math.max(0, Number(meta.otherExpensesEgp || 0)).toFixed(2);
+    const otherExpensesNotes = String(meta.otherExpensesNotes || '').trim();
+    const approvedTotalEntryCostEgp = +(cifPurchaseEgp + customsClearanceEgp + otherExpensesEgp).toFixed(2);
+    const isEntryCostApprovedEgp = approvedTotalEntryCostEgp > 0;
+    const entryCostUpdatedAt = meta.entryCostUpdatedAt || meta.updatedAt || '';
+    const entryCostUpdatedBy = meta.entryCostUpdatedBy || meta.updatedBy || '';
+
     const rawWoodUnitCost = Number(meta.rawWoodUnitCost || 0);
-    const rawWoodCurrency = meta.rawWoodCurrency || 'EUR';
+    const rawWoodCurrency = meta.rawWoodCurrency || 'EGP';
     let rawPurchaseCostPerM3Egp = 0;
-    if (rawWoodUnitCost > 0) {
+    let totalRawPurchaseCostEgp = 0;
+
+    if (isEntryCostApprovedEgp) {
+      totalRawPurchaseCostEgp = approvedTotalEntryCostEgp;
+      rawPurchaseCostPerM3Egp = totalLogsM3 > 0 ? +(approvedTotalEntryCostEgp / totalLogsM3).toFixed(2) : 0;
+    } else if (rawWoodUnitCost > 0) {
       const fx = rawWoodCurrency === 'EGP' ? 1 : (rawWoodCurrency === 'USD' ? Number(cib.usdSell || 50) : Number(cib.eurSell || 55));
       rawPurchaseCostPerM3Egp = +(rawWoodUnitCost * fx).toFixed(2);
+      totalRawPurchaseCostEgp = +(totalLogsM3 * rawPurchaseCostPerM3Egp).toFixed(2);
     } else {
       const matchedRm = rawMats.find(rm =>
         rm && Number(rm.costPerUnit || rm.unitCost || 0) > 0 && (
+          (rm.shipmentKey && rm.shipmentKey === shp.shipmentKey) ||
           (rm.entryDate && shp.arrivalDate && rm.entryDate === shp.arrivalDate) ||
           (rm.location && rm.location.includes(String(shp.containers.length)))
         )
       ) || rawMats.find(rm => rm && rm.unit === 'م³' && Number(rm.costPerUnit || rm.unitCost || 0) > 0);
       if (matchedRm) {
         rawPurchaseCostPerM3Egp = Number(matchedRm.costPerUnit || matchedRm.unitCost || 0);
+        totalRawPurchaseCostEgp = +(totalLogsM3 * rawPurchaseCostPerM3Egp).toFixed(2);
       }
     }
-    const totalRawPurchaseCostEgp = +(totalLogsM3 * rawPurchaseCostPerM3Egp).toFixed(2);
     const processedRawPurchaseCostEgp = +(processedLogsM3 * rawPurchaseCostPerM3Egp).toFixed(2);
-    const remainingRawPurchaseCostEgp = +(remainingLogsM3 * rawPurchaseCostPerM3Egp).toFixed(2);
+    const remainingRawPurchaseCostEgp = isEntryCostApprovedEgp
+      ? +Math.max(0, approvedTotalEntryCostEgp - processedRawPurchaseCostEgp).toFixed(2)
+      : +(remainingLogsM3 * rawPurchaseCostPerM3Egp).toFixed(2);
+    const avgEntryCostPerContainerEgp = shp.containers.length > 0 && totalRawPurchaseCostEgp > 0
+      ? +(totalRawPurchaseCostEgp / shp.containers.length).toFixed(2)
+      : 0;
 
     const firstLogProcessedDate = procDates[0] || '';
     const lastLogProcessedDate = procDates[procDates.length - 1] || '';
@@ -38656,6 +38769,15 @@ function getLogicalLogShipmentsList() {
       expectedScrapM3: +expectedScrapM3.toFixed(3),
       expectedVanishedTon: +expectedVanishedTon.toFixed(3),
       expectedVanishedM3: +expectedVanishedM3.toFixed(3),
+      cifPurchaseEgp,
+      customsClearanceEgp,
+      otherExpensesEgp,
+      otherExpensesNotes,
+      approvedTotalEntryCostEgp,
+      isEntryCostApprovedEgp,
+      entryCostUpdatedAt,
+      entryCostUpdatedBy,
+      avgEntryCostPerContainerEgp,
       rawPurchaseCostPerM3Egp,
       totalRawPurchaseCostEgp,
       processedRawPurchaseCostEgp,
@@ -39083,13 +39205,8 @@ function computeShipmentDetailedCostingMetrics(shipmentKey, fixedMode = 'prorate
     }
   }
 
-  // 3) Raw Wood Cost for Operated Logs in this Shipment (optional, supports EGP / EUR / USD via live CIB rate)
-  const cib = getEffectiveCibExchangeRates();
-  const rawWoodRateEgp = shp.rawWoodUnitCost > 0
-    ? (shp.rawWoodCurrency === 'EUR' ? +(shp.rawWoodUnitCost * Number(cib.eurSell || 52.6)).toFixed(2)
-      : shp.rawWoodCurrency === 'USD' ? +(shp.rawWoodUnitCost * Number(cib.usdSell || 49.75)).toFixed(2)
-      : +shp.rawWoodUnitCost.toFixed(2))
-    : 0;
+  // 3) Raw Wood Cost for Operated Logs in this Shipment (Official Approved EGP Entry Cost: CIF + Customs + Other Expenses in EGP)
+  const rawWoodRateEgp = shp.rawPurchaseCostPerM3Egp > 0 ? +Number(shp.rawPurchaseCostPerM3Egp).toFixed(2) : 0;
   const operatedRawWoodTotalCostEgp = +(shp.processedLogsM3 * rawWoodRateEgp).toFixed(2);
 
   // 4) Combine & Compute Exact Per-m³ Veneer & Per-m³ Raw Logs Costs
@@ -39162,6 +39279,12 @@ function computeShipmentDetailedCostingMetrics(shipmentKey, fixedMode = 'prorate
     totalScrapSalesDeductedEgp,
     totalScrapSalesTon,
     netOperatingExpensesAfterScrapEgp,
+    cifPurchaseEgp: shp.cifPurchaseEgp,
+    customsClearanceEgp: shp.customsClearanceEgp,
+    otherExpensesEgp: shp.otherExpensesEgp,
+    otherExpensesNotes: shp.otherExpensesNotes,
+    approvedTotalEntryCostEgp: shp.approvedTotalEntryCostEgp,
+    isEntryCostApprovedEgp: shp.isEntryCostApprovedEgp,
     rawWoodRateEgp,
     operatedRawWoodTotalCostEgp,
     grandTotalCostWithWoodEgp,
@@ -39178,13 +39301,269 @@ function computeShipmentDetailedCostingMetrics(shipmentKey, fixedMode = 'prorate
   };
 }
 
+function syncApprovedShipmentCostToRawMaterials(shp, approvedTotalEgp, unitCostPerM3Egp, breakdown = {}, now = getMonotonicIso()) {
+  if (!shp || !(unitCostPerM3Egp > 0)) return;
+  state.rawMaterials = Array.isArray(state.rawMaterials) ? state.rawMaterials : [];
+  const supStr = String(shp.supplierName || '');
+  let targetRm = state.rawMaterials.find(rm => rm && rm.shipmentKey === shp.shipmentKey)
+    || state.rawMaterials.find(rm => rm && rm.entryDate && shp.arrivalDate && rm.entryDate === shp.arrivalDate && rm.unit === 'م³')
+    || (supStr.includes('5559') ? state.rawMaterials.find(rm => rm && (rm.id === 'rm-poplar-5559' || rm.code === 'RAW-LOG-5559')) : null)
+    || (supStr.includes('21/10') ? state.rawMaterials.find(rm => rm && (rm.id === 'rm-poplar-2110' || rm.code === 'RAW-LOG-2110')) : null);
+
+  if (targetRm) {
+    targetRm.shipmentKey = shp.shipmentKey;
+    targetRm.costPerUnit = unitCostPerM3Egp;
+    targetRm.unitCost = unitCostPerM3Egp;
+    const qtyM3 = Number(shp.remainingLogsM3 ?? targetRm.quantity ?? 0);
+    targetRm.quantity = +qtyM3.toFixed(4);
+    targetRm.totalValue = +(qtyM3 * unitCostPerM3Egp).toFixed(2);
+    targetRm.cifPurchaseEgp = +Number(breakdown.cifPurchaseEgp || 0).toFixed(2);
+    targetRm.customsClearanceEgp = +Number(breakdown.customsClearanceEgp || 0).toFixed(2);
+    targetRm.otherExpensesEgp = +Number(breakdown.otherExpensesEgp || 0).toFixed(2);
+    targetRm.otherExpensesNotes = String(breakdown.otherExpensesNotes || '').trim();
+    targetRm.approvedTotalEntryCostEgp = +Number(approvedTotalEgp || 0).toFixed(2);
+    targetRm.isEntryCostApprovedEgp = true;
+    targetRm.updatedAt = now;
+  } else {
+    state.rawMaterials.push({
+      id: `rm-shp-${shp.shipmentKey}`,
+      code: `RAW-SHP-${String(shp.shipmentKey || '').slice(-6).toUpperCase()}`,
+      shipmentKey: shp.shipmentKey,
+      name: `جذوع خام — ${shp.supplierName} (${shp.containersCount} حاوية)`,
+      category: 'جذوع أشجار خام بالسيريال',
+      unit: 'م³',
+      quantity: +Number(shp.remainingLogsM3 || 0).toFixed(4),
+      minThreshold: 15,
+      costPerUnit: unitCostPerM3Egp,
+      unitCost: unitCostPerM3Egp,
+      totalValue: +(Number(shp.remainingLogsM3 || 0) * unitCostPerM3Egp).toFixed(2),
+      cifPurchaseEgp: +Number(breakdown.cifPurchaseEgp || 0).toFixed(2),
+      customsClearanceEgp: +Number(breakdown.customsClearanceEgp || 0).toFixed(2),
+      otherExpensesEgp: +Number(breakdown.otherExpensesEgp || 0).toFixed(2),
+      otherExpensesNotes: String(breakdown.otherExpensesNotes || '').trim(),
+      approvedTotalEntryCostEgp: +Number(approvedTotalEgp || 0).toFixed(2),
+      isEntryCostApprovedEgp: true,
+      supplierName: shp.supplierName || '',
+      location: `ساحة الجذوع (${shp.containersCount} حاوية)`,
+      entryDate: shp.arrivalDate || todayStr(),
+      updatedAt: now
+    });
+  }
+}
+
+function recalcShipmentEntryCostModalLive(totalLogsM3, containersCount) {
+  const cif = Math.max(0, Number(document.getElementById('shp-egp-cif')?.value || 0));
+  const customs = Math.max(0, Number(document.getElementById('shp-egp-customs')?.value || 0));
+  const other = Math.max(0, Number(document.getElementById('shp-egp-other')?.value || 0));
+  const totalEgp = +(cif + customs + other).toFixed(2);
+  const perM3 = Number(totalLogsM3) > 0 ? +(totalEgp / Number(totalLogsM3)).toFixed(2) : 0;
+  const perCont = Number(containersCount) > 0 ? +(totalEgp / Number(containersCount)).toFixed(2) : 0;
+
+  const totalEl = document.getElementById('shp-egp-live-total');
+  const m3El = document.getElementById('shp-egp-live-m3');
+  const contEl = document.getElementById('shp-egp-live-cont');
+  if (totalEl) totalEl.textContent = fmtMoney(totalEgp);
+  if (m3El) m3El.textContent = `${fmtMoney(perM3)} / م³`;
+  if (contEl) contEl.textContent = `${fmtMoney(perCont)} / حاوية`;
+}
+
+function openShipmentEntryCostEgpModal(shipmentKeyOverride = '', returnTarget = '') {
+  if (!canEditShipmentEntryCosts(currentUser)) {
+    alert('⛔ عفواً، صلاحية إدخال واعتماد تكلفة دخول رسائل الجذوع بالجنيه المصري متاحة لمدير الحسابات والشركاء (المدير التنفيذي ومدير المشروعات) فقط.');
+    return;
+  }
+  const allShps = getLogicalLogShipmentsList();
+  if (allShps.length === 0) {
+    alert('⚠️ لا توجد رسائل حاويات جذوع مسجلة بالمخزن حالياً.');
+    return;
+  }
+  const targetKey = (shipmentKeyOverride && allShps.some(s => s.shipmentKey === shipmentKeyOverride))
+    ? shipmentKeyOverride
+    : (activeLogShipmentKey && allShps.some(s => s.shipmentKey === activeLogShipmentKey) ? activeLogShipmentKey : allShps[0].shipmentKey);
+  const shp = allShps.find(s => s.shipmentKey === targetKey) || allShps[0];
+  const modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) return;
+
+  const initTotal = shp.approvedTotalEntryCostEgp || 0;
+  const initPerM3 = shp.totalLogsM3 > 0 && initTotal > 0 ? +(initTotal / shp.totalLogsM3).toFixed(2) : 0;
+  const initPerCont = shp.containersCount > 0 && initTotal > 0 ? +(initTotal / shp.containersCount).toFixed(2) : 0;
+
+  modalRoot.innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+      <div class="modal-box" style="max-width:780px;">
+        <div class="card-header" style="border-bottom:2.5px solid #059669;padding-bottom:10px;margin-bottom:12px;">
+          <div>
+            <div class="card-title" style="color:#047857;font-size:1.08rem;">
+              💰🚢 حساب واعتماد تكلفة دخول رسالة الجذوع (بالجنيه المصري ج.م فقط)
+            </div>
+            <small style="color:var(--text-muted);font-weight:700;">
+              يُعتمد هذا الحساب رسمياً بالجنيه المصري في مخزن الخامات، وتقارير الرسائل، وتكلفة الـ 1 م³ قشرة — ولا يُستخدم اليورو
+            </small>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕ إغلاق</button>
+        </div>
+
+        <!-- Shipment Switcher -->
+        <div style="background:var(--bg-elevated);border:1.5px solid #059669;border-radius:10px;padding:10px 12px;margin-bottom:12px;">
+          <label style="font-weight:900;color:#047857;font-size:0.84rem;display:block;margin-bottom:5px;">
+            🚢 اختر الرسالة لإدخال أو تعديل تكلفة دخولها المعتمدة (ج.م):
+          </label>
+          <select class="form-control" style="font-weight:900;border-color:#059669;" onchange="openShipmentEntryCostEgpModal(this.value, '${returnTarget}')">
+            ${allShps.map((s, idx) => `
+              <option value="${s.shipmentKey}" ${s.shipmentKey === shp.shipmentKey ? 'selected' : ''}>
+                رسالة #${idx + 1}: ${s.supplierName} (${s.containersCount} حاوية | ${fmtNum(s.totalLogsM3, 3)} م³ | دخول ${s.arrivalDate || '—'}) ${s.isEntryCostApprovedEgp ? '✅ معتمدة: ' + fmtMoney(s.approvedTotalEntryCostEgp) : '⏳ بانتظار الإدخال'}
+              </option>
+            `).join('')}
+          </select>
+          <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;font-size:0.8rem;font-weight:800;color:var(--text-main);">
+            <span>📦 الحاويات: <strong style="color:#047857;">${shp.containersCount} حاوية</strong></span>
+            <span>🪵 عدد الجذوع: <strong>${shp.totalLogsCount} جذع</strong></span>
+            <span>📐 إجمالي التكعيب: <strong style="color:var(--primary);">${fmtNum(shp.totalLogsM3, 4)} م³</strong></span>
+            <span>📅 تاريخ الدخول: <strong>${shp.arrivalDate || '—'}</strong></span>
+          </div>
+        </div>
+
+        <form onsubmit="submitShipmentEntryCostEgpForm(event, '${shp.shipmentKey}', '${returnTarget}')">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;">
+            <div class="form-group" style="margin:0;">
+              <label style="font-weight:900;color:#0f766e;">1️⃣ سعر شراء الجذوع CIF حتى الميناء (ج.م) *</label>
+              <input id="shp-egp-cif" type="number" step="0.01" min="0" required class="form-control" style="font-weight:900;font-size:1rem;border:2px solid #0f766e;" placeholder="أدخل المبلغ بالجنيه المصري..." value="${shp.cifPurchaseEgp || ''}" oninput="recalcShipmentEntryCostModalLive(${shp.totalLogsM3}, ${shp.containersCount})" />
+              <small style="color:var(--text-muted);">قيمة شراء الجذوع + الشحن حتى وصولها الميناء (ج.م)</small>
+            </div>
+
+            <div class="form-group" style="margin:0;">
+              <label style="font-weight:900;color:#b45309;">2️⃣ مصاريف التخليص الجمركي (ج.م) *</label>
+              <input id="shp-egp-customs" type="number" step="0.01" min="0" required class="form-control" style="font-weight:900;font-size:1rem;border:2px solid #d97706;" placeholder="أدخل التخليص الجمركي بالجنيه..." value="${shp.customsClearanceEgp || ''}" oninput="recalcShipmentEntryCostModalLive(${shp.totalLogsM3}, ${shp.containersCount})" />
+              <small style="color:var(--text-muted);">جمارك + مستخلص + أرضيات وتخليص بالميناء (ج.م)</small>
+            </div>
+
+            <div class="form-group" style="margin:0;">
+              <label style="font-weight:900;color:#7c3aed;">3️⃣ مصاريف أخرى للرسالة (ج.م)</label>
+              <input id="shp-egp-other" type="number" step="0.01" min="0" class="form-control" style="font-weight:900;font-size:1rem;border:2px solid #7c3aed;" placeholder="نقل داخلي / ونش / إضافات..." value="${shp.otherExpensesEgp || ''}" oninput="recalcShipmentEntryCostModalLive(${shp.totalLogsM3}, ${shp.containersCount})" />
+              <small style="color:var(--text-muted);">نقل للمصنع، تفريغ، أو أي مصاريف أخرى (ج.م)</small>
+            </div>
+          </div>
+
+          <div class="form-group" style="margin-top:10px;">
+            <label style="font-weight:800;">📝 بيان / ملاحظات المصاريف الأخرى والرسالة (اختياري)</label>
+            <input id="shp-egp-other-notes" type="text" class="form-control" placeholder="مثال: نقل 13 حاوية من ميناء الإسكندرية للمصنع + أتعاب تفريغ وونش..." value="${(shp.otherExpensesNotes || '').replace(/"/g, '&quot;')}" />
+          </div>
+
+          <!-- Live Calculated Approved Accounting Box -->
+          <div style="background:linear-gradient(135deg,rgba(5,150,105,0.12),rgba(15,118,110,0.08));border:2px solid #059669;border-radius:12px;padding:12px 14px;margin:12px 0;">
+            <div style="font-weight:900;color:#065f46;font-size:0.9rem;margin-bottom:8px;">
+              ✅ الحساب المحاسبي المعتمد للرسالة (بالجنيه المصري ج.م):
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;">
+              <div style="background:var(--bg-card);padding:8px 10px;border-radius:8px;border-right:4px solid #059669;">
+                <small style="color:var(--text-muted);font-weight:800;">إجمالي تكلفة دخول الرسالة</small>
+                <div id="shp-egp-live-total" style="font-weight:900;font-size:1.18rem;color:#047857;">${fmtMoney(initTotal)}</div>
+              </div>
+              <div style="background:var(--bg-card);padding:8px 10px;border-radius:8px;border-right:4px solid #0284c7;">
+                <small style="color:var(--text-muted);font-weight:800;">تكلفة 1 م³ جذوع خام معتمدة</small>
+                <div id="shp-egp-live-m3" style="font-weight:900;font-size:1.12rem;color:#0369a1;">${fmtMoney(initPerM3)} / م³</div>
+              </div>
+              <div style="background:var(--bg-card);padding:8px 10px;border-radius:8px;border-right:4px solid #d97706;">
+                <small style="color:var(--text-muted);font-weight:800;">متوسط تكلفة الحاوية (${shp.containersCount} حاوية)</small>
+                <div id="shp-egp-live-cont" style="font-weight:900;font-size:1.05rem;color:#b45309;">${fmtMoney(initPerCont)} / حاوية</div>
+              </div>
+            </div>
+            ${shp.isEntryCostApprovedEgp && shp.entryCostUpdatedBy ? `
+              <div style="font-size:0.74rem;color:#065f46;font-weight:700;margin-top:6px;">
+                آخر اعتماد بواسطة: <strong>${shp.entryCostUpdatedBy}</strong> (${String(shp.entryCostUpdatedAt || '').slice(0, 16).replace('T', ' ')})
+              </div>
+            ` : ''}
+          </div>
+
+          <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
+            <button type="button" class="btn btn-outline" onclick="closeModal()">إلغاء</button>
+            <button type="submit" class="btn btn-primary" style="background:#059669;border-color:#059669;font-weight:900;padding:8px 18px;">
+              💾 اعتماد وإدخال تكلفة الرسالة في الحسابات (ج.م)
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  `;
+}
+
+function submitShipmentEntryCostEgpForm(e, shipmentKey, returnTarget = '') {
+  if (e && e.preventDefault) e.preventDefault();
+  if (!canEditShipmentEntryCosts(currentUser)) return;
+
+  const allShps = getLogicalLogShipmentsList();
+  const shp = allShps.find(s => s.shipmentKey === shipmentKey);
+  if (!shp) return;
+
+  const cifPurchaseEgp = +Math.max(0, Number(document.getElementById('shp-egp-cif')?.value || 0)).toFixed(2);
+  const customsClearanceEgp = +Math.max(0, Number(document.getElementById('shp-egp-customs')?.value || 0)).toFixed(2);
+  const otherExpensesEgp = +Math.max(0, Number(document.getElementById('shp-egp-other')?.value || 0)).toFixed(2);
+  const otherExpensesNotes = (document.getElementById('shp-egp-other-notes')?.value || '').trim();
+  const approvedTotalEntryCostEgp = +(cifPurchaseEgp + customsClearanceEgp + otherExpensesEgp).toFixed(2);
+
+  if (approvedTotalEntryCostEgp <= 0) {
+    alert('⚠️ يرجى إدخال مبلغ صحيح (أكبر من صفر) بالجنيه المصري لاعتماد تكلفة دخول الرسالة.');
+    return;
+  }
+
+  const unitCostPerM3Egp = shp.totalLogsM3 > 0 ? +(approvedTotalEntryCostEgp / shp.totalLogsM3).toFixed(2) : 0;
+  const now = getMonotonicIso();
+
+  state.factoryInfo = state.factoryInfo || {};
+  state.factoryInfo.shipmentCostMeta = state.factoryInfo.shipmentCostMeta || {};
+  state.factoryInfo.shipmentCostMeta[shipmentKey] = {
+    ...(state.factoryInfo.shipmentCostMeta[shipmentKey] || {}),
+    cifPurchaseEgp,
+    customsClearanceEgp,
+    otherExpensesEgp,
+    otherExpensesNotes,
+    approvedTotalEntryCostEgp,
+    rawWoodUnitCost: unitCostPerM3Egp,
+    rawWoodCurrency: 'EGP',
+    entryCostUpdatedAt: now,
+    entryCostUpdatedBy: currentUser?.name || 'مدير الحسابات',
+    updatedAt: now,
+    updatedBy: currentUser?.name || 'مدير الحسابات'
+  };
+  state.factoryInfo.updatedAt = now;
+
+  syncApprovedShipmentCostToRawMaterials(
+    shp,
+    approvedTotalEntryCostEgp,
+    unitCostPerM3Egp,
+    { cifPurchaseEgp, customsClearanceEgp, otherExpensesEgp, otherExpensesNotes },
+    now
+  );
+
+  saveState(`💰🚢 اعتماد تكلفة دخول رسالة (${shp.supplierName} — ${shp.containersCount} حاوية) بالجنيه المصري: CIF ${fmtMoney(cifPurchaseEgp)} + تخليص ${fmtMoney(customsClearanceEgp)} + أخرى ${fmtMoney(otherExpensesEgp)} = إجمالي ${fmtMoney(approvedTotalEntryCostEgp)} (${fmtMoney(unitCostPerM3Egp)}/م³)`);
+  showToast(`✅ تم اعتماد تكلفة دخول الرسالة (${fmtMoney(approvedTotalEntryCostEgp)}) بواقع ${fmtMoney(unitCostPerM3Egp)}/م³ وإدخالها الحسابات بنجاح!`, 'success');
+
+  if (returnTarget === 'costing') {
+    openShipmentFullCostingReportModal(shipmentKey, _shipmentCostFixedMode);
+  } else if (returnTarget === 'accounts') {
+    openAccountsManagerBreakEvenWindowModal();
+  } else {
+    closeModal();
+    render();
+  }
+}
+
 function saveShipmentCostMetaSettings(shipmentKey) {
-  if (!canAccessAccountsManagerConfidentialWindow(currentUser) && !canEditAdminCustodyRecords(currentUser)) return;
+  if (!canEditShipmentEntryCosts(currentUser)) return;
+  const allShps = getLogicalLogShipmentsList();
+  const shp = allShps.find(s => s.shipmentKey === shipmentKey);
   const customStart = (document.getElementById('shpc-start-date')?.value || '').trim();
   const closedDate = (document.getElementById('shpc-closed-date')?.value || '').trim();
   const isClosed = Boolean(document.getElementById('shpc-is-closed')?.checked);
-  const rawCost = Math.max(0, Number(document.getElementById('shpc-raw-wood-cost')?.value || 0));
-  const rawCurr = document.getElementById('shpc-raw-wood-curr')?.value || 'EUR';
+  const cifPurchaseEgp = +Math.max(0, Number(document.getElementById('shpc-cif-egp')?.value || 0)).toFixed(2);
+  const customsClearanceEgp = +Math.max(0, Number(document.getElementById('shpc-customs-egp')?.value || 0)).toFixed(2);
+  const otherExpensesEgp = +Math.max(0, Number(document.getElementById('shpc-other-egp')?.value || 0)).toFixed(2);
+  const otherExpensesNotes = (document.getElementById('shpc-other-notes')?.value || '').trim();
+  const approvedTotalEntryCostEgp = +(cifPurchaseEgp + customsClearanceEgp + otherExpensesEgp).toFixed(2);
+  const unitCostPerM3Egp = (shp && shp.totalLogsM3 > 0 && approvedTotalEntryCostEgp > 0)
+    ? +(approvedTotalEntryCostEgp / shp.totalLogsM3).toFixed(2)
+    : 0;
+  const now = getMonotonicIso();
 
   state.factoryInfo = state.factoryInfo || {};
   state.factoryInfo.shipmentCostMeta = state.factoryInfo.shipmentCostMeta || {};
@@ -39193,18 +39572,36 @@ function saveShipmentCostMetaSettings(shipmentKey) {
     customStartDate: customStart,
     isProductionClosed: isClosed,
     closedProductionDate: isClosed ? (closedDate || todayStr()) : closedDate,
-    rawWoodUnitCost: rawCost,
-    rawWoodCurrency: rawCurr,
-    updatedAt: getMonotonicIso(),
-    updatedBy: currentUser?.name || 'الإدارة'
+    cifPurchaseEgp,
+    customsClearanceEgp,
+    otherExpensesEgp,
+    otherExpensesNotes,
+    approvedTotalEntryCostEgp,
+    rawWoodUnitCost: unitCostPerM3Egp,
+    rawWoodCurrency: 'EGP',
+    entryCostUpdatedAt: approvedTotalEntryCostEgp > 0 ? now : (state.factoryInfo.shipmentCostMeta[shipmentKey]?.entryCostUpdatedAt || ''),
+    entryCostUpdatedBy: approvedTotalEntryCostEgp > 0 ? (currentUser?.name || 'مدير الحسابات') : (state.factoryInfo.shipmentCostMeta[shipmentKey]?.entryCostUpdatedBy || ''),
+    updatedAt: now,
+    updatedBy: currentUser?.name || 'مدير الحسابات'
   };
-  state.factoryInfo.updatedAt = getMonotonicIso();
-  saveState(`🔥🚢 تحديث إعدادات وتقفيل تكلفة رسالة الجذوع (${isClosed ? 'مقفلة الإنتاج بتاريخ ' + (closedDate || todayStr()) : 'مفتوحة'}${rawCost > 0 ? ' — تكلفة المتر الخام: ' + rawCost + ' ' + rawCurr : ''})`);
+  state.factoryInfo.updatedAt = now;
+
+  if (shp && approvedTotalEntryCostEgp > 0) {
+    syncApprovedShipmentCostToRawMaterials(
+      shp,
+      approvedTotalEntryCostEgp,
+      unitCostPerM3Egp,
+      { cifPurchaseEgp, customsClearanceEgp, otherExpensesEgp, otherExpensesNotes },
+      now
+    );
+  }
+
+  saveState(`🔥🚢 تحديث واعتماد تكلفة دخول رسالة الجذوع بالجنيه المصري (${isClosed ? 'مقفلة الإنتاج بتاريخ ' + (closedDate || todayStr()) : 'مفتوحة'}${approvedTotalEntryCostEgp > 0 ? ' — الإجمالي المعتمد: ' + fmtMoney(approvedTotalEntryCostEgp) + ' (' + fmtMoney(unitCostPerM3Egp) + '/م³)' : ''})`);
   openShipmentFullCostingReportModal(shipmentKey, _shipmentCostFixedMode);
 }
 
 function toggleShipmentProductionClosedState(shipmentKey, shouldClose) {
-  if (!canAccessAccountsManagerConfidentialWindow(currentUser) && !canEditAdminCustodyRecords(currentUser)) return;
+  if (!canEditShipmentEntryCosts(currentUser)) return;
   const allShps = getLogicalLogShipmentsList();
   const shp = allShps.find(s => s.shipmentKey === shipmentKey);
   if (!shp) return;
@@ -39245,8 +39642,7 @@ function openShipmentFullCostingReportModal(shipmentKeyOverride = '', fixedModeO
   if (!m) return;
   const shp = m.shipment;
   const canSeeConfidential = canAccessAccountsManagerConfidentialWindow(currentUser);
-  const canEditMeta = canSeeConfidential || canEditAdminCustodyRecords(currentUser);
-  const cib = getEffectiveCibExchangeRates();
+  const canEditMeta = canEditShipmentEntryCosts(currentUser);
 
   const modalRoot = document.getElementById('modal-root');
   if (!modalRoot) return;
@@ -39336,45 +39732,64 @@ function openShipmentFullCostingReportModal(shipmentKeyOverride = '', fixedModeO
           ` : ''}
 
           ${canEditMeta ? `
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;align-items:end;padding-top:6px;border-top:1px dashed rgba(15,118,110,0.3);">
-              <div class="form-group" style="margin:0;">
-                <label style="font-size:0.75rem;font-weight:800;">تاريخ البداية (أوتوماتيك أول جذع)</label>
-                <input id="shpc-start-date" type="date" class="form-control" style="padding:4px 8px;font-weight:800;" value="${shp.customStartDate || shp.firstLogProcessedDate || ''}" />
-              </div>
-              <div class="form-group" style="margin:0;">
-                <label style="font-size:0.75rem;font-weight:800;">تاريخ تقفيل إنتاج الرسالة</label>
-                <input id="shpc-closed-date" type="date" class="form-control" style="padding:4px 8px;font-weight:800;" value="${shp.closedProductionDate || shp.lastProductionDate || ''}" />
-              </div>
-              <div class="form-group" style="margin:0;">
-                <label style="font-size:0.75rem;font-weight:800;display:flex;align-items:center;gap:5px;cursor:pointer;padding:6px 8px;background:var(--bg-card);border-radius:7px;border:1px solid var(--border-color);">
-                  <input id="shpc-is-closed" type="checkbox" ${shp.isProductionClosed ? 'checked' : ''} />
-                  <span>🔒 الرسالة مقفلة الإنتاج</span>
-                </label>
-              </div>
-              ${canSeeConfidential ? `
+            <div style="padding-top:8px;border-top:1px dashed rgba(15,118,110,0.3);">
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;align-items:end;margin-bottom:8px;">
                 <div class="form-group" style="margin:0;">
-                  <label style="font-size:0.75rem;font-weight:800;">🪵 تكلفة 1 م³ جذوع خام (اختياري)</label>
-                  <div style="display:flex;gap:4px;">
-                    <input id="shpc-raw-wood-cost" type="number" step="0.01" min="0" class="form-control" style="padding:4px 7px;font-weight:900;" placeholder="مثال: 210" value="${shp.rawWoodUnitCost || ''}" />
-                    <select id="shpc-raw-wood-curr" class="form-control" style="width:74px;padding:4px;font-weight:900;">
-                      <option value="EUR" ${shp.rawWoodCurrency === 'EUR' ? 'selected' : ''}>€ يورو</option>
-                      <option value="USD" ${shp.rawWoodCurrency === 'USD' ? 'selected' : ''}>$ دولار</option>
-                      <option value="EGP" ${shp.rawWoodCurrency === 'EGP' ? 'selected' : ''}>ج.م</option>
-                    </select>
+                  <label style="font-size:0.75rem;font-weight:800;">تاريخ البداية (أوتوماتيك أول جذع)</label>
+                  <input id="shpc-start-date" type="date" class="form-control" style="padding:4px 8px;font-weight:800;" value="${shp.customStartDate || shp.firstLogProcessedDate || ''}" />
+                </div>
+                <div class="form-group" style="margin:0;">
+                  <label style="font-size:0.75rem;font-weight:800;">تاريخ تقفيل إنتاج الرسالة</label>
+                  <input id="shpc-closed-date" type="date" class="form-control" style="padding:4px 8px;font-weight:800;" value="${shp.closedProductionDate || shp.lastProductionDate || ''}" />
+                </div>
+                <div class="form-group" style="margin:0;">
+                  <label style="font-size:0.75rem;font-weight:800;display:flex;align-items:center;gap:5px;cursor:pointer;padding:6px 8px;background:var(--bg-card);border-radius:7px;border:1px solid var(--border-color);">
+                    <input id="shpc-is-closed" type="checkbox" ${shp.isProductionClosed ? 'checked' : ''} />
+                    <span>🔒 الرسالة مقفلة الإنتاج</span>
+                  </label>
+                </div>
+              </div>
+
+              <!-- Official Approved EGP Entry Cost Breakdown Form (NO EURO) -->
+              <div style="background:rgba(5,150,105,0.08);border:1.5px solid #059669;border-radius:10px;padding:10px;">
+                <div style="font-weight:900;color:#047857;font-size:0.82rem;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+                  <span>💰 حساب تكلفة دخول الرسالة المعتمد (بالجنيه المصري ج.م فقط — وليس اليورو):</span>
+                  ${shp.isEntryCostApprovedEgp
+                    ? `<span class="badge" style="background:#059669;color:#fff;">✅ معتمد: ${fmtMoney(shp.approvedTotalEntryCostEgp)} (${fmtMoney(shp.rawPurchaseCostPerM3Egp)}/م³)</span>`
+                    : `<span class="badge badge-warning">⏳ لم يتم اعتماد تكلفة الدخول بالجنيه بعد</span>`}
+                </div>
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:8px;align-items:end;">
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-size:0.74rem;font-weight:900;color:#0f766e;">1️⃣ شراء الجذوع CIF للميناء (ج.م)</label>
+                    <input id="shpc-cif-egp" type="number" step="0.01" min="0" class="form-control" style="padding:5px 8px;font-weight:900;border-color:#0f766e;" placeholder="المبلغ بالجنيه المصري" value="${shp.cifPurchaseEgp || ''}" />
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-size:0.74rem;font-weight:900;color:#b45309;">2️⃣ التخليص الجمركي (ج.م)</label>
+                    <input id="shpc-customs-egp" type="number" step="0.01" min="0" class="form-control" style="padding:5px 8px;font-weight:900;border-color:#d97706;" placeholder="التخليص الجمركي بالجنيه" value="${shp.customsClearanceEgp || ''}" />
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-size:0.74rem;font-weight:900;color:#7c3aed;">3️⃣ مصاريف أخرى (ج.م)</label>
+                    <input id="shpc-other-egp" type="number" step="0.01" min="0" class="form-control" style="padding:5px 8px;font-weight:900;border-color:#7c3aed;" placeholder="نقل داخلي / ونش / أخرى" value="${shp.otherExpensesEgp || ''}" />
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-size:0.74rem;font-weight:800;">📝 بيان المصاريف الأخرى</label>
+                    <input id="shpc-other-notes" type="text" class="form-control" style="padding:5px 8px;font-weight:700;" placeholder="تفاصيل اختيارية..." value="${(shp.otherExpensesNotes || '').replace(/"/g, '&quot;')}" />
+                  </div>
+                  <div>
+                    <button type="button" class="btn btn-sm btn-primary" style="width:100%;background:#059669;border-color:#059669;font-weight:900;padding:7px;" onclick="saveShipmentCostMetaSettings('${shp.shipmentKey}')">
+                      💾 اعتماد وحفظ بالحسابات (ج.م)
+                    </button>
                   </div>
                 </div>
-              ` : ''}
-              <div>
-                <button type="button" class="btn btn-sm btn-primary" style="width:100%;background:#0f766e;border-color:#0f766e;font-weight:900;padding:7px;" onclick="saveShipmentCostMetaSettings('${shp.shipmentKey}')">
-                  💾 حفظ وإعادة الحساب
-                </button>
+                ${shp.isEntryCostApprovedEgp ? `
+                  <div style="font-size:0.75rem;color:#065f46;margin-top:6px;font-weight:800;">
+                    ✅ الإجمالي المعتمد لدخول الرسالة (${shp.containersCount} حاوية / ${fmtNum(shp.totalLogsM3, 3)} م³): <strong>${fmtMoney(shp.approvedTotalEntryCostEgp)}</strong> =
+                    شراء CIF (${fmtMoney(shp.cifPurchaseEgp)}) + تخليص جمركي (${fmtMoney(shp.customsClearanceEgp)}) + مصاريف أخرى (${fmtMoney(shp.otherExpensesEgp)})
+                    ⬅ تكلفة المتر المكعب جذوع خام المعتمدة: <strong>${fmtMoney(m.rawWoodRateEgp)} / م³</strong>
+                  </div>
+                ` : ''}
               </div>
             </div>
-            ${canSeeConfidential && shp.rawWoodUnitCost > 0 ? `
-              <div style="font-size:0.74rem;color:var(--text-muted);margin-top:5px;font-weight:700;">
-                * تحويل سعر المتر الخام بسعر بنك CIB المعتمد (${shp.rawWoodCurrency === 'EUR' ? `1€ = ${fmtNum(cib.eurSell, 2)} ج` : shp.rawWoodCurrency === 'USD' ? `1$ = ${fmtNum(cib.usdSell, 2)} ج` : 'بالجنيه'}) = <strong>${fmtMoney(m.rawWoodRateEgp)} / م³ جذوع خام</strong>
-              </div>
-            ` : ''}
           ` : ''}
         </div>
 
@@ -39428,8 +39843,8 @@ function openShipmentFullCostingReportModal(shipmentKeyOverride = '', fixedModeO
             </div>
             <small style="color:#065f46;font-weight:800;display:block;margin-top:2px;">
               ${m.operatedRawWoodTotalCostEgp > 0
-                ? `🪵 خشب خام: ${fmtMoney(m.rawWoodCostPerVeneerM3)}/م³ + مصروفات: ${fmtMoney(m.netOperatingCostPerVeneerM3)}/م³`
-                : `أدخل تكلفة 1 م³ جذوع خام بالأعلى لإضافة تكلفة الخشب الخام`}
+                ? `🪵 خشب خام (${shp.isEntryCostApprovedEgp ? 'معتمد ج.م' : 'تقديري'}): ${fmtMoney(m.rawWoodCostPerVeneerM3)}/م³ + مصروفات: ${fmtMoney(m.netOperatingCostPerVeneerM3)}/م³`
+                : `أدخل تكلفة دخول الرسالة (CIF + تخليص + أخرى بالجنيه) بالأعلى`}
             </small>
             ${m.avgSellingPricePerVeneerM3 > 0 && shp.producedVeneerM3 > 0 ? `
               <small style="color:${m.estProfitPerVeneerM3 >= 0 ? '#15803d' : '#dc2626'};font-weight:900;">
@@ -39651,6 +40066,34 @@ function printShipmentFullCostingReportPdf(shipmentKey = '', fixedMode = 'prorat
           <small>${m.operatedRawWoodTotalCostEgp > 0 ? `شاملة الخشب الخام (${fmtMoney(m.rawWoodCostPerVeneerM3)}/م³)` : 'مصروفات التشغيل والإدارة فقط'}</small>
         </div>
       </div>
+
+      ${shp.isEntryCostApprovedEgp ? `
+        <div style="border:2px solid #059669;background:#ecfdf5;padding:9px 11px;border-radius:8px;margin-bottom:12px;">
+          <div style="font-weight:900;color:#065f46;font-size:13px;margin-bottom:6px;">
+            💰 بيان تكلفة دخول الرسالة المعتمدة (بالجنيه المصري ج.م — ${shp.containersCount} حاوية / ${fmtNum(shp.totalLogsM3, 3)} م³):
+          </div>
+          <table class="pdf-report-table" style="margin:0;">
+            <thead>
+              <tr>
+                <th>شراء الجذوع CIF حتى الميناء (ج.م)</th>
+                <th>التخليص الجمركي (ج.م)</th>
+                <th>مصاريف أخرى (ج.م)</th>
+                <th>الإجمالي المعتمد لدخول الرسالة (ج.م)</th>
+                <th>تكلفة 1 م³ جذوع خام المعتمدة</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr style="font-weight:900;">
+                <td>${fmtMoney(shp.cifPurchaseEgp)}</td>
+                <td>${fmtMoney(shp.customsClearanceEgp)}</td>
+                <td>${fmtMoney(shp.otherExpensesEgp)}${shp.otherExpensesNotes ? `<br/><small>${shp.otherExpensesNotes}</small>` : ''}</td>
+                <td style="color:#047857;font-size:13px;">${fmtMoney(shp.approvedTotalEntryCostEgp)}</td>
+                <td style="color:#0369a1;font-size:13px;">${fmtMoney(shp.rawPurchaseCostPerM3Egp)} / م³</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      ` : ''}
 
       ${m.overlapDates.length > 0 ? `
         <div style="border:1.5px solid #d97706;background:#fffbeb;padding:8px 10px;border-radius:8px;margin-bottom:12px;font-size:12px;font-weight:800;">
