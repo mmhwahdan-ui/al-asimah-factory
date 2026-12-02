@@ -2743,6 +2743,9 @@ async function loadData() {
       currentUser = state.users.find(u => u.id === savedUserId) || null;
     }
     if (currentUser) {
+      if (isQuickAccessPilotUser(currentUser) && getQuickAccessAutoHomeEnabled(currentUser)) {
+        activeTab = 'quick_home';
+      }
       const lastChatSeenTs = getLastChatSeenTimestampMs(currentUser.id);
       const seenChatSet = getSeenChatIds(currentUser.id);
       const isFirstInitForChat = lastChatSeenTs === 0 && seenChatSet.size === 0 && !hadPreExistingCachedChats;
@@ -4035,6 +4038,11 @@ function activateLoggedInUserContext(user) {
   if (!user) return;
   currentUser = user;
   localStorage.setItem(SESSION_USER_KEY, user.id);
+  if (isQuickAccessPilotUser(user) && getQuickAccessAutoHomeEnabled(user)) {
+    activeTab = 'quick_home';
+  } else if (activeTab === 'quick_home' && !isQuickAccessPilotUser(user)) {
+    activeTab = 'dashboard';
+  }
   markChatMessagesSeen(state?.chatMessages || [], true);
   markNotifIdsSeen([
     ...(state?.auditLogs || []).map(l => l.id),
@@ -4057,7 +4065,7 @@ function handleLoginSubmit(e) {
     return;
   }
   activateLoggedInUserContext(user);
-  activeTab = 'dashboard';
+  activeTab = (isQuickAccessPilotUser(user) && getQuickAccessAutoHomeEnabled(user)) ? 'quick_home' : 'dashboard';
   addAuditLog(`تسجيل دخول إلى النظام بواسطة: ${user.name}`);
   saveState();
 }
@@ -4844,6 +4852,12 @@ function render() {
           </button>
           ` : ''}
 
+          ${isQuickAccessPilotUser(currentUser) ? `
+          <button class="nav-item ${activeTab === 'quick_home' ? 'active' : ''}" style="border:1.5px solid #f59e0b;margin-bottom:4px;" onclick="setTab('quick_home')">
+            <span>⚡ الوصول السريع المبسّط</span>
+          </button>
+          ` : ''}
+
           <button class="nav-item ${activeTab === 'dashboard' ? 'active' : ''}" onclick="setTab('dashboard')">
             <span>${canSeeFinancialPrices() ? '📊 لوحة القيادة والمؤشرات' : '📊 لوحة متابعة كميات المخازن'}</span>
           </button>
@@ -4936,6 +4950,11 @@ function render() {
               ${myDelayedCount > 0 && !topbarExpanded ? `
                 <button type="button" class="btn btn-sm flash-approval-btn" style="background:#dc2626;color:#fff;padding:4px 9px;font-size:0.74rem;" onclick="openDelayedApprovalsWindowModal()" title="موافقات متأخرة">
                   🚨 (${myDelayedCount})
+                </button>
+              ` : ''}
+              ${isQuickAccessPilotUser(currentUser) ? `
+                <button type="button" class="qa-topbar-btn" onclick="setTab(activeTab === 'quick_home' ? 'dashboard' : 'quick_home')" title="${activeTab === 'quick_home' ? 'الانتقال إلى الشاشة الكاملة للنظام' : 'فتح شاشة الوصول السريع المبسّطة (إضافة / خصم / تقارير)'}">
+                  ${activeTab === 'quick_home' ? '📂 النظام الكامل' : '⚡ وصول سريع'}
                 </button>
               ` : ''}
               <button type="button" class="vision-toggle-btn ${getVisionMode() === 'ultra' ? 'vision-ultra' : getVisionMode() === 'high' ? 'vision-active' : ''}" onclick="cycleVisionMode()" title="تبديل درجة التباين وتكبير الخط (يُحفظ تلقائياً على جهازك): ${getVisionModeFullLabel()}">
@@ -5097,7 +5116,11 @@ function renderActiveTabContent() {
   if (isAccountsManagerRole(currentUser) && activeTab === 'production') {
     activeTab = 'dashboard';
   }
+  if (activeTab === 'quick_home' && !isQuickAccessPilotUser(currentUser)) {
+    activeTab = 'dashboard';
+  }
   switch (activeTab) {
+    case 'quick_home': return renderQuickAccessHomeTab();
     case 'dashboard': return renderDashboard();
     case 'warehouses': return renderWarehouses();
     case 'production': return renderProduction();
@@ -6487,6 +6510,518 @@ function renderChatAndTasksTab() {
             </button>
           </div>
         </form>
+      </div>
+    </div>
+  `;
+}
+
+// ============================================================================
+// v144: QUICK ACCESS SIMPLE HUB (⚡ الوصول السريع المبسّط — Pilot: م. محمد وهدان فقط)
+// ============================================================================
+let qaActiveGateway = 'reports'; // 'add' | 'deduct' | 'reports'
+let qaSelectedClientId = '';
+
+function setQuickAccessGateway(gw) {
+  if (gw === 'add' || gw === 'deduct' || gw === 'reports') {
+    qaActiveGateway = gw;
+    render();
+  }
+}
+
+// Pilot scope: currently enabled ONLY for Eng. Mohamed Wahdan (u-2 / projects_manager).
+// Ready for 1-line rollout to all users once approved!
+function isQuickAccessPilotUser(user = currentUser) {
+  if (!user) return false;
+  return Boolean(user.id === 'u-2' || user.roleKey === 'projects_manager');
+}
+
+function getQuickAccessAutoHomeStorageKey(user = currentUser) {
+  return `al_asimah_qa_auto_home_${user?.id || 'guest'}`;
+}
+
+function getQuickAccessAutoHomeEnabled(user = currentUser) {
+  if (!isQuickAccessPilotUser(user)) return false;
+  const saved = localStorage.getItem(getQuickAccessAutoHomeStorageKey(user));
+  return saved === null ? true : saved === '1';
+}
+
+function toggleQuickAccessAutoHome() {
+  if (!isQuickAccessPilotUser(currentUser)) return;
+  const next = !getQuickAccessAutoHomeEnabled(currentUser);
+  localStorage.setItem(getQuickAccessAutoHomeStorageKey(currentUser), next ? '1' : '0');
+  if (typeof showToast === 'function') {
+    showToast(next ? '🎯 تم تفعيل فتح شاشة الوصول السريع تلقائياً عند الدخول' : '📂 تم إيقاف الفتح التلقائي — سيفتح النظام على اللوحة الكاملة', 'success');
+  }
+  render();
+}
+
+function getQuickAccessFavoritesStorageKey(user = currentUser) {
+  return `al_asimah_qa_favs_${user?.id || 'guest'}`;
+}
+
+function getQuickAccessFavoriteIds(user = currentUser) {
+  const defaultFavs = ['rep_daily_partners', 'ded_approvals', 'rep_treasury_set', 'rep_partner_custody'];
+  try {
+    const raw = localStorage.getItem(getQuickAccessFavoritesStorageKey(user));
+    if (!raw) return defaultFavs;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : defaultFavs;
+  } catch (_) {
+    return defaultFavs;
+  }
+}
+
+function toggleQuickAccessFavorite(actionId, ev) {
+  if (ev && ev.stopPropagation) ev.stopPropagation();
+  const favs = getQuickAccessFavoriteIds(currentUser);
+  const idx = favs.indexOf(actionId);
+  if (idx >= 0) {
+    favs.splice(idx, 1);
+  } else {
+    favs.unshift(actionId);
+  }
+  localStorage.setItem(getQuickAccessFavoritesStorageKey(currentUser), JSON.stringify(favs));
+  render();
+}
+
+function getQuickAccessActionsCatalog(user = currentUser) {
+  const delayedCount = typeof getDelayedApprovalsForCurrentUser === 'function'
+    ? getDelayedApprovalsForCurrentUser().length
+    : 0;
+  const pendingOrdersCount = (state?.productionOrders || []).filter(o =>
+    o && (o.stage === 'pending_executive' || o.stage === 'pending_financial' || o.stage === 'pending_warehouse')
+  ).length;
+
+  const catalog = [
+    // ==================== 🟢 1) ADD GATEWAY (الإضافة) ====================
+    {
+      id: 'add_production',
+      gateway: 'add',
+      icon: '🪵',
+      color: '#047857',
+      title: 'إضافة إنتاج قشرة للمخزن',
+      sub: 'تسجيل دفعة / بالتة قشرة جديدة في المخزن التام',
+      allowed: hasPerm('warehouseIssueReceive') || isFullAdmin(user),
+      run: () => openAddPalletModal()
+    },
+    {
+      id: 'add_client_order',
+      gateway: 'add',
+      icon: '📋',
+      color: '#0284c7',
+      title: 'إصدار طلبية / أمر تجهيز جديد',
+      sub: 'إنشاء طلبية بيع أو أمر تجهيز جديد لعميل',
+      allowed: hasPerm('production') || isFullAdmin(user),
+      run: () => openNewClientOrderPrepModal()
+    },
+    {
+      id: 'add_client_payment',
+      gateway: 'add',
+      icon: '💵',
+      color: '#15803d',
+      title: 'تسجيل تحصيل دفعة من عميل',
+      sub: 'نقدي بالخزينة أو تحويل بنكي أو تحويل للشركاء',
+      allowed: canSeeFinancialPrices(user),
+      run: () => openNewFinancialTxModal()
+    },
+    {
+      id: 'add_treasury_tx',
+      gateway: 'add',
+      icon: '🏦',
+      color: '#0f766e',
+      title: 'تسجيل حركة في تسوية خزينة مدير الحسابات',
+      sub: 'استلام / إيداع بنكي / تغذية عهدة / بدء تسوية جديدة',
+      allowed: canAccessAccountsManagerConfidentialWindow(user),
+      run: () => openAccountsManagerBreakEvenWindowModal('treasury_settlement')
+    },
+    {
+      id: 'add_partner_custody',
+      gateway: 'add',
+      icon: '🤝',
+      color: '#7c3aed',
+      title: 'تسجيل بند في عهد الشركاء',
+      sub: 'تسويات عهدة م. عبدالمنعم و م. محمد وهدان',
+      allowed: canAccessAccountsManagerConfidentialWindow(user) || user?.roleKey === 'accountant',
+      run: () => openAccountsManagerBreakEvenWindowModal('partner_custody')
+    },
+    {
+      id: 'add_admin_custody_in',
+      gateway: 'add',
+      icon: '💼',
+      color: '#6d28d9',
+      title: 'تسجيل وارد / بيع هوالك (عهدة الإداري)',
+      sub: 'تسجيل مبيعات الهوالك أو تغذية عهدة المدير الإداري',
+      allowed: canAccessAdminCustodyWindow(user),
+      run: () => openAdminCustodyAndTimesheetWindowModal('custody')
+    },
+    {
+      id: 'add_check',
+      gateway: 'add',
+      icon: '📝',
+      color: '#0369a1',
+      title: 'تسجيل شيك جديد تحت التحصيل',
+      sub: 'إضافة شيك عميل وتحديد تاريخ الاستحقاق',
+      allowed: canSeeFinancialPrices(user),
+      run: () => openNewCheckUnderCollectionModal()
+    },
+    {
+      id: 'add_pallets',
+      gateway: 'add',
+      icon: '🪵',
+      color: '#b45309',
+      title: 'تسجيل حركة بالتات خشبية',
+      sub: 'تسليم أو استلام مرتجع بالتات وتأمينها',
+      allowed: canSeeFinancialPrices(user),
+      run: () => openPalletDepositAccountModal()
+    },
+    {
+      id: 'add_raw_logs',
+      gateway: 'add',
+      icon: '🌲',
+      color: '#166534',
+      title: 'إضافة خامات / رسالة جذوع جديدة',
+      sub: 'تسجيل رسالة حاويات أو خامات في المخزن',
+      allowed: hasPerm('warehouses') || isFullAdmin(user),
+      run: () => openAddRawMaterialModal()
+    },
+    {
+      id: 'add_partner',
+      gateway: 'add',
+      icon: '👤',
+      color: '#1e40af',
+      title: 'إضافة عميل أو مورد جديد',
+      sub: 'فتح حساب جديد لعميل أو مورد في النظام',
+      allowed: hasPerm('clientsSuppliers') || isFullAdmin(user),
+      run: () => openNewPartnerModal()
+    },
+
+    // ==================== 🔴 2) DEDUCT / DISPATCH / APPROVE GATEWAY ====================
+    {
+      id: 'ded_approvals',
+      gateway: 'deduct',
+      icon: '🚨',
+      color: delayedCount > 0 ? '#dc2626' : '#b45309',
+      title: `اعتماد الطلبيات والموافقات المعلّقة${pendingOrdersCount > 0 ? ` (${pendingOrdersCount})` : ''}`,
+      sub: delayedCount > 0 ? `يوجد (${delayedCount}) موافقة متأخرة بانتظار اعتمادك الآن` : 'مراجعة واعتماد أوامر التجهيز وأذون الصرف',
+      allowed: hasPerm('approvals') || isFullAdmin(user),
+      run: () => (delayedCount > 0 ? openDelayedApprovalsWindowModal() : setTab('approvals'))
+    },
+    {
+      id: 'ded_process_logs',
+      gateway: 'deduct',
+      icon: '🌲',
+      color: '#7c3aed',
+      title: 'تشغيل جذوع بالسيريال (خصم من المخزن)',
+      sub: 'إدخال أرقام سيريال الجذوع المشغلة اليوم وإثباتها فوراً',
+      allowed: canManageLogSerialsAndProduction(user),
+      run: () => openQuickLogSerialDispatchModal()
+    },
+    {
+      id: 'ded_warehouse_ops',
+      gateway: 'deduct',
+      icon: '📦',
+      color: '#ea580c',
+      title: 'خصم / صرف قشرة وعمليات المخزن',
+      sub: 'فتح شباك عمليات المخزن التام والخصم والإضافة',
+      allowed: hasPerm('warehouses') || isFullAdmin(user),
+      run: () => openWarehouseOperationsHubModal()
+    },
+    {
+      id: 'ded_dispatch_cars',
+      gateway: 'deduct',
+      icon: '🚚',
+      color: '#0369a1',
+      title: 'صرف السيارات وتحميل الطلبيات',
+      sub: 'إصدار ومراجعة أذون خروج السيارات والبالتات',
+      allowed: hasPerm('approvals') || isFullAdmin(user),
+      run: () => setTab('approvals')
+    },
+    {
+      id: 'ded_treasury_out',
+      gateway: 'deduct',
+      icon: '🏦',
+      color: '#b91c1c',
+      title: 'صرف / إيداع بنكي أو اعتماد تسوية خزينة',
+      sub: 'مراجعة واعتماد أو فك اعتماد تسويات مدير الحسابات',
+      allowed: canAccessAccountsManagerConfidentialWindow(user),
+      run: () => openAccountsManagerBreakEvenWindowModal('treasury_settlement')
+    },
+    {
+      id: 'ded_admin_exp',
+      gateway: 'deduct',
+      icon: '💼',
+      color: '#be185d',
+      title: 'مصروفات عهدة المدير الإداري والتايم شيت',
+      sub: 'مراجعة أو تسجيل مصروفات الإداري وأجور العمال',
+      allowed: canAccessAdminCustodyWindow(user),
+      run: () => openAdminCustodyAndTimesheetWindowModal('custody')
+    },
+    {
+      id: 'ded_exec_tools',
+      gateway: 'deduct',
+      icon: '👑',
+      color: '#92400e',
+      title: 'أدوات الإدارة التنفيذية (تعديل حسابات وأسعار)',
+      sub: 'تعديل رصيد عميل، تسجيل طلبية قديمة، أو شيت الإكسيل',
+      allowed: isFullAdmin(user),
+      run: () => openExecutiveToolsWindowModal()
+    },
+    {
+      id: 'ded_undo',
+      gateway: 'deduct',
+      icon: '⏪',
+      color: '#475569',
+      title: 'التراجع عن آخر عملية (Undo)',
+      sub: 'استرجاع أو إلغاء آخر عملية تمت بالخطأ في النظام',
+      allowed: isFullAdmin(user),
+      run: () => openUndoHistoryModal()
+    },
+
+    // ==================== 🔵 3) REPORTS & VIEW GATEWAY (التقارير والاطلاع) ====================
+    {
+      id: 'rep_daily_partners',
+      gateway: 'reports',
+      icon: '👑',
+      color: '#b45309',
+      title: 'ملخص اليوم للشركاء (تفصيل كل مستخدم على حدة)',
+      sub: 'متابعة كل ما نفّذه كل مستخدم في المصنع اليوم بالتفصيل والوقت',
+      allowed: isFullAdmin(user),
+      run: () => openDailyFactorySummaryWindowModal(todayStr(), 'by_user', 'all')
+    },
+    {
+      id: 'rep_treasury_set',
+      gateway: 'reports',
+      icon: '🏦',
+      color: '#0f766e',
+      title: 'تسوية خزينة مدير الحسابات + الأرشيف',
+      sub: 'عرض واعتماد التسوية الجارية والقديمة وسلة الاسترجاع PDF',
+      allowed: canAccessAccountsManagerConfidentialWindow(user),
+      run: () => openAccountsManagerBreakEvenWindowModal('treasury_settlement')
+    },
+    {
+      id: 'rep_partner_custody',
+      gateway: 'reports',
+      icon: '🤝',
+      color: '#7c3aed',
+      title: 'تسويات عهد الشركاء (م. عبدالمنعم / م. وهدان)',
+      sub: 'كشف حساب عهدة كل شريك والاعتماد والطباعة PDF',
+      allowed: canAccessAccountsManagerConfidentialWindow(user) || user?.roleKey === 'accountant',
+      run: () => openAccountsManagerBreakEvenWindowModal('partner_custody')
+    },
+    {
+      id: 'rep_followup_ledgers',
+      gateway: 'reports',
+      icon: '📊',
+      color: '#0284c7',
+      title: 'كشوف المتابعة المستقلة (بنوك / قروض / عملة / أصول)',
+      sub: 'كشف البنوك وقروض العمال وخزينة اليورو والدولار والشركات الشقيقة',
+      allowed: canAccessAccountsManagerConfidentialWindow(user),
+      run: () => openAccountsManagerBreakEvenWindowModal('followup_ledgers')
+    },
+    {
+      id: 'rep_breakeven',
+      gateway: 'reports',
+      icon: '⚖️',
+      color: '#047857',
+      title: 'نقطة التعادل الشهرية والمصروفات وتكلفة الشحنات',
+      sub: 'متابعة هدف 540,000 ج / 120م³ وتكلفة الرسائل بالجنيه',
+      allowed: canAccessAccountsManagerConfidentialWindow(user),
+      run: () => openAccountsManagerBreakEvenWindowModal('breakeven')
+    },
+    {
+      id: 'rep_admin_custody',
+      gateway: 'reports',
+      icon: '💼',
+      color: '#6d28d9',
+      title: 'عهدة المدير الإداري والهوالك والتايم شيت',
+      sub: 'كشف عهدة الإداري، مبيعات الهوالك الفعلية، والتايم شيت اليومي',
+      allowed: canAccessAdminCustodyWindow(user),
+      run: () => openAdminCustodyAndTimesheetWindowModal()
+    },
+    {
+      id: 'rep_veneer_stock_pdf',
+      gateway: 'reports',
+      icon: '🪵',
+      color: '#15803d',
+      title: 'تقرير وطباعة أرصدة مخزن القشرة التامة PDF',
+      sub: 'معاينة وطباعة أو إرسال رصيد المخزن عبر واتساب فوراً',
+      allowed: hasPerm('warehouses') || isFullAdmin(user),
+      run: () => openVeneerMatrixPrintWindowModal()
+    },
+    {
+      id: 'rep_global_search',
+      gateway: 'reports',
+      icon: '🔍',
+      color: '#1d4ed8',
+      title: 'بحث سريع شامل في النظام بالكامل',
+      sub: 'ابحث فوراً عن أي عميل أو طلبية أو سيارة أو سيريال جذع أو شيك',
+      allowed: true,
+      run: () => openGlobalQuickSearchWindowModal()
+    },
+    {
+      id: 'rep_market_radar',
+      gateway: 'reports',
+      icon: '📡',
+      color: '#991b1b',
+      title: 'رادار أسعار السوق المصري (صيني / تركي)',
+      sub: 'مقارنة أسعار الفرخ في السوق المصري بأسعار مصنع العاصمة',
+      allowed: canSeeFinancialPrices(user),
+      run: () => openEgyptianMarketVeneerRadarModal()
+    },
+    {
+      id: 'rep_cib_fx',
+      gateway: 'reports',
+      icon: '💶',
+      color: '#1e3a8a',
+      title: 'أسعار العملات CIB ($ / €) وحاسبة الرسائل',
+      sub: 'متابعة سعر الصرف اليومي وحساب تكلفة الحاويات',
+      allowed: canSeeFinancialPrices(user),
+      run: () => openCibCurrencyExchangeWindowModal()
+    }
+  ];
+
+  return catalog.filter(a => a.allowed);
+}
+
+function runQuickAccessActionById(actionId) {
+  const list = getQuickAccessActionsCatalog(currentUser);
+  const act = list.find(a => a.id === actionId);
+  if (act && typeof act.run === 'function') {
+    act.run();
+  }
+}
+
+function openQuickAccessClientAction(mode = 'statement') {
+  const sel = document.getElementById('qa-quick-client-select');
+  const cid = sel ? sel.value : qaSelectedClientId;
+  if (!cid) {
+    alert('⚠️ يرجى اختيار اسم العميل أولاً من القائمة.');
+    return;
+  }
+  qaSelectedClientId = cid;
+  if (mode === 'payment') {
+    openClientPaymentModal(cid);
+  } else {
+    openClientFullHistoryModal(cid, 'all');
+  }
+}
+
+function renderQuickAccessActionCardHtml(act, favSet) {
+  const isFav = favSet.has(act.id);
+  return `
+    <div class="qa-action-card" onclick="runQuickAccessActionById('${act.id}')">
+      <button type="button" class="qa-fav-star-btn ${isFav ? 'is-fav' : ''}" onclick="toggleQuickAccessFavorite('${act.id}', event)" title="${isFav ? 'إزالة من مفضّلتي' : 'تثبيت في مفضّلتي'}">
+        ${isFav ? '★' : '☆'}
+      </button>
+      <div class="qa-action-icon" style="background:${act.color};">${act.icon}</div>
+      <div style="flex:1;min-width:0;">
+        <div class="qa-action-title">${act.title}</div>
+        <div class="qa-action-sub">${act.sub}</div>
+      </div>
+    </div>
+  `;
+}
+
+function renderQuickAccessHomeTab() {
+  const actions = getQuickAccessActionsCatalog(currentUser);
+  const favIds = getQuickAccessFavoriteIds(currentUser);
+  const favSet = new Set(favIds);
+  const favActions = favIds.map(id => actions.find(a => a.id === id)).filter(Boolean);
+  const addActions = actions.filter(a => a.gateway === 'add');
+  const deductActions = actions.filter(a => a.gateway === 'deduct');
+  const reportActions = actions.filter(a => a.gateway === 'reports');
+  const currentActions = qaActiveGateway === 'add' ? addActions : qaActiveGateway === 'deduct' ? deductActions : reportActions;
+  const autoHomeOn = getQuickAccessAutoHomeEnabled(currentUser);
+  const clientsList = (state?.partners || [])
+    .filter(p => p && p.type !== 'supplier')
+    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'));
+
+  return `
+    <div class="qa-hub-wrap">
+      <!-- Top Clean Welcome & Mode Controls -->
+      <div class="card" style="padding:14px 16px;margin-bottom:0;border:2.5px solid #d97706;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+          <div>
+            <div style="font-size:1.18rem;font-weight:900;color:var(--primary);">
+              ⚡ الوصول السريع المبسّط — م. محمد وهدان (${currentUser?.name || 'مدير المشروعات'})
+            </div>
+            <small style="font-size:0.84rem;">
+              اختر ما تحتاجه مباشرةً بدون زحمة جداول — واضغط على النجمة (☆) لتثبيت أي زر في مفضّلتك
+            </small>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <button type="button" class="btn btn-sm ${autoHomeOn ? 'btn-success' : 'btn-outline'}" style="font-weight:900;" onclick="toggleQuickAccessAutoHome()">
+              ${autoHomeOn ? '🎯 الفتح التلقائي هنا: مفعّل' : '🎯 تفعيل الفتح التلقائي هنا'}
+            </button>
+            <button type="button" class="btn btn-sm btn-primary" style="font-weight:900;" onclick="setTab('dashboard')">
+              📂 الانتقال للنظام الكامل
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ⭐ Pinned Favorites Section -->
+      ${favActions.length > 0 ? `
+        <div class="card" style="padding:13px 15px;margin-bottom:0;border:2px solid #d97706;background:rgba(245,158,11,0.06);">
+          <div style="font-size:0.98rem;font-weight:900;color:#92400e;margin-bottom:10px;">
+            ⭐ مفضّلتي السريعة (اضغط مباشرةً للفتح فوراً — ${favActions.length} اختصارات):
+          </div>
+          <div class="qa-actions-grid">
+            ${favActions.map(a => renderQuickAccessActionCardHtml(a, favSet)).join('')}
+          </div>
+        </div>
+      ` : ''}
+
+      <!-- 3 Big Clear Gateways -->
+      <div class="qa-gateways-grid">
+        <button type="button" class="qa-gateway-btn gw-add ${qaActiveGateway === 'add' ? 'active' : ''}" onclick="setQuickAccessGateway('add')">
+          <span class="qa-gw-icon">➕</span>
+          <span class="qa-gw-title">1) إضافة وتسجيل جديد</span>
+          <span class="qa-gw-sub">إنتاج، طلبيات، تحصيل، شيكات، عهد (${addActions.length})</span>
+        </button>
+
+        <button type="button" class="qa-gateway-btn gw-deduct ${qaActiveGateway === 'deduct' ? 'active' : ''}" onclick="setQuickAccessGateway('deduct')">
+          <span class="qa-gw-icon">➖</span>
+          <span class="qa-gw-title">2) خصم وصرف واعتماد</span>
+          <span class="qa-gw-sub">اعتماد طلبيات، تشغيل جذوع، صرف، مصروفات (${deductActions.length})</span>
+        </button>
+
+        <button type="button" class="qa-gateway-btn gw-reports ${qaActiveGateway === 'reports' ? 'active' : ''}" onclick="setQuickAccessGateway('reports')">
+          <span class="qa-gw-icon">📊</span>
+          <span class="qa-gw-title">3) تقارير واطلاع فوري</span>
+          <span class="qa-gw-sub">ملخص اليوم، كشف عميل، تسويات، أرصدة (${reportActions.length})</span>
+        </button>
+      </div>
+
+      <!-- Active Gateway Content Card -->
+      <div class="card" style="padding:14px 16px;margin-bottom:0;border:2.5px solid ${qaActiveGateway === 'add' ? '#047857' : qaActiveGateway === 'deduct' ? '#b91c1c' : '#1d4ed8'};">
+        <div style="font-size:1.05rem;font-weight:900;margin-bottom:12px;color:${qaActiveGateway === 'add' ? '#047857' : qaActiveGateway === 'deduct' ? '#b91c1c' : '#1d4ed8'};">
+          ${qaActiveGateway === 'add' ? '🟢 بوابة الإضافة والتسجيل السريع:' : qaActiveGateway === 'deduct' ? '🔴 بوابة الخصم والصرف والاعتماد:' : '🔵 بوابة التقارير والاطلاع الفوري:'}
+        </div>
+
+        ${qaActiveGateway === 'reports' && canSeeFinancialPrices(currentUser) ? `
+          <div style="background:rgba(29,78,216,0.07);border:2px solid #1d4ed8;border-radius:12px;padding:12px;margin-bottom:14px;">
+            <div style="font-weight:900;color:#1e3a8a;font-size:0.95rem;margin-bottom:8px;">
+              👤 وصول مباشر لحساب أي عميل بضغطة واحدة (بدون فتح صفحة العملاء):
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <select id="qa-quick-client-select" class="form-control" style="flex:1;min-width:240px;font-size:0.95rem;padding:9px 12px;" onchange="qaSelectedClientId=this.value;">
+                <option value="">-- اختر اسم العميل من هنا --</option>
+                ${clientsList.map(c => `<option value="${c.id}" ${qaSelectedClientId === c.id ? 'selected' : ''}>${c.name}${c.code ? ` (${c.code})` : ''}</option>`).join('')}
+              </select>
+              <button type="button" class="btn btn-primary" style="font-weight:900;padding:9px 16px;" onclick="openQuickAccessClientAction('statement')">
+                📄 فتح كشف حساب العميل
+              </button>
+              <button type="button" class="btn btn-success" style="font-weight:900;padding:9px 16px;" onclick="openQuickAccessClientAction('payment')">
+                💵 تسجيل تحصيل من العميل
+              </button>
+            </div>
+          </div>
+        ` : ''}
+
+        <div class="qa-actions-grid">
+          ${currentActions.map(a => renderQuickAccessActionCardHtml(a, favSet)).join('')}
+        </div>
       </div>
     </div>
   `;
@@ -21794,7 +22329,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=143', window.location.href);
+  const urlObj = new URL('./print.html?v=144', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '140');
   if (landscape) urlObj.searchParams.set('l', '1');
