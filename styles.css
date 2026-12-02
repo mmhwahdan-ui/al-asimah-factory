@@ -1,41 +1,45 @@
-@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800;900&display=swap');
 
 :root {
-  --bg-main: #f8fafc;
+  --bg-main: #f1f5f9;
   --bg-card: #ffffff;
-  --bg-elevated: #f1f5f9;
-  --bg-sidebar: #0f172a;
-  --text-main: #0f172a;
-  --text-muted: #64748b;
-  --border-color: #e2e8f0;
-  --primary: #b45309;
-  --primary-hover: #92400e;
+  --bg-elevated: #e2e8f0;
+  --bg-sidebar: #090d16;
+  --text-main: #000000;
+  --text-muted: #1e293b;
+  --border-color: #94a3b8;
+  --primary: #92400e;
+  --primary-hover: #78350f;
   --primary-light: #fef3c7;
-  --accent: #0f766e;
+  --accent: #0f5f58;
   --accent-light: #ccfbf1;
-  --success: #10b981;
-  --warning: #f59e0b;
-  --danger: #ef4444;
-  --info: #3b82f6;
-  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06);
-  --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.08);
-  --shadow-lg: 0 12px 28px rgba(15, 23, 42, 0.14);
+  --success: #047857;
+  --warning: #b45309;
+  --danger: #b91c1c;
+  --info: #1d4ed8;
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.12);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.14);
+  --shadow-lg: 0 12px 28px rgba(0, 0, 0, 0.22);
   --radius: 14px;
 }
 
 [data-theme="dark"] {
-  --bg-main: #0b1120;
-  --bg-card: #1e293b;
-  --bg-elevated: #0f172a;
-  --bg-sidebar: #090d16;
-  --text-main: #f8fafc;
-  --text-muted: #94a3b8;
-  --border-color: #334155;
-  --primary: #f59e0b;
-  --primary-hover: #d97706;
-  --primary-light: rgba(245, 158, 11, 0.15);
-  --accent: #14b8a6;
-  --accent-light: rgba(20, 184, 166, 0.15);
+  --bg-main: #020617;
+  --bg-card: #0f172a;
+  --bg-elevated: #1e293b;
+  --bg-sidebar: #020617;
+  --text-main: #ffffff;
+  --text-muted: #e2e8f0;
+  --border-color: #64748b;
+  --primary: #fbbf24;
+  --primary-hover: #f59e0b;
+  --primary-light: rgba(251, 191, 36, 0.22);
+  --accent: #2dd4bf;
+  --accent-light: rgba(45, 212, 191, 0.22);
+  --success: #34d399;
+  --warning: #fde047;
+  --danger: #f87171;
+  --info: #60a5fa;
 }
 
 * {
@@ -52,6 +56,9 @@ body {
   text-align: right;
   min-height: 100vh;
   overflow-x: hidden;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
   transition: background-color 0.2s ease, color 0.2s ease;
 }
 
@@ -1891,4 +1898,300 @@ body.is-printing-mode #print-area {
 .ts-paper-grid tbody tr.ts-row-selected-red {
   outline: 2px solid #dc2626;
   outline-offset: -1px;
+}
+
+/* ============================================================================
+   v143: HIGH-CONTRAST CRISP VISION, BOLD SMALL TEXT & 3 SAVED VISION MODES
+   (تباين عالٍ جداً للكلام والأرقام + كل الكلام الصغير بولد/تخين + زر تكبير ووضوح)
+   ============================================================================ */
+small,
+label,
+.form-group label,
+.stat-title,
+.topbar-factory-sub,
+.hub-option-sub,
+.user-role-card span,
+.nav-item,
+.tab-btn,
+p,
+td,
+th,
+input,
+select,
+textarea,
+button,
+.badge {
+  font-weight: 700 !important;
+  font-variant-numeric: tabular-nums;
+}
+
+strong,
+b,
+th,
+.card-title,
+.stat-value,
+.topbar-factory-name,
+.badge,
+tfoot td,
+tfoot th {
+  font-weight: 900 !important;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Sharp readable small text (never pale gray!) */
+small,
+.stat-title,
+.topbar-factory-sub,
+.hub-option-sub {
+  color: var(--text-muted);
+  letter-spacing: 0.01em;
+}
+
+/* Crisp table borders, headers & alternating rows so eyes track lines effortlessly */
+table {
+  border-collapse: collapse;
+}
+table th {
+  background: var(--bg-elevated);
+  color: var(--text-main);
+  border: 1.5px solid var(--border-color);
+}
+table td {
+  color: var(--text-main);
+  border: 1px solid var(--border-color);
+}
+table tbody tr:nth-child(even) {
+  background-color: rgba(15, 23, 42, 0.035);
+}
+[data-theme="dark"] table tbody tr:nth-child(even) {
+  background-color: rgba(255, 255, 255, 0.045);
+}
+
+/* Crisp form inputs, selects & darker placeholders */
+.form-control,
+input[type="text"],
+input[type="number"],
+input[type="date"],
+input[type="password"],
+select,
+textarea {
+  color: var(--text-main);
+  border: 1.5px solid var(--border-color);
+  font-weight: 800 !important;
+}
+.form-control::placeholder,
+input::placeholder,
+textarea::placeholder {
+  color: #334155;
+  font-weight: 700;
+  opacity: 0.9;
+}
+[data-theme="dark"] .form-control::placeholder,
+[data-theme="dark"] input::placeholder,
+[data-theme="dark"] textarea::placeholder {
+  color: #cbd5e1;
+  opacity: 0.92;
+}
+
+/* High-contrast outlines & badges */
+.btn-outline {
+  border-width: 1.5px !important;
+  border-color: var(--border-color);
+  color: var(--text-main);
+  font-weight: 800 !important;
+}
+.badge-success {
+  background: #dcfce7 !important;
+  color: #065f46 !important;
+  border: 1px solid #047857 !important;
+}
+.badge-danger {
+  background: #fee2e2 !important;
+  color: #7f1d1d !important;
+  border: 1px solid #b91c1c !important;
+}
+.badge-warning {
+  background: #fef3c7 !important;
+  color: #78350f !important;
+  border: 1px solid #b45309 !important;
+}
+.badge-info {
+  background: #dbeafe !important;
+  color: #1e3a8a !important;
+  border: 1px solid #1d4ed8 !important;
+}
+[data-theme="dark"] .badge-success {
+  background: #064e3b !important;
+  color: #ecfdf5 !important;
+  border: 1px solid #34d399 !important;
+}
+[data-theme="dark"] .badge-danger {
+  background: #7f1d1d !important;
+  color: #fef2f2 !important;
+  border: 1px solid #f87171 !important;
+}
+[data-theme="dark"] .badge-warning {
+  background: #78350f !important;
+  color: #fefce8 !important;
+  border: 1px solid #fde047 !important;
+}
+[data-theme="dark"] .badge-info {
+  background: #1e3a8a !important;
+  color: #eff6ff !important;
+  border: 1px solid #60a5fa !important;
+}
+
+/* Login screen sharper contrast for user cards */
+.user-role-card span {
+  color: #e2e8f0 !important;
+  font-weight: 700 !important;
+}
+
+/* Topbar Vision Mode Quick Toggle Button */
+.vision-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 9px;
+  border: 2px solid #0f766e;
+  background: #ccfbf1;
+  color: #064e3b;
+  font-weight: 900 !important;
+  font-size: 0.78rem;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+.vision-toggle-btn:hover {
+  background: #0f766e;
+  color: #ffffff;
+}
+.vision-toggle-btn.vision-active {
+  background: linear-gradient(135deg, #0f766e, #047857);
+  color: #ffffff;
+  border-color: #064e3b;
+  box-shadow: 0 2px 8px rgba(4, 120, 87, 0.35);
+}
+.vision-toggle-btn.vision-ultra {
+  background: linear-gradient(135deg, #000000, #1e293b);
+  color: #fde047;
+  border-color: #fde047;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
+}
+
+/* ============================================================================
+   VISION MODE 2: HIGH CONTRAST + LARGER BOLD TEXT (+15%)
+   ============================================================================ */
+html[data-vision-mode="high"] {
+  font-size: 18px;
+}
+html[data-vision-mode="high"]:not([data-theme="dark"]) {
+  --bg-main: #ffffff;
+  --bg-card: #ffffff;
+  --bg-elevated: #e2e8f0;
+  --text-main: #000000;
+  --text-muted: #0f172a;
+  --border-color: #475569;
+}
+html[data-vision-mode="high"][data-theme="dark"] {
+  --bg-main: #000000;
+  --bg-card: #0b1120;
+  --bg-elevated: #1e293b;
+  --text-main: #ffffff;
+  --text-muted: #f8fafc;
+  --border-color: #94a3b8;
+}
+html[data-vision-mode="high"] small,
+html[data-vision-mode="high"] label,
+html[data-vision-mode="high"] td,
+html[data-vision-mode="high"] input,
+html[data-vision-mode="high"] select,
+html[data-vision-mode="high"] button,
+html[data-vision-mode="high"] .stat-title,
+html[data-vision-mode="high"] .nav-item {
+  font-weight: 800 !important;
+}
+html[data-vision-mode="high"] .card,
+html[data-vision-mode="high"] .stat-card {
+  border-width: 2px !important;
+  border-color: var(--border-color) !important;
+}
+html[data-vision-mode="high"] table th,
+html[data-vision-mode="high"] table td {
+  border-width: 1.5px !important;
+  font-size: 0.86rem !important;
+}
+html[data-vision-mode="high"] small {
+  font-size: 0.86rem !important;
+}
+
+/* ============================================================================
+   VISION MODE 3: ULTRA HIGH CONTRAST + EXTRA LARGE BOLD TEXT (+26%)
+   ============================================================================ */
+html[data-vision-mode="ultra"] {
+  font-size: 20px;
+}
+html[data-vision-mode="ultra"]:not([data-theme="dark"]) {
+  --bg-main: #ffffff;
+  --bg-card: #ffffff;
+  --bg-elevated: #e2e8f0;
+  --text-main: #000000;
+  --text-muted: #000000;
+  --border-color: #0f172a;
+  --primary: #7c2d12;
+  --success: #065f46;
+  --danger: #991b1b;
+  --info: #1e3a8a;
+}
+html[data-vision-mode="ultra"][data-theme="dark"] {
+  --bg-main: #000000;
+  --bg-card: #000000;
+  --bg-elevated: #111827;
+  --text-main: #ffffff;
+  --text-muted: #fde047;
+  --border-color: #e2e8f0;
+  --primary: #fde047;
+  --success: #4ade80;
+  --danger: #fca5a5;
+  --info: #93c5fd;
+}
+html[data-vision-mode="ultra"] body,
+html[data-vision-mode="ultra"] small,
+html[data-vision-mode="ultra"] label,
+html[data-vision-mode="ultra"] p,
+html[data-vision-mode="ultra"] span,
+html[data-vision-mode="ultra"] td,
+html[data-vision-mode="ultra"] th,
+html[data-vision-mode="ultra"] input,
+html[data-vision-mode="ultra"] select,
+html[data-vision-mode="ultra"] button,
+html[data-vision-mode="ultra"] .badge,
+html[data-vision-mode="ultra"] .nav-item {
+  font-weight: 800 !important;
+}
+html[data-vision-mode="ultra"] strong,
+html[data-vision-mode="ultra"] th,
+html[data-vision-mode="ultra"] .stat-value,
+html[data-vision-mode="ultra"] .card-title {
+  font-weight: 900 !important;
+}
+html[data-vision-mode="ultra"] .card,
+html[data-vision-mode="ultra"] .stat-card,
+html[data-vision-mode="ultra"] .form-control,
+html[data-vision-mode="ultra"] table th,
+html[data-vision-mode="ultra"] table td {
+  border-width: 2px !important;
+  border-color: var(--border-color) !important;
+}
+html[data-vision-mode="ultra"] table th,
+html[data-vision-mode="ultra"] table td {
+  font-size: 0.92rem !important;
+  padding: 7px 8px !important;
+}
+html[data-vision-mode="ultra"] small {
+  font-size: 0.92rem !important;
+}
+html[data-vision-mode="ultra"] .stat-value {
+  font-size: 1.4rem !important;
 }

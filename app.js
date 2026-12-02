@@ -2,6 +2,7 @@
 const STORAGE_KEY = 'al_asimah_factory_clean_v4';
 const SESSION_USER_KEY = 'al_asimah_active_user_id';
 const THEME_KEY = 'al_asimah_theme';
+const VISION_MODE_KEY = 'al_asimah_vision_mode';
 
 let state = null;
 let currentUser = null;
@@ -3958,10 +3959,45 @@ function getApprovalFlashModeLabel(mode = getApprovalFlashMode()) {
   return '✨ وميض هادئ وخفيف';
 }
 
+function getVisionMode() {
+  const saved = localStorage.getItem(VISION_MODE_KEY);
+  if (saved === 'standard' || saved === 'high' || saved === 'ultra') return saved;
+  return 'standard';
+}
+
+function getVisionModeShortLabel(mode = getVisionMode()) {
+  if (mode === 'ultra') return '👁️‍🗨️ خط كبير جداً';
+  if (mode === 'high') return '👁️ خط أكبر + تباين';
+  return '👁️ وضوح الخط';
+}
+
+function getVisionModeFullLabel(mode = getVisionMode()) {
+  if (mode === 'ultra') return 'تباين فائق + خط كبير جداً (+26%)';
+  if (mode === 'high') return 'تباين عالٍ + خط أكبر (+15%)';
+  return 'تباين عالٍ وبولد (الحجم العادي)';
+}
+
+function setVisionMode(mode) {
+  const valid = (mode === 'high' || mode === 'ultra') ? mode : 'standard';
+  document.documentElement.setAttribute('data-vision-mode', valid);
+  localStorage.setItem(VISION_MODE_KEY, valid);
+  if (typeof showToast === 'function') {
+    showToast(`👁️ وضع الرؤية الآن: ${getVisionModeFullLabel(valid)}`, 'success');
+  }
+  render();
+}
+
+function cycleVisionMode() {
+  const cur = getVisionMode();
+  const next = cur === 'standard' ? 'high' : cur === 'high' ? 'ultra' : 'standard';
+  setVisionMode(next);
+}
+
 function initTheme() {
   const savedTheme = localStorage.getItem(THEME_KEY) || 'light';
   document.documentElement.setAttribute('data-theme', savedTheme);
   document.documentElement.setAttribute('data-flash-mode', getApprovalFlashMode());
+  document.documentElement.setAttribute('data-vision-mode', getVisionMode());
 }
 
 function toggleTheme() {
@@ -4902,6 +4938,9 @@ function render() {
                   🚨 (${myDelayedCount})
                 </button>
               ` : ''}
+              <button type="button" class="vision-toggle-btn ${getVisionMode() === 'ultra' ? 'vision-ultra' : getVisionMode() === 'high' ? 'vision-active' : ''}" onclick="cycleVisionMode()" title="تبديل درجة التباين وتكبير الخط (يُحفظ تلقائياً على جهازك): ${getVisionModeFullLabel()}">
+                ${getVisionModeShortLabel()}
+              </button>
               <button type="button" class="desktop-sidebar-toggle-btn desktop-only-sidebar-btn ${desktopSidebarCollapsed ? 'active' : ''}" onclick="toggleDesktopSidebar()" title="${desktopSidebarCollapsed ? 'إظهار القائمة الجانبية' : 'إخفاء القائمة الجانبية لتوسيع الشاشة 100%'}">
                 ${desktopSidebarCollapsed ? '◨ إظهار القائمة' : '◧ توسيع الشاشة'}
               </button>
@@ -5543,6 +5582,14 @@ function openSystemSettingsWindowModal() {
             <div class="hub-option-info">
               <div class="hub-option-title">لوجو وشعار الشركة</div>
               <div class="hub-option-sub">عرض أو تحديث لوجو مصنع العاصمة الذي يظهر في النظام والتقارير</div>
+            </div>
+          </button>
+
+          <button type="button" class="hub-option-card" onclick="closeModal(); cycleVisionMode();">
+            <div class="hub-option-icon" style="background:linear-gradient(135deg,#0f766e,#047857);">👁️</div>
+            <div class="hub-option-info">
+              <div class="hub-option-title">وضع وضوح وتكبير الخط (${getVisionModeFullLabel()})</div>
+              <div class="hub-option-sub">اضغط للتبديل بين التباين العادي والعالي والفائق مع تكبير الخط وتثخين الكلام الصغير (يُحفظ لجهازك)</div>
             </div>
           </button>
 
@@ -21747,7 +21794,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=142', window.location.href);
+  const urlObj = new URL('./print.html?v=143', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '140');
   if (landscape) urlObj.searchParams.set('l', '1');
