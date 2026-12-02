@@ -5636,6 +5636,14 @@ function openClientActionsWindowModal(clientId) {
           ` : ''}
 
           ${isExec ? `
+            <button type="button" class="hub-option-card" onclick="closeModal(); openPartnerEditOpeningBalanceModal('${pt.id}', false);">
+              <div class="hub-option-icon" style="background:linear-gradient(135deg,#d97706,#b45309);">👑</div>
+              <div class="hub-option-info">
+                <div class="hub-option-title">👑 تعديل الرصيد الافتتاحي للعميل (صلاحية الشركاء فقط)</div>
+                <div class="hub-option-sub">تصحيح الرصيد الافتتاحي (عليه / له) مع إعادة احتساب كشف الحساب والطلبيات تلقائياً</div>
+              </div>
+            </button>
+
             <button type="button" class="hub-option-card" onclick="closeModal(); openClientPiecePriceAdjustmentModal('${pt.id}');">
               <div class="hub-option-icon" style="background:linear-gradient(135deg,#dc2626,#b91c1c);">💲</div>
               <div class="hub-option-info">
@@ -10448,6 +10456,11 @@ function renderAccounting() {
                       <button class="btn btn-sm" style="background:linear-gradient(135deg,#0f766e,#115e59);color:#fff;font-weight:900;" onclick="openClientActionsWindowModal('${pt.id}')">
                         ⚡ إجراءات العميل ▾
                       </button>
+                      ${isFullAdmin(currentUser) ? `
+                        <button class="btn btn-sm" style="background:linear-gradient(135deg,#d97706,#b45309);color:#fff;font-weight:900;" onclick="openPartnerEditOpeningBalanceModal('${pt.id}', false)" title="صلاحية الشركاء فقط: تعديل الرصيد الافتتاحي للعميل">
+                          👑✏️ رصيد افتتاحي
+                        </button>
+                      ` : ''}
                     </div>
                   </td>
                 </tr>
@@ -16559,6 +16572,22 @@ function openClientFullHistoryModal(clientId, activeSection = 'all') {
 
         <!-- Top Client KPI Summary (Only non-zero cards are displayed) -->
         <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(190px, 1fr));gap:10px;margin-bottom:16px;">
+          ${(m.openingDebit > 0 || m.openingCredit > 0 || isFullAdmin(currentUser)) ? `
+          <div style="background:rgba(217,119,6,0.08);padding:12px;border-radius:10px;border-right:4px solid #d97706;">
+            <small style="color:#92400e;font-weight:800;">🏁 الرصيد الافتتاحي للعميل</small>
+            <div style="font-weight:900;font-size:1.02rem;color:${m.openingDebit > m.openingCredit ? 'var(--danger)' : m.openingCredit > m.openingDebit ? 'var(--success)' : 'var(--text-main)'};">
+              ${m.openingDebit > 0 && m.openingCredit === 0 ? 'مدين (عليه): ' + fmtMoney(m.openingDebit)
+                : m.openingCredit > 0 && m.openingDebit === 0 ? 'دائن (له): ' + fmtMoney(m.openingCredit)
+                : (m.openingDebit > 0 || m.openingCredit > 0) ? `عليه ${fmtMoney(m.openingDebit)} | له ${fmtMoney(m.openingCredit)}`
+                : '0 ج.م'}
+            </div>
+            ${isFullAdmin(currentUser) ? `
+              <button type="button" class="btn btn-sm" style="margin-top:6px;padding:2px 8px;font-size:0.74rem;background:#b45309;color:#fff;font-weight:900;" onclick="openPartnerEditOpeningBalanceModal('${pt.id}', true)">
+                👑✏️ تعديل الرصيد الافتتاحي
+              </button>
+            ` : ''}
+          </div>
+          ` : ''}
           ${m.orders.length > 0 || m.totalDebit > 0 ? `
           <div style="background:var(--bg-elevated);padding:12px;border-radius:10px;border-right:4px solid var(--primary);">
             <small style="color:var(--text-muted);">إجمالي الطلبيات والمسحوبات</small>
@@ -16607,6 +16636,11 @@ function openClientFullHistoryModal(clientId, activeSection = 'all') {
           <button class="btn btn-sm" style="background:linear-gradient(135deg,#0f766e,#115e59);color:#fff;font-weight:900;" onclick="openClientActionsWindowModal('${pt.id}')">
             ⚡ شباك جميع إجراءات وتعديلات العميل ▾
           </button>
+          ${isFullAdmin(currentUser) ? `
+            <button class="btn btn-sm" style="background:linear-gradient(135deg,#d97706,#b45309);color:#fff;font-weight:900;" onclick="openPartnerEditOpeningBalanceModal('${pt.id}', true)">
+              👑✏️ تعديل الرصيد الافتتاحي (للشركاء فقط)
+            </button>
+          ` : ''}
         </div>
 
         ${m.ordersWithRemainingLoad && m.ordersWithRemainingLoad.length > 0 ? `
@@ -21666,9 +21700,9 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=136', window.location.href);
+  const urlObj = new URL('./print.html?v=137', window.location.href);
   urlObj.searchParams.set('job', jobId);
-  urlObj.searchParams.set('v', '136');
+  urlObj.searchParams.set('v', '137');
   if (landscape) urlObj.searchParams.set('l', '1');
   if (extraOptions && extraOptions.orderId) {
     urlObj.searchParams.set('orderId', extraOptions.orderId);
@@ -24544,8 +24578,8 @@ function openEditPartnerModal(clientId) {
             <div class="form-group"><label>اسم العميل</label><input id="ept-name" class="form-control" value="${pt.name || ''}" required /></div>
             <div class="form-group"><label>رقم التليفون</label><input id="ept-phone" class="form-control" value="${pt.phone || ''}" /></div>
             <div class="form-group"><label>المدينة / العنوان</label><input id="ept-city" class="form-control" value="${pt.city || ''}" /></div>
-            <div class="form-group"><label style="color:var(--danger);font-weight:800;">مديونية قشرة افتتاحية (عليه - ج.م)</label><input id="ept-debit" type="number" step="0.5" min="0" class="form-control" value="${pt.openingDebit || 0}" /></div>
-            <div class="form-group"><label style="color:var(--success);font-weight:800;">رصيد قشرة دائن افتتاحي (له - ج.م)</label><input id="ept-credit" type="number" step="0.5" min="0" class="form-control" value="${pt.openingCredit || 0}" /></div>
+            <div class="form-group"><label style="color:var(--danger);font-weight:800;">مديونية قشرة افتتاحية (عليه - ج.م)</label><input id="ept-debit" type="number" step="0.5" min="0" class="form-control" value="${m.openingDebit || 0}" /></div>
+            <div class="form-group"><label style="color:var(--success);font-weight:800;">رصيد قشرة دائن افتتاحي (له - ج.م)</label><input id="ept-credit" type="number" step="0.5" min="0" class="form-control" value="${m.openingCredit || 0}" /></div>
             <div class="form-group" style="grid-column: 1 / -1;background:rgba(124,58,237,0.07);border:1.5px solid #7c3aed;border-radius:10px;padding:10px 12px;">
               <label style="color:#6d28d9;font-weight:900;">🔒 حساب البالتات المستقل للعميل (الرصيد النهائي لعدد البالتات طرف العميل — غير قابل للإضافة أو الخصم):</label>
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px;">
@@ -24572,6 +24606,10 @@ function openEditPartnerModal(clientId) {
 
 function submitEditPartnerModal(e, clientId) {
   e.preventDefault();
+  if (!isFullAdmin(currentUser)) {
+    alert('⛔ عفواً، هذه الصلاحية متاحة للشركاء (المدير التنفيذي ومدير المشروعات) فقط.');
+    return;
+  }
   const pt = (state.partners || []).find(p => p.id === clientId);
   if (!pt) return;
   pt.code = (document.getElementById('ept-code')?.value || pt.code).trim();
@@ -24606,6 +24644,161 @@ function submitEditPartnerModal(e, clientId) {
   recalculateClientAccountChainFromOpeningBalance(pt.id, true);
   closeModal();
   saveState(`✏️ تعديل بيانات والرصيد الافتتاحي لحساب القشرة والرصيد النهائي لحساب البالتات (${finalPallets} بالتة) للعميل (${pt.code} - ${pt.name}) بواسطة ${currentUser.name}`);
+}
+
+function recalcPartnerOpeningBalanceLive(oldOpenNet, currentNetDebt) {
+  const newDebit = +Math.max(0, Number(document.getElementById('pob-debit')?.value || 0)).toFixed(2);
+  const newCredit = +Math.max(0, Number(document.getElementById('pob-credit')?.value || 0)).toFixed(2);
+  const newOpenNet = +(newDebit - newCredit).toFixed(2);
+  const diff = +(newOpenNet - Number(oldOpenNet || 0)).toFixed(2);
+  const projectedNet = +(Number(currentNetDebt || 0) + diff).toFixed(2);
+
+  const openEl = document.getElementById('pob-live-open');
+  const diffEl = document.getElementById('pob-live-diff');
+  const netEl = document.getElementById('pob-live-net');
+  if (openEl) {
+    openEl.textContent = newOpenNet > 0 ? `مدين (عليه): ${fmtMoney(newOpenNet)}` : newOpenNet < 0 ? `دائن (له): ${fmtMoney(Math.abs(newOpenNet))}` : 'خالص (0 ج.م)';
+    openEl.style.color = newOpenNet > 0 ? 'var(--danger)' : newOpenNet < 0 ? 'var(--success)' : 'var(--text-main)';
+  }
+  if (diffEl) {
+    diffEl.textContent = diff === 0 ? 'بدون تغيير (0 ج.م)' : `${diff > 0 ? '+' : '−'} ${fmtMoney(Math.abs(diff))}`;
+    diffEl.style.color = diff > 0 ? '#dc2626' : diff < 0 ? '#16a34a' : 'var(--text-muted)';
+  }
+  if (netEl) {
+    netEl.textContent = projectedNet > 0 ? `مدين (عليه): ${fmtMoney(projectedNet)}` : projectedNet < 0 ? `دائن (له): ${fmtMoney(Math.abs(projectedNet))}` : 'خالص (0 ج.م)';
+    netEl.style.color = projectedNet > 0 ? 'var(--danger)' : projectedNet < 0 ? 'var(--success)' : '#15803d';
+  }
+}
+
+function openPartnerEditOpeningBalanceModal(clientId, returnToHistory = false) {
+  if (!isFullAdmin(currentUser)) {
+    alert('⛔ عفواً، صلاحية تعديل الرصيد الافتتاحي للعملاء مخصصة للشركاء (المدير التنفيذي ومدير المشروعات) فقط.');
+    return;
+  }
+  const pt = (state.partners || []).find(p => p.id === clientId);
+  if (!pt) return;
+  const m = computeClientMetrics(pt);
+  const curOpenDebit = +Number(m.openingDebit || 0).toFixed(2);
+  const curOpenCredit = +Number(m.openingCredit || 0).toFixed(2);
+  const curOpenNet = +(curOpenDebit - curOpenCredit).toFixed(2);
+  const modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) return;
+
+  modalRoot.innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+      <div class="modal-box" style="max-width:640px;">
+        <div class="card-header" style="border-bottom:2.5px solid #d97706;padding-bottom:10px;margin-bottom:12px;">
+          <div>
+            <div class="card-title" style="color:#b45309;font-size:1.06rem;">
+              👑✏️ تعديل الرصيد الافتتاحي للعميل: [${pt.code || 'CL'}] ${pt.name}
+            </div>
+            <small style="color:var(--text-muted);font-weight:700;">
+              صلاحية حصرية للشركاء — عند الحفظ يتم إعادة احتساب كشف حساب العميل وجميع الطلبيات المتسلسلة تلقائياً ومزامنتها على كل الأجهزة
+            </small>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕ إغلاق</button>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;background:var(--bg-elevated);padding:10px 12px;border-radius:10px;margin-bottom:12px;border:1px solid var(--border-color);font-size:0.84rem;">
+          <div>
+            <small style="color:var(--text-muted);font-weight:800;">الرصيد الافتتاحي المسجل حالياً:</small>
+            <div style="font-weight:900;color:${curOpenNet > 0 ? 'var(--danger)' : curOpenNet < 0 ? 'var(--success)' : 'var(--text-main)'};">
+              ${curOpenNet > 0 ? 'عليه: ' + fmtMoney(curOpenNet) : curOpenNet < 0 ? 'له: ' + fmtMoney(Math.abs(curOpenNet)) : '0 ج.م'}
+            </div>
+          </div>
+          <div>
+            <small style="color:var(--text-muted);font-weight:800;">صافي حساب العميل الحالي:</small>
+            <div style="font-weight:900;color:${m.netDebt > 0 ? 'var(--danger)' : m.netDebt < 0 ? 'var(--success)' : '#15803d'};">
+              ${m.netDebt > 0 ? 'عليه: ' + fmtMoney(m.netDebt) : m.netDebt < 0 ? 'له: ' + fmtMoney(Math.abs(m.netDebt)) : 'خالص (0 ج.م)'}
+            </div>
+          </div>
+        </div>
+
+        <form onsubmit="submitPartnerEditOpeningBalanceForm(event, '${pt.id}', ${returnToHistory ? 'true' : 'false'})">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+            <div class="form-group" style="margin:0;">
+              <label style="color:var(--danger);font-weight:900;">مديونية افتتاحية جديدة (عليه - ج.م)</label>
+              <input id="pob-debit" type="number" step="0.01" min="0" class="form-control" style="font-weight:900;font-size:1.02rem;border:2px solid #dc2626;" value="${curOpenDebit}" oninput="recalcPartnerOpeningBalanceLive(${curOpenNet}, ${m.netDebt})" />
+              <small style="color:var(--text-muted);">إذا كان على العميل مديونية سابقة</small>
+            </div>
+            <div class="form-group" style="margin:0;">
+              <label style="color:var(--success);font-weight:900;">رصيد دائن افتتاحي جديد (له - ج.م)</label>
+              <input id="pob-credit" type="number" step="0.01" min="0" class="form-control" style="font-weight:900;font-size:1.02rem;border:2px solid #16a34a;" value="${curOpenCredit}" oninput="recalcPartnerOpeningBalanceLive(${curOpenNet}, ${m.netDebt})" />
+              <small style="color:var(--text-muted);">إذا كان للعميل رصيد دائن سابق</small>
+            </div>
+          </div>
+
+          <div class="form-group" style="margin-top:10px;">
+            <label style="font-weight:800;">📝 سبب تصحيح / تعديل الرصيد الافتتاحي (يُسجل في سجل المراجعة):</label>
+            <input id="pob-reason" type="text" class="form-control" placeholder="مثال: تصحيح خطأ قديم في الرصيد الافتتاحي حسب كشف المطابقة..." value="${String(pt.openingBalanceNotes || '').replace(/"/g, '&quot;')}" />
+          </div>
+
+          <div style="background:rgba(217,119,6,0.09);border:1.5px solid #d97706;border-radius:10px;padding:10px 12px;margin:12px 0;">
+            <div style="font-weight:900;color:#92400e;font-size:0.84rem;margin-bottom:6px;">📊 معاينة الحساب بعد التعديل قبل الحفظ:</div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;font-size:0.84rem;">
+              <div style="background:var(--bg-card);padding:7px 9px;border-radius:8px;">
+                <small style="color:var(--text-muted);font-weight:700;">الرصيد الافتتاحي الجديد</small>
+                <div id="pob-live-open" style="font-weight:900;">${curOpenNet > 0 ? 'مدين (عليه): ' + fmtMoney(curOpenNet) : curOpenNet < 0 ? 'دائن (له): ' + fmtMoney(Math.abs(curOpenNet)) : 'خالص (0 ج.م)'}</div>
+              </div>
+              <div style="background:var(--bg-card);padding:7px 9px;border-radius:8px;">
+                <small style="color:var(--text-muted);font-weight:700;">قيمة فرق التصحيح</small>
+                <div id="pob-live-diff" style="font-weight:900;color:var(--text-muted);">بدون تغيير (0 ج.م)</div>
+              </div>
+              <div style="background:var(--bg-card);padding:7px 9px;border-radius:8px;border:1.5px solid #0f766e;">
+                <small style="color:#0f766e;font-weight:800;">صافي حساب العميل الجديد</small>
+                <div id="pob-live-net" style="font-weight:900;color:${m.netDebt > 0 ? 'var(--danger)' : '#15803d'};">${m.netDebt > 0 ? 'مدين (عليه): ' + fmtMoney(m.netDebt) : m.netDebt < 0 ? 'دائن (له): ' + fmtMoney(Math.abs(m.netDebt)) : 'خالص (0 ج.م)'}</div>
+              </div>
+            </div>
+          </div>
+
+          <div style="display:flex;justify-content:flex-end;gap:8px;">
+            <button type="button" class="btn btn-outline" onclick="${returnToHistory ? `openClientFullHistoryModal('${pt.id}', 'all')` : 'closeModal()'}">إلغاء</button>
+            <button type="submit" class="btn btn-primary" style="background:#b45309;border-color:#b45309;font-weight:900;">
+              💾 اعتماد وحفظ الرصيد الافتتاحي الجديد
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  `;
+}
+
+function submitPartnerEditOpeningBalanceForm(e, clientId, returnToHistory = false) {
+  if (e && e.preventDefault) e.preventDefault();
+  if (!isFullAdmin(currentUser)) {
+    alert('⛔ عفواً، صلاحية تعديل الرصيد الافتتاحي للعملاء مخصصة للشركاء (المدير التنفيذي ومدير المشروعات) فقط.');
+    return;
+  }
+  const pt = (state.partners || []).find(p => p.id === clientId);
+  if (!pt) return;
+  const oldM = computeClientMetrics(pt);
+  const oldOpenNet = +(Number(oldM.openingDebit || 0) - Number(oldM.openingCredit || 0)).toFixed(2);
+
+  const newDebit = +Math.max(0, Number(document.getElementById('pob-debit')?.value || 0)).toFixed(2);
+  const newCredit = +Math.max(0, Number(document.getElementById('pob-credit')?.value || 0)).toFixed(2);
+  const reason = (document.getElementById('pob-reason')?.value || '').trim();
+  const newOpenNet = +(newDebit - newCredit).toFixed(2);
+
+  pt.openingDebit = newDebit;
+  pt.openingCredit = newCredit;
+  pt.balance = newOpenNet;
+  pt.openingBalanceNotes = reason;
+  pt.openingBalanceUpdatedAt = getMonotonicIso();
+  pt.openingBalanceUpdatedBy = currentUser?.name || 'الشركاء';
+  pt.updatedAt = getMonotonicIso(pt.updatedAt);
+
+  recalculateClientAccountChainFromOpeningBalance(pt.id, true);
+  const newM = computeClientMetrics(pt);
+
+  saveState(`👑✏️ تصحيح الرصيد الافتتاحي للعميل (${pt.code || 'CL'} - ${pt.name}) من (${oldOpenNet >= 0 ? 'عليه ' + fmtMoney(oldOpenNet) : 'له ' + fmtMoney(Math.abs(oldOpenNet))}) إلى (${newOpenNet >= 0 ? 'عليه ' + fmtMoney(newOpenNet) : 'له ' + fmtMoney(Math.abs(newOpenNet))})${reason ? ' — السبب: ' + reason : ''} بواسطة ${currentUser.name}`);
+  showToast(`✅ تم تصحيح الرصيد الافتتاحي للعميل (${pt.name}) — صافي الحساب الآن: ${newM.netDebt > 0 ? 'عليه ' + fmtMoney(newM.netDebt) : newM.netDebt < 0 ? 'له ' + fmtMoney(Math.abs(newM.netDebt)) : 'خالص (0 ج.م)'}`, 'success');
+
+  if (returnToHistory) {
+    openClientFullHistoryModal(pt.id, 'all');
+  } else {
+    closeModal();
+    render();
+  }
 }
 
 function deletePartnerRecord(clientId) {
@@ -24945,6 +25138,7 @@ function recalculateClientAccountChainFromOpeningBalance(clientId, forceRelinkAl
       ord.financialSettlement.remainingDebt = Math.max(0, +(net - paidTowardOrd).toFixed(2));
       ord.financialSettlement.cumulativeClientDebt = ord.totalRequiredAmount;
     }
+    ord.updatedAt = now;
   });
 }
 
