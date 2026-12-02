@@ -1617,8 +1617,8 @@ function addAuditLog(actionText, explicitPermKeys = null, explicitTargetTab = nu
     isSilentEdit
   };
   state.auditLogs.unshift(newLog);
-  if (state.auditLogs.length > 250) {
-    state.auditLogs = state.auditLogs.slice(0, 250);
+  if (state.auditLogs.length > 800) {
+    state.auditLogs = state.auditLogs.slice(0, 800);
   }
   if (currentUser) {
     markNotifIdsSeen([newLog.id]);
@@ -4926,8 +4926,8 @@ function render() {
               🔍 بحث شامل
             </button>
 
-            <button type="button" class="topbar-hub-btn" style="background:linear-gradient(135deg,#d97706,#b45309);color:#fff;border-color:#fbbf24;" onclick="openDailyFactorySummaryWindowModal()" title="فتح شباك تقفيلة وملخص اليوم للمصنع (الجذوع المشغلة + الإنتاج + السيارات المصروفة + التحصيلات)">
-              📅 ملخص اليوم
+            <button type="button" class="topbar-hub-btn" style="background:linear-gradient(135deg,#d97706,#b45309);color:#fff;border-color:#fbbf24;" onclick="openDailyFactorySummaryWindowModal()" title="${isExecRole ? 'ملخص اليوم للشركاء: تفصيل كل ما تم تنفيذه عند كل مستخدم على حدة + الملخص التشغيلي للمصنع' : 'فتح شباك تقفيلة وملخص اليوم للمصنع (الجذوع المشغلة + الإنتاج + السيارات المصروفة + التحصيلات)'}">
+              ${isExecRole ? '👑📅 ملخص اليوم للشركاء' : '📅 ملخص اليوم'}
             </button>
 
             ${canAccessAdminCustodyWindow(currentUser) ? `
@@ -21747,7 +21747,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=141', window.location.href);
+  const urlObj = new URL('./print.html?v=142', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '140');
   if (landscape) urlObj.searchParams.set('l', '1');
@@ -32684,6 +32684,675 @@ function renderSmartFinancialAndPalletAlertsBannerHtml() {
 }
 
 let dailySummarySelectedDate = '';
+let dailySummaryActiveSubTab = ''; // 'by_user' (default for Partners) | 'factory_overview'
+let dailySummaryUserFilterId = 'all';
+let dailySummaryOnlyActiveUsers = false;
+
+function getDailySummaryLocalYmd(val) {
+  if (!val) return '';
+  const s = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const dt = new Date(s);
+  if (isNaN(dt.getTime())) return s.slice(0, 10);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
+function matchesDailySummaryDate(val, targetDate) {
+  if (!val || !targetDate) return false;
+  const s = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s === targetDate;
+  return s.slice(0, 10) === targetDate || getDailySummaryLocalYmd(s) === targetDate;
+}
+
+function formatDailySummaryTimeHHMM(val) {
+  if (!val) return '—';
+  const s = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return '—';
+  const dt = new Date(s);
+  if (isNaN(dt.getTime())) return '—';
+  return toWesternDigitsString(dt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }));
+}
+
+function resolveDailySummaryUserId(actorId = '', actorName = '', fallbackRoleKey = '') {
+  const users = Array.isArray(state?.users) ? state.users : [];
+  if (actorId) {
+    const byId = users.find(u => u && u.id === actorId);
+    if (byId) return byId.id;
+  }
+  const cleanName = String(actorName || '').trim();
+  if (cleanName) {
+    const exact = users.find(u => u && (String(u.name || '').trim() === cleanName || String(u.roleTitle || '').trim() === cleanName));
+    if (exact) return exact.id;
+    const norm = cleanName.replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه');
+    const roleHint =
+      (norm.includes('عبدالمنعم') || norm.includes('عبد المنعم') || norm.includes('المدير التنفيذي')) ? 'ceo' :
+      (norm.includes('وهدان') || norm.includes('مدير المشروعات')) ? 'projects_manager' :
+      (norm.includes('مدير الحسابات')) ? 'accounts_manager' :
+      (norm.includes('المحاسب') || norm.includes('محاسب') || norm.includes('اسلام')) ? 'accountant' :
+      (norm.includes('المدير الاداري') || norm.includes('الاداري')) ? 'admin_manager' :
+      (norm.includes('امين المخزن') || norm.includes('المخزن')) ? 'warehouse_keeper' :
+      (norm.includes('مدير التشغيل') || norm.includes('التشغيل')) ? 'operations_manager' :
+      (norm.includes('الاطلاع')) ? 'reserve_user' : '';
+    if (roleHint) {
+      const byHint = users.find(u => u && u.roleKey === roleHint);
+      if (byHint) return byHint.id;
+    }
+    const partial = users.find(u => u && u.name && (cleanName.includes(u.name) || u.name.includes(cleanName)));
+    if (partial) return partial.id;
+  }
+  if (fallbackRoleKey) {
+    const byRole = users.find(u => u && u.roleKey === fallbackRoleKey);
+    if (byRole) return byRole.id;
+  }
+  return 'system_other';
+}
+
+function computePartnersDailyActivityByUser(dateStr) {
+  const d = dateStr || todayStr();
+  const usersList = (Array.isArray(state?.users) ? state.users : []).filter(Boolean);
+  const bucketMap = new Map();
+
+  for (const u of usersList) {
+    bucketMap.set(u.id, {
+      user: u,
+      structuredItems: [],
+      auditItems: []
+    });
+  }
+  const otherBucket = {
+    user: {
+      id: 'system_other',
+      code: 'SYS',
+      name: 'عمليات عامة / النظام',
+      roleKey: 'system',
+      roleTitle: 'عمليات بدون مستخدم محدد',
+      avatarColor: '#475569'
+    },
+    structuredItems: [],
+    auditItems: []
+  };
+
+  function getBucket(actorId, actorName, fallbackRoleKey = '') {
+    const uidKey = resolveDailySummaryUserId(actorId, actorName, fallbackRoleKey);
+    return bucketMap.get(uidKey) || otherBucket;
+  }
+
+  function pushStructured(actorId, actorName, fallbackRoleKey, item) {
+    const b = getBucket(actorId, actorName, fallbackRoleKey);
+    b.structuredItems.push({
+      timeStr: formatDailySummaryTimeHHMM(item.sortIso),
+      sortIso: item.sortIso || `${d}T00:00:00.000Z`,
+      category: item.category || 'عملية',
+      color: item.color || '#0284c7',
+      details: item.details || '—',
+      metric: item.metric || '—'
+    });
+  }
+
+  // 1. Processed Logs (جذوع تم تشغيلها)
+  for (const l of (state?.logItems || [])) {
+    if (!l || l.status !== 'processed') continue;
+    const ts = l.processedAt || l.updatedAt || '';
+    if (!matchesDailySummaryDate(ts, d)) continue;
+    pushStructured(l.processedById, l.processedBy, 'operations_manager', {
+      sortIso: ts,
+      category: '🌲 تشغيل جذع',
+      color: '#7c3aed',
+      details: `تشغيل جذع سيريال (${l.serialNumber || '—'}) — حاوية (${l.containerNumber || '—'})${l.lengthM || l.diameterCm ? ` | طول ${l.lengthM || '—'}م × قطر ${l.diameterCm || '—'}سم` : ''}`,
+      metric: `${fmtNum(l.volumeM3 || 0, 4)} م³`
+    });
+  }
+
+  // 2. Warehouse Movements (إنتاج مضاف / صرف / خامات / هوالك / قطع غيار)
+  for (const mv of (state?.warehouseMovements || [])) {
+    if (!mv) continue;
+    const mvDate = mv.operationDate || mv.date || mv.updatedAt || '';
+    if (!matchesDailySummaryDate(mvDate, d)) continue;
+    const det = mv.warehouseType === 'finished_veneers' && mv.direction === 'in' && mv.movementCategory !== 'sales_return_in'
+      ? extractProductionEntryDetails(mv)
+      : null;
+    if (det) {
+      pushStructured(mv.performedById, mv.performedBy || mv.createdBy, 'warehouse_keeper', {
+        sortIso: mv.updatedAt || mv.createdAt || mvDate,
+        category: '🪵 إضافة إنتاج للمخزن',
+        color: '#16a34a',
+        details: `إنتاج ${det.thkMm ?? det.thicknessMm ?? 1.5} مم ${det.direction === 'sada' ? 'سدا' : 'قص'} — جودة (${det.gradeCode || det.gradeName || '—'}) — مقاس ${det.widthCm}×${det.lengthCm} سم`,
+        metric: `${fmtNum(det.sheetsCount || 0, 0)} قطعة (${fmtNum(det.volumeM3 || 0, 4)} م³)`
+      });
+    } else {
+      const whLabel = mv.warehouseType === 'finished_veneers' ? 'مخزن القشرة التامة'
+        : mv.warehouseType === 'raw_materials' ? 'مخزن الخامات'
+        : mv.warehouseType === 'scrap' ? 'مخزن الهوالك'
+        : mv.warehouseType === 'spare_parts' ? 'قطع الغيار' : 'المخازن';
+      const dirTxt = mv.direction === 'in' ? 'وارد/إضافة' : 'صرف/خصم';
+      pushStructured(mv.performedById, mv.performedBy || mv.createdBy, 'warehouse_keeper', {
+        sortIso: mv.updatedAt || mv.createdAt || mvDate,
+        category: `📦 ${whLabel} (${dirTxt})`,
+        color: mv.direction === 'in' ? '#059669' : '#ea580c',
+        details: mv.notes || mv.description || mv.itemName || `${dirTxt} في ${whLabel}`,
+        metric: mv.quantity ? `${fmtNum(mv.quantity, 2)} ${mv.unit || ''}` : '—'
+      });
+    }
+  }
+
+  // 3. Production Orders (إصدار + اعتماد مالي + اعتماد تنفيذي + صرف سيارة/مخزن)
+  for (const o of (state?.productionOrders || [])) {
+    if (!o) continue;
+    const createdTs = o.createdAt || o.date || '';
+    if (matchesDailySummaryDate(o.date, d) || matchesDailySummaryDate(o.createdAt, d)) {
+      pushStructured(o.createdById, o.createdBy, 'accountant', {
+        sortIso: createdTs,
+        category: '📋 إصدار طلبية / أمر تجهيز',
+        color: '#0284c7',
+        details: `طلبية (${o.orderNumber || '—'}) للعميل: ${o.clientName || '—'} (${fmtNum(o.totalSheetsCount || 0, 0)} قطعة)`,
+        metric: fmtMoney(o.netTotalAmount || 0)
+      });
+    }
+    if (o.approvals?.financial?.approved && matchesDailySummaryDate(o.approvals.financial.approvedAt, d)) {
+      pushStructured(o.approvals.financial.approvedById, o.approvals.financial.approvedBy, 'accountant', {
+        sortIso: o.approvals.financial.approvedAt,
+        category: '✅ اعتماد مالي لطلبية',
+        color: '#10b981',
+        details: `اعتماد مالي للطلبية (${o.orderNumber || '—'}) — العميل: ${o.clientName || '—'}`,
+        metric: fmtMoney(o.netTotalAmount || 0)
+      });
+    }
+    if (o.approvals?.executive?.approved && matchesDailySummaryDate(o.approvals.executive.approvedAt, d)) {
+      pushStructured(o.approvals.executive.approvedById, o.approvals.executive.approvedBy, 'ceo', {
+        sortIso: o.approvals.executive.approvedAt,
+        category: '👑 اعتماد تنفيذي لطلبية',
+        color: '#d97706',
+        details: `اعتماد تنفيذي للطلبية (${o.orderNumber || '—'}) — العميل: ${o.clientName || '—'}`,
+        metric: fmtMoney(o.netTotalAmount || 0)
+      });
+    }
+    const dispDate = o.carDispatchVoucher?.dispatchDate || o.approvals?.warehouse?.approvedAt || '';
+    if (o.carDispatchVoucher && matchesDailySummaryDate(dispDate, d)) {
+      pushStructured(
+        o.carDispatchVoucher.dispatchedById || o.approvals?.warehouse?.approvedById,
+        o.carDispatchVoucher.dispatchedBy || o.approvals?.warehouse?.approvedBy,
+        'warehouse_keeper',
+        {
+          sortIso: o.approvals?.warehouse?.approvedAt || dispDate,
+          category: '🚚 صرف سيارة / إذن خروج',
+          color: '#ea580c',
+          details: `صرف سيارة (${o.carDispatchVoucher.carPlateNumber || '—'}) للطلبية (${o.orderNumber || '—'}) — العميل: ${o.clientName || '—'} | سائق: ${o.carDispatchVoucher.driverName || '—'}`,
+          metric: `${fmtNum(o.totalSheetsCount || 0, 0)} قطعة | ${o.carDispatchVoucher.palletsDeliveredCount || 0} بالتة`
+        }
+      );
+    }
+  }
+
+  // 4. Financial Transactions (التحصيلات والمدفوعات وحركات العملاء)
+  for (const tx of (state?.financialTransactions || [])) {
+    if (!tx) continue;
+    if (!matchesDailySummaryDate(tx.date || tx.createdAt, d)) continue;
+    const paid = Number(tx.paidAmount || 0);
+    const tot = Number(tx.totalAmount || 0);
+    pushStructured(tx.createdById, tx.createdBy || tx.performedBy, 'accountant', {
+      sortIso: tx.updatedAt || tx.createdAt || tx.date,
+      category: paid > 0 ? '💵 تحصيل / دفعة مالية' : '🧾 قيد مالي عميل',
+      color: paid > 0 ? '#16a34a' : '#2563eb',
+      details: `${tx.partnerName || 'عميل'} — ${tx.description || tx.type || 'حركة مالية'}${tx.paymentMethod ? ` (${tx.paymentMethod})` : ''}${tx.voucherNo ? ` [مستند ${tx.voucherNo}]` : ''}`,
+      metric: paid > 0 ? `+ ${fmtMoney(paid)}` : fmtMoney(tot)
+    });
+  }
+
+  // 5. Checks Under Collection (الشيكات — استلام وتحصيل)
+  for (const chk of (state?.checksUnderCollection || [])) {
+    if (!chk) continue;
+    if (matchesDailySummaryDate(chk.receivedDate || chk.createdAt, d)) {
+      pushStructured(chk.createdById, chk.createdBy, 'accountant', {
+        sortIso: chk.createdAt || chk.receivedDate,
+        category: '📝 استلام شيك',
+        color: '#0369a1',
+        details: `شيك رقم (${chk.checkNumber || '—'}) من ${chk.clientName || '—'} — بنك ${chk.bankName || '—'} (استحقاق ${chk.dueDate || '—'})`,
+        metric: fmtMoney(chk.amount || 0)
+      });
+    }
+    if (chk.status === 'collected' && matchesDailySummaryDate(chk.collectedAt, d)) {
+      pushStructured(chk.collectedById, chk.collectedBy, 'accountant', {
+        sortIso: chk.collectedAt,
+        category: '✅ تحصيل شيك',
+        color: '#15803d',
+        details: `تحصيل شيك رقم (${chk.checkNumber || '—'}) — العميل: ${chk.clientName || '—'}`,
+        metric: fmtMoney(chk.amount || 0)
+      });
+    }
+  }
+
+  // 6. Pallet Movements (حركة البالتات الخشبية)
+  for (const pm of (state?.palletMovements || [])) {
+    if (!pm || !matchesDailySummaryDate(pm.date || pm.createdAt, d)) continue;
+    pushStructured(pm.createdById, pm.createdBy || pm.performedBy, 'warehouse_keeper', {
+      sortIso: pm.updatedAt || pm.createdAt || pm.date,
+      category: '🪵 حركة بالتات',
+      color: '#b45309',
+      details: `${pm.partnerName || pm.clientName || 'عميل'} — ${pm.notes || 'تسليم / ارتجاع بالتات خشبية'}`,
+      metric: `مسلم: ${pm.deliveredCount || 0} | مرتجع: ${pm.receivedCount || 0}`
+    });
+  }
+
+  // 7. Sales Returns (مرتجعات المبيعات)
+  for (const sr of (state?.salesReturns || [])) {
+    if (!sr || !matchesDailySummaryDate(sr.date || sr.createdAt, d)) continue;
+    pushStructured(sr.createdById, sr.createdBy, 'accountant', {
+      sortIso: sr.createdAt || sr.date,
+      category: '↩️ مرتجع مبيعات',
+      color: '#dc2626',
+      details: `مرتجع من العميل (${sr.clientName || '—'}) — ${sr.notes || sr.reason || 'مرتجع قشرة'}`,
+      metric: fmtMoney(sr.totalAmount || sr.refundAmount || 0)
+    });
+  }
+
+  // 8. Admin Manager Custody & Scrap Sales & Settlements (عهدة المدير الإداري والهوالك)
+  for (const tx of (state?.adminCustodyTransactions || [])) {
+    if (!tx || !matchesDailySummaryDate(tx.date || tx.createdAt, d)) continue;
+    const isScrap = tx.categoryKey === 'scrap_sale' || String(tx.categoryLabel || '').includes('هالك');
+    pushStructured(tx.createdById, tx.createdBy, 'admin_manager', {
+      sortIso: tx.updatedAt || tx.createdAt || tx.date,
+      category: isScrap ? '♻️ بيع هوالك (إداري)' : (tx.direction === 'in' ? '💼📥 وارد عهدة إداري' : '💼📤 مصروف عهدة إداري'),
+      color: isScrap ? '#059669' : (tx.direction === 'in' ? '#15803d' : '#be185d'),
+      details: `${tx.categoryLabel || '—'}: ${tx.notes || '—'}${tx.quantityTon ? ` (${fmtNum(tx.quantityTon, 3)} ${tx.unitLabel || 'طن'})` : ''}`,
+      metric: `${tx.direction === 'in' ? '+' : '−'} ${fmtMoney(tx.amount || 0)}`
+    });
+  }
+  for (const st of (state?.adminCustodySettlements || [])) {
+    if (!st || !matchesDailySummaryDate(st.closedAt || st.date, d)) continue;
+    pushStructured(st.closedById, st.closedBy, 'admin_manager', {
+      sortIso: st.closedAt || st.date,
+      category: '🔒 تقفيل عهدة الإداري',
+      color: '#7c3aed',
+      details: `تقفيل تسوية عهدة المدير الإداري (${st.code || st.title || ''})`,
+      metric: fmtMoney(st.closingBalance || 0)
+    });
+  }
+
+  // 9. Worker Timesheet Entries (التايم شيت — مجمّع يومياً حسب المستخدم المسجّل)
+  const tsByActor = new Map();
+  for (const ts of (state?.workerTimesheetEntries || [])) {
+    if (!ts || !matchesDailySummaryDate(ts.date, d)) continue;
+    const actorName = ts.createdBy || 'المدير الإداري';
+    const uidKey = resolveDailySummaryUserId('', actorName, 'admin_manager');
+    if (!tsByActor.has(uidKey)) {
+      tsByActor.set(uidKey, { actorName, count: 0, present: 0, absent: 0, overtimeHrs: 0, totalWages: 0, sortIso: ts.updatedAt || ts.createdAt || d });
+    }
+    const g = tsByActor.get(uidKey);
+    g.count += 1;
+    if (ts.attendanceStatus === 'absent') g.absent += 1;
+    else g.present += 1;
+    g.overtimeHrs = +(g.overtimeHrs + Number(ts.overtimeHours || 0)).toFixed(2);
+    g.totalWages = +(g.totalWages + Number(ts.netDayEntitlement || 0)).toFixed(2);
+    if (ts.updatedAt && ts.updatedAt > g.sortIso) g.sortIso = ts.updatedAt;
+  }
+  for (const [uidKey, g] of tsByActor.entries()) {
+    pushStructured(uidKey, g.actorName, 'admin_manager', {
+      sortIso: g.sortIso,
+      category: '📋 تايم شيت العمال',
+      color: '#6d28d9',
+      details: `تسجيل حضور وانصراف (${g.count} عامل) — حاضر: ${g.present} | غائب: ${g.absent} | إضافي: ${fmtNum(g.overtimeHrs, 1)} ساعة`,
+      metric: `صافي أجور: ${fmtMoney(g.totalWages)}`
+    });
+  }
+
+  // 10. Accounts Manager Cash Treasury Transactions & Settlements (تسوية خزينة مدير الحسابات)
+  for (const tx of (state?.accountsTreasuryTransactions || [])) {
+    if (!tx || !matchesDailySummaryDate(tx.date || tx.createdAt, d)) continue;
+    pushStructured(tx.createdById, tx.createdBy, 'accounts_manager', {
+      sortIso: tx.updatedAt || tx.createdAt || tx.date,
+      category: tx.direction === 'in' ? '🏦📥 استلام خزينة (حسابات)' : '🏦📤 صرف خزينة (حسابات)',
+      color: '#0f766e',
+      details: `[${tx.analysisLabel || 'خزينة'} | مستند ${tx.voucherNo || 'بدون'}] ${tx.description || '—'}`,
+      metric: `${tx.direction === 'in' ? '+' : '−'} ${fmtMoney(tx.amount || 0)}`
+    });
+  }
+  for (const st of (state?.accountsTreasurySettlements || [])) {
+    if (!st) continue;
+    if (matchesDailySummaryDate(st.closedAt, d)) {
+      pushStructured(st.closedById, st.closedBy, 'accounts_manager', {
+        sortIso: st.closedAt,
+        category: '🔒 تقفيل تسوية الخزينة',
+        color: '#b45309',
+        details: `تقفيل تسوية (${st.code || ''} — ${st.title || ''}) (${st.txCount || 0} حركة)`,
+        metric: `ختامي: ${fmtMoney(st.closingBalance || 0)}`
+      });
+    }
+    if (st.isPartnerApproved && matchesDailySummaryDate(st.approvedAt, d)) {
+      pushStructured(st.approvedById, st.approvedBy, 'ceo', {
+        sortIso: st.approvedAt,
+        category: '👑✅ اعتماد تسوية خزينة',
+        color: '#15803d',
+        details: `اعتماد نهائي لتسوية خزينة مدير الحسابات (${st.code || ''} — ${st.title || ''})`,
+        metric: fmtMoney(st.closingBalance || 0)
+      });
+    }
+  }
+
+  // 11. Partner Custody Transactions & Settlements (عهد الشركاء — م. عبدالمنعم / م. محمد وهدان)
+  for (const pc of (state?.partnerCustodyTransactions || [])) {
+    if (!pc || !matchesDailySummaryDate(pc.date || pc.createdAt, d)) continue;
+    pushStructured(pc.createdById, pc.createdBy, 'accountant', {
+      sortIso: pc.updatedAt || pc.createdAt || pc.date,
+      category: `🤝 عهدة ${pc.partnerName || 'شريك'}`,
+      color: '#7c3aed',
+      details: `[${pc.txTypeLabel || 'عهدة'}] ${pc.description || '—'}${pc.bankName ? ` (${pc.bankName})` : ''}`,
+      metric: `${pc.direction === 'in' ? '+' : '−'} ${fmtMoney(pc.amount || 0)}`
+    });
+  }
+  for (const st of (state?.partnerCustodySettlements || [])) {
+    if (!st) continue;
+    if (matchesDailySummaryDate(st.closedAt, d)) {
+      pushStructured(st.closedById, st.closedBy, 'accountant', {
+        sortIso: st.closedAt,
+        category: '🔒 تقفيل عهدة شريك',
+        color: '#7c3aed',
+        details: `تقفيل تسوية عهدة ${st.partnerName || ''} (${st.code || ''} — ${st.title || ''})`,
+        metric: `متبقي: ${fmtMoney(st.closingBalance || 0)}`
+      });
+    }
+    if (st.isPartnerApproved && matchesDailySummaryDate(st.approvedAt, d)) {
+      pushStructured(st.approvedById, st.approvedBy, 'ceo', {
+        sortIso: st.approvedAt,
+        category: '👑✅ اعتماد عهدة شريك',
+        color: '#15803d',
+        details: `اعتماد نهائي لتسوية عهدة ${st.partnerName || ''} (${st.code || ''})`,
+        metric: fmtMoney(st.closingBalance || 0)
+      });
+    }
+  }
+
+  // 12. Accounts Manager 22 Expenses & Partners Current (مصروفات الـ 22 وجاري الشركاء)
+  for (const ex of (state?.accountsManagerExpenses || [])) {
+    if (!ex || !matchesDailySummaryDate(ex.date || ex.createdAt, d)) continue;
+    pushStructured(ex.createdById, ex.createdBy, 'accounts_manager', {
+      sortIso: ex.updatedAt || ex.createdAt || ex.date,
+      category: '⚖️ مصروفات / جاري شركاء',
+      color: '#047857',
+      details: `${ex.categoryLabel || 'مصروف'}: ${ex.notes || '—'}`,
+      metric: fmtMoney(ex.amount || 0)
+    });
+  }
+
+  // 13. Full System Audit Logs on date d (every executed action, edit, approval, delete, restore with exact time)
+  for (const lg of (state?.auditLogs || [])) {
+    if (!lg || !matchesDailySummaryDate(lg.timestamp, d)) continue;
+    const b = getBucket(lg.actorId, lg.userName, '');
+    b.auditItems.push({
+      id: lg.id,
+      timeStr: formatDailySummaryTimeHHMM(lg.timestamp),
+      sortIso: lg.timestamp || `${d}T00:00:00.000Z`,
+      action: lg.action || '—',
+      isSilentEdit: Boolean(lg.isSilentEdit)
+    });
+  }
+
+  const allBuckets = Array.from(bucketMap.values());
+  if (otherBucket.structuredItems.length > 0 || otherBucket.auditItems.length > 0) {
+    allBuckets.push(otherBucket);
+  }
+
+  let totalStructuredAll = 0;
+  let totalAuditAll = 0;
+  let activeUsersCount = 0;
+
+  for (const b of allBuckets) {
+    b.structuredItems.sort((a, x) => String(x.sortIso || '').localeCompare(String(a.sortIso || '')));
+    b.auditItems.sort((a, x) => String(x.sortIso || '').localeCompare(String(a.sortIso || '')));
+    b.totalCount = b.structuredItems.length + b.auditItems.length;
+    totalStructuredAll += b.structuredItems.length;
+    totalAuditAll += b.auditItems.length;
+    if (b.totalCount > 0) activeUsersCount += 1;
+  }
+
+  return {
+    date: d,
+    buckets: allBuckets,
+    totalStructuredAll,
+    totalAuditAll,
+    totalCombinedAll: totalStructuredAll + totalAuditAll,
+    activeUsersCount
+  };
+}
+
+function renderPartnersDailyActivityByUserHtml(dateStr) {
+  const report = computePartnersDailyActivityByUser(dateStr);
+  const visibleBuckets = report.buckets.filter(b => {
+    if (dailySummaryUserFilterId !== 'all' && b.user.id !== dailySummaryUserFilterId) return false;
+    if (dailySummaryOnlyActiveUsers && dailySummaryUserFilterId === 'all' && b.totalCount === 0) return false;
+    return true;
+  });
+
+  return `
+    <!-- Executive Overview KPI Strip -->
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px;margin-bottom:12px;">
+      <div style="background:linear-gradient(135deg,rgba(217,119,6,0.12),rgba(180,83,9,0.06));padding:10px 12px;border-radius:10px;border-right:4px solid #d97706;">
+        <small style="color:var(--text-muted);font-weight:800;">👥 المستخدمون النشطون اليوم</small>
+        <div style="font-weight:900;font-size:1.15rem;color:#b45309;">${report.activeUsersCount} / ${report.buckets.length} مستخدم</div>
+      </div>
+      <div style="background:var(--bg-elevated);padding:10px 12px;border-radius:10px;border-right:4px solid #0284c7;">
+        <small style="color:var(--text-muted);font-weight:800;">📊 قيود وعمليات تشغيلية ومالية</small>
+        <div style="font-weight:900;font-size:1.15rem;color:#0369a1;">${report.totalStructuredAll} عملية</div>
+      </div>
+      <div style="background:var(--bg-elevated);padding:10px 12px;border-radius:10px;border-right:4px solid #059669;">
+        <small style="color:var(--text-muted);font-weight:800;">🕒 حركات سجل التنفيذ اللحظي</small>
+        <div style="font-weight:900;font-size:1.15rem;color:#047857;">${report.totalAuditAll} إجراء مسجل</div>
+      </div>
+    </div>
+
+    <!-- Per-User Quick Selector Cards (All 8 Users) -->
+    <div style="background:var(--bg-card);border:1.5px solid var(--border-color);border-radius:12px;padding:10px 12px;margin-bottom:12px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+        <strong style="font-size:0.86rem;color:var(--primary);">🎯 اختر مستخدماً لعرض تفاصيله أو استعرض جميع المستخدمين كلٌ على حدة:</strong>
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.78rem;font-weight:800;cursor:pointer;margin:0;">
+          <input type="checkbox" ${dailySummaryOnlyActiveUsers ? 'checked' : ''} onchange="dailySummaryOnlyActiveUsers=this.checked;openDailyFactorySummaryWindowModal('${report.date}', 'by_user', '${dailySummaryUserFilterId}')" />
+          عرض المستخدمين ذوي النشاط فقط
+        </label>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-sm ${dailySummaryUserFilterId === 'all' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openDailyFactorySummaryWindowModal('${report.date}', 'by_user', 'all')">
+          👥 الكل (${report.buckets.length} مستخدم — ${report.totalCombinedAll})
+        </button>
+        ${report.buckets.map(b => {
+          const isSelected = dailySummaryUserFilterId === b.user.id;
+          const col = b.user.avatarColor || '#0284c7';
+          return `
+            <button type="button" class="btn btn-sm ${isSelected ? 'btn-primary' : 'btn-outline'}"
+              style="font-weight:800;${!isSelected ? `border-color:${b.totalCount > 0 ? col : 'var(--border-color)'};color:${b.totalCount > 0 ? col : 'var(--text-muted)'};` : `background:${col};border-color:${col};color:#fff;`}"
+              onclick="openDailyFactorySummaryWindowModal('${report.date}', 'by_user', '${b.user.id}')">
+              ${b.user.name} <span class="badge" style="background:${isSelected ? 'rgba(255,255,255,0.22)' : (b.totalCount > 0 ? col : '#94a3b8')};color:#fff;margin-right:3px;">${b.totalCount}</span>
+            </button>
+          `;
+        }).join('')}
+      </div>
+    </div>
+
+    <!-- Detailed Per-User Cards -->
+    <div style="max-height:46vh;overflow-y:auto;display:flex;flex-direction:column;gap:12px;">
+      ${visibleBuckets.length === 0 ? `
+        <div style="text-align:center;padding:24px;background:var(--bg-card);border-radius:10px;border:1px solid var(--border-color);color:var(--text-muted);font-weight:800;">
+          لا توجد عمليات مسجلة في يوم (${report.date}) وفق الفلتر المحدد.
+        </div>
+      ` : visibleBuckets.map(b => {
+        const col = b.user.avatarColor || '#0284c7';
+        const hasActivity = b.totalCount > 0;
+        return `
+          <div style="background:var(--bg-card);border:2px solid ${hasActivity ? col : 'var(--border-color)'};border-radius:12px;padding:11px 13px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;${hasActivity ? 'border-bottom:1.5px dashed var(--border-color);padding-bottom:8px;margin-bottom:10px;' : ''}">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span style="display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;background:${col};color:#fff;font-weight:900;font-size:0.82rem;">
+                  ${(b.user.code || 'U').replace('USR-', '')}
+                </span>
+                <div>
+                  <div style="font-weight:900;color:${hasActivity ? col : 'var(--text-muted)'};font-size:0.96rem;">
+                    👤 ${b.user.name} <small style="color:var(--text-muted);font-weight:700;">(${b.user.roleTitle || b.user.roleKey})</small>
+                  </div>
+                </div>
+              </div>
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                ${hasActivity ? `
+                  <span class="badge" style="background:${col};color:#fff;font-weight:900;">📊 قيود وعمليات: ${b.structuredItems.length}</span>
+                  <span class="badge badge-info" style="font-weight:900;">🕒 سجل فوري: ${b.auditItems.length}</span>
+                  <button type="button" class="btn btn-sm btn-outline" style="padding:2px 8px;font-weight:800;" onclick="printPartnersDailyUserActivityReportPdf('${report.date}', '${b.user.id}')">
+                    🖨️ PDF لهذا المستخدم
+                  </button>
+                ` : `
+                  <span class="badge" style="background:#e2e8f0;color:#475569;font-weight:800;">⚪ لا توجد عمليات مسجلة في يوم (${report.date})</span>
+                `}
+              </div>
+            </div>
+
+            ${b.structuredItems.length > 0 ? `
+              <div style="margin-bottom:${b.auditItems.length > 0 ? '10px' : '0'};">
+                <div style="font-weight:900;font-size:0.82rem;color:#0f172a;margin-bottom:5px;">
+                  📌 1) العمليات والقيود التفصيلية المسجلة باسم (${b.user.name}) — (${b.structuredItems.length} عملية):
+                </div>
+                <div class="table-responsive">
+                  <table style="font-size:0.78rem;">
+                    <thead>
+                      <tr>
+                        <th>#</th>
+                        <th>الوقت</th>
+                        <th>نوع العملية / القسم</th>
+                        <th>التفاصيل الكاملة</th>
+                        <th>القيمة / الكمية</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${b.structuredItems.map((it, idx) => `
+                        <tr>
+                          <td><strong>${idx + 1}</strong></td>
+                          <td style="white-space:nowrap;font-weight:800;color:var(--text-muted);">${it.timeStr}</td>
+                          <td><span class="badge" style="background:${it.color};color:#fff;font-weight:800;">${it.category}</span></td>
+                          <td><strong>${it.details}</strong></td>
+                          <td style="white-space:nowrap;font-weight:900;color:#0f172a;">${it.metric}</td>
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ` : ''}
+
+            ${b.auditItems.length > 0 ? `
+              <div>
+                <div style="font-weight:900;font-size:0.82rem;color:#0369a1;margin-bottom:5px;">
+                  🕒 2) سجل التنفيذ الزمني المباشر للمستخدم (${b.user.name}) — (${b.auditItems.length} إجراء):
+                </div>
+                <div class="table-responsive">
+                  <table style="font-size:0.77rem;">
+                    <thead>
+                      <tr>
+                        <th>#</th>
+                        <th>الساعة</th>
+                        <th>الإجراء المنفّذ بالتفصيل</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${b.auditItems.map((lg, idx) => `
+                        <tr>
+                          <td><strong>${idx + 1}</strong></td>
+                          <td style="white-space:nowrap;font-weight:900;color:#0369a1;">${lg.timeStr}</td>
+                          <td>${lg.action}</td>
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
+function printPartnersDailyUserActivityReportPdf(dateStr = '', filterUserId = 'all') {
+  if (!isFullAdmin(currentUser)) return;
+  const d = dateStr || dailySummarySelectedDate || todayStr();
+  const report = computePartnersDailyActivityByUser(d);
+  _lastActiveReportGeneratorFn = () => printPartnersDailyUserActivityReportPdf(d, filterUserId);
+  closeModal();
+
+  const targetBuckets = filterUserId && filterUserId !== 'all'
+    ? report.buckets.filter(b => b.user.id === filterUserId)
+    : report.buckets;
+
+  const summaryTableRows = targetBuckets.map((b, i) => `
+    <tr>
+      <td>${i + 1}</td>
+      <td><strong>${b.user.name}</strong></td>
+      <td>${b.user.roleTitle || b.user.roleKey}</td>
+      <td><strong>${b.structuredItems.length}</strong></td>
+      <td><strong>${b.auditItems.length}</strong></td>
+      <td><strong>${b.totalCount > 0 ? '✅ نشط' : '⚪ لا يوجد نشاط'}</strong></td>
+    </tr>
+  `).join('');
+
+  const sectionsHtml = targetBuckets.map(b => `
+    <div style="margin-top:14px;border:1.5px solid #cbd5e1;border-radius:8px;padding:8px 10px;page-break-inside:avoid;">
+      <h3 style="margin:0 0 6px 0;color:#0f172a;">
+        👤 ${b.user.name} (${b.user.roleTitle || b.user.roleKey}) — قيود تفصيلية: ${b.structuredItems.length} | سجل زمني: ${b.auditItems.length}
+      </h3>
+      ${b.totalCount === 0 ? `<p style="margin:4px 0;color:#64748b;font-weight:700;">⚪ لم تُسجَّل عمليات لهذا المستخدم في يوم (${d}).</p>` : ''}
+      ${b.structuredItems.length > 0 ? `
+        <table class="pdf-report-table" style="margin-bottom:8px;">
+          <thead>
+            <tr><th>#</th><th>الوقت</th><th>القسم / النوع</th><th>التفاصيل الكاملة</th><th>القيمة / الكمية</th></tr>
+          </thead>
+          <tbody>
+            ${b.structuredItems.map((it, idx) => `
+              <tr>
+                <td>${idx + 1}</td>
+                <td>${it.timeStr}</td>
+                <td><strong>${it.category}</strong></td>
+                <td style="text-align:right;">${it.details}</td>
+                <td><strong>${it.metric}</strong></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      ` : ''}
+      ${b.auditItems.length > 0 ? `
+        <table class="pdf-report-table">
+          <thead>
+            <tr><th>#</th><th>الساعة</th><th>سجل التنفيذ الزمني الكامل</th></tr>
+          </thead>
+          <tbody>
+            ${b.auditItems.map((lg, idx) => `
+              <tr>
+                <td>${idx + 1}</td>
+                <td><strong>${lg.timeStr}</strong></td>
+                <td style="text-align:right;">${lg.action}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      ` : ''}
+    </div>
+  `).join('');
+
+  const focusUserName = filterUserId && filterUserId !== 'all' && targetBuckets[0]
+    ? ` — ${targetBuckets[0].user.name}`
+    : ' — جميع المستخدمين كلٌ على حدة';
+
+  triggerOfficialReportPdf(
+    `👑📅 تقرير ملخص اليوم للشركاء${focusUserName} (${d})`,
+    `المستخدمون النشطون: ${report.activeUsersCount} / ${report.buckets.length} | إجمالي القيود التفصيلية: ${report.totalStructuredAll} | إجمالي إجراءات السجل الزمني: ${report.totalAuditAll}`,
+    `
+      <h3 style="margin:6px 0;">📊 ملخص نشاط المستخدمين يوم (${d}):</h3>
+      <table class="pdf-report-table">
+        <thead>
+          <tr><th>#</th><th>المستخدم</th><th>الصلاحية / الوظيفة</th><th>القيود التفصيلية</th><th>السجل الزمني</th><th>الحالة</th></tr>
+        </thead>
+        <tbody>${summaryTableRows}</tbody>
+      </table>
+      ${sectionsHtml}
+    `,
+    true
+  );
+}
+
 function computeDailyFactorySummaryMetrics(dateStr) {
   const d = dateStr || todayStr();
   const showPrices = canSeeFinancialPrices();
@@ -32771,32 +33440,61 @@ function computeDailyFactorySummaryMetrics(dateStr) {
   };
 }
 
-function openDailyFactorySummaryWindowModal(selectedDate = '') {
+function openDailyFactorySummaryWindowModal(selectedDate = '', subTab = '', userFilterId = '') {
   dailySummarySelectedDate = selectedDate || dailySummarySelectedDate || todayStr();
+  const isPartnerExec = isFullAdmin(currentUser);
+  if (subTab) {
+    dailySummaryActiveSubTab = subTab;
+  } else if (!dailySummaryActiveSubTab) {
+    dailySummaryActiveSubTab = isPartnerExec ? 'by_user' : 'factory_overview';
+  }
+  if (!isPartnerExec) {
+    dailySummaryActiveSubTab = 'factory_overview';
+  }
+  if (userFilterId) {
+    dailySummaryUserFilterId = userFilterId;
+  }
+
   const s = computeDailyFactorySummaryMetrics(dailySummarySelectedDate);
   const showPrices = canSeeFinancialPrices();
   const modalRoot = document.getElementById('modal-root');
   if (!modalRoot) return;
 
+  const isByUserTab = isPartnerExec && dailySummaryActiveSubTab === 'by_user';
+
   modalRoot.innerHTML = `
     <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
-      <div class="modal-box" style="max-width:940px;">
+      <div class="modal-box" style="max-width:${isByUserTab ? '1120px' : '940px'};">
         <div class="card-header" style="border-bottom:2.5px solid #d97706;padding-bottom:12px;">
           <div>
             <div class="card-title" style="color:#b45309;font-size:1.12rem;">
-              📅 شباك تقفيلة وملخص حركة المصنع اليومي (${s.date})
+              ${isPartnerExec ? `👑📅 ملخص اليوم للشركاء — تفصيل أعمال كل مستخدم وحركة المصنع (${s.date})` : `📅 شباك تقفيلة وملخص حركة المصنع اليومي (${s.date})`}
             </div>
             <small style="color:var(--text-muted);font-weight:700;">
-              ملخص شامل لحركة اليوم: الجذوع المشغلة، الإنتاج المضاف للمخزن، الطلبيات والسيارات المصروفة، البالتات، والتحصيلات المالية
+              ${isByUserTab
+                ? 'استعراض تفصيلي لكل ما تم تنفيذه عند جميع المستخدمين (م. عبدالمنعم، م. وهدان، مدير الحسابات، المحاسب، المدير الإداري، أمين المخزن، مدير التشغيل، الاطلاع الكامل) — كل مستخدم على حدة'
+                : 'ملخص شامل لحركة اليوم: الجذوع المشغلة، الإنتاج المضاف للمخزن، الطلبيات والسيارات المصروفة، البالتات، والتحصيلات المالية'}
             </small>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-            <input type="date" class="form-control" style="max-width:155px;font-weight:800;border-color:#d97706;" value="${s.date}" onchange="openDailyFactorySummaryWindowModal(this.value)" />
-            <button type="button" class="btn btn-sm btn-outline" onclick="openDailyFactorySummaryWindowModal(todayStr())">اليوم</button>
+            <input type="date" class="form-control" style="max-width:155px;font-weight:800;border-color:#d97706;" value="${s.date}" onchange="openDailyFactorySummaryWindowModal(this.value, '${dailySummaryActiveSubTab}', '${dailySummaryUserFilterId}')" />
+            <button type="button" class="btn btn-sm btn-outline" onclick="openDailyFactorySummaryWindowModal(todayStr(), '${dailySummaryActiveSubTab}', '${dailySummaryUserFilterId}')">اليوم</button>
             <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕</button>
           </div>
         </div>
 
+        ${isPartnerExec ? `
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+            <button type="button" class="btn ${isByUserTab ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;${isByUserTab ? 'background:linear-gradient(135deg,#b45309,#d97706);border-color:#d97706;color:#fff;' : ''}" onclick="openDailyFactorySummaryWindowModal('${s.date}', 'by_user', '${dailySummaryUserFilterId}')">
+              👑👥 تفصيل ما تم تنفيذه عند كل مستخدم على حدة
+            </button>
+            <button type="button" class="btn ${!isByUserTab ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openDailyFactorySummaryWindowModal('${s.date}', 'factory_overview', '${dailySummaryUserFilterId}')">
+              🏭 الملخص التشغيلي للمصنع (الجذوع + الإنتاج + السيارات + الإداري)
+            </button>
+          </div>
+        ` : ''}
+
+        ${isByUserTab ? renderPartnersDailyActivityByUserHtml(s.date) : `
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:10px;margin-bottom:14px;">
           <div style="background:var(--bg-elevated);padding:12px;border-radius:10px;border-right:4px solid #7c3aed;">
             <small style="color:var(--text-muted);font-weight:800;">🌲 الجذوع التي تم تشغيلها</small>
@@ -33018,18 +33716,31 @@ function openDailyFactorySummaryWindowModal(selectedDate = '') {
             </div>
           ` : ''}
         </div>
+        `}
 
         <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-top:14px;">
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button type="button" class="btn btn-accent" style="font-weight:800;" onclick="printDailyFactorySummaryReportPdf('${s.date}')">
-              🖨️ طباعة تقرير تقفيلة اليوم شاملاً سيريالات الجذوع PDF
-            </button>
-            <button type="button" class="btn" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:800;display:inline-flex;align-items:center;gap:5px;" onclick="sendReportViaWhatsAppImage(() => printDailyFactorySummaryReportPdf('${s.date}'))">
-              ${getWhatsAppSvgIconHtml(15)}<span>🖼️ إرسال التقفيلة صورة</span>
-            </button>
-            <button type="button" class="btn" style="background:linear-gradient(135deg,#25D366,#128C7E);color:#fff;font-weight:800;display:inline-flex;align-items:center;gap:5px;" onclick="sendReportViaWhatsApp(() => printDailyFactorySummaryReportPdf('${s.date}'))">
-              ${getWhatsAppSvgIconHtml(15)}<span>📄 إرسال التقفيلة PDF</span>
-            </button>
+            ${isByUserTab ? `
+              <button type="button" class="btn btn-accent" style="font-weight:900;background:#b45309;border-color:#b45309;color:#fff;" onclick="printPartnersDailyUserActivityReportPdf('${s.date}', '${dailySummaryUserFilterId}')">
+                🖨️ طباعة تفصيل كل مستخدم على حدة PDF
+              </button>
+              <button type="button" class="btn" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:800;display:inline-flex;align-items:center;gap:5px;" onclick="sendReportViaWhatsAppImage(() => printPartnersDailyUserActivityReportPdf('${s.date}', '${dailySummaryUserFilterId}'))">
+                ${getWhatsAppSvgIconHtml(15)}<span>🖼️ إرسال التفصيل صورة</span>
+              </button>
+              <button type="button" class="btn" style="background:linear-gradient(135deg,#25D366,#128C7E);color:#fff;font-weight:800;display:inline-flex;align-items:center;gap:5px;" onclick="sendReportViaWhatsApp(() => printPartnersDailyUserActivityReportPdf('${s.date}', '${dailySummaryUserFilterId}'))">
+                ${getWhatsAppSvgIconHtml(15)}<span>📄 إرسال التفصيل PDF</span>
+              </button>
+            ` : `
+              <button type="button" class="btn btn-accent" style="font-weight:800;" onclick="printDailyFactorySummaryReportPdf('${s.date}')">
+                🖨️ طباعة تقرير تقفيلة اليوم شاملاً سيريالات الجذوع PDF
+              </button>
+              <button type="button" class="btn" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:800;display:inline-flex;align-items:center;gap:5px;" onclick="sendReportViaWhatsAppImage(() => printDailyFactorySummaryReportPdf('${s.date}'))">
+                ${getWhatsAppSvgIconHtml(15)}<span>🖼️ إرسال التقفيلة صورة</span>
+              </button>
+              <button type="button" class="btn" style="background:linear-gradient(135deg,#25D366,#128C7E);color:#fff;font-weight:800;display:inline-flex;align-items:center;gap:5px;" onclick="sendReportViaWhatsApp(() => printDailyFactorySummaryReportPdf('${s.date}'))">
+                ${getWhatsAppSvgIconHtml(15)}<span>📄 إرسال التقفيلة PDF</span>
+              </button>
+            `}
           </div>
           <button type="button" class="btn btn-primary" onclick="closeModal()">إغلاق</button>
         </div>
