@@ -9092,6 +9092,96 @@ function handleOrdersSearchInput(val) {
   }
 }
 
+function handleWorkerRosterSearchInput(val) {
+  _workerRosterSearchQuery = String(val || '');
+  const tbody = document.getElementById('worker-roster-tbody');
+  if (!tbody) return;
+  const q = normalizeArabicAiText(_workerRosterSearchQuery).trim().toLowerCase();
+  const rows = tbody.querySelectorAll('tr[data-worker-search]');
+  const emptyRow = document.getElementById('worker-roster-empty-row');
+  let visibleCount = 0;
+  rows.forEach(tr => {
+    const hay = tr.getAttribute('data-search-hay') || '';
+    const matched = !q || hay.includes(q);
+    tr.style.display = matched ? '' : 'none';
+    if (matched) {
+      visibleCount += 1;
+      const idxCell = tr.querySelector('td[data-row-idx]');
+      if (idxCell) idxCell.textContent = String(visibleCount);
+    }
+  });
+  if (emptyRow) emptyRow.style.display = visibleCount === 0 ? '' : 'none';
+  const countEl = document.getElementById('worker-roster-visible-count');
+  if (countEl) countEl.textContent = String(visibleCount);
+  const clearBtn = document.getElementById('worker-roster-search-clear-btn');
+  if (clearBtn) clearBtn.style.display = _workerRosterSearchQuery.trim() ? 'inline-flex' : 'none';
+}
+
+function clearWorkerRosterSearchInput() {
+  const input = document.getElementById('worker-roster-search-input');
+  if (input) {
+    input.value = '';
+    input.focus();
+  }
+  handleWorkerRosterSearchInput('');
+}
+
+function handleLogSerialSearchInput(val) {
+  logSerialSearchQuery = String(val || '');
+  const tbody = document.getElementById('log-serials-tbody');
+  if (!tbody) return;
+  const q = normalizeArabicAiText(logSerialSearchQuery).trim().toLowerCase();
+  const rows = tbody.querySelectorAll('tr[data-log-search]');
+  const emptyRow = document.getElementById('log-serials-empty-row');
+  let visibleCount = 0;
+  let totalVol = 0;
+  let totalWt = 0;
+  let procCount = 0;
+  let remCount = 0;
+
+  rows.forEach(tr => {
+    const ser = tr.getAttribute('data-serial') || '';
+    const cnt = tr.getAttribute('data-container') || '';
+    const sup = tr.getAttribute('data-supplier') || '';
+    const matched = !q || ser.includes(q) || cnt.includes(q) || sup.includes(q);
+    tr.style.display = matched ? '' : 'none';
+    if (matched) {
+      visibleCount += 1;
+      const idxCell = tr.querySelector('td[data-row-idx]');
+      if (idxCell) idxCell.textContent = String(visibleCount);
+      totalVol += Number(tr.getAttribute('data-vol') || 0);
+      totalWt += Number(tr.getAttribute('data-wt') || 0);
+      if (tr.getAttribute('data-proc') === '1') procCount += 1;
+      else remCount += 1;
+    }
+  });
+
+  if (emptyRow) emptyRow.style.display = visibleCount === 0 ? '' : 'none';
+  const countBadge = document.getElementById('log-serials-count-badge');
+  if (countBadge) countBadge.textContent = String(visibleCount);
+  const printCount = document.getElementById('log-serials-print-count');
+  if (printCount) printCount.textContent = String(visibleCount);
+  const tfootCount = document.getElementById('log-serials-tfoot-count');
+  if (tfootCount) tfootCount.textContent = `إجمالي سيريالات الجذوع المعروضة (${visibleCount} جذع)`;
+  const tfootVol = document.getElementById('log-serials-tfoot-vol');
+  if (tfootVol) tfootVol.textContent = `${fmtNum(+totalVol.toFixed(4), 4)} م³`;
+  const tfootWt = document.getElementById('log-serials-tfoot-wt');
+  if (tfootWt) tfootWt.textContent = `${fmtNum(+totalWt.toFixed(3), 3)} طن`;
+  const tfootStatus = document.getElementById('log-serials-tfoot-status');
+  if (tfootStatus) tfootStatus.textContent = `مُشغّل: ${procCount} | متبقي: ${remCount}`;
+  const clearBtn = document.getElementById('log-serial-search-clear-btn');
+  if (clearBtn) clearBtn.style.display = logSerialSearchQuery.trim() ? 'inline-flex' : 'none';
+}
+
+function clearLogSerialSearchInput() {
+  const input = document.getElementById('log-serial-search-input');
+  if (input) {
+    input.value = '';
+    input.focus();
+  }
+  handleLogSerialSearchInput('');
+}
+
 function handleOrderModalClientSearch(val) {
   const sel = document.getElementById('ord-client');
   const statusEl = document.getElementById('ord-client-search-status');
@@ -21322,9 +21412,9 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=133', window.location.href);
+  const urlObj = new URL('./print.html?v=134', window.location.href);
   urlObj.searchParams.set('job', jobId);
-  urlObj.searchParams.set('v', '133');
+  urlObj.searchParams.set('v', '134');
   if (landscape) urlObj.searchParams.set('l', '1');
   if (extraOptions && extraOptions.orderId) {
     urlObj.searchParams.set('orderId', extraOptions.orderId);
@@ -27478,18 +27568,19 @@ function renderLogContainersAndSerialsSection() {
   }
 
   // Filter logs ONLY inside the selected shipment (or selected container within this shipment)
-  const q = normalizeArabicAiText(logSerialSearchQuery).toLowerCase();
-  const filteredLogs = shipmentLogs.filter(l => {
+  const q = normalizeArabicAiText(logSerialSearchQuery || '').trim().toLowerCase();
+  const baseFilteredLogs = shipmentLogs.filter(l => {
     if (activeLogContainerFilter !== 'all' && l.containerId !== activeLogContainerFilter) return false;
     if (activeLogStatusFilter === 'in_stock' && l.status === 'processed') return false;
     if (activeLogStatusFilter === 'processed' && l.status !== 'processed') return false;
-    if (q) {
-      const ser = String(l.serialNumber || '').toLowerCase();
-      const cnt = String(l.containerNumber || '').toLowerCase();
-      const sup = normalizeArabicAiText(l.supplierName || '').toLowerCase();
-      if (!ser.includes(q) && !cnt.includes(q) && !sup.includes(q)) return false;
-    }
     return true;
+  });
+  const filteredLogs = baseFilteredLogs.filter(l => {
+    if (!q) return true;
+    const ser = String(l.serialNumber || '').toLowerCase();
+    const cnt = String(l.containerNumber || '').toLowerCase();
+    const sup = normalizeArabicAiText(l.supplierName || '').toLowerCase();
+    return ser.includes(q) || cnt.includes(q) || sup.includes(q);
   });
 
   const filteredLogsVolM3 = +filteredLogs.reduce((s, l) => s + Number(l.volumeM3 || 0), 0).toFixed(4);
@@ -27844,7 +27935,7 @@ function renderLogContainersAndSerialsSection() {
         <div>
           <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;background:var(--bg-card);padding:8px 12px;border-radius:10px;border:1px solid var(--border-color);">
             <div style="font-weight:900;font-size:0.9rem;color:var(--primary);">
-              2️⃣ سيريالات جذوع الرسالة المختارة بالتفصيل (${filteredLogs.length} من ${shipmentLogs.length} جذع):
+              2️⃣ سيريالات جذوع الرسالة المختارة بالتفصيل (<span id="log-serials-count-badge">${filteredLogs.length}</span> من ${shipmentLogs.length} جذع):
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
               <select class="form-control" style="max-width:210px;padding:4px 8px;font-size:0.8rem;font-weight:700;" onchange="activeLogContainerFilter=this.value; render();">
@@ -27859,9 +27950,12 @@ function renderLogContainersAndSerialsSection() {
                 <option value="in_stock" ${activeLogStatusFilter === 'in_stock' ? 'selected' : ''}>⏳ لم يتم تشغيله (${selectedShipment.remainingLogsCount})</option>
                 <option value="processed" ${activeLogStatusFilter === 'processed' ? 'selected' : ''}>✅ تم تشغيله (${selectedShipment.processedLogsCount})</option>
               </select>
-              <input id="log-serial-search-input" class="form-control" style="max-width:170px;padding:4px 10px;font-size:0.8rem;" placeholder="🔍 بحث بالسيريال..." value="${logSerialSearchQuery}" oninput="logSerialSearchQuery=this.value; render();" />
+              <div style="display:inline-flex;align-items:center;gap:4px;">
+                <input id="log-serial-search-input" class="form-control" style="max-width:170px;padding:4px 10px;font-size:0.8rem;font-weight:800;" placeholder="🔍 بحث بالسيريال..." value="${String(logSerialSearchQuery || '').replace(/"/g, '&quot;')}" oninput="handleLogSerialSearchInput(this.value)" />
+                <button id="log-serial-search-clear-btn" type="button" class="btn btn-sm btn-outline" style="padding:3px 7px;font-weight:900;display:${(logSerialSearchQuery || '').trim() ? 'inline-flex' : 'none'};" onclick="clearLogSerialSearchInput()" title="مسح البحث">✕</button>
+              </div>
               <button type="button" class="btn btn-sm btn-primary" style="font-weight:900;padding:4px 10px;" onclick="printLogContainersAndSerialsReportPdf(activeLogStatusFilter, activeLogContainerFilter)">
-                🖨️ طباعة الفرز (${filteredLogs.length})
+                🖨️ طباعة الفرز (<span id="log-serials-print-count">${filteredLogs.length}</span>)
               </button>
               <button type="button" class="btn btn-sm btn-accent" style="font-weight:900;padding:4px 10px;" onclick="openLogSerialsPrintAndShareWindowModal()">
                 📤 خيارات الطباعة ▾
@@ -27869,7 +27963,7 @@ function renderLogContainersAndSerialsSection() {
             </div>
           </div>
 
-          ${filteredLogs.length === 0 ? `
+          ${baseFilteredLogs.length === 0 ? `
             <div style="padding:14px;text-align:center;color:var(--text-muted);background:var(--bg-card);border-radius:10px;">
               لا توجد جذوع مطابقة للفلتر الحالي داخل هذه الرسالة.
             </div>
@@ -27889,86 +27983,99 @@ function renderLogContainersAndSerialsSection() {
                     ${(canOperateLogs || canEditWh || isFullAdmin(currentUser)) ? '<th>إجراءات وتعديل</th>' : ''}
                   </tr>
                 </thead>
-                <tbody>
-                  ${filteredLogs.map((l, idx) => {
-                    const isProc = l.status === 'processed';
-                    const parentCont = containers.find(c => c.id === l.containerId);
-                    const parentCm = parentCont ? getContainerMetrics(parentCont) : null;
-                    const isParentContFinished = Boolean(parentCm && parentCm.isCompleted);
-                    const dens = Number(parentCont?.densityTonPerM3 || 0.75);
-                    const weightTon = +(Number(l.volumeM3 || 0) * dens).toFixed(3);
-                    return `
-                      <tr style="${isProc ? 'background:rgba(2,132,199,0.06);' : ''}">
-                        <td>${idx + 1}</td>
-                        <td><strong style="font-size:0.95rem;color:var(--primary);">${l.serialNumber}</strong></td>
-                        <td>
-                          <div style="display:inline-flex;align-items:center;gap:5px;">
-                            ${isParentContFinished ? '<span class="container-red-light-dot" style="width:10px;height:10px;" title="هذه الحاوية انتهى تشغيل جميع جذوعها بالكامل"></span>' : ''}
-                            <strong style="${isParentContFinished ? 'color:#dc2626;' : ''}">${l.containerNumber || '-'}</strong>
-                          </div>
-                        </td>
-                        <td>
-                          ${l.lengthM || l.diameterCm ? `الطول: <strong>${l.lengthM || '-'}</strong> | القطر: <strong>${l.diameterCm || '-'} سم</strong>` : (l.dimensionsText || '-')}
-                        </td>
-                        <td><strong style="font-size:0.95rem;">${fmtNum(l.volumeM3, 4)} م³</strong></td>
-                        <td>${fmtNum(weightTon, 3)} طن</td>
-                        <td>
-                          ${isProc ? `
-                            <span class="badge" style="background:#0284c7;color:#fff;font-weight:800;">✅ تم تشغيله</span>
-                          ` : `
-                            <span class="badge badge-success" style="font-weight:800;">⏳ لم يتم تشغيله</span>
-                          `}
-                        </td>
-                        <td>
-                          ${isProc ? `<small>📅 ${fmtDate(l.processedAt)}<br/>بواسطة: <strong>${l.processedBy || '-'}</strong>${l.producedSummary ? `<br/><span style="color:var(--success);font-weight:800;">🪵 ${l.producedSummary}</span>` : ''}</small>` : '-'}
-                        </td>
-                        ${(canOperateLogs || canEditWh || isFullAdmin(currentUser)) ? `
+                <tbody id="log-serials-tbody">
+                  ${(() => {
+                    let visIdx = 0;
+                    return baseFilteredLogs.map(l => {
+                      const isProc = l.status === 'processed';
+                      const parentCont = containers.find(c => c.id === l.containerId);
+                      const parentCm = parentCont ? getContainerMetrics(parentCont) : null;
+                      const isParentContFinished = Boolean(parentCm && parentCm.isCompleted);
+                      const dens = Number(parentCont?.densityTonPerM3 || 0.75);
+                      const weightTon = +(Number(l.volumeM3 || 0) * dens).toFixed(3);
+                      const serAttr = String(l.serialNumber || '').toLowerCase();
+                      const cntAttr = String(l.containerNumber || '').toLowerCase();
+                      const supAttr = normalizeArabicAiText(l.supplierName || '').toLowerCase();
+                      const isMatched = !q || serAttr.includes(q) || cntAttr.includes(q) || supAttr.includes(q);
+                      if (isMatched) visIdx += 1;
+                      return `
+                        <tr data-log-search="1" data-serial="${serAttr.replace(/"/g, '&quot;')}" data-container="${cntAttr.replace(/"/g, '&quot;')}" data-supplier="${supAttr.replace(/"/g, '&quot;')}" data-vol="${Number(l.volumeM3 || 0)}" data-wt="${weightTon}" data-proc="${isProc ? '1' : '0'}" style="${!isMatched ? 'display:none;' : ''}${isProc ? 'background:rgba(2,132,199,0.06);' : ''}">
+                          <td data-row-idx="1">${isMatched ? visIdx : ''}</td>
+                          <td><strong style="font-size:0.95rem;color:var(--primary);">${l.serialNumber}</strong></td>
                           <td>
-                            <div style="display:flex;gap:4px;flex-wrap:wrap;">
-                              ${(canOperateLogs || canEditWh) && !isProc ? `
-                                <button type="button" class="btn btn-sm" style="padding:3px 8px;background:linear-gradient(135deg,#d97706,#b45309);color:#fff;font-weight:800;" onclick="openAiLogToMultiPalletProductionModal('${l.id}')">
-                                  🪵📥 تشغيل + إنتاج
-                                </button>
-                              ` : ''}
-                              ${canOperateLogs ? `
-                                ${!isProc ? `
-                                  <button type="button" class="btn btn-sm btn-primary" style="padding:3px 8px;background:#7c3aed;border-color:#7c3aed;" onclick="toggleSingleLogProcessStatus('${l.id}', true)">
-                                    ⚙️ تشغيل
-                                  </button>
-                                ` : `
-                                  ${String(l.processedAt || '').slice(0, 10) !== todayStr() ? `
-                                    <button type="button" class="btn btn-sm" style="padding:3px 8px;background:#0284c7;color:#fff;font-weight:800;" onclick="processLogSerialsBatchByString('${l.serialNumber}')">
-                                      📅 إثبات اليوم
-                                    </button>
-                                  ` : ''}
-                                  <button type="button" class="btn btn-sm btn-outline" style="padding:3px 8px;" onclick="toggleSingleLogProcessStatus('${l.id}', false)">
-                                    ↩️ إرجاع
-                                  </button>
-                                `}
-                              ` : ''}
-                              ${(canOperateLogs || canEditWh) ? `
-                                <button type="button" class="btn btn-sm btn-accent" style="padding:3px 7px;" onclick="openEditSingleLogModal('${l.id}')">
-                                  ✏️
-                                </button>
-                              ` : ''}
-                              ${isFullAdmin(currentUser) ? `
-                                <button type="button" class="btn btn-sm btn-danger" style="padding:3px 7px;" onclick="deleteSingleLogItem('${l.id}')">
-                                  🗑️
-                                </button>
-                              ` : ''}
+                            <div style="display:inline-flex;align-items:center;gap:5px;">
+                              ${isParentContFinished ? '<span class="container-red-light-dot" style="width:10px;height:10px;" title="هذه الحاوية انتهى تشغيل جميع جذوعها بالكامل"></span>' : ''}
+                              <strong style="${isParentContFinished ? 'color:#dc2626;' : ''}">${l.containerNumber || '-'}</strong>
                             </div>
                           </td>
-                        ` : ''}
-                      </tr>
-                    `;
-                  }).join('')}
+                          <td>
+                            ${l.lengthM || l.diameterCm ? `الطول: <strong>${l.lengthM || '-'}</strong> | القطر: <strong>${l.diameterCm || '-'} سم</strong>` : (l.dimensionsText || '-')}
+                          </td>
+                          <td><strong style="font-size:0.95rem;">${fmtNum(l.volumeM3, 4)} م³</strong></td>
+                          <td>${fmtNum(weightTon, 3)} طن</td>
+                          <td>
+                            ${isProc ? `
+                              <span class="badge" style="background:#0284c7;color:#fff;font-weight:800;">✅ تم تشغيله</span>
+                            ` : `
+                              <span class="badge badge-success" style="font-weight:800;">⏳ لم يتم تشغيله</span>
+                            `}
+                          </td>
+                          <td>
+                            ${isProc ? `<small>📅 ${fmtDate(l.processedAt)}<br/>بواسطة: <strong>${l.processedBy || '-'}</strong>${l.producedSummary ? `<br/><span style="color:var(--success);font-weight:800;">🪵 ${l.producedSummary}</span>` : ''}</small>` : '-'}
+                          </td>
+                          ${(canOperateLogs || canEditWh || isFullAdmin(currentUser)) ? `
+                            <td>
+                              <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                                ${(canOperateLogs || canEditWh) && !isProc ? `
+                                  <button type="button" class="btn btn-sm" style="padding:3px 8px;background:linear-gradient(135deg,#d97706,#b45309);color:#fff;font-weight:800;" onclick="openAiLogToMultiPalletProductionModal('${l.id}')">
+                                    🪵📥 تشغيل + إنتاج
+                                  </button>
+                                ` : ''}
+                                ${canOperateLogs ? `
+                                  ${!isProc ? `
+                                    <button type="button" class="btn btn-sm btn-primary" style="padding:3px 8px;background:#7c3aed;border-color:#7c3aed;" onclick="toggleSingleLogProcessStatus('${l.id}', true)">
+                                      ⚙️ تشغيل
+                                    </button>
+                                  ` : `
+                                    ${String(l.processedAt || '').slice(0, 10) !== todayStr() ? `
+                                      <button type="button" class="btn btn-sm" style="padding:3px 8px;background:#0284c7;color:#fff;font-weight:800;" onclick="processLogSerialsBatchByString('${l.serialNumber}')">
+                                        📅 إثبات اليوم
+                                      </button>
+                                    ` : ''}
+                                    <button type="button" class="btn btn-sm btn-outline" style="padding:3px 8px;" onclick="toggleSingleLogProcessStatus('${l.id}', false)">
+                                      ↩️ إرجاع
+                                    </button>
+                                  `}
+                                ` : ''}
+                                ${(canOperateLogs || canEditWh) ? `
+                                  <button type="button" class="btn btn-sm btn-accent" style="padding:3px 7px;" onclick="openEditSingleLogModal('${l.id}')">
+                                    ✏️
+                                  </button>
+                                ` : ''}
+                                ${isFullAdmin(currentUser) ? `
+                                  <button type="button" class="btn btn-sm btn-danger" style="padding:3px 7px;" onclick="deleteSingleLogItem('${l.id}')">
+                                    🗑️
+                                  </button>
+                                ` : ''}
+                              </div>
+                            </td>
+                          ` : ''}
+                        </tr>
+                      `;
+                    }).join('');
+                  })()}
+                  <tr id="log-serials-empty-row" style="display:${filteredLogs.length === 0 ? '' : 'none'};">
+                    <td colspan="${(canOperateLogs || canEditWh || isFullAdmin(currentUser)) ? 9 : 8}" style="text-align:center;padding:16px;color:var(--text-muted);font-weight:800;">
+                      لا توجد جذوع مطابقة للسيريال المكتوب داخل هذه الرسالة.
+                    </td>
+                  </tr>
                 </tbody>
                 <tfoot>
                   <tr style="background:rgba(15,118,110,0.12);font-weight:900;border-top:2px solid #0f766e;">
-                    <td colspan="4" style="text-align:center;">إجمالي سيريالات الجذوع المعروضة (${filteredLogs.length} جذع)</td>
-                    <td style="color:var(--primary);">${fmtNum(filteredLogsVolM3, 4)} م³</td>
-                    <td>${fmtNum(filteredLogsWeightTon, 3)} طن</td>
-                    <td colspan="${(canOperateLogs || canEditWh || isFullAdmin(currentUser)) ? 3 : 2}">
+                    <td id="log-serials-tfoot-count" colspan="4" style="text-align:center;">إجمالي سيريالات الجذوع المعروضة (${filteredLogs.length} جذع)</td>
+                    <td id="log-serials-tfoot-vol" style="color:var(--primary);">${fmtNum(filteredLogsVolM3, 4)} م³</td>
+                    <td id="log-serials-tfoot-wt">${fmtNum(filteredLogsWeightTon, 3)} طن</td>
+                    <td id="log-serials-tfoot-status" colspan="${(canOperateLogs || canEditWh || isFullAdmin(currentUser)) ? 3 : 2}">
                       مُشغّل: ${filteredLogs.filter(x => x.status === 'processed').length} | متبقي: ${filteredLogs.filter(x => x.status !== 'processed').length}
                     </td>
                   </tr>
@@ -34888,15 +34995,16 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
   const dayTimesheetRows = (state?.workerTimesheetEntries || []).filter(ts => ts && ts.date === _timesheetSelectedDayDate);
   const editingWorkerObj = _editingWorkerRosterId ? (state?.workerRoster || []).find(w => w && w.id === _editingWorkerRosterId) : null;
 
-  const filteredWorkerSummaries = m.workerSummaries.filter(w => {
+  const statusFilteredWorkerSummaries = m.workerSummaries.filter(w => {
     if (_workerRosterStatusFilter === 'active' && !w.active) return false;
     if (_workerRosterStatusFilter === 'suspended' && w.active) return false;
-    if (_workerRosterSearchQuery) {
-      const q = normalizeArabicAiText(_workerRosterSearchQuery).toLowerCase();
-      const hay = normalizeArabicAiText(`${w.workerCode || ''} ${w.workerName || ''} ${w.jobTitle || ''} ${w.nationalId || ''} ${w.phone || ''}`).toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
     return true;
+  });
+  const workerSearchNormQ = normalizeArabicAiText(_workerRosterSearchQuery || '').trim().toLowerCase();
+  const filteredWorkerSummaries = statusFilteredWorkerSummaries.filter(w => {
+    if (!workerSearchNormQ) return true;
+    const hay = normalizeArabicAiText(`${w.workerCode || ''} ${w.workerName || ''} ${w.jobTitle || ''} ${w.nationalId || ''} ${w.phone || ''} ${w.address || ''}`).toLowerCase();
+    return hay.includes(workerSearchNormQ);
   });
 
   const isFullScreenTab = _adminCustodyModalSubTab === 'timesheet' || _adminCustodyModalSubTab === 'workers_roster';
@@ -35544,8 +35652,14 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                 <button type="button" class="btn btn-sm ${_workerRosterStatusFilter === 'active' ? 'btn-success' : 'btn-outline'}" onclick="_workerRosterStatusFilter='active';openAdminCustodyAndTimesheetWindowModal('workers_roster')">✅ النشطين فقط (${activeWorkersList.length})</button>
                 <button type="button" class="btn btn-sm ${_workerRosterStatusFilter === 'suspended' ? 'btn-danger' : 'btn-outline'}" onclick="_workerRosterStatusFilter='suspended';openAdminCustodyAndTimesheetWindowModal('workers_roster')">⏸️ الموقوفين (${suspendedWorkersCount})</button>
               </div>
-              <div style="display:flex;gap:8px;align-items:center;">
-                <input type="text" class="form-control" style="max-width:240px;font-weight:800;" placeholder="🔍 بحث بالكود أو الاسم أو الوظيفة..." value="${_workerRosterSearchQuery}" oninput="_workerRosterSearchQuery=this.value;openAdminCustodyAndTimesheetWindowModal('workers_roster')" />
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <div style="display:flex;align-items:center;gap:4px;">
+                  <input id="worker-roster-search-input" type="text" class="form-control" style="max-width:250px;font-weight:800;" placeholder="🔍 بحث بالكود أو الاسم أو الوظيفة..." value="${String(_workerRosterSearchQuery || '').replace(/"/g, '&quot;')}" oninput="handleWorkerRosterSearchInput(this.value)" />
+                  <button id="worker-roster-search-clear-btn" type="button" class="btn btn-sm btn-outline" style="padding:5px 9px;font-weight:900;display:${(_workerRosterSearchQuery || '').trim() ? 'inline-flex' : 'none'};" onclick="clearWorkerRosterSearchInput()" title="مسح البحث">✕</button>
+                </div>
+                <span class="badge" style="background:#334155;color:#fff;font-weight:900;padding:6px 9px;">
+                  المعروض: <span id="worker-roster-visible-count">${filteredWorkerSummaries.length}</span>
+                </span>
                 <span class="badge" style="background:#0f766e;color:#fff;font-weight:900;padding:6px 10px;">
                   إجمالي رواتب العمالة النشطة: ${fmtMoney(m.activeWorkersRosterTotalMonthlySalaries)} / شهرياً
                 </span>
@@ -35575,41 +35689,54 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                     ${canManageWorkers ? '<th>تعديل / وقف الحساب</th>' : ''}
                   </tr>
                 </thead>
-                <tbody>
-                  ${filteredWorkerSummaries.map((w, idx) => `
-                    <tr style="${!w.active ? 'background:rgba(220,38,38,0.08);opacity:0.78;' : ''}">
-                      <td>${idx + 1}</td>
-                      <td><strong style="color:#0369a1;">${w.workerCode || '—'}</strong></td>
-                      <td><small style="font-weight:800;">${w.nationalId || '—'}</small></td>
-                      <td><strong>${w.workerName}</strong></td>
-                      <td>${w.jobTitle}</td>
-                      <td>${w.workSystem}</td>
-                      <td><span class="badge ${w.costAllocation === 'مباشر' ? 'badge-info' : 'badge-warning'}">${w.costAllocation}</span></td>
-                      <td>${fmtNum(w.basicSalary, 0)}</td>
-                      <td>${fmtNum(w.allowances, 0)}</td>
-                      <td><strong style="color:#0f766e;">${fmtNum(w.totalSalary, 0)} ج</strong></td>
-                      <td>${fmtNum(w.dailyRate, 1)} ج</td>
-                      <td>${w.insuranceAmount > 0 ? fmtNum(w.insuranceAmount, 0) : '0'}</td>
-                      <td><strong style="color:#0284c7;">${fmtNum(w.hourlyOvertimeRate, 2)} ج</strong></td>
-                      <td>${w.phone || '—'}</td>
-                      <td>${w.address || '—'}</td>
-                      <td>
-                        ${w.active
-                          ? `<span class="badge badge-success">✅ نشط (يظهر بالتايم شيت)</span>`
-                          : `<span class="badge badge-danger">⏸️ موقوف (مخفي من التايم شيت)</span>`}
-                      </td>
-                      ${canManageWorkers ? `
-                        <td>
-                          <div style="display:flex;gap:4px;flex-wrap:wrap;">
-                            <button type="button" class="btn btn-sm btn-outline" style="padding:2px 7px;font-weight:800;" onclick="startEditWorkerRoster('${w.workerId}')">✏️ تعديل</button>
-                            <button type="button" class="btn btn-sm ${w.active ? 'btn-danger' : 'btn-success'}" style="padding:2px 7px;font-weight:800;" onclick="toggleWorkerActiveStatus('${w.workerId}')">
-                              ${w.active ? '⏸️ وقف' : '▶️ تشغيل'}
-                            </button>
-                          </div>
-                        </td>
-                      ` : ''}
-                    </tr>
-                  `).join('')}
+                <tbody id="worker-roster-tbody">
+                  ${(() => {
+                    let visIdx = 0;
+                    return statusFilteredWorkerSummaries.map(w => {
+                      const hay = normalizeArabicAiText(`${w.workerCode || ''} ${w.workerName || ''} ${w.jobTitle || ''} ${w.nationalId || ''} ${w.phone || ''} ${w.address || ''}`).toLowerCase();
+                      const isMatched = !workerSearchNormQ || hay.includes(workerSearchNormQ);
+                      if (isMatched) visIdx += 1;
+                      return `
+                        <tr data-worker-search="1" data-search-hay="${hay.replace(/"/g, '&quot;')}" style="${!isMatched ? 'display:none;' : ''}${!w.active ? 'background:rgba(220,38,38,0.08);opacity:0.78;' : ''}">
+                          <td data-row-idx="1">${isMatched ? visIdx : ''}</td>
+                          <td><strong style="color:#0369a1;">${w.workerCode || '—'}</strong></td>
+                          <td><small style="font-weight:800;">${w.nationalId || '—'}</small></td>
+                          <td><strong>${w.workerName}</strong></td>
+                          <td>${w.jobTitle}</td>
+                          <td>${w.workSystem}</td>
+                          <td><span class="badge ${w.costAllocation === 'مباشر' ? 'badge-info' : 'badge-warning'}">${w.costAllocation}</span></td>
+                          <td>${fmtNum(w.basicSalary, 0)}</td>
+                          <td>${fmtNum(w.allowances, 0)}</td>
+                          <td><strong style="color:#0f766e;">${fmtNum(w.totalSalary, 0)} ج</strong></td>
+                          <td>${fmtNum(w.dailyRate, 1)} ج</td>
+                          <td>${w.insuranceAmount > 0 ? fmtNum(w.insuranceAmount, 0) : '0'}</td>
+                          <td><strong style="color:#0284c7;">${fmtNum(w.hourlyOvertimeRate, 2)} ج</strong></td>
+                          <td>${w.phone || '—'}</td>
+                          <td>${w.address || '—'}</td>
+                          <td>
+                            ${w.active
+                              ? `<span class="badge badge-success">✅ نشط (يظهر بالتايم شيت)</span>`
+                              : `<span class="badge badge-danger">⏸️ موقوف (مخفي من التايم شيت)</span>`}
+                          </td>
+                          ${canManageWorkers ? `
+                            <td>
+                              <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                                <button type="button" class="btn btn-sm btn-outline" style="padding:2px 7px;font-weight:800;" onclick="startEditWorkerRoster('${w.workerId}')">✏️ تعديل</button>
+                                <button type="button" class="btn btn-sm ${w.active ? 'btn-danger' : 'btn-success'}" style="padding:2px 7px;font-weight:800;" onclick="toggleWorkerActiveStatus('${w.workerId}')">
+                                  ${w.active ? '⏸️ وقف' : '▶️ تشغيل'}
+                                </button>
+                              </div>
+                            </td>
+                          ` : ''}
+                        </tr>
+                      `;
+                    }).join('');
+                  })()}
+                  <tr id="worker-roster-empty-row" style="display:${filteredWorkerSummaries.length === 0 ? '' : 'none'};">
+                    <td colspan="${canManageWorkers ? 17 : 16}" style="text-align:center;padding:16px;color:var(--text-muted);font-weight:800;">
+                      لا يوجد عامل مطابق لبحثك حالياً.
+                    </td>
+                  </tr>
                 </tbody>
               </table>
             </div>
