@@ -151,6 +151,16 @@ function isWarehouseKeeperOnly(user = currentUser) {
   );
 }
 
+function isAccountsManagerRole(user = currentUser) {
+  if (!user) return false;
+  return Boolean(user.roleKey === 'accounts_manager' || user.roleKey === 'accounting_manager' || user.id === 'u-3');
+}
+
+function isAdminManagerRole(user = currentUser) {
+  if (!user) return false;
+  return Boolean(user.roleKey === 'admin_manager' || user.id === 'u-5');
+}
+
 function isReadOnlyObserverRole(user = currentUser) {
   if (!user) return false;
   return Boolean(
@@ -160,60 +170,85 @@ function isReadOnlyObserverRole(user = currentUser) {
   );
 }
 
+// رؤية حسابات العملاء والمديونيات وفواتير البيع والتحصيلات والشيكات:
+// مخفية تماماً عن أمين المخزن والمدير الإداري ومدير التشغيل
 function canSeeFinancialPrices(user = currentUser) {
-  return !isWarehouseKeeperOnly(user);
+  if (!user) return false;
+  if (isWarehouseKeeperOnly(user) || isAdminManagerRole(user) || user.roleKey === 'operations_manager') return false;
+  return true;
 }
 
-// 1) صلاحية إصدار أوامر التجهيز الجديدة (مسموحة للمستخدم "الاطلاع الكامل" ومن يمتلك صلاحية production)
+// رؤية أسعار بيع القشرة التامة فقط (جدول تسعير القطعة بالمخزن):
+// مسموحة للشركاء ومدير الحسابات والمحاسب والاطلاع الكامل + المدير الإداري + أمين المخزن (للعرض فقط)
+function canSeeVeneerSalePrices(user = currentUser) {
+  if (!user) return false;
+  if (canSeeFinancialPrices(user)) return true;
+  return isAdminManagerRole(user) || isWarehouseKeeperOnly(user);
+}
+
+// رؤية أسعار وتكاليف رسائل الجذوع وشراء خامات الأخشاب (حصرياً للشركاء ومدير الحسابات فقط!)
+function canSeeLogPurchaseCosts(user = currentUser) {
+  if (!user) return false;
+  return isFullAdmin(user) || isAccountsManagerRole(user);
+}
+
+// 1) صلاحية إصدار أوامر التجهيز الجديدة (ممنوعة عن أمين المخزن ومدير الحسابات - مدير الحسابات مشاهدة فقط بدون تشغيل)
 function canIssuePrepOrders(user = currentUser) {
   if (!user) return false;
   if (isFullAdmin(user)) return true;
-  if (isWarehouseKeeperOnly(user)) return false;
+  if (isWarehouseKeeperOnly(user) || isAccountsManagerRole(user)) return false;
   return Boolean(user.permissions && user.permissions.production);
 }
 
-// 2) صلاحية تكويد وإضافة العملاء الجدد (مسموحة للمستخدم "الاطلاع الكامل" ومن يمتلك صلاحية clientsSuppliers)
+// 2) صلاحية تكويد وإضافة العملاء الجدد (ممنوعة عن مدير الحسابات والمدير الإداري وأمين المخزن)
 function canCodeNewClients(user = currentUser) {
   if (!user) return false;
   if (isFullAdmin(user)) return true;
+  if (isAccountsManagerRole(user) || isAdminManagerRole(user) || isWarehouseKeeperOnly(user)) return false;
   return Boolean(user.permissions && user.permissions.clientsSuppliers);
 }
 
-// 3) صلاحية الموافقة على حسابات أوامر التجهيز (مسموحة للمستخدم "الاطلاع الكامل" ومن يمتلك صلاحية approveFinancial)
+// 3) صلاحية الموافقة على حسابات أوامر التجهيز (أعمال المحاسب — مدير الحسابات مشاهدة فقط)
 function canApproveOrderAccounts(user = currentUser) {
   if (!user) return false;
   if (isFullAdmin(user)) return true;
+  if (isAccountsManagerRole(user) || isAdminManagerRole(user) || isWarehouseKeeperOnly(user)) return false;
   return Boolean(user.permissions && user.permissions.approveFinancial);
 }
 
-// 4) صلاحية الإضافة والصرف والتعديل في المخازن والكتالوج (ممنوعة عن "الاطلاع الكامل" إلا إذا منحها له المدير التنفيذي أو مدير المشروعات مستقبلاً)
+// 4) صلاحية الإضافة والصرف والتعديل في المخازن والكتالوج (ممنوعة عن مدير الحسابات والاطلاع الكامل)
 function canEditWarehouseAndCatalog(user = currentUser) {
   if (!user) return false;
   if (isFullAdmin(user)) return true;
+  if (isAccountsManagerRole(user) || isReadOnlyObserverRole(user)) return false;
   return Boolean(user.permissions && (user.permissions.warehouseIssueReceive || user.permissions.approveExecutive));
 }
 
-// 5) صلاحية تسجيل وتعديل الدفعات والشيكات وحسابات البالتات وتعديل البيانات المالية (ممنوعة عن "الاطلاع الكامل" إلا إذا منحها له المدير التنفيذي أو مدير المشروعات مستقبلاً)
+// 5) صلاحية تسجيل وتعديل الدفعات والشيكات وحسابات العملاء وتعديل البيانات المالية (أعمال المحاسب — مدير الحسابات مشاهدة فقط)
 function canEditFinancialAndClientRecords(user = currentUser) {
   if (!user) return false;
   if (isFullAdmin(user)) return true;
+  if (isAccountsManagerRole(user) || isAdminManagerRole(user) || isWarehouseKeeperOnly(user) || isReadOnlyObserverRole(user)) return false;
   if (user.permissions && (user.permissions.approveExecutive || user.permissions.editFinancialRecords === true)) return true;
-  if (['accountant', 'accounts_manager', 'accounting_manager'].includes(user.roleKey) && user.permissions?.editFinancialRecords !== false) {
+  if (user.roleKey === 'accountant' && user.permissions?.editFinancialRecords !== false) {
     return true;
   }
   return false;
 }
 
-// 6) صلاحية تعديل أسعار القطع في جدول الأسعار بالمخزن
+// 6) صلاحية تعديل أسعار القطع في جدول الأسعار بالمخزن (ممنوعة عن مدير الحسابات وأمين المخزن والمدير الإداري)
 function canEditWarehousePrices(user = currentUser) {
   if (!user) return false;
-  return canEditWarehouseAndCatalog(user) || canEditFinancialAndClientRecords(user);
+  if (isFullAdmin(user)) return true;
+  if (isAccountsManagerRole(user) || isAdminManagerRole(user) || isWarehouseKeeperOnly(user) || isReadOnlyObserverRole(user)) return false;
+  return canEditFinancialAndClientRecords(user);
 }
 
-// 7) صلاحية موافقة تجهيز المخزن وإصدار إذن صرف السيارة
+// 7) صلاحية موافقة تجهيز المخزن وإصدار إذن صرف السيارة (ممنوعة عن مدير الحسابات)
 function canApproveWarehouseStage(user = currentUser) {
   if (!user) return false;
   if (isFullAdmin(user)) return true;
+  if (isAccountsManagerRole(user) || isReadOnlyObserverRole(user)) return false;
   if (user.permissions && user.permissions.approveWarehouse === true) return true;
   if (['admin_manager', 'warehouse_keeper'].includes(user.roleKey) && user.permissions?.approveWarehouse !== false) return true;
   return false;
@@ -227,11 +262,12 @@ function canApproveExecutiveStage(user = currentUser) {
 }
 
 // 9) صلاحية تعديل بيان طلبية قائم بعد إصداره:
-// - قبل اكتمال التحميل: مسموح للشركاء (المدير التنفيذي ومدير المشروعات) والمحاسب ومدير الحسابات (ولأمين المخزن/المدير الإداري في مرحلة التجهيز).
-// - بعد اكتمال تحميل السيارة (completed): التعديل مقصور حصرياً على الشركاء فقط (المدير التنفيذي ومدير المشروعات)!
+// - قبل اكتمال التحميل: مسموح للشركاء والمحاسب (ولأمين المخزن/المدير الإداري في مرحلة التجهيز فقط). مدير الحسابات مشاهدة فقط.
+// - بعد اكتمال تحميل السيارة (completed): التعديل مقصور حصرياً على الشركاء فقط!
 function canEditExistingOrderStatement(user = currentUser, ord = null) {
   if (!user) return false;
   if (isFullAdmin(user) || canApproveExecutiveStage(user)) return true;
+  if (isAccountsManagerRole(user) || isReadOnlyObserverRole(user)) return false;
   if (ord) {
     const st = ord.stage || ord.status;
     if (st === 'completed' || ord.isOldExecutedOrder) {
@@ -249,11 +285,12 @@ function canEditLoadedCarDispatchStatement(user = currentUser) {
   return isFullAdmin(user) || canApproveExecutiveStage(user);
 }
 
-// المرتجع يدخل المخزن مرة أخرى بعد موافقة المدير التنفيذي أو مدير المشروعات أو المحاسب فقط (أو من يُمنح صلاحية التعديل المالي/التنفيذي)
+// المرتجع يدخل المخزن مرة أخرى بعد موافقة المدير التنفيذي أو مدير المشروعات أو المحاسب فقط (مدير الحسابات مشاهدة فقط)
 function canApproveSalesReturn(user = currentUser) {
   if (!user) return false;
+  if (isAccountsManagerRole(user) || isAdminManagerRole(user) || isWarehouseKeeperOnly(user) || isReadOnlyObserverRole(user)) return false;
   if (isFullAdmin(user) || canApproveExecutiveStage(user) || canEditFinancialAndClientRecords(user)) return true;
-  return ['ceo', 'projects_manager', 'accountant', 'accounts_manager', 'accounting_manager'].includes(user.roleKey);
+  return ['ceo', 'projects_manager', 'accountant'].includes(user.roleKey);
 }
 
 function sanitizeTextForWarehouseKeeper(str, user = currentUser) {
@@ -2578,7 +2615,7 @@ function getDefaultInitialState() {
     users: [
       { id: 'u-1', code: 'USR-01', name: 'المدير التنفيذي', roleKey: 'ceo', roleTitle: 'المدير التنفيذي (CEO) - كامل الصلاحيات', pin: '1111', avatarColor: '#d97706', active: true, permissions: { ...fullPerms } },
       { id: 'u-2', code: 'USR-02', name: 'مدير المشروعات', roleKey: 'projects_manager', roleTitle: 'مدير المشروعات - كامل الصلاحيات', pin: '2222', avatarColor: '#2563eb', active: true, permissions: { ...fullPerms } },
-      { id: 'u-3', code: 'USR-03', name: 'مدير الحسابات', roleKey: 'accounts_manager', roleTitle: 'مدير الحسابات والمالية', pin: '3333', avatarColor: '#059669', active: true, permissions: { dashboard: true, warehouses: true, warehouseIssueReceive: false, production: true, approvals: true, approveFinancial: true, approveExecutive: false, approveWarehouse: false, salesAccounting: true, clientsSuppliers: true, editFinancialRecords: true, reports: true, settingsUsers: false } },
+      { id: 'u-3', code: 'USR-03', name: 'مدير الحسابات', roleKey: 'accounts_manager', roleTitle: 'مدير الحسابات والمالية (إشراف ومراجعة وتكاليف)', pin: '3333', avatarColor: '#059669', active: true, permissions: { dashboard: true, warehouses: true, warehouseIssueReceive: false, production: false, approvals: true, approveFinancial: false, approveExecutive: false, approveWarehouse: false, salesAccounting: true, clientsSuppliers: true, editFinancialRecords: false, reports: true, settingsUsers: false } },
       { id: 'u-4', code: 'USR-04', name: 'المحاسب', roleKey: 'accountant', roleTitle: 'محاسب المبيعات والخزينة', pin: '4444', avatarColor: '#10b981', active: true, permissions: { dashboard: true, warehouses: true, warehouseIssueReceive: false, production: true, approvals: true, approveFinancial: true, approveExecutive: false, approveWarehouse: false, salesAccounting: true, clientsSuppliers: true, editFinancialRecords: true, reports: true, settingsUsers: false } },
       { id: 'u-5', code: 'USR-05', name: 'المدير الإداري', roleKey: 'admin_manager', roleTitle: 'المدير الإداري وشؤون التشغيل', pin: '5555', avatarColor: '#7c3aed', active: true, permissions: { dashboard: true, warehouses: true, warehouseIssueReceive: false, production: true, approvals: true, approveFinancial: false, approveExecutive: false, approveWarehouse: true, salesAccounting: false, clientsSuppliers: true, editFinancialRecords: false, reports: true, settingsUsers: false } },
       { id: 'u-6', code: 'USR-06', name: 'أمين المخزن', roleKey: 'warehouse_keeper', roleTitle: 'أمين المخازن والرصيد والاستلام', pin: '6666', avatarColor: '#ea580c', active: true, permissions: { dashboard: true, warehouses: true, warehouseIssueReceive: true, production: true, approvals: true, approveFinancial: false, approveExecutive: false, approveWarehouse: true, salesAccounting: false, clientsSuppliers: false, editFinancialRecords: false, reports: true, settingsUsers: false } },
@@ -4750,7 +4787,7 @@ function render() {
           </button>
           ` : ''}
 
-          ${hasPerm('production') ? `
+          ${hasPerm('production') && !isAccountsManagerRole(currentUser) ? `
           <button class="nav-item ${activeTab === 'production' ? 'active' : ''} ${pendingPrepOrdersCount > 0 ? 'flash-approval-nav' : ''}" onclick="setTab('production')">
             <span>📋 أوامر تجهيز طلبية للعميل</span>
             ${pendingPrepOrdersCount > 0 ? `<span class="nav-badge flash-approval-badge" style="background:#d97706;">${pendingPrepOrdersCount}</span>` : ''}
@@ -4782,7 +4819,7 @@ function render() {
           </button>
           ` : ''}
 
-          ${(canSeeFinancialPrices() || canAccessAdminCustodyWindow(currentUser)) ? `
+          ${canSeeLogPurchaseCosts(currentUser) ? `
           <button class="nav-item" onclick="closeMobileSidebar(); openShipmentFullCostingReportModal();">
             <span>🔥🚢 تكلفة رسائل الجذوع وخشب الحريق / م³</span>
           </button>
@@ -4985,6 +5022,9 @@ function renderLoginScreen() {
 function renderActiveTabContent() {
   if (!canSeeFinancialPrices() && (activeTab === 'accounting' || activeTab === 'settings')) {
     activeTab = 'warehouses';
+  }
+  if (isAccountsManagerRole(currentUser) && activeTab === 'production') {
+    activeTab = 'dashboard';
   }
   switch (activeTab) {
     case 'dashboard': return renderDashboard();
@@ -6597,7 +6637,7 @@ function renderDashboard() {
             <button class="btn btn-primary" onclick="openNewPartnerModal()">🤝 تكويد وإضافة عميل جديد بالكود</button>
           ` : ''}
           <button class="btn" style="background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff;font-weight:900;" onclick="openContainerShipmentYieldWindowModal()">🚢 حاسبة تصافي وهالك الرسائل المجمعة</button>
-          ${(canSeeFinancialPrices() || canAccessAdminCustodyWindow(currentUser)) ? `
+          ${canSeeLogPurchaseCosts(currentUser) ? `
             <button class="btn" style="background:linear-gradient(135deg,#ea580c,#b45309);color:#fff;font-weight:900;" onclick="openShipmentFullCostingReportModal()">🔥🚢 تكلفة كل رسالة جذوع (خشب الحريق + المصروفات / م³)</button>
           ` : ''}
         </div>
@@ -7439,7 +7479,7 @@ function renderFinishedVeneerWarehouse() {
                         ${canEditWh ? `onclick="openMatrixCellModal('${t.id}', '${g.id}')"` : ''}>
                       ${hasStock ? `
                         <div class="cell-main-qty" style="color:var(--primary);">${fmtNum(cell.sheets, 0)}</div>
-                        ${canSeeFinancialPrices() && cell.unitPiecePrice > 0 ? `
+                        ${canSeeVeneerSalePrices() && cell.unitPiecePrice > 0 ? `
                           <div class="cell-sub-metrics">
                             <span style="color:var(--success);font-weight:700;">${fmtNum(cell.unitPiecePrice, 1)} ج</span>
                           </div>
@@ -7541,9 +7581,9 @@ function renderFinishedVeneerWarehouse() {
         </div>
 
         <!-- TABLE 2: AUTOMATIC MIRROR TABLE FOR SINGLE PIECE PRICE & LIVE STOCK/SALES VALUATION -->
-        ${canSeeFinancialPrices() ? `
+        ${canSeeVeneerSalePrices() ? `
         <div style="margin-bottom:6px;font-weight:800;font-size:0.9rem;color:var(--accent);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
-          <span>2️⃣ جدول الأسعار: تسعير القطعة الواحدة (الفرخ) وقيمة الأرصدة والمبيعات اللحظية</span>
+          <span>${canSeeFinancialPrices() ? '2️⃣ جدول الأسعار: تسعير القطعة الواحدة (الفرخ) وقيمة الأرصدة والمبيعات اللحظية' : '2️⃣ جدول أسعار بيع القشرة التامة (سعر القطعة / الفرخ بالجنيه — للعرض فقط)'}</span>
         </div>
         <div class="matrix-wrapper">
           <table class="${tableClass}">
@@ -7600,7 +7640,7 @@ function renderFinishedVeneerWarehouse() {
                         <span style="font-size:0.68rem;font-weight:700;color:var(--text-muted);">ج</span>
                       </div>
 
-                      ${cell.deficitSheets > 0 || cell.availableSheets > 0 ? `
+                      ${canSeeFinancialPrices() && (cell.deficitSheets > 0 || cell.availableSheets > 0) ? `
                       <div style="font-size:0.68rem;padding:2px 4px;border-radius:4px;background:var(--bg-elevated);line-height:1.25;">
                         ${cell.deficitSheets > 0 ? `
                           <span style="color:var(--danger);font-weight:800;">عجز (${fmtNum(cell.deficitSheets, 0)}):</span>
@@ -7612,7 +7652,7 @@ function renderFinishedVeneerWarehouse() {
                       </div>
                       ` : ''}
 
-                      ${cell.soldSheets > 0 ? `
+                      ${canSeeFinancialPrices() && cell.soldSheets > 0 ? `
                         <div style="font-size:0.65rem;color:var(--success);font-weight:700;margin-top:2px;">
                           مبيعات (${cell.soldSheets}): ${fmtMoney(cell.soldRevenue)}
                         </div>
@@ -7631,15 +7671,18 @@ function renderFinishedVeneerWarehouse() {
                     </td>
                     ${priceCellsHtml}
                     <td class="matrix-total-cell">
-                      <div style="color:var(--primary);font-size:0.78rem;font-weight:800;">${fmtMoney(rowStockValue)}</div>
-                      ${rowDeficitSheets > 0 ? `<div style="font-size:0.66rem;color:var(--danger);font-weight:800;">عجز (${fmtNum(rowDeficitSheets, 0)}): ${fmtMoney(rowDeficitValue)}</div>` : ''}
-                      ${rowSalesValue > 0 ? `<div style="font-size:0.66rem;color:var(--success);">بيع: ${fmtMoney(rowSalesValue)}</div>` : ''}
+                      ${canSeeFinancialPrices() ? `
+                        <div style="color:var(--primary);font-size:0.78rem;font-weight:800;">${fmtMoney(rowStockValue)}</div>
+                        ${rowDeficitSheets > 0 ? `<div style="font-size:0.66rem;color:var(--danger);font-weight:800;">عجز (${fmtNum(rowDeficitSheets, 0)}): ${fmtMoney(rowDeficitValue)}</div>` : ''}
+                        ${rowSalesValue > 0 ? `<div style="font-size:0.66rem;color:var(--success);">بيع: ${fmtMoney(rowSalesValue)}</div>` : ''}
+                      ` : '<span style="font-size:0.72rem;color:var(--text-muted);">أسعار البيع</span>'}
                     </td>
                   </tr>
                 `;
               }).join('')}
             </tbody>
 
+            ${canSeeFinancialPrices() ? `
             <tfoot>
               <tr>
                 <td class="matrix-thickness-td" style="background:rgba(15,118,110,0.08);">
@@ -7674,6 +7717,7 @@ function renderFinishedVeneerWarehouse() {
                 </td>
               </tr>
             </tfoot>
+            ` : ''}
           </table>
         </div>
         ` : ''}
@@ -7901,7 +7945,7 @@ function renderRawMaterialsWarehouse() {
               <th>الفئة</th>
               <th>الرصيد الحالي</th>
               <th>الحد الأدنى للتنبيه</th>
-              ${canSeeFinancialPrices() ? '<th>تكلفة الوحدة</th><th>إجمالي القيمة</th>' : ''}
+              ${canSeeLogPurchaseCosts(currentUser) ? '<th>تكلفة الوحدة</th><th>إجمالي القيمة</th>' : ''}
               <th>المورد / الموقع</th>
               <th>إجراءات</th>
             </tr>
@@ -7921,7 +7965,7 @@ function renderRawMaterialsWarehouse() {
                     ${isLow ? `<span class="badge badge-danger">نقص رصيد!</span>` : ''}
                   </td>
                   <td>${rm.minThreshold} ${rm.unit}</td>
-                  ${canSeeFinancialPrices() ? `<td>${fmtMoney(rm.costPerUnit)}</td><td><strong>${fmtMoney(Number(rm.quantity) * Number(rm.costPerUnit))}</strong></td>` : ''}
+                  ${canSeeLogPurchaseCosts(currentUser) ? `<td>${fmtMoney(rm.costPerUnit)}</td><td><strong>${fmtMoney(Number(rm.quantity) * Number(rm.costPerUnit))}</strong></td>` : ''}
                   <td>${rm.supplierName || ''}<br/><small style="color:var(--text-muted);">${rm.location || ''}</small></td>
                   <td>
                     <div style="display:flex;gap:5px;flex-wrap:wrap;">
@@ -15669,7 +15713,7 @@ function openAddRawMaterialModal() {
               <label>الرصيد الافتتاحي</label>
               <input id="rm-new-qty" type="number" step="0.01" min="0" class="form-control" value="15" required />
             </div>
-            ${canSeeFinancialPrices() ? `
+            ${canSeeLogPurchaseCosts(currentUser) ? `
               <div class="form-group">
                 <label>تكلفة الوحدة بالجنيه</label>
                 <input id="rm-new-cost" type="number" step="0.5" min="0" class="form-control" value="12000" />
@@ -15696,7 +15740,7 @@ function submitAddRawMaterialModal(e) {
   if (!name) return;
   const unit = (document.getElementById('rm-new-unit')?.value || 'م³').trim() || 'م³';
   const qty = Number(document.getElementById('rm-new-qty')?.value || 0);
-  const cost = canSeeFinancialPrices() ? Number(document.getElementById('rm-new-cost')?.value || 0) : 0;
+  const cost = canSeeLogPurchaseCosts(currentUser) ? Number(document.getElementById('rm-new-cost')?.value || 0) : 0;
   const opDate = document.getElementById('rm-new-date')?.value || todayStr();
   const now = new Date().toISOString();
 
@@ -21272,9 +21316,9 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=131', window.location.href);
+  const urlObj = new URL('./print.html?v=132', window.location.href);
   urlObj.searchParams.set('job', jobId);
-  urlObj.searchParams.set('v', '131');
+  urlObj.searchParams.set('v', '132');
   if (landscape) urlObj.searchParams.set('l', '1');
   if (extraOptions && extraOptions.orderId) {
     urlObj.searchParams.set('orderId', extraOptions.orderId);
@@ -22703,7 +22747,8 @@ function buildVeneerQuantitiesMatrixPrintHtml() {
 }
 
 function buildVeneerPricesMatrixPrintHtml() {
-  if (!canSeeFinancialPrices()) return '';
+  if (!canSeeVeneerSalePrices()) return '';
+  const showFullValuations = canSeeFinancialPrices();
   const thicknesses = state.catalog?.thicknesses || [];
   const grades = state.catalog?.grades || [];
   const inStockPallets = (state.pallets || []).filter(p =>
@@ -22761,12 +22806,12 @@ function buildVeneerPricesMatrixPrintHtml() {
         html: `
         <td style="background:${sheets > 0 ? '#fffbeb' : sheets < 0 ? '#fef2f2' : '#ffffff'};padding:5px 4px;">
           <div style="font-weight:900;font-size:13px;color:#b45309;">${fmtNum(unitPrice, 2)} ج</div>
-          ${deficitSheets > 0 ? `
+          ${showFullValuations && deficitSheets > 0 ? `
             <div style="font-size:10.5px;color:#dc2626;font-weight:800;">عجز (${fmtNum(deficitSheets, 0)}): <strong>${fmtNum(deficitValue, 0)} ج</strong></div>
-          ` : availSheets > 0 ? `
+          ` : showFullValuations && availSheets > 0 ? `
             <div style="font-size:10.5px;color:#0f172a;">رصيد (${fmtNum(availSheets, 0)}): <strong>${fmtNum(stockValue, 0)} ج</strong></div>
           ` : ''}
-          ${soldValue > 0 ? `<div style="font-size:9.5px;color:#15803d;">مباع: ${fmtNum(soldValue, 0)} ج</div>` : ''}
+          ${showFullValuations && soldValue > 0 ? `<div style="font-size:9.5px;color:#15803d;">مباع: ${fmtNum(soldValue, 0)} ج</div>` : ''}
         </td>
       `
       };
@@ -22815,6 +22860,7 @@ function buildVeneerPricesMatrixPrintHtml() {
       <tbody>
         ${rowsHtml}
       </tbody>
+      ${showFullValuations ? `
       <tfoot>
         <tr style="background:#fef3c7;font-weight:900;">
           <td style="text-align:right;">إجمالي القيمة بالعمود</td>
@@ -22832,6 +22878,7 @@ function buildVeneerPricesMatrixPrintHtml() {
           </td>
         </tr>
       </tfoot>
+      ` : ''}
     </table>
   `;
 }
@@ -22851,7 +22898,7 @@ function printVeneerQuantitiesMatrixPdf() {
 
 function printVeneerPricesMatrixPdf() {
   _lastActiveReportGeneratorFn = printVeneerPricesMatrixPdf;
-  if (!canSeeFinancialPrices()) return;
+  if (!canSeeVeneerSalePrices()) return;
   const woodLabel = veneerFilterWood === 'all'
     ? 'جميع أنواع القشرة الخشبية (250×125 سم)'
     : ((state.catalog?.woodTypes || []).find(w => w.id === veneerFilterWood)?.name || 'قشرة خشبية');
@@ -22866,9 +22913,9 @@ function printVeneerPricesMatrixPdf() {
 function printBothMatricesPdf() {
   _lastActiveReportGeneratorFn = printBothMatricesPdf;
   const qtyHtml = buildVeneerQuantitiesMatrixPrintHtml();
-  const pricesHtml = canSeeFinancialPrices() ? `
+  const pricesHtml = canSeeVeneerSalePrices() ? `
     <div style="margin-top:12px;page-break-inside:avoid;">
-      <h3 style="margin:0 0 6px;font-size:13px;color:#b45309;">💰 ثانياً: جدول أسعار القطعة وتقييم المخزون والمبيعات</h3>
+      <h3 style="margin:0 0 6px;font-size:13px;color:#b45309;">💰 ثانياً: ${canSeeFinancialPrices() ? 'جدول أسعار القطعة وتقييم المخزون والمبيعات' : 'جدول أسعار بيع القشرة التامة (سعر القطعة)'}</h3>
       ${buildVeneerPricesMatrixPrintHtml()}
     </div>
   ` : '';
@@ -22971,7 +23018,7 @@ function printSalesReturnsReportPdf() {
 }
 
 function printRawMaterialsReportPdf() {
-  const showPrices = canSeeFinancialPrices();
+  const showPrices = canSeeLogPurchaseCosts(currentUser);
   const items = (state.rawMaterials || []).filter(rm => Number(rm.quantity || 0) !== 0);
   const bodyHtml = `
     <table class="pdf-report-table">
@@ -26840,12 +26887,527 @@ function getContainerMetrics(container) {
   };
 }
 
+let activeLogShipmentKey = '';
+
+function selectActiveLogShipment(shpKey) {
+  activeLogShipmentKey = shpKey || '';
+  activeLogContainerFilter = 'all';
+  render();
+}
+
+function openEditShipmentArrivalDateModal(shpKey) {
+  if (!canManageLogSerialsAndProduction(currentUser) && !canEditWarehouseAndCatalog(currentUser)) {
+    alert('⛔ غير مسموح لك بتعديل بيانات الرسائل.');
+    return;
+  }
+  const allShps = getLogicalLogShipmentsList();
+  const shp = allShps.find(s => s.shipmentKey === shpKey);
+  if (!shp) return;
+  const modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) return;
+
+  modalRoot.innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+      <div class="modal-box" style="max-width:520px;">
+        <div class="card-header" style="border-bottom:2px solid var(--primary);padding-bottom:10px;margin-bottom:12px;">
+          <div>
+            <div class="card-title" style="color:var(--primary);">📅 تعديل تاريخ دخول واسم الرسالة (${shp.containersCount} حاوية)</div>
+            <small style="color:var(--text-muted);">يتم تحديث تاريخ الدخول لجميع حاويات وجذوع هذه الرسالة معاً</small>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕</button>
+        </div>
+        <form onsubmit="submitEditShipmentArrivalDate(event, '${shp.shipmentKey}')">
+          <div class="form-group">
+            <label style="font-weight:800;">اسم الرسالة / المورد ورقم الفاتورة</label>
+            <input id="edit-shp-name" class="form-control" value="${String(shp.supplierName || '').replace(/"/g, '&quot;')}" required style="font-weight:800;" />
+          </div>
+          <div class="form-group">
+            <label style="font-weight:900;color:var(--primary);">📅 تاريخ دخول الرسالة للمصنع</label>
+            <input id="edit-shp-arrival-date" type="date" class="form-control" value="${/^\d{4}-\d{2}-\d{2}$/.test(shp.arrivalDate) ? shp.arrivalDate : todayStr()}" required style="font-weight:900;border:2px solid var(--primary);" />
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
+            <button type="button" class="btn btn-outline" onclick="closeModal()">إلغاء</button>
+            <button type="submit" class="btn btn-success" style="font-weight:900;">💾 حفظ التعديل</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  `;
+}
+
+function submitEditShipmentArrivalDate(e, shpKey) {
+  if (e) e.preventDefault();
+  if (!canManageLogSerialsAndProduction(currentUser) && !canEditWarehouseAndCatalog(currentUser)) return;
+  const allShps = getLogicalLogShipmentsList();
+  const shp = allShps.find(s => s.shipmentKey === shpKey);
+  if (!shp) return;
+
+  const newName = (document.getElementById('edit-shp-name')?.value || shp.supplierName || '').trim();
+  const newArrivalDate = (document.getElementById('edit-shp-arrival-date')?.value || shp.arrivalDate || todayStr()).trim();
+  const now = getMonotonicIso();
+  const sharedShpId = shp.shipmentId || uid('shp');
+
+  for (const c of shp.containers) {
+    c.shipmentId = sharedShpId;
+    c.supplierName = newName;
+    c.arrivalDate = newArrivalDate;
+    c.updatedAt = now;
+  }
+  for (const l of (state.logItems || [])) {
+    if (l && shp.cidSet.has(l.containerId)) {
+      l.supplierName = newName;
+      l.arrivalDate = newArrivalDate;
+      l.updatedAt = now;
+    }
+  }
+
+  activeLogShipmentKey = simpleDeterministicShipmentHash(`shpid__${sharedShpId}`);
+  closeModal();
+  saveState(`📅 تعديل بيانات وتاريخ دخول رسالة الجذوع (${newName} — تاريخ الدخول: ${newArrivalDate})`);
+  render();
+}
+
+let _shpReportMode = 'single'; // 'single' | 'monthly' | 'yearly'
+let _shpReportScopeKey = '';
+let _shpReportMonth = '';
+let _shpReportYear = '';
+
+function openShipmentsPeriodicReportsModal(mode = '', scopeVal = '') {
+  const allShps = getLogicalLogShipmentsList();
+  if (allShps.length === 0) {
+    alert('⚠️ لا توجد رسائل جذوع مسجلة بالمخزن حالياً.');
+    return;
+  }
+  if (mode) _shpReportMode = mode;
+  if (!_shpReportMonth) _shpReportMonth = getCurrentYearMonthStr();
+  if (!_shpReportYear) _shpReportYear = todayStr().slice(0, 4);
+  if (_shpReportMode === 'single') {
+    if (scopeVal) _shpReportScopeKey = scopeVal;
+    if (!_shpReportScopeKey || !allShps.some(s => s.shipmentKey === _shpReportScopeKey)) {
+      _shpReportScopeKey = activeLogShipmentKey && allShps.some(s => s.shipmentKey === activeLogShipmentKey)
+        ? activeLogShipmentKey
+        : allShps[0].shipmentKey;
+    }
+  } else if (_shpReportMode === 'monthly' && scopeVal) {
+    _shpReportMonth = scopeVal;
+  } else if (_shpReportMode === 'yearly' && scopeVal) {
+    _shpReportYear = scopeVal;
+  }
+
+  const showCosts = canSeeLogPurchaseCosts(currentUser);
+  const availableYears = Array.from(new Set([
+    todayStr().slice(0, 4),
+    ...allShps.map(s => String(s.arrivalDate || '').slice(0, 4)).filter(y => /^\d{4}$/.test(y)),
+    ...allShps.map(s => String(s.firstLogProcessedDate || '').slice(0, 4)).filter(y => /^\d{4}$/.test(y))
+  ])).sort().reverse();
+
+  let bodyContentHtml = '';
+  let printScopeParam = '';
+
+  if (_shpReportMode === 'single') {
+    const shp = allShps.find(s => s.shipmentKey === _shpReportScopeKey) || allShps[0];
+    printScopeParam = shp.shipmentKey;
+    bodyContentHtml = `
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;background:var(--bg-elevated);padding:10px 12px;border-radius:10px;border:1px solid var(--border-color);">
+        <strong style="font-size:0.85rem;">🚢 اختر الرسالة:</strong>
+        <select class="form-control" style="max-width:460px;font-weight:800;" onchange="openShipmentsPeriodicReportsModal('single', this.value)">
+          ${allShps.map((s, idx) => `<option value="${s.shipmentKey}" ${s.shipmentKey === shp.shipmentKey ? 'selected' : ''}>رسالة ${idx + 1}: ${s.supplierName} (${s.containersCount} حاوية — دخول ${s.arrivalDate})</option>`).join('')}
+        </select>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:8px;margin-bottom:12px;">
+        <div style="background:var(--bg-elevated);padding:9px 11px;border-radius:8px;border-right:4px solid var(--primary);">
+          <small style="color:var(--text-muted);font-weight:800;">📅 تاريخ دخول الرسالة</small>
+          <div style="font-weight:900;font-size:1rem;color:var(--primary);">${shp.arrivalDate || '—'}</div>
+          <small>${shp.containersCount} حاوية | ${shp.totalLogsCount} جذع</small>
+        </div>
+        <div style="background:var(--bg-elevated);padding:9px 11px;border-radius:8px;border-right:4px solid #7c3aed;">
+          <small style="color:var(--text-muted);font-weight:800;">⚙️ تاريخ التشغيل الأوتوماتيك</small>
+          <div style="font-weight:900;font-size:0.88rem;color:#5b21b6;">
+            ${shp.firstLogProcessedDate ? `من ${shp.firstLogProcessedDate}<br/>إلى ${shp.lastLogProcessedDate}` : '⏳ لم يبدأ التشغيل بعد'}
+          </div>
+        </div>
+        <div style="background:var(--bg-elevated);padding:9px 11px;border-radius:8px;border-right:4px solid #0284c7;">
+          <small style="color:var(--text-muted);font-weight:800;">🌲 إجمالي التكعيب والمُشغّل</small>
+          <div style="font-weight:900;font-size:0.92rem;color:#0284c7;">${fmtNum(shp.totalLogsM3, 3)} م³</div>
+          <small>مُشغّل: <strong>${fmtNum(shp.processedLogsM3, 3)} م³</strong> (${shp.operationPct}%)</small>
+        </div>
+        <div style="background:var(--bg-elevated);padding:9px 11px;border-radius:8px;border-right:4px solid #16a34a;">
+          <small style="color:var(--text-muted);font-weight:800;">⏳ المتبقي بالمخزن</small>
+          <div style="font-weight:900;font-size:0.95rem;color:#15803d;">${shp.remainingLogsCount} جذع (${fmtNum(shp.remainingLogsM3, 3)} م³)</div>
+          <small>الوزن الكلي: ${fmtNum(shp.totalWeightTon, 2)} طن</small>
+        </div>
+        ${showCosts && shp.totalRawPurchaseCostEgp > 0 ? `
+          <div style="background:rgba(217,119,6,0.08);padding:9px 11px;border-radius:8px;border-right:4px solid #d97706;">
+            <small style="color:#92400e;font-weight:800;">💰 تكلفة شراء خام الرسالة</small>
+            <div style="font-weight:900;font-size:0.95rem;color:#b45309;">${fmtMoney(shp.totalRawPurchaseCostEgp)}</div>
+            <small>سعر المتر الخام: ${fmtMoney(shp.rawPurchaseCostPerM3Egp)} / م³</small>
+          </div>
+        ` : ''}
+      </div>
+
+      <div class="table-responsive">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>رقم الحاوية</th>
+              <th>عدد الجذوع</th>
+              <th>إجمالي التكعيب (م³)</th>
+              <th>المُشغّل ✅</th>
+              <th>المتبقي ⏳</th>
+              <th>تاريخ التشغيل التلقائي</th>
+              <th>الوزن (طن)</th>
+              ${showCosts && shp.rawPurchaseCostPerM3Egp > 0 ? '<th>قيمة الشراء</th>' : ''}
+            </tr>
+          </thead>
+          <tbody>
+            ${shp.containers.map((c, idx) => {
+              const cm = getContainerMetrics(c);
+              const cProcDates = cm.logs.filter(l => l.status === 'processed').map(l => String(l.processedAt || l.updatedAt || '').slice(0, 10)).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+              const cCost = +(cm.totalVolumeM3 * shp.rawPurchaseCostPerM3Egp).toFixed(2);
+              return `
+                <tr>
+                  <td>${idx + 1}</td>
+                  <td><strong>${c.containerNumber}</strong></td>
+                  <td>${cm.totalLogsCount} جذع</td>
+                  <td><strong>${fmtNum(cm.totalVolumeM3, 4)} م³</strong></td>
+                  <td style="color:#0284c7;font-weight:800;">${cm.processedLogsCount} (${fmtNum(cm.processedVolumeM3, 3)} م³)</td>
+                  <td style="color:${cm.isCompleted ? '#dc2626' : '#15803d'};font-weight:800;">${cm.remainingLogsCount} (${fmtNum(cm.remainingVolumeM3, 3)} م³)</td>
+                  <td><small>${cProcDates.length > 0 ? (cProcDates[0] === cProcDates[cProcDates.length - 1] ? cProcDates[0] : `${cProcDates[0]} ⬅ ${cProcDates[cProcDates.length - 1]}`) : 'لم يبدأ'}</small></td>
+                  <td>${fmtNum(cm.totalWeightTon, 3)} طن</td>
+                  ${showCosts && shp.rawPurchaseCostPerM3Egp > 0 ? `<td style="color:#b45309;font-weight:800;">${fmtMoney(cCost)}</td>` : ''}
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+          <tfoot>
+            <tr style="background:rgba(15,118,110,0.12);font-weight:900;">
+              <td colspan="2" style="text-align:center;">إجمالي الرسالة (${shp.containersCount} حاوية)</td>
+              <td>${shp.totalLogsCount} جذع</td>
+              <td style="color:var(--primary);">${fmtNum(shp.totalLogsM3, 4)} م³</td>
+              <td style="color:#0284c7;">${shp.processedLogsCount} (${fmtNum(shp.processedLogsM3, 3)} م³)</td>
+              <td style="color:#15803d;">${shp.remainingLogsCount} (${fmtNum(shp.remainingLogsM3, 3)} م³)</td>
+              <td>${shp.firstLogProcessedDate ? `${shp.firstLogProcessedDate} ⬅ ${shp.lastLogProcessedDate}` : 'لم يبدأ'}</td>
+              <td>${fmtNum(shp.totalWeightTon, 3)} طن</td>
+              ${showCosts && shp.rawPurchaseCostPerM3Egp > 0 ? `<td style="color:#b45309;">${fmtMoney(shp.totalRawPurchaseCostEgp)}</td>` : ''}
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    `;
+  } else {
+    const isYearly = _shpReportMode === 'yearly';
+    const periodPrefix = isYearly ? _shpReportYear : _shpReportMonth;
+    printScopeParam = periodPrefix;
+
+    const rowsData = allShps.map((shp, idx) => {
+      const arrivedInPeriod = String(shp.arrivalDate || '').startsWith(periodPrefix);
+      const procLogsInPeriod = shp.procLogs.filter(l => String(l.processedAt || l.updatedAt || '').slice(0, periodPrefix.length) === periodPrefix);
+      const procVolInPeriod = +procLogsInPeriod.reduce((s, l) => s + Number(l.volumeM3 || 0), 0).toFixed(4);
+      const procDatesInPeriod = procLogsInPeriod.map(l => String(l.processedAt || l.updatedAt || '').slice(0, 10)).filter(Boolean).sort();
+      return {
+        idx: idx + 1,
+        shp,
+        arrivedInPeriod,
+        arrivedLogsCount: arrivedInPeriod ? shp.totalLogsCount : 0,
+        arrivedVolM3: arrivedInPeriod ? shp.totalLogsM3 : 0,
+        arrivedCostEgp: arrivedInPeriod ? shp.totalRawPurchaseCostEgp : 0,
+        procLogsInPeriodCount: procLogsInPeriod.length,
+        procVolInPeriod,
+        procCostInPeriodEgp: +(procVolInPeriod * shp.rawPurchaseCostPerM3Egp).toFixed(2),
+        procRangeInPeriod: procDatesInPeriod.length > 0 ? (procDatesInPeriod[0] === procDatesInPeriod[procDatesInPeriod.length - 1] ? procDatesInPeriod[0] : `${procDatesInPeriod[0]} ⬅ ${procDatesInPeriod[procDatesInPeriod.length - 1]}`) : '—'
+      };
+    }).filter(r => r.arrivedInPeriod || r.procLogsInPeriodCount > 0);
+
+    const sumContainers = rowsData.reduce((s, r) => s + (r.arrivedInPeriod ? r.shp.containersCount : 0), 0);
+    const sumArrLogs = rowsData.reduce((s, r) => s + r.arrivedLogsCount, 0);
+    const sumArrVol = +rowsData.reduce((s, r) => s + r.arrivedVolM3, 0).toFixed(4);
+    const sumProcLogs = rowsData.reduce((s, r) => s + r.procLogsInPeriodCount, 0);
+    const sumProcVol = +rowsData.reduce((s, r) => s + r.procVolInPeriod, 0).toFixed(4);
+    const sumRemVol = +rowsData.reduce((s, r) => s + r.shp.remainingLogsM3, 0).toFixed(4);
+    const sumArrCost = +rowsData.reduce((s, r) => s + r.arrivedCostEgp, 0).toFixed(2);
+    const sumProcCost = +rowsData.reduce((s, r) => s + r.procCostInPeriodEgp, 0).toFixed(2);
+
+    bodyContentHtml = `
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;background:var(--bg-elevated);padding:10px 12px;border-radius:10px;border:1px solid var(--border-color);">
+        ${isYearly ? `
+          <strong style="font-size:0.85rem;">📆 اختر السنة:</strong>
+          <select class="form-control" style="max-width:160px;font-weight:900;" onchange="openShipmentsPeriodicReportsModal('yearly', this.value)">
+            ${availableYears.map(y => `<option value="${y}" ${y === _shpReportYear ? 'selected' : ''}>سنة ${y}</option>`).join('')}
+          </select>
+        ` : `
+          <strong style="font-size:0.85rem;">📅 اختر الشهر:</strong>
+          <input type="month" class="form-control" style="max-width:185px;font-weight:900;" value="${_shpReportMonth}" onchange="openShipmentsPeriodicReportsModal('monthly', this.value)" />
+        `}
+        <small style="color:var(--text-muted);font-weight:700;">يعرض جميع الرسائل التي دخلت المخزن أو تم التشغيل منها خلال (${periodPrefix}) مع الإجماليات</small>
+      </div>
+
+      <div class="table-responsive">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>الرسالة / المورد</th>
+              <th>تاريخ دخول الرسالة</th>
+              <th>الحاويات</th>
+              <th>الوارد خلال الفترة</th>
+              <th>المُشغّل خلال الفترة ✅</th>
+              <th>تواريخ التشغيل التلقائية</th>
+              <th>المتبقي بالرسالة ⏳</th>
+              ${showCosts ? '<th>تكلفة الوارد / المُشغّل</th>' : ''}
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsData.length === 0 ? `<tr><td colspan="${showCosts ? 9 : 8}" style="text-align:center;padding:18px;color:var(--text-muted);">لا توجد رسائل واردة أو جذوع مشغّلة خلال (${periodPrefix}).</td></tr>` : rowsData.map((r, i) => `
+              <tr>
+                <td>${i + 1}</td>
+                <td><strong>${r.shp.supplierName}</strong></td>
+                <td><strong>${r.shp.arrivalDate || '—'}</strong> ${r.arrivedInPeriod ? '<span class="badge badge-success">دخلت بالفترة</span>' : ''}</td>
+                <td>${r.shp.containersCount} حاوية</td>
+                <td>${r.arrivedInPeriod ? `<strong>${r.arrivedLogsCount} جذع</strong><br/><small>${fmtNum(r.arrivedVolM3, 3)} م³</small>` : '—'}</td>
+                <td style="color:#0284c7;font-weight:800;">${r.procLogsInPeriodCount > 0 ? `${r.procLogsInPeriodCount} جذع (${fmtNum(r.procVolInPeriod, 3)} م³)` : '—'}</td>
+                <td><small>${r.procRangeInPeriod}</small></td>
+                <td style="color:#15803d;font-weight:800;">${r.shp.remainingLogsCount} جذع (${fmtNum(r.shp.remainingLogsM3, 3)} م³)</td>
+                ${showCosts ? `<td style="color:#b45309;font-weight:800;">${r.arrivedCostEgp > 0 ? `وارد: ${fmtMoney(r.arrivedCostEgp)}<br/>` : ''}${r.procCostInPeriodEgp > 0 ? `مُشغّل: ${fmtMoney(r.procCostInPeriodEgp)}` : (r.arrivedCostEgp > 0 ? '' : '—')}</td>` : ''}
+              </tr>
+            `).join('')}
+          </tbody>
+          ${rowsData.length > 0 ? `
+            <tfoot>
+              <tr style="background:rgba(15,118,110,0.12);font-weight:900;">
+                <td colspan="3" style="text-align:center;">إجمالي ${isYearly ? `سنة (${_shpReportYear})` : `شهر (${_shpReportMonth})`} — ${rowsData.length} رسالة</td>
+                <td>${sumContainers} حاوية واردة</td>
+                <td>${sumArrLogs} جذع (${fmtNum(sumArrVol, 3)} م³)</td>
+                <td style="color:#0284c7;">${sumProcLogs} جذع (${fmtNum(sumProcVol, 3)} م³)</td>
+                <td>—</td>
+                <td style="color:#15803d;">${fmtNum(sumRemVol, 3)} م³ متبقي</td>
+                ${showCosts ? `<td style="color:#b45309;">${sumArrCost > 0 ? `وارد: ${fmtMoney(sumArrCost)}<br/>` : ''}${sumProcCost > 0 ? `مُشغّل: ${fmtMoney(sumProcCost)}` : ''}</td>` : ''}
+              </tr>
+            </tfoot>
+          ` : ''}
+        </table>
+      </div>
+    `;
+  }
+
+  const modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) return;
+  modalRoot.innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+      <div class="modal-box" style="max-width:1180px;">
+        <div class="card-header" style="border-bottom:2px solid var(--primary);padding-bottom:10px;margin-bottom:12px;">
+          <div>
+            <div class="card-title" style="color:var(--primary);font-size:1.08rem;">
+              📊 تقارير رسائل الخامات والجذوع (تفصيلي لكل رسالة / شهري / سنوي بالإجماليات)
+            </div>
+            <small style="color:var(--text-muted);font-weight:700;">
+              تواريخ دخول الرسائل وتواريخ التشغيل التلقائية وإجماليات كل رسالة أو شهر أو سنة${showCosts ? ' (شامل تكاليف الشراء للشركاء ومدير الحسابات)' : ''}
+            </small>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm btn-primary" style="font-weight:900;" onclick="printShipmentsPeriodicReportPdf('${_shpReportMode}', '${printScopeParam}')">🖨️ طباعة PDF</button>
+            <button type="button" class="btn btn-sm" style="background:#0284c7;color:#fff;font-weight:900;" onclick="sendReportViaWhatsAppImage(() => printShipmentsPeriodicReportPdf('${_shpReportMode}', '${printScopeParam}'))">🖼️ واتساب صورة</button>
+            <button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;font-weight:900;" onclick="sendReportViaWhatsApp(() => printShipmentsPeriodicReportPdf('${_shpReportMode}', '${printScopeParam}'))">📄 واتساب PDF</button>
+            <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕</button>
+          </div>
+        </div>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+          <button type="button" class="btn btn-sm ${_shpReportMode === 'single' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openShipmentsPeriodicReportsModal('single')">🚢 تقرير تفصيلي لرسالة على حدة</button>
+          <button type="button" class="btn btn-sm ${_shpReportMode === 'monthly' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openShipmentsPeriodicReportsModal('monthly')">📅 تقرير شهري للرسائل</button>
+          <button type="button" class="btn btn-sm ${_shpReportMode === 'yearly' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openShipmentsPeriodicReportsModal('yearly')">📆 تقرير سنوي شامل بالإجماليات</button>
+        </div>
+
+        ${bodyContentHtml}
+      </div>
+    </div>
+  `;
+}
+
+function printShipmentsPeriodicReportPdf(mode = 'single', scopeVal = '') {
+  const allShps = getLogicalLogShipmentsList();
+  if (allShps.length === 0) return;
+  const showCosts = canSeeLogPurchaseCosts(currentUser);
+  _lastActiveReportGeneratorFn = () => printShipmentsPeriodicReportPdf(mode, scopeVal);
+  closeModal();
+
+  if (mode === 'single') {
+    const shp = allShps.find(s => s.shipmentKey === scopeVal) || allShps[0];
+    const contRows = shp.containers.map((c, idx) => {
+      const cm = getContainerMetrics(c);
+      const cProcDates = cm.logs.filter(l => l.status === 'processed').map(l => String(l.processedAt || l.updatedAt || '').slice(0, 10)).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+      const cCost = +(cm.totalVolumeM3 * shp.rawPurchaseCostPerM3Egp).toFixed(2);
+      return `
+        <tr>
+          <td>${idx + 1}</td>
+          <td><strong>${c.containerNumber}</strong></td>
+          <td>${cm.totalLogsCount}</td>
+          <td><strong>${fmtNum(cm.totalVolumeM3, 4)} م³</strong></td>
+          <td>${cm.processedLogsCount} (${fmtNum(cm.processedVolumeM3, 3)} م³)</td>
+          <td>${cm.remainingLogsCount} (${fmtNum(cm.remainingVolumeM3, 3)} م³)</td>
+          <td>${cProcDates.length > 0 ? (cProcDates[0] === cProcDates[cProcDates.length - 1] ? cProcDates[0] : `${cProcDates[0]} ⬅ ${cProcDates[cProcDates.length - 1]}`) : 'لم يبدأ'}</td>
+          <td>${fmtNum(cm.totalWeightTon, 3)} طن</td>
+          ${showCosts && shp.rawPurchaseCostPerM3Egp > 0 ? `<td><strong>${fmtMoney(cCost)}</strong></td>` : ''}
+        </tr>
+      `;
+    }).join('');
+
+    const serialRows = shp.logs.map((l, idx) => {
+      const parentCont = shp.containers.find(c => c.id === l.containerId);
+      const wt = +(Number(l.volumeM3 || 0) * Number(parentCont?.densityTonPerM3 || 0.75)).toFixed(3);
+      return `
+        <tr>
+          <td>${idx + 1}</td>
+          <td><strong>${l.serialNumber}</strong></td>
+          <td>${l.containerNumber || '—'}</td>
+          <td>${l.lengthM || '—'} م × ${l.diameterCm || '—'} سم</td>
+          <td><strong>${fmtNum(l.volumeM3, 4)} م³</strong></td>
+          <td>${fmtNum(wt, 3)} طن</td>
+          <td>${l.status === 'processed' ? `✅ مُشغّل (${String(l.processedAt || '').slice(0, 10)})` : '⏳ متبقي بالمخزن'}</td>
+        </tr>
+      `;
+    }).join('');
+
+    triggerOfficialReportPdf(
+      `🚢 تقرير تفصيلي لرسالة جذوع — ${shp.supplierName}`,
+      `تاريخ دخول الرسالة: ${shp.arrivalDate || '—'} | التشغيل التلقائي: ${shp.firstLogProcessedDate ? `من ${shp.firstLogProcessedDate} إلى ${shp.lastLogProcessedDate}` : 'لم يبدأ بعد'} | الحاويات: ${shp.containersCount} | الجذوع: ${shp.totalLogsCount} (${fmtNum(shp.totalLogsM3, 4)} م³)` +
+        (showCosts && shp.totalRawPurchaseCostEgp > 0 ? ` | إجمالي تكلفة الشراء: ${fmtMoney(shp.totalRawPurchaseCostEgp)}` : ''),
+      `
+        <h3>1️⃣ جدول حاويات الرسالة والإجماليات (${shp.containersCount} حاوية):</h3>
+        <table class="pdf-report-table">
+          <thead>
+            <tr>
+              <th>#</th><th>رقم الحاوية</th><th>الجذوع</th><th>التكعيب (م³)</th><th>المُشغّل ✅</th><th>المتبقي ⏳</th><th>تاريخ التشغيل التلقائي</th><th>الوزن (طن)</th>
+              ${showCosts && shp.rawPurchaseCostPerM3Egp > 0 ? '<th>قيمة الشراء</th>' : ''}
+            </tr>
+          </thead>
+          <tbody>${contRows}</tbody>
+          <tfoot>
+            <tr style="background:#e2e8f0;font-weight:900;">
+              <td colspan="2">إجمالي الرسالة (${shp.containersCount} حاوية)</td>
+              <td>${shp.totalLogsCount}</td>
+              <td>${fmtNum(shp.totalLogsM3, 4)} م³</td>
+              <td>${shp.processedLogsCount} (${fmtNum(shp.processedLogsM3, 3)} م³)</td>
+              <td>${shp.remainingLogsCount} (${fmtNum(shp.remainingLogsM3, 3)} م³)</td>
+              <td>${shp.firstLogProcessedDate ? `${shp.firstLogProcessedDate} ⬅ ${shp.lastLogProcessedDate}` : 'لم يبدأ'}</td>
+              <td>${fmtNum(shp.totalWeightTon, 3)} طن</td>
+              ${showCosts && shp.rawPurchaseCostPerM3Egp > 0 ? `<td>${fmtMoney(shp.totalRawPurchaseCostEgp)}</td>` : ''}
+            </tr>
+          </tfoot>
+        </table>
+
+        <h3>2️⃣ بيان سيريالات الجذوع بالرسالة (${shp.totalLogsCount} جذع):</h3>
+        <table class="pdf-report-table">
+          <thead>
+            <tr><th>#</th><th>رقم السيريال</th><th>الحاوية</th><th>المقاسات</th><th>التكعيب (م³)</th><th>الوزن (طن)</th><th>حالة وتاريخ التشغيل</th></tr>
+          </thead>
+          <tbody>${serialRows}</tbody>
+          <tfoot>
+            <tr style="background:#e2e8f0;font-weight:900;">
+              <td colspan="4">إجمالي سيريالات الرسالة (${shp.totalLogsCount} جذع)</td>
+              <td>${fmtNum(shp.totalLogsM3, 4)} م³</td>
+              <td>${fmtNum(shp.totalWeightTon, 3)} طن</td>
+              <td>مُشغّل: ${shp.processedLogsCount} | متبقي: ${shp.remainingLogsCount}</td>
+            </tr>
+          </tfoot>
+        </table>
+      `,
+      false
+    );
+    return;
+  }
+
+  const isYearly = mode === 'yearly';
+  const periodPrefix = scopeVal || (isYearly ? todayStr().slice(0, 4) : getCurrentYearMonthStr());
+  const rowsData = allShps.map(shp => {
+    const arrivedInPeriod = String(shp.arrivalDate || '').startsWith(periodPrefix);
+    const procLogsInPeriod = shp.procLogs.filter(l => String(l.processedAt || l.updatedAt || '').slice(0, periodPrefix.length) === periodPrefix);
+    const procVolInPeriod = +procLogsInPeriod.reduce((s, l) => s + Number(l.volumeM3 || 0), 0).toFixed(4);
+    const procDatesInPeriod = procLogsInPeriod.map(l => String(l.processedAt || l.updatedAt || '').slice(0, 10)).filter(Boolean).sort();
+    return {
+      shp,
+      arrivedInPeriod,
+      arrivedLogsCount: arrivedInPeriod ? shp.totalLogsCount : 0,
+      arrivedVolM3: arrivedInPeriod ? shp.totalLogsM3 : 0,
+      arrivedCostEgp: arrivedInPeriod ? shp.totalRawPurchaseCostEgp : 0,
+      procLogsInPeriodCount: procLogsInPeriod.length,
+      procVolInPeriod,
+      procCostInPeriodEgp: +(procVolInPeriod * shp.rawPurchaseCostPerM3Egp).toFixed(2),
+      procRangeInPeriod: procDatesInPeriod.length > 0 ? (procDatesInPeriod[0] === procDatesInPeriod[procDatesInPeriod.length - 1] ? procDatesInPeriod[0] : `${procDatesInPeriod[0]} ⬅ ${procDatesInPeriod[procDatesInPeriod.length - 1]}`) : '—'
+    };
+  }).filter(r => r.arrivedInPeriod || r.procLogsInPeriodCount > 0);
+
+  const sumContainers = rowsData.reduce((s, r) => s + (r.arrivedInPeriod ? r.shp.containersCount : 0), 0);
+  const sumArrLogs = rowsData.reduce((s, r) => s + r.arrivedLogsCount, 0);
+  const sumArrVol = +rowsData.reduce((s, r) => s + r.arrivedVolM3, 0).toFixed(4);
+  const sumProcLogs = rowsData.reduce((s, r) => s + r.procLogsInPeriodCount, 0);
+  const sumProcVol = +rowsData.reduce((s, r) => s + r.procVolInPeriod, 0).toFixed(4);
+  const sumRemVol = +rowsData.reduce((s, r) => s + r.shp.remainingLogsM3, 0).toFixed(4);
+  const sumArrCost = +rowsData.reduce((s, r) => s + r.arrivedCostEgp, 0).toFixed(2);
+  const sumProcCost = +rowsData.reduce((s, r) => s + r.procCostInPeriodEgp, 0).toFixed(2);
+
+  triggerOfficialReportPdf(
+    `📊 ${isYearly ? `التقرير السنوي لرسائل الجذوع — سنة (${periodPrefix})` : `التقرير الشهري لرسائل الجذوع — شهر (${periodPrefix})`}`,
+    `عدد الرسائل: ${rowsData.length} | الوارد بالفترة: ${sumArrLogs} جذع (${fmtNum(sumArrVol, 3)} م³) | المُشغّل بالفترة: ${sumProcLogs} جذع (${fmtNum(sumProcVol, 3)} م³)`,
+    `
+      <table class="pdf-report-table">
+        <thead>
+          <tr>
+            <th>#</th><th>الرسالة / المورد</th><th>تاريخ الدخول</th><th>الحاويات</th><th>الوارد بالفترة</th><th>المُشغّل بالفترة ✅</th><th>تواريخ التشغيل</th><th>المتبقي ⏳</th>
+            ${showCosts ? '<th>تكلفة الوارد / المُشغّل</th>' : ''}
+          </tr>
+        </thead>
+        <tbody>
+          ${rowsData.map((r, i) => `
+            <tr>
+              <td>${i + 1}</td>
+              <td><strong>${r.shp.supplierName}</strong></td>
+              <td>${r.shp.arrivalDate || '—'}</td>
+              <td>${r.shp.containersCount}</td>
+              <td>${r.arrivedInPeriod ? `${r.arrivedLogsCount} جذع (${fmtNum(r.arrivedVolM3, 3)} م³)` : '—'}</td>
+              <td>${r.procLogsInPeriodCount > 0 ? `${r.procLogsInPeriodCount} جذع (${fmtNum(r.procVolInPeriod, 3)} م³)` : '—'}</td>
+              <td>${r.procRangeInPeriod}</td>
+              <td>${r.shp.remainingLogsCount} جذع (${fmtNum(r.shp.remainingLogsM3, 3)} م³)</td>
+              ${showCosts ? `<td>${r.arrivedCostEgp > 0 ? `وارد: ${fmtMoney(r.arrivedCostEgp)} ` : ''}${r.procCostInPeriodEgp > 0 ? `مُشغّل: ${fmtMoney(r.procCostInPeriodEgp)}` : ''}</td>` : ''}
+            </tr>
+          `).join('') || `<tr><td colspan="${showCosts ? 9 : 8}">لا توجد حركات رسائل في هذه الفترة</td></tr>`}
+        </tbody>
+        ${rowsData.length > 0 ? `
+          <tfoot>
+            <tr style="background:#e2e8f0;font-weight:900;">
+              <td colspan="3">الإجمالي العام (${rowsData.length} رسالة)</td>
+              <td>${sumContainers} واردة</td>
+              <td>${sumArrLogs} جذع (${fmtNum(sumArrVol, 3)} م³)</td>
+              <td>${sumProcLogs} جذع (${fmtNum(sumProcVol, 3)} م³)</td>
+              <td>—</td>
+              <td>${fmtNum(sumRemVol, 3)} م³</td>
+              ${showCosts ? `<td>${sumArrCost > 0 ? `وارد: ${fmtMoney(sumArrCost)}<br/>` : ''}${sumProcCost > 0 ? `مُشغّل: ${fmtMoney(sumProcCost)}` : ''}</td>` : ''}
+            </tr>
+          </tfoot>
+        ` : ''}
+      </table>
+    `,
+    true
+  );
+}
+
 function renderLogContainersAndSerialsSection() {
-  const containers = state.logContainers || [];
+  const allContainers = state.logContainers || [];
   const allLogs = state.logItems || [];
   const canOperateLogs = canManageLogSerialsAndProduction(currentUser);
+  const canEditWh = canEditWarehouseAndCatalog(currentUser);
+  const showLogCosts = canSeeLogPurchaseCosts(currentUser);
 
-  const totalContainers = containers.length;
+  const shipments = getLogicalLogShipmentsList();
+  if (shipments.length > 0 && (!activeLogShipmentKey || !shipments.some(s => s.shipmentKey === activeLogShipmentKey))) {
+    activeLogShipmentKey = shipments[0].shipmentKey;
+  }
+  const selectedShipment = shipments.find(s => s.shipmentKey === activeLogShipmentKey) || shipments[0] || null;
+  const containers = selectedShipment ? selectedShipment.containers : [];
+  const shipmentLogs = selectedShipment ? selectedShipment.logs : [];
+
+  const totalContainers = allContainers.length;
   let completedContainersCount = 0;
   const totalLogs = allLogs.length;
   const processedLogs = allLogs.filter(l => l.status === 'processed');
@@ -26857,7 +27419,7 @@ function renderLogContainersAndSerialsSection() {
   let totalExpectedScrapTon = 0;
   let totalExpectedVanishedTon = 0;
   let totalExpectedFinishedM3 = 0;
-  for (const c of containers) {
+  for (const c of allContainers) {
     const cm = getContainerMetrics(c);
     if (cm.isCompleted) completedContainersCount++;
     totalExpectedScrapTon += cm.expectedScrapTon;
@@ -26865,9 +27427,9 @@ function renderLogContainersAndSerialsSection() {
     totalExpectedFinishedM3 += cm.expectedFinishedM3;
   }
 
-  // Filter logs for the serials table
+  // Filter logs ONLY inside the selected shipment (or selected container within this shipment)
   const q = normalizeArabicAiText(logSerialSearchQuery).toLowerCase();
-  const filteredLogs = allLogs.filter(l => {
+  const filteredLogs = shipmentLogs.filter(l => {
     if (activeLogContainerFilter !== 'all' && l.containerId !== activeLogContainerFilter) return false;
     if (activeLogStatusFilter === 'in_stock' && l.status === 'processed') return false;
     if (activeLogStatusFilter === 'processed' && l.status !== 'processed') return false;
@@ -26880,93 +27442,140 @@ function renderLogContainersAndSerialsSection() {
     return true;
   });
 
+  const filteredLogsVolM3 = +filteredLogs.reduce((s, l) => s + Number(l.volumeM3 || 0), 0).toFixed(4);
+  const filteredLogsWeightTon = +filteredLogs.reduce((s, l) => {
+    const pc = containers.find(c => c.id === l.containerId);
+    return s + (Number(l.volumeM3 || 0) * Number(pc?.densityTonPerM3 || 0.75));
+  }, 0).toFixed(3);
+
   return `
     <div class="card" style="border:2px solid var(--primary);background:linear-gradient(135deg, rgba(15,118,110,0.05), rgba(217,119,6,0.05));margin-bottom:18px;">
       <div class="card-header">
         <div>
           <div class="card-title" style="font-size:1.05rem;color:var(--primary);">
-            🚢 منظومة رسائل وحاويات جذوع الأشجار بالسيريال + حساب تصافي الرسالة المجمعة (50% هالك فعلي + 50% انكماش وكَلَف منعدم)
+            🚢 منظومة رسائل الجذوع (كل باكنج ليست رسالة مستقلة) + الحاويات والسيريالات والإجماليات
           </div>
           <small style="color:var(--text-muted);">
-            استيراد بيان المورد (PDF أو نسخ ولصق) وحساب تصافي الرسالة على بعضها بعد التشغيل على عدة أيام (نصف الفرق فقط هالك فعلي، والنصف الآخر فاقد منعدم انكماش + حرق الكَلَف)
+            اضغط على أي رسالة لعرض حاوياتها وسيريالات جذوعها وإجمالياتها وتواريخ دخولها وتشغيلها الأوتوماتيك
           </small>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#4f46e5,#7c3aed);color:#fff;font-weight:900;border:2px solid #c4b5fd;" onclick="openActiveShipmentBatchSelectorModal()">
-            📌 ${state.factoryInfo?.activeShipmentBatch?.active && state.factoryInfo?.activeShipmentBatch?.containerIds?.length ? 'الرسالة قيد التشغيل: ' + (state.factoryInfo.activeShipmentBatch.label || '').slice(0, 26) : 'تحديد الرسالة قيد التشغيل حالياً'}
+          <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:900;border:2px solid #7dd3fc;" onclick="openShipmentsPeriodicReportsModal('single', '${selectedShipment ? selectedShipment.shipmentKey : ''}')">
+            📊 تقارير الرسائل (تفصيلي / شهري / سنوي)
           </button>
           <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff;font-weight:900;border:2px solid #5eead4;" onclick="openContainerShipmentYieldWindowModal()">
-            🚢📊 شباك حساب تصافي وهالك وفرز الرسالة المجمعة
+            🚢📊 حاسبة تصافي وهالك الرسالة المجمعة
           </button>
-          ${(canSeeFinancialPrices() || canAccessAdminCustodyWindow(currentUser)) ? `
-            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#ea580c,#b45309);color:#fff;font-weight:900;border:2px solid #fdba74;" onclick="openShipmentFullCostingReportModal()">
+          ${showLogCosts ? `
+            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#ea580c,#b45309);color:#fff;font-weight:900;border:2px solid #fdba74;" onclick="openShipmentFullCostingReportModal('${selectedShipment ? selectedShipment.shipmentKey : ''}')">
               🔥🚢 تكلفة كل رسالة (خشب الحريق + كل المصروفات / م³)
             </button>
           ` : ''}
-          <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:900;" onclick="openLogSerialsPrintAndShareWindowModal()">
-            🖨️📤 طباعة وإرسال الجذوع (المُشغّلة / المتبقية / كلاهما) ▾
-          </button>
-          ${(canOperateLogs || hasPerm('warehouseIssueReceive')) ? `
-            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#d97706,#b45309);color:#fff;font-weight:900;" onclick="openAiLogToMultiPalletProductionModal()">
-              🪵⚙️ تشغيل جذع + إنتاج بالتات متعددة الجودة والتخانة للمخزن
-            </button>
-          ` : ''}
           ${canOperateLogs ? `
-            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#7c3aed,#4f46e5);color:#fff;font-weight:800;" onclick="openQuickLogSerialDispatchModal()">
-              ⚙️ إدخال سيريال جذوع للتشغيل (المدير التنفيذي / المشروعات / الإداري)
+            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#4f46e5,#7c3aed);color:#fff;font-weight:900;border:2px solid #c4b5fd;" onclick="openActiveShipmentBatchSelectorModal()">
+              📌 ${state.factoryInfo?.activeShipmentBatch?.active && state.factoryInfo?.activeShipmentBatch?.containerIds?.length ? 'قيد التشغيل: ' + (state.factoryInfo.activeShipmentBatch.label || '').slice(0, 22) : 'تحديد الرسالة قيد التشغيل'}
             </button>
           ` : ''}
-          ${(canOperateLogs || hasPerm('warehouseIssueReceive')) ? `
+          ${(canOperateLogs || canEditWh) ? `
+            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#d97706,#b45309);color:#fff;font-weight:900;" onclick="openAiLogToMultiPalletProductionModal()">
+              🪵⚙️ تشغيل جذع + إنتاج بالتات متعددة للمخزن
+            </button>
             <button type="button" class="btn btn-sm btn-primary" style="font-weight:900;" onclick="openImportLogContainerPdfModal()">
-              📄 استيراد حاوية / بيان جذوع (PDF أو لصق سريع)
+              📄 استيراد باكنج ليست / رسالة جديدة (PDF أو لصق سريع)
             </button>
           ` : ''}
         </div>
       </div>
 
-      <!-- KPI Summary Bar for Raw Logs -->
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;margin-bottom:16px;">
-        <div style="background:var(--bg-card);padding:12px;border-radius:10px;border-right:4px solid var(--primary);box-shadow:0 2px 5px rgba(0,0,0,0.04);">
-          <small style="color:var(--text-muted);">🚢 إجمالي الحاويات والجذوع المسجلة</small>
-          <div style="font-weight:900;font-size:1.05rem;">${totalContainers} حاوية (${fmtNum(totalLogs, 0)} جذع)</div>
+      <!-- KPI Summary Bar for All Raw Logs -->
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;margin-bottom:14px;">
+        <div style="background:var(--bg-card);padding:11px;border-radius:10px;border-right:4px solid var(--primary);box-shadow:0 2px 5px rgba(0,0,0,0.04);">
+          <small style="color:var(--text-muted);">🚢 إجمالي الرسائل والحاويات</small>
+          <div style="font-weight:900;font-size:1.03rem;">${shipments.length} رسالة | ${totalContainers} حاوية (${fmtNum(totalLogs, 0)} جذع)</div>
           <small style="color:var(--primary);font-weight:700;">إجمالي التكعيب: ${fmtNum(totalVolM3, 4)} م³</small>
-          ${completedContainersCount > 0 ? `<div style="margin-top:4px;"><span class="container-finished-red-badge"><span class="container-red-light-dot" style="width:10px;height:10px;"></span> منتهية بالكامل: ${completedContainersCount} حاوية</span></div>` : ''}
+          ${completedContainersCount > 0 ? `<div style="margin-top:3px;"><span class="container-finished-red-badge"><span class="container-red-light-dot" style="width:9px;height:9px;"></span> حاويات منتهية: ${completedContainersCount}</span></div>` : ''}
         </div>
-        <div style="background:var(--bg-card);padding:12px;border-radius:10px;border-right:4px solid var(--success);box-shadow:0 2px 5px rgba(0,0,0,0.04);">
-          <small style="color:var(--text-muted);">🌲 جذوع متبقية بالمخزن (لم يتم تشغيلها)</small>
-          <div style="font-weight:900;font-size:1.05rem;color:var(--success);">${fmtNum(remainingLogs.length, 0)} جذع متاح</div>
+        <div style="background:var(--bg-card);padding:11px;border-radius:10px;border-right:4px solid var(--success);box-shadow:0 2px 5px rgba(0,0,0,0.04);">
+          <small style="color:var(--text-muted);">🌲 جذوع متبقية بالمخزن</small>
+          <div style="font-weight:900;font-size:1.03rem;color:var(--success);">${fmtNum(remainingLogs.length, 0)} جذع متاح</div>
           <small style="font-weight:700;">تكعيب متبقي: ${fmtNum(remainingVolM3, 4)} م³</small>
         </div>
-        <div style="background:var(--bg-card);padding:12px;border-radius:10px;border-right:4px solid #0284c7;box-shadow:0 2px 5px rgba(0,0,0,0.04);">
-          <small style="color:var(--text-muted);">⚙️ جذوع تم تشغيلها (على عدة أيام)</small>
-          <div style="font-weight:900;font-size:1.05rem;color:#0284c7;">${fmtNum(processedLogs.length, 0)} جذع مُشغّل</div>
+        <div style="background:var(--bg-card);padding:11px;border-radius:10px;border-right:4px solid #0284c7;box-shadow:0 2px 5px rgba(0,0,0,0.04);">
+          <small style="color:var(--text-muted);">⚙️ جذوع تم تشغيلها</small>
+          <div style="font-weight:900;font-size:1.03rem;color:#0284c7;">${fmtNum(processedLogs.length, 0)} جذع مُشغّل</div>
           <small style="font-weight:700;">تكعيب مُشغّل: ${fmtNum(processedVolM3, 4)} م³</small>
         </div>
-        <div style="background:var(--bg-card);padding:12px;border-radius:10px;border-right:4px solid #d97706;box-shadow:0 2px 5px rgba(0,0,0,0.04);cursor:pointer;" onclick="openContainerShipmentYieldWindowModal()" title="اضغط لفتح شباك حساب تصافي الرسالة المجمعة">
-          <small style="color:var(--text-muted);">⚖️ المنتج التام والهالك الفعلي (50%) والمنعدم (50%)</small>
-          <div style="font-weight:900;font-size:0.86rem;color:#b45309;line-height:1.4;">
+        <div style="background:var(--bg-card);padding:11px;border-radius:10px;border-right:4px solid #d97706;box-shadow:0 2px 5px rgba(0,0,0,0.04);cursor:pointer;" onclick="openContainerShipmentYieldWindowModal()">
+          <small style="color:var(--text-muted);">⚖️ المتوقع (قشرة + هالك 50%)</small>
+          <div style="font-weight:900;font-size:0.84rem;color:#b45309;line-height:1.38;">
             قشرة متوقعة: <strong>${fmtNum(totalExpectedFinishedM3, 3)} م³</strong><br/>
-            <span style="color:var(--danger);">♻️ هالك فعلي (نصف الفاقد): ${fmtNum(totalExpectedScrapTon, 3)} طن</span><br/>
-            <span style="color:#64748b;">🔥 انكماش وكَلَف منعدم (النصف الآخر): ${fmtNum(totalExpectedVanishedTon, 3)} طن</span>
+            <span style="color:var(--danger);">♻️ هالك فعلي: ${fmtNum(totalExpectedScrapTon, 3)} طن</span> | <span style="color:#64748b;">🔥 منعدم: ${fmtNum(totalExpectedVanishedTon, 3)} طن</span>
           </div>
         </div>
       </div>
 
-      ${renderActiveShipmentBatchBannerHtml()}
+      <!-- STANDALONE SHIPMENTS (PACKING LISTS) CARDS SELECTOR -->
+      <div style="margin-bottom:14px;">
+        <div style="font-weight:900;font-size:0.95rem;color:var(--primary);margin-bottom:8px;">
+          📦 رسائل الباكنج ليست المسجلة في مخزن الخامات (${shipments.length} رسالة — اضغط على الرسالة لعرض حاوياتها وسيريالاتها):
+        </div>
+        ${shipments.length === 0 ? `
+          <div style="padding:18px;text-align:center;background:var(--bg-card);border-radius:10px;border:1px dashed var(--border-color);color:var(--text-muted);">
+            لا توجد رسائل جذوع مسجلة حالياً.
+          </div>
+        ` : `
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px;">
+            ${shipments.map((shp, sIdx) => {
+              const isSelected = selectedShipment && shp.shipmentKey === selectedShipment.shipmentKey;
+              return `
+                <div onclick="selectActiveLogShipment('${shp.shipmentKey}')"
+                     style="cursor:pointer;padding:12px 14px;border-radius:12px;transition:all 0.15s;border:${isSelected ? '2.5px solid #0f766e' : '1.5px solid var(--border-color)'};background:${isSelected ? 'linear-gradient(135deg,rgba(15,118,110,0.12),rgba(2,132,199,0.08))' : 'var(--bg-card)'};box-shadow:${isSelected ? '0 4px 14px rgba(15,118,110,0.18)' : '0 1px 4px rgba(0,0,0,0.04)'};">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;">
+                    <span class="badge" style="background:${isSelected ? '#0f766e' : '#334155'};color:#fff;font-weight:900;font-size:0.78rem;">
+                      ${isSelected ? '✅ رسالة مفتوحة' : `🚢 رسالة #${sIdx + 1}`} (${shp.containersCount} حاوية)
+                    </span>
+                    <span class="badge ${shp.isCompleted ? 'badge-danger' : shp.isStarted ? 'badge-info' : 'badge-warning'}" style="font-weight:800;">
+                      ${shp.isCompleted ? '🔴 انتهى التشغيل 100%' : shp.isStarted ? `⚙️ تشغيل ${shp.operationPct}%` : '⏳ لم يبدأ التشغيل'}
+                    </span>
+                  </div>
+                  <div style="font-weight:900;font-size:0.94rem;color:var(--text-main);margin-bottom:6px;">
+                    ${shp.supplierName}
+                  </div>
+                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px 8px;font-size:0.78rem;line-height:1.45;">
+                    <div>📅 <strong>دخول الرسالة:</strong> <span style="color:var(--primary);font-weight:900;">${shp.arrivalDate || '—'}</span></div>
+                    <div>⚙️ <strong>التشغيل التلقائي:</strong> <span style="color:#5b21b6;font-weight:800;">${shp.firstLogProcessedDate ? `${shp.firstLogProcessedDate}` : 'لم يبدأ'}</span></div>
+                    <div>🪵 <strong>الجذوع:</strong> <strong>${shp.totalLogsCount}</strong> (${fmtNum(shp.totalLogsM3, 3)} م³)</div>
+                    <div>⏳ <strong>المتبقي:</strong> <strong style="color:${shp.remainingLogsCount === 0 ? '#dc2626' : '#15803d'};">${shp.remainingLogsCount}</strong> (${fmtNum(shp.remainingLogsM3, 3)} م³)</div>
+                  </div>
+                  ${shp.firstLogProcessedDate && shp.lastLogProcessedDate && shp.lastLogProcessedDate !== shp.firstLogProcessedDate ? `
+                    <div style="font-size:0.74rem;color:#5b21b6;font-weight:800;margin-top:3px;">🔄 آخر تشغيل تلقائي: ${shp.lastLogProcessedDate}</div>
+                  ` : ''}
+                  ${showLogCosts && shp.totalRawPurchaseCostEgp > 0 ? `
+                    <div style="margin-top:6px;padding-top:5px;border-top:1px dashed rgba(217,119,6,0.4);font-size:0.78rem;color:#b45309;font-weight:900;display:flex;justify-content:space-between;">
+                      <span>💰 تكلفة شراء الرسالة:</span>
+                      <span>${fmtMoney(shp.totalRawPurchaseCostEgp)}</span>
+                    </div>
+                  ` : ''}
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `}
+      </div>
 
       ${canOperateLogs ? `
         <!-- Instant Serial Bar for CEO, Projects Manager, Admin Manager -->
-        <div style="background:rgba(124,58,237,0.08);border:1.5px solid #7c3aed;border-radius:12px;padding:12px 14px;margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+        <div style="background:rgba(124,58,237,0.08);border:1.5px solid #7c3aed;border-radius:12px;padding:10px 14px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
           <div>
-            <div style="font-weight:900;color:#5b21b6;font-size:0.92rem;">
-              ⚡ تشغيل فوري بالسيريال (خاص بـ: المدير التنفيذي / مدير المشروعات / المدير الإداري):
+            <div style="font-weight:900;color:#5b21b6;font-size:0.9rem;">
+              ⚡ تشغيل فوري بالسيريال (يُسجّل تاريخ التشغيل أوتوماتيك على الرسالة):
             </div>
             <small style="color:var(--text-muted);">
-              اكتب رقم سيريال الجذع (أو عدة سيريالات مفصولة بمسافة أو فاصلة) واضغط <strong>"تشغيل الجذع الآن"</strong> لتحويله إلى (تم التشغيل) وخصمه من الرصيد المتبقي فوراً:
+              اكتب رقم سيريال الجذع (أو عدة سيريالات) واضغط <strong>"تشغيل السيريال الآن"</strong>
             </small>
           </div>
-          <form onsubmit="submitInlineLogSerialProcess(event)" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;flex:1;min-width:280px;justify-content:flex-end;">
-            <input id="inline-log-serial-input" class="form-control" style="max-width:300px;font-weight:800;border:2px solid #7c3aed;" placeholder="اكتب رقم السيريال (مثال: 1001 أو 1001, 1002)..." />
+          <form onsubmit="submitInlineLogSerialProcess(event)" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;flex:1;min-width:260px;justify-content:flex-end;">
+            <input id="inline-log-serial-input" class="form-control" style="max-width:290px;font-weight:800;border:2px solid #7c3aed;" placeholder="اكتب رقم السيريال (مثال: 84820)..." />
             <button type="submit" class="btn btn-primary" style="background:#7c3aed;border-color:#7c3aed;font-weight:900;">
               ⚙️ تشغيل السيريال الآن
             </button>
@@ -26974,48 +27583,77 @@ function renderLogContainersAndSerialsSection() {
         </div>
       ` : ''}
 
-      <!-- 1. Containers & Shipments Table with Density, Yield %, and Scrap in Tons -->
-      <div style="margin-bottom:16px;">
-        <div style="font-weight:900;font-size:0.92rem;color:var(--primary);margin-bottom:8px;">
-          1️⃣ جدول الرسائل والحاويات ونسبة استخراج المنتج التام وحساب الهالك بالطن (باستخدام الكثافة):
-        </div>
-        ${containers.length === 0 ? `
-          <div style="padding:16px;text-align:center;background:var(--bg-card);border-radius:10px;border:1px dashed var(--border-color);color:var(--text-muted);">
-            لا توجد حاويات أو رسائل جذوع مسجلة حالياً. اضغط على <strong>"📄 استيراد حاوية / بيان جذوع (PDF أو لصق سريع)"</strong> لإدخال بيان المورد كاملاً في ثانية واحدة!
+      ${selectedShipment ? `
+        <!-- Selected Shipment Details Header Banner -->
+        <div style="background:var(--bg-card);border:2px solid #0f766e;border-radius:12px;padding:12px 14px;margin-bottom:14px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+            <div>
+              <div style="font-weight:900;font-size:1.02rem;color:#0f766e;">
+                🚢 تفاصيل الرسالة المختارة: ${selectedShipment.supplierName} (${selectedShipment.containersCount} حاوية)
+              </div>
+              <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:4px;font-size:0.82rem;font-weight:800;">
+                <span>📅 تاريخ دخول الرسالة: <strong style="color:var(--primary);">${selectedShipment.arrivalDate || '—'}</strong></span>
+                <span>⚙️ تاريخ بدء التشغيل التلقائي: <strong style="color:#5b21b6;">${selectedShipment.firstLogProcessedDate || 'لم يبدأ بعد'}</strong></span>
+                <span>🔄 آخر تاريخ تشغيل: <strong style="color:#0284c7;">${selectedShipment.lastLogProcessedDate || '—'}</strong></span>
+                ${showLogCosts && selectedShipment.totalRawPurchaseCostEgp > 0 ? `<span>💰 إجمالي تكلفة شراء الرسالة: <strong style="color:#b45309;">${fmtMoney(selectedShipment.totalRawPurchaseCostEgp)}</strong> (${fmtMoney(selectedShipment.rawPurchaseCostPerM3Egp)}/م³)</span>` : ''}
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              ${(canOperateLogs || canEditWh) ? `
+                <button type="button" class="btn btn-sm btn-outline" style="font-weight:800;border-color:var(--primary);color:var(--primary);" onclick="openEditShipmentArrivalDateModal('${selectedShipment.shipmentKey}')">
+                  📅 تعديل تاريخ دخول الرسالة
+                </button>
+              ` : ''}
+              <button type="button" class="btn btn-sm btn-primary" style="font-weight:900;" onclick="printShipmentsPeriodicReportPdf('single', '${selectedShipment.shipmentKey}')">
+                🖨️ طباعة تقرير تفصيلي للرسالة PDF
+              </button>
+              <button type="button" class="btn btn-sm" style="background:#0284c7;color:#fff;font-weight:900;" onclick="sendReportViaWhatsAppImage(() => printShipmentsPeriodicReportPdf('single', '${selectedShipment.shipmentKey}'))">
+                🖼️ واتساب صورة
+              </button>
+              <button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;font-weight:900;" onclick="sendReportViaWhatsApp(() => printShipmentsPeriodicReportPdf('single', '${selectedShipment.shipmentKey}'))">
+                📄 واتساب PDF
+              </button>
+            </div>
           </div>
-        ` : `
+        </div>
+
+        <!-- 1. Selected Shipment Containers Table + Shipment Totals Row -->
+        <div style="margin-bottom:16px;">
+          <div style="font-weight:900;font-size:0.92rem;color:var(--primary);margin-bottom:8px;">
+            1️⃣ جدول حاويات الرسالة المختارة (${containers.length} حاوية) مع صف إجماليات الرسالة:
+          </div>
           <div class="table-responsive">
             <table>
               <thead>
                 <tr>
-                  <th>رقم الرسالة / الحاوية</th>
-                  <th>المورد ونوع الخشب</th>
+                  <th>#</th>
+                  <th>رقم الحاوية وتاريخ الدخول</th>
                   <th>إجمالي الجذوع والتكعيب</th>
                   <th>تم تشغيله ✅</th>
                   <th>متبقي بالمخزن ⏳</th>
-                  <th>الكثافة (طن/م³) والوزن</th>
-                  <th>نسبة الاستخراج (منتج تام)</th>
-                  <th>توزيع الفاقد: 50% هالك فعلي + 50% منعدم (انكماش وكَلَف)</th>
+                  <th>تاريخ التشغيل التلقائي</th>
+                  <th>الكثافة والوزن</th>
+                  <th>نسبة الاستخراج والهالك (50% فعلي / 50% منعدم)</th>
+                  ${showLogCosts && selectedShipment.rawPurchaseCostPerM3Egp > 0 ? '<th>تكلفة الشراء</th>' : ''}
                   <th>إجراءات</th>
                 </tr>
               </thead>
               <tbody>
-                ${containers.map(c => {
+                ${containers.map((c, cIdx) => {
                   const cm = getContainerMetrics(c);
                   const isFinishedCont = cm.isCompleted;
+                  const cProcDates = cm.logs.filter(l => l.status === 'processed').map(l => String(l.processedAt || l.updatedAt || '').slice(0, 10)).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+                  const cCostEgp = +(cm.totalVolumeM3 * selectedShipment.rawPurchaseCostPerM3Egp).toFixed(2);
                   return `
-                    <tr class="${isFinishedCont ? 'container-finished-red-row' : ''}" style="${activeLogContainerFilter === c.id ? 'background:rgba(15,118,110,0.08);' : ''}">
+                    <tr class="${isFinishedCont ? 'container-finished-red-row' : ''}" style="${activeLogContainerFilter === c.id ? 'background:rgba(15,118,110,0.10);' : ''}">
+                      <td><strong>${cIdx + 1}</strong></td>
                       <td>
-                        <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                           ${isFinishedCont ? `<span class="container-red-light-dot" title="انتهى تشغيل جميع جذوع هذه الحاوية بالكامل"></span>` : ''}
                           <strong style="${isFinishedCont ? 'color:#dc2626;' : ''}">${c.containerNumber || c.code}</strong>
                         </div>
-                        ${isFinishedCont ? `<div style="margin-top:3px;"><span class="container-finished-red-badge">🔴 انتهى تشغيل الحاوية بالكامل</span></div>` : ''}
-                        <small style="color:var(--text-muted);display:block;margin-top:2px;">📅 ${c.arrivalDate || '-'}</small>
-                      </td>
-                      <td>
-                        <strong>${c.supplierName || 'مورد أخشاب'}</strong><br/>
-                        <span class="badge badge-info">${c.woodTypeName || 'خشب خام'}</span>
+                        ${isFinishedCont ? `<div style="margin-top:2px;"><span class="container-finished-red-badge">🔴 خَلَصت تشغيل</span></div>` : ''}
+                        <small style="color:var(--text-muted);display:block;margin-top:2px;">📅 ${c.arrivalDate || selectedShipment.arrivalDate || '-'}</small>
                       </td>
                       <td>
                         <strong>${cm.totalLogsCount} جذع</strong><br/>
@@ -27027,7 +27665,7 @@ function renderLogContainersAndSerialsSection() {
                       </td>
                       <td>
                         ${isFinishedCont ? `
-                          <span class="container-finished-red-badge"><span class="container-red-light-dot" style="width:10px;height:10px;"></span> 0 جذع متبقي (خَلَصت تشغيل)</span><br/>
+                          <span class="container-finished-red-badge">0 متبقي</span><br/>
                           <strong style="color:#dc2626;">0 م³</strong>
                         ` : `
                           <span class="badge badge-success">${cm.remainingLogsCount} جذع متبقي</span><br/>
@@ -27035,38 +27673,33 @@ function renderLogContainersAndSerialsSection() {
                         `}
                       </td>
                       <td>
+                        <small style="font-weight:800;color:${cProcDates.length > 0 ? '#5b21b6' : 'var(--text-muted)'};">
+                          ${cProcDates.length > 0 ? (cProcDates[0] === cProcDates[cProcDates.length - 1] ? `📅 ${cProcDates[0]}` : `من ${cProcDates[0]}<br/>إلى ${cProcDates[cProcDates.length - 1]}`) : '⏳ لم يبدأ'}
+                        </small>
+                      </td>
+                      <td>
                         <strong>${fmtNum(cm.densityTonPerM3, 3)} طن/م³</strong><br/>
-                        <small style="color:var(--text-muted);">إجمالي الوزن: <strong>${fmtNum(cm.totalWeightTon, 3)} طن</strong></small>
+                        <small>الوزن: <strong>${fmtNum(cm.totalWeightTon, 3)} طن</strong></small>
                       </td>
                       <td>
-                        <span class="badge badge-success">المتوقع: ${fmtNum(cm.expectedYieldPct, 1)}%</span>
-                        <div style="font-size:0.74rem;margin-top:2px;">
-                          قشرة متوقعة: <strong>${fmtNum(cm.expectedFinishedM3, 3)} م³</strong> (${fmtNum(cm.expectedFinishedTon, 2)} طن)
-                          ${c.actualFinishedM3 !== undefined && c.actualFinishedM3 !== null && c.actualFinishedM3 !== '' ? `<br/><span style="color:#7c3aed;font-weight:800;">فعلي: ${fmtNum(cm.actualFinishedM3, 3)} م³ (${fmtNum(cm.actualYieldPctOnProcessed, 1)}%)</span>` : ''}
+                        <div style="font-size:0.74rem;line-height:1.4;">
+                          قشرة (${fmtNum(cm.expectedYieldPct, 1)}%): <strong style="color:var(--success);">${fmtNum(cm.expectedFinishedM3, 3)} م³</strong><br/>
+                          ♻️ هالك فعلي: <strong style="color:var(--danger);">${fmtNum(cm.expectedScrapTon, 3)} طن</strong> | 🔥 منعدم: <strong>${fmtNum(cm.expectedVanishedTon, 3)} طن</strong>
                         </div>
                       </td>
-                      <td>
-                        <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:3px;">
-                          <span class="badge badge-danger" title="نصف الفاقد فقط يخرج كهالك فعلي">♻️ هالك فعلي: ${fmtNum(cm.expectedScrapPct, 1)}%</span>
-                          <span class="badge" style="background:#64748b;color:#fff;" title="النصف الآخر منعدم بسبب انكماش القشرة وحرق الكَلَف الخارجي للجذع">🔥 منعدم (انكماش+كَلَف): ${fmtNum(cm.expectedVanishedPct, 1)}%</span>
-                        </div>
-                        <div style="font-size:0.73rem;line-height:1.4;">
-                          ♻️ هالك متوقع: <strong>${fmtNum(cm.expectedScrapTon, 3)} طن</strong> (${fmtNum(cm.expectedScrapM3, 3)} م³)<br/>
-                          🔥 منعدم متوقع: <strong style="color:#64748b;">${fmtNum(cm.expectedVanishedTon, 3)} طن</strong> (${fmtNum(cm.expectedVanishedM3, 3)} م³)
-                          ${c.actualFinishedM3 !== undefined && c.actualFinishedM3 !== null && c.actualFinishedM3 !== '' ? `
-                            <br/><strong style="color:var(--danger);">♻️ هالك فعلي محقق (${fmtNum(cm.actualScrapPctOnProcessed, 1)}%): ${fmtNum(cm.actualScrapTon, 3)} طن</strong>
-                            <br/><span style="color:#64748b;font-weight:700;">🔥 منعدم فعلي (${fmtNum(cm.actualVanishedPctOnProcessed, 1)}%): ${fmtNum(cm.actualVanishedTon, 3)} طن</span>
-                          ` : ''}
-                        </div>
-                      </td>
+                      ${showLogCosts && selectedShipment.rawPurchaseCostPerM3Egp > 0 ? `
+                        <td>
+                          <strong style="color:#b45309;white-space:nowrap;">${fmtMoney(cCostEgp)}</strong>
+                        </td>
+                      ` : ''}
                       <td>
                         <div style="display:flex;gap:4px;flex-wrap:wrap;">
                           <button type="button" class="btn btn-sm ${activeLogContainerFilter === c.id ? 'btn-primary' : 'btn-outline'}" style="padding:3px 7px;" onclick="activeLogContainerFilter = (activeLogContainerFilter === '${c.id}' ? 'all' : '${c.id}'); render();" title="تصفية الجذوع لهذه الحاوية">
-                            🔍 جذوع الحاوية
+                            🔍 جذوعها
                           </button>
-                          ${(canOperateLogs || hasPerm('warehouseIssueReceive')) ? `
-                            <button type="button" class="btn btn-sm btn-accent" style="padding:3px 7px;" onclick="openContainerYieldDensityModal('${c.id}')" title="تعديل الكثافة ونسبة الاستخراج وحساب فرق المنتج التام والهالك بالطن">
-                              ⚖️ الكثافة والاستخراج
+                          ${(canOperateLogs || canEditWh) ? `
+                            <button type="button" class="btn btn-sm btn-accent" style="padding:3px 7px;" onclick="openContainerYieldDensityModal('${c.id}')" title="تعديل الكثافة ونسبة الاستخراج">
+                              ⚖️ الكثافة
                             </button>
                           ` : ''}
                           ${isFullAdmin(currentUser) ? `
@@ -27078,142 +27711,185 @@ function renderLogContainersAndSerialsSection() {
                   `;
                 }).join('')}
               </tbody>
+              <tfoot>
+                <tr style="background:rgba(15,118,110,0.14);font-weight:900;border-top:2.5px solid #0f766e;">
+                  <td colspan="2" style="text-align:center;color:#0f766e;">
+                    📊 إجمالي الرسالة بالكامل (${selectedShipment.containersCount} حاوية)
+                  </td>
+                  <td>
+                    <strong>${selectedShipment.totalLogsCount} جذع</strong><br/>
+                    <span style="color:var(--primary);">${fmtNum(selectedShipment.totalLogsM3, 4)} م³</span>
+                  </td>
+                  <td>
+                    <strong style="color:#0284c7;">${selectedShipment.processedLogsCount} جذع</strong><br/>
+                    <small>${fmtNum(selectedShipment.processedLogsM3, 4)} م³ (${selectedShipment.operationPct}%)</small>
+                  </td>
+                  <td>
+                    <strong style="color:${selectedShipment.remainingLogsCount === 0 ? '#dc2626' : '#15803d'};">${selectedShipment.remainingLogsCount} جذع</strong><br/>
+                    <small>${fmtNum(selectedShipment.remainingLogsM3, 4)} م³</small>
+                  </td>
+                  <td>
+                    <small style="color:#5b21b6;">${selectedShipment.firstLogProcessedDate ? `${selectedShipment.firstLogProcessedDate}<br/>⬅ ${selectedShipment.lastLogProcessedDate}` : 'لم يبدأ'}</small>
+                  </td>
+                  <td>
+                    <strong>${fmtNum(selectedShipment.totalWeightTon, 3)} طن</strong>
+                  </td>
+                  <td>
+                    <div style="font-size:0.75rem;line-height:1.35;">
+                      قشرة: <strong style="color:var(--success);">${fmtNum(selectedShipment.expectedFinishedM3, 3)} م³</strong><br/>
+                      ♻️ هالك: <strong style="color:var(--danger);">${fmtNum(selectedShipment.expectedScrapTon, 3)} طن</strong> | 🔥 منعدم: <strong>${fmtNum(selectedShipment.expectedVanishedTon, 3)} طن</strong>
+                    </div>
+                  </td>
+                  ${showLogCosts && selectedShipment.rawPurchaseCostPerM3Egp > 0 ? `
+                    <td style="color:#b45309;white-space:nowrap;">
+                      ${fmtMoney(selectedShipment.totalRawPurchaseCostEgp)}
+                    </td>
+                  ` : ''}
+                  <td>—</td>
+                </tr>
+              </tfoot>
             </table>
-          </div>
-        `}
-      </div>
-
-      <!-- 2. Detailed Serials Table (What is Processed vs What is Not Processed + Edit + Toggle) -->
-      <div>
-        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;background:var(--bg-card);padding:8px 12px;border-radius:10px;border:1px solid var(--border-color);">
-          <div style="font-weight:900;font-size:0.9rem;color:var(--primary);">
-            2️⃣ بيان سيريالات الجذوع بالتفصيل (ما تم تشغيله وما لم يتم تشغيله — مع إمكانية التعديل):
-          </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-            <select class="form-control" style="max-width:190px;padding:4px 8px;font-size:0.8rem;font-weight:700;" onchange="activeLogContainerFilter=this.value; render();">
-              <option value="all" ${activeLogContainerFilter === 'all' ? 'selected' : ''}>🚢 كل الحاويات (${allLogs.length} جذع)</option>
-              ${containers.map(c => {
-                const cm = getContainerMetrics(c);
-                return `<option value="${c.id}" ${activeLogContainerFilter === c.id ? 'selected' : ''}>${cm.isCompleted ? '🔴 [خَلَصت تشغيل] ' : '🚢 '}حاوية: ${c.containerNumber} (متبقي: ${cm.remainingLogsCount} من ${cm.totalLogsCount})</option>`;
-              }).join('')}
-            </select>
-            <select class="form-control" style="max-width:195px;padding:4px 8px;font-size:0.8rem;font-weight:700;" onchange="activeLogStatusFilter=this.value; render();">
-              <option value="all" ${activeLogStatusFilter === 'all' ? 'selected' : ''}>📋 الكل (المُشغّل + المتبقي)</option>
-              <option value="in_stock" ${activeLogStatusFilter === 'in_stock' ? 'selected' : ''}>⏳ لم يتم تشغيله فقط (${remainingLogs.length})</option>
-              <option value="processed" ${activeLogStatusFilter === 'processed' ? 'selected' : ''}>✅ تم تشغيله فقط (${processedLogs.length})</option>
-            </select>
-            <input id="log-serial-search-input" class="form-control" style="max-width:180px;padding:4px 10px;font-size:0.8rem;" placeholder="🔍 بحث برقم السيريال..." value="${logSerialSearchQuery}" oninput="logSerialSearchQuery=this.value; render();" />
-            <button type="button" class="btn btn-sm btn-primary" style="font-weight:900;padding:4px 10px;" onclick="printLogContainersAndSerialsReportPdf(activeLogStatusFilter, activeLogContainerFilter)">
-              🖨️ طباعة الفرز الحالي (${filteredLogs.length})
-            </button>
-            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:900;padding:4px 10px;display:inline-flex;align-items:center;gap:4px;" onclick="sendReportViaWhatsAppImage(() => printLogContainersAndSerialsReportPdf(activeLogStatusFilter, activeLogContainerFilter))">
-              ${getWhatsAppSvgIconHtml(14)}<span>🖼️ واتساب صورة</span>
-            </button>
-            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#25D366,#128C7E);color:#fff;font-weight:900;padding:4px 10px;display:inline-flex;align-items:center;gap:4px;" onclick="sendReportViaWhatsApp(() => printLogContainersAndSerialsReportPdf(activeLogStatusFilter, activeLogContainerFilter))">
-              ${getWhatsAppSvgIconHtml(14)}<span>📄 واتساب PDF</span>
-            </button>
-            <button type="button" class="btn btn-sm btn-accent" style="font-weight:900;padding:4px 10px;" onclick="openLogSerialsPrintAndShareWindowModal()">
-              📤 خيارات الطباعة والإرسال ▾
-            </button>
           </div>
         </div>
 
-        ${filteredLogs.length === 0 ? `
-          <div style="padding:14px;text-align:center;color:var(--text-muted);background:var(--bg-card);border-radius:10px;">
-            لا توجد جذوع مطابقة للفلتر الحالي.
+        <!-- 2. Detailed Serials Table for Selected Shipment Only + Totals Footer -->
+        <div>
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;background:var(--bg-card);padding:8px 12px;border-radius:10px;border:1px solid var(--border-color);">
+            <div style="font-weight:900;font-size:0.9rem;color:var(--primary);">
+              2️⃣ سيريالات جذوع الرسالة المختارة بالتفصيل (${filteredLogs.length} من ${shipmentLogs.length} جذع):
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+              <select class="form-control" style="max-width:210px;padding:4px 8px;font-size:0.8rem;font-weight:700;" onchange="activeLogContainerFilter=this.value; render();">
+                <option value="all" ${activeLogContainerFilter === 'all' ? 'selected' : ''}>🚢 كل حاويات هذه الرسالة (${shipmentLogs.length} جذع)</option>
+                ${containers.map(c => {
+                  const cm = getContainerMetrics(c);
+                  return `<option value="${c.id}" ${activeLogContainerFilter === c.id ? 'selected' : ''}>${cm.isCompleted ? '🔴 [خَلَصت] ' : '🚢 '}${c.containerNumber} (متبقي: ${cm.remainingLogsCount}/${cm.totalLogsCount})</option>`;
+                }).join('')}
+              </select>
+              <select class="form-control" style="max-width:190px;padding:4px 8px;font-size:0.8rem;font-weight:700;" onchange="activeLogStatusFilter=this.value; render();">
+                <option value="all" ${activeLogStatusFilter === 'all' ? 'selected' : ''}>📋 الكل (المُشغّل + المتبقي)</option>
+                <option value="in_stock" ${activeLogStatusFilter === 'in_stock' ? 'selected' : ''}>⏳ لم يتم تشغيله (${selectedShipment.remainingLogsCount})</option>
+                <option value="processed" ${activeLogStatusFilter === 'processed' ? 'selected' : ''}>✅ تم تشغيله (${selectedShipment.processedLogsCount})</option>
+              </select>
+              <input id="log-serial-search-input" class="form-control" style="max-width:170px;padding:4px 10px;font-size:0.8rem;" placeholder="🔍 بحث بالسيريال..." value="${logSerialSearchQuery}" oninput="logSerialSearchQuery=this.value; render();" />
+              <button type="button" class="btn btn-sm btn-primary" style="font-weight:900;padding:4px 10px;" onclick="printLogContainersAndSerialsReportPdf(activeLogStatusFilter, activeLogContainerFilter)">
+                🖨️ طباعة الفرز (${filteredLogs.length})
+              </button>
+              <button type="button" class="btn btn-sm btn-accent" style="font-weight:900;padding:4px 10px;" onclick="openLogSerialsPrintAndShareWindowModal()">
+                📤 خيارات الطباعة ▾
+              </button>
+            </div>
           </div>
-        ` : `
-          <div class="table-responsive" style="max-height:390px;overflow-y:auto;">
-            <table>
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>رقم السيريال (Serial)</th>
-                  <th>رقم الحاوية</th>
-                  <th>المقاسات (الطول × القطر)</th>
-                  <th>تكعيب الجذع (م³)</th>
-                  <th>الوزن التقديري (طن)</th>
-                  <th>حالة التشغيل</th>
-                  <th>تاريخ وبواسطة من تم التشغيل</th>
-                  <th>إجراءات وتعديل</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${filteredLogs.map((l, idx) => {
-                  const isProc = l.status === 'processed';
-                  const parentCont = containers.find(c => c.id === l.containerId);
-                  const parentCm = parentCont ? getContainerMetrics(parentCont) : null;
-                  const isParentContFinished = Boolean(parentCm && parentCm.isCompleted);
-                  const dens = Number(parentCont?.densityTonPerM3 || 0.75);
-                  const weightTon = +(Number(l.volumeM3 || 0) * dens).toFixed(3);
-                  return `
-                    <tr style="${isProc ? 'background:rgba(2,132,199,0.06);' : ''}">
-                      <td>${idx + 1}</td>
-                      <td><strong style="font-size:0.95rem;color:var(--primary);">${l.serialNumber}</strong></td>
-                      <td>
-                        <div style="display:inline-flex;align-items:center;gap:5px;">
-                          ${isParentContFinished ? '<span class="container-red-light-dot" style="width:10px;height:10px;" title="هذه الحاوية انتهى تشغيل جميع جذوعها بالكامل"></span>' : ''}
-                          <strong style="${isParentContFinished ? 'color:#dc2626;' : ''}">${l.containerNumber || '-'}</strong>
-                        </div>
-                      </td>
-                      <td>
-                        ${l.lengthM || l.diameterCm ? `الطول: <strong>${l.lengthM || '-'}</strong> | القطر: <strong>${l.diameterCm || '-'} سم</strong>` : (l.dimensionsText || '-')}
-                      </td>
-                      <td><strong style="font-size:0.95rem;">${fmtNum(l.volumeM3, 4)} م³</strong></td>
-                      <td>${fmtNum(weightTon, 3)} طن</td>
-                      <td>
-                        ${isProc ? `
-                          <span class="badge" style="background:#0284c7;color:#fff;font-weight:800;">✅ تم تشغيله</span>
-                        ` : `
-                          <span class="badge badge-success" style="font-weight:800;">⏳ لم يتم تشغيله (متاح بالمخزن)</span>
-                        `}
-                      </td>
-                      <td>
-                        ${isProc ? `<small>📅 ${fmtDate(l.processedAt)}<br/>بواسطة: <strong>${l.processedBy || '-'}</strong>${l.producedSummary ? `<br/><span style="color:var(--success);font-weight:800;">🪵 ${l.producedSummary}</span>` : ''}</small>` : '-'}
-                      </td>
-                      <td>
-                        <div style="display:flex;gap:4px;flex-wrap:wrap;">
-                          ${(canOperateLogs || hasPerm('warehouseIssueReceive')) && !isProc ? `
-                            <button type="button" class="btn btn-sm" style="padding:3px 8px;background:linear-gradient(135deg,#d97706,#b45309);color:#fff;font-weight:800;" onclick="openAiLogToMultiPalletProductionModal('${l.id}')" title="تشغيل هذا الجذع وتسجيل إنتاج بالتات متعددة الجودة والتخانة في المخزن">
-                              🪵📥 تشغيل + إنتاج بالتات
-                            </button>
-                          ` : ''}
-                          ${canOperateLogs ? `
-                            ${!isProc ? `
-                              <button type="button" class="btn btn-sm btn-primary" style="padding:3px 8px;background:#7c3aed;border-color:#7c3aed;" onclick="toggleSingleLogProcessStatus('${l.id}', true)">
-                                ⚙️ تشغيل فقط
-                              </button>
-                            ` : `
-                              ${String(l.processedAt || '').slice(0, 10) !== todayStr() ? `
-                                <button type="button" class="btn btn-sm" style="padding:3px 8px;background:#0284c7;color:#fff;font-weight:800;" onclick="processLogSerialsBatchByString('${l.serialNumber}')" title="نقل تاريخ تشغيل هذا الجذع إلى ملخص اليوم (${todayStr()})">
-                                  📅 إثبات في تشغيل اليوم
+
+          ${filteredLogs.length === 0 ? `
+            <div style="padding:14px;text-align:center;color:var(--text-muted);background:var(--bg-card);border-radius:10px;">
+              لا توجد جذوع مطابقة للفلتر الحالي داخل هذه الرسالة.
+            </div>
+          ` : `
+            <div class="table-responsive" style="max-height:420px;overflow-y:auto;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>رقم السيريال (Serial)</th>
+                    <th>رقم الحاوية</th>
+                    <th>المقاسات (الطول × القطر)</th>
+                    <th>تكعيب الجذع (م³)</th>
+                    <th>الوزن التقديري (طن)</th>
+                    <th>حالة التشغيل</th>
+                    <th>تاريخ وبواسطة من تم التشغيل</th>
+                    ${(canOperateLogs || canEditWh || isFullAdmin(currentUser)) ? '<th>إجراءات وتعديل</th>' : ''}
+                  </tr>
+                </thead>
+                <tbody>
+                  ${filteredLogs.map((l, idx) => {
+                    const isProc = l.status === 'processed';
+                    const parentCont = containers.find(c => c.id === l.containerId);
+                    const parentCm = parentCont ? getContainerMetrics(parentCont) : null;
+                    const isParentContFinished = Boolean(parentCm && parentCm.isCompleted);
+                    const dens = Number(parentCont?.densityTonPerM3 || 0.75);
+                    const weightTon = +(Number(l.volumeM3 || 0) * dens).toFixed(3);
+                    return `
+                      <tr style="${isProc ? 'background:rgba(2,132,199,0.06);' : ''}">
+                        <td>${idx + 1}</td>
+                        <td><strong style="font-size:0.95rem;color:var(--primary);">${l.serialNumber}</strong></td>
+                        <td>
+                          <div style="display:inline-flex;align-items:center;gap:5px;">
+                            ${isParentContFinished ? '<span class="container-red-light-dot" style="width:10px;height:10px;" title="هذه الحاوية انتهى تشغيل جميع جذوعها بالكامل"></span>' : ''}
+                            <strong style="${isParentContFinished ? 'color:#dc2626;' : ''}">${l.containerNumber || '-'}</strong>
+                          </div>
+                        </td>
+                        <td>
+                          ${l.lengthM || l.diameterCm ? `الطول: <strong>${l.lengthM || '-'}</strong> | القطر: <strong>${l.diameterCm || '-'} سم</strong>` : (l.dimensionsText || '-')}
+                        </td>
+                        <td><strong style="font-size:0.95rem;">${fmtNum(l.volumeM3, 4)} م³</strong></td>
+                        <td>${fmtNum(weightTon, 3)} طن</td>
+                        <td>
+                          ${isProc ? `
+                            <span class="badge" style="background:#0284c7;color:#fff;font-weight:800;">✅ تم تشغيله</span>
+                          ` : `
+                            <span class="badge badge-success" style="font-weight:800;">⏳ لم يتم تشغيله</span>
+                          `}
+                        </td>
+                        <td>
+                          ${isProc ? `<small>📅 ${fmtDate(l.processedAt)}<br/>بواسطة: <strong>${l.processedBy || '-'}</strong>${l.producedSummary ? `<br/><span style="color:var(--success);font-weight:800;">🪵 ${l.producedSummary}</span>` : ''}</small>` : '-'}
+                        </td>
+                        ${(canOperateLogs || canEditWh || isFullAdmin(currentUser)) ? `
+                          <td>
+                            <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                              ${(canOperateLogs || canEditWh) && !isProc ? `
+                                <button type="button" class="btn btn-sm" style="padding:3px 8px;background:linear-gradient(135deg,#d97706,#b45309);color:#fff;font-weight:800;" onclick="openAiLogToMultiPalletProductionModal('${l.id}')">
+                                  🪵📥 تشغيل + إنتاج
                                 </button>
                               ` : ''}
-                              <button type="button" class="btn btn-sm btn-outline" style="padding:3px 8px;" onclick="toggleSingleLogProcessStatus('${l.id}', false)" title="إلغاء التشغيل وإرجاع الجذع للرصيد المتاح">
-                                ↩️ إرجاع للمخزن
-                              </button>
-                            `}
-                          ` : ''}
-                          ${(canOperateLogs || hasPerm('warehouseIssueReceive')) ? `
-                            <button type="button" class="btn btn-sm btn-accent" style="padding:3px 7px;" onclick="openEditSingleLogModal('${l.id}')" title="تعديل السيريال أو المقاسات أو التكعيب">
-                              ✏️ تعديل
-                            </button>
-                          ` : ''}
-                          ${isFullAdmin(currentUser) ? `
-                            <button type="button" class="btn btn-sm btn-danger" style="padding:3px 7px;" onclick="deleteSingleLogItem('${l.id}')" title="حذف الجذع">
-                              🗑️
-                            </button>
-                          ` : ''}
-                        </div>
-                      </td>
-                    </tr>
-                  `;
-                }).join('')}
-              </tbody>
-            </table>
-          </div>
-        `}
-      </div>
+                              ${canOperateLogs ? `
+                                ${!isProc ? `
+                                  <button type="button" class="btn btn-sm btn-primary" style="padding:3px 8px;background:#7c3aed;border-color:#7c3aed;" onclick="toggleSingleLogProcessStatus('${l.id}', true)">
+                                    ⚙️ تشغيل
+                                  </button>
+                                ` : `
+                                  ${String(l.processedAt || '').slice(0, 10) !== todayStr() ? `
+                                    <button type="button" class="btn btn-sm" style="padding:3px 8px;background:#0284c7;color:#fff;font-weight:800;" onclick="processLogSerialsBatchByString('${l.serialNumber}')">
+                                      📅 إثبات اليوم
+                                    </button>
+                                  ` : ''}
+                                  <button type="button" class="btn btn-sm btn-outline" style="padding:3px 8px;" onclick="toggleSingleLogProcessStatus('${l.id}', false)">
+                                    ↩️ إرجاع
+                                  </button>
+                                `}
+                              ` : ''}
+                              ${(canOperateLogs || canEditWh) ? `
+                                <button type="button" class="btn btn-sm btn-accent" style="padding:3px 7px;" onclick="openEditSingleLogModal('${l.id}')">
+                                  ✏️
+                                </button>
+                              ` : ''}
+                              ${isFullAdmin(currentUser) ? `
+                                <button type="button" class="btn btn-sm btn-danger" style="padding:3px 7px;" onclick="deleteSingleLogItem('${l.id}')">
+                                  🗑️
+                                </button>
+                              ` : ''}
+                            </div>
+                          </td>
+                        ` : ''}
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+                <tfoot>
+                  <tr style="background:rgba(15,118,110,0.12);font-weight:900;border-top:2px solid #0f766e;">
+                    <td colspan="4" style="text-align:center;">إجمالي سيريالات الجذوع المعروضة (${filteredLogs.length} جذع)</td>
+                    <td style="color:var(--primary);">${fmtNum(filteredLogsVolM3, 4)} م³</td>
+                    <td>${fmtNum(filteredLogsWeightTon, 3)} طن</td>
+                    <td colspan="${(canOperateLogs || canEditWh || isFullAdmin(currentUser)) ? 3 : 2}">
+                      مُشغّل: ${filteredLogs.filter(x => x.status === 'processed').length} | متبقي: ${filteredLogs.filter(x => x.status !== 'processed').length}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          `}
+        </div>
+      ` : ''}
     </div>
   `;
 }
@@ -27851,6 +28527,10 @@ function saveContainersBatchToSystem(containersList) {
   state.logContainers = state.logContainers || [];
   state.logItems = state.logItems || [];
 
+  // Every newly imported Packing List gets one shared shipmentId so it always appears as its own independent shipment
+  const existingSharedShpId = containersList.find(c => c && c.shipmentId)?.shipmentId || '';
+  const batchShipmentId = existingSharedShpId || uid('shp');
+
   let totalSavedContainers = 0;
   let totalSavedLogs = 0;
   let grandAddedVol = 0;
@@ -27869,6 +28549,7 @@ function saveContainersBatchToSystem(containersList) {
     let containerId = existingCont ? existingCont.id : uid('lcnt');
 
     if (existingCont) {
+      existingCont.shipmentId = existingCont.shipmentId || batchShipmentId;
       existingCont.sealNumber = c.sealNumber || existingCont.sealNumber;
       existingCont.supplierName = c.supplierName || existingCont.supplierName;
       existingCont.woodTypeName = c.woodTypeName || existingCont.woodTypeName;
@@ -27911,6 +28592,7 @@ function saveContainersBatchToSystem(containersList) {
     } else {
       state.logContainers.push({
         id: containerId,
+        shipmentId: batchShipmentId,
         containerNumber: cntNum,
         sealNumber: c.sealNumber || '',
         supplierName: c.supplierName || 'DEDONCKER P&G BV',
@@ -28252,7 +28934,15 @@ function submitAllDraftContainersBatch() {
     draftImportedContainers[activeDraftContainerIdx].expectedYieldPct = Number(document.getElementById('imp-cnt-yield')?.value || 65);
     draftImportedContainers[activeDraftContainerIdx].logs = draftImportedLogs;
   }
+  const sharedDate = document.getElementById('imp-cnt-date')?.value || draftImportedContainers[0]?.arrivalDate || todayStr();
+  const sharedBatchShpId = uid('shp');
+  draftImportedContainers.forEach(c => {
+    if (!c) return;
+    c.shipmentId = sharedBatchShpId;
+    if (sharedDate) c.arrivalDate = sharedDate;
+  });
   saveContainersBatchToSystem(draftImportedContainers);
+  activeLogShipmentKey = simpleDeterministicShipmentHash(`shpid__${sharedBatchShpId}`);
   draftImportedContainers = [];
   draftImportedLogs = [];
   activeLogContainerFilter = 'all';
@@ -28648,6 +29338,7 @@ function submitImportLogContainerModal(e) {
 
   state.logContainers.unshift({
     id: containerId,
+    shipmentId: uid('shp'),
     containerNumber,
     supplierName,
     woodTypeName,
@@ -32826,7 +33517,7 @@ function updateCibLiveTimestampBadges() {
 }
 
 function renderCibLiveExchangeRateDashboardCardHtml() {
-  if (!canSeeFinancialPrices()) return '';
+  if (!canSeeLogPurchaseCosts(currentUser)) return '';
   const r = getEffectiveCibExchangeRates();
   const timeText = r.lastUpdatedIso ? `${fmtDate(r.lastUpdatedIso)} — ${fmtTime(r.lastUpdatedIso, true)}` : 'تحديث تلقائي لحظي';
 
@@ -32889,7 +33580,7 @@ function renderCibLiveExchangeRateDashboardCardHtml() {
 }
 
 function openCibCurrencyExchangeWindowModal(defaultCurrency = '') {
-  if (!canSeeFinancialPrices()) return;
+  if (!canSeeLogPurchaseCosts(currentUser)) return;
   if (defaultCurrency === 'USD' || defaultCurrency === 'EUR') {
     _cibCalcCurrency = defaultCurrency;
   }
@@ -33189,9 +33880,9 @@ function canAccessAdminCustodyWindow(user = currentUser) {
 }
 
 function canEditAdminCustodyRecords(user = currentUser) {
-  if (!user || isWarehouseKeeperOnly(user) || isReadOnlyObserverRole(user)) return false;
+  if (!user || isWarehouseKeeperOnly(user) || isReadOnlyObserverRole(user) || isAccountsManagerRole(user)) return false;
   if (isFullAdmin(user)) return true;
-  return ['admin_manager', 'accountant', 'accounts_manager', 'accounting_manager'].includes(user.roleKey);
+  return ['admin_manager', 'accountant'].includes(user.roleKey);
 }
 
 // صلاحية حصرية للشركاء فقط (المدير التنفيذي + مدير المشروعات): تعديل أو حذف البنود التفصيلية داخل التسويات القديمة المقفلة للمدير الإداري
@@ -33199,18 +33890,18 @@ function canPartnerEditOrDeleteSettledCustody(user = currentUser) {
   return Boolean(user && isFullAdmin(user));
 }
 
-// صلاحية تسجيل التايم شيت اليومي والإضافي للعمالة: للمدير الإداري + المحاسب + مدير الحسابات + الشركاء
+// صلاحية تسجيل التايم شيت اليومي والإضافي للعمالة: للمدير الإداري + المحاسب + الشركاء (مدير الحسابات مشاهدة فقط)
 function canEditWorkerTimesheetAndOvertime(user = currentUser) {
-  if (!user || isWarehouseKeeperOnly(user) || isReadOnlyObserverRole(user)) return false;
+  if (!user || isWarehouseKeeperOnly(user) || isReadOnlyObserverRole(user) || isAccountsManagerRole(user)) return false;
   if (isFullAdmin(user)) return true;
-  return ['admin_manager', 'accountant', 'accounts_manager', 'accounting_manager'].includes(user.roleKey);
+  return ['admin_manager', 'accountant'].includes(user.roleKey);
 }
 
-// صلاحية تكويد العمالة وإدارة مرتبات الإدارة ومرتبات العمالة: للمحاسب + مدير الحسابات + الشركاء (وأيضاً المدير الإداري يمكنه تكويد عامل في التايم شيت)
+// صلاحية تكويد العمالة وإدارة مرتبات الإدارة ومرتبات العمالة: للمحاسب + الشركاء + المدير الإداري (مدير الحسابات مشاهدة فقط)
 function canManageWorkerRoster(user = currentUser) {
-  if (!user || isWarehouseKeeperOnly(user) || isReadOnlyObserverRole(user)) return false;
+  if (!user || isWarehouseKeeperOnly(user) || isReadOnlyObserverRole(user) || isAccountsManagerRole(user)) return false;
   if (isFullAdmin(user)) return true;
-  return ['accountant', 'accounts_manager', 'accounting_manager', 'admin_manager'].includes(user.roleKey);
+  return ['accountant', 'admin_manager'].includes(user.roleKey);
 }
 
 // الحسابات السرية لمدير الحسابات والمحاسب والشركاء فقط — مخفية تماماً عن المدير الإداري!
@@ -37849,21 +38540,24 @@ function getShipmentCostMetaMap() {
 function getLogicalLogShipmentsList() {
   const containers = Array.isArray(state?.logContainers) ? state.logContainers : [];
   const allLogs = Array.isArray(state?.logItems) ? state.logItems : [];
+  const rawMats = Array.isArray(state?.rawMaterials) ? state.rawMaterials : [];
   const metaMap = getShipmentCostMetaMap();
+  const cib = typeof getEffectiveCibExchangeRates === 'function' ? getEffectiveCibExchangeRates() : { eurSell: 55, usdSell: 50 };
 
   const groupMap = new Map();
   for (const c of containers) {
     if (!c) continue;
     const sup = String(c.supplierName || 'رسالة جذوع').trim();
     const arr = String(c.arrivalDate || '0000-00-00').trim();
-    const groupIdStr = `${sup}__${arr}`;
+    const groupIdStr = c.shipmentId ? `shpid__${String(c.shipmentId).trim()}` : `${sup}__${arr}`;
     const key = simpleDeterministicShipmentHash(groupIdStr);
     if (!groupMap.has(key)) {
       groupMap.set(key, {
         shipmentKey: key,
+        shipmentId: c.shipmentId || '',
         supplierName: sup,
         arrivalDate: arr,
-        label: `${sup}${arr && arr !== '0000-00-00' ? ` — وصول ${arr}` : ''}`,
+        label: `${sup}${arr && arr !== '0000-00-00' ? ` — دخول ${arr}` : ''}`,
         containers: [],
         containerIds: [],
         containerNumbers: []
@@ -37891,31 +38585,95 @@ function getLogicalLogShipmentsList() {
     const contNumSet = new Set(shp.containerNumbers);
     const meta = metaMap[shp.shipmentKey] || {};
 
+    let totalWeightTon = 0;
+    let processedWeightTon = 0;
+    let remainingWeightTon = 0;
+    let expectedFinishedM3 = 0;
+    let expectedFinishedTon = 0;
+    let expectedScrapTon = 0;
+    let expectedScrapM3 = 0;
+    let expectedVanishedTon = 0;
+    let expectedVanishedM3 = 0;
+    let completedContainersCount = 0;
+    for (const c of shp.containers) {
+      const cm = getContainerMetrics(c);
+      if (cm.isCompleted) completedContainersCount++;
+      totalWeightTon += cm.totalWeightTon;
+      processedWeightTon += cm.processedWeightTon;
+      remainingWeightTon += cm.remainingWeightTon;
+      expectedFinishedM3 += cm.expectedFinishedM3;
+      expectedFinishedTon += cm.expectedFinishedTon;
+      expectedScrapTon += cm.expectedScrapTon;
+      expectedScrapM3 += cm.expectedScrapM3;
+      expectedVanishedTon += cm.expectedVanishedTon;
+      expectedVanishedM3 += cm.expectedVanishedM3;
+    }
+
+    // Resolve raw purchase cost per m³ (for Partners & Accounts Manager ONLY)
+    const rawWoodUnitCost = Number(meta.rawWoodUnitCost || 0);
+    const rawWoodCurrency = meta.rawWoodCurrency || 'EUR';
+    let rawPurchaseCostPerM3Egp = 0;
+    if (rawWoodUnitCost > 0) {
+      const fx = rawWoodCurrency === 'EGP' ? 1 : (rawWoodCurrency === 'USD' ? Number(cib.usdSell || 50) : Number(cib.eurSell || 55));
+      rawPurchaseCostPerM3Egp = +(rawWoodUnitCost * fx).toFixed(2);
+    } else {
+      const matchedRm = rawMats.find(rm =>
+        rm && Number(rm.costPerUnit || rm.unitCost || 0) > 0 && (
+          (rm.entryDate && shp.arrivalDate && rm.entryDate === shp.arrivalDate) ||
+          (rm.location && rm.location.includes(String(shp.containers.length)))
+        )
+      ) || rawMats.find(rm => rm && rm.unit === 'م³' && Number(rm.costPerUnit || rm.unitCost || 0) > 0);
+      if (matchedRm) {
+        rawPurchaseCostPerM3Egp = Number(matchedRm.costPerUnit || matchedRm.unitCost || 0);
+      }
+    }
+    const totalRawPurchaseCostEgp = +(totalLogsM3 * rawPurchaseCostPerM3Egp).toFixed(2);
+    const processedRawPurchaseCostEgp = +(processedLogsM3 * rawPurchaseCostPerM3Egp).toFixed(2);
+    const remainingRawPurchaseCostEgp = +(remainingLogsM3 * rawPurchaseCostPerM3Egp).toFixed(2);
+
     const firstLogProcessedDate = procDates[0] || '';
     const lastLogProcessedDate = procDates[procDates.length - 1] || '';
     const effectiveStartDate = meta.customStartDate || firstLogProcessedDate || '';
+    const operationPct = totalLogsM3 > 0 ? +((processedLogsM3 / totalLogsM3) * 100).toFixed(1) : 0;
 
     return {
       ...shp,
       containersCount: shp.containers.length,
+      completedContainersCount,
       totalLogsCount: logs.length,
       processedLogsCount: procLogs.length,
       remainingLogsCount: Math.max(0, logs.length - procLogs.length),
       totalLogsM3,
       processedLogsM3,
       remainingLogsM3,
+      operationPct,
+      totalWeightTon: +totalWeightTon.toFixed(3),
+      processedWeightTon: +processedWeightTon.toFixed(3),
+      remainingWeightTon: +remainingWeightTon.toFixed(3),
+      expectedFinishedM3: +expectedFinishedM3.toFixed(3),
+      expectedFinishedTon: +expectedFinishedTon.toFixed(3),
+      expectedScrapTon: +expectedScrapTon.toFixed(3),
+      expectedScrapM3: +expectedScrapM3.toFixed(3),
+      expectedVanishedTon: +expectedVanishedTon.toFixed(3),
+      expectedVanishedM3: +expectedVanishedM3.toFixed(3),
+      rawPurchaseCostPerM3Egp,
+      totalRawPurchaseCostEgp,
+      processedRawPurchaseCostEgp,
+      remainingRawPurchaseCostEgp,
       firstLogProcessedDate,
       lastLogProcessedDate,
       effectiveStartDate,
       isStarted: Boolean(effectiveStartDate),
+      isCompleted: logs.length > 0 && procLogs.length >= logs.length,
       isProductionClosed: Boolean(meta.isProductionClosed),
       closedProductionDate: meta.closedProductionDate || '',
       customStartDate: meta.customStartDate || '',
-      rawWoodUnitCost: Number(meta.rawWoodUnitCost || 0),
-      rawWoodCurrency: meta.rawWoodCurrency || 'EUR',
+      rawWoodUnitCost,
+      rawWoodCurrency,
       cidSet,
       contNumSet,
       logSerialSet,
+      logs,
       procLogs
     };
   });
@@ -38468,8 +39226,8 @@ function toggleShipmentProductionClosedState(shipmentKey, shouldClose) {
 }
 
 function openShipmentFullCostingReportModal(shipmentKeyOverride = '', fixedModeOverride = '') {
-  if (!canSeeFinancialPrices(currentUser) && !canAccessAdminCustodyWindow(currentUser)) {
-    alert('⛔ هذا التقرير متاح للإدارة والحسابات والمدير الإداري فقط.');
+  if (!canSeeLogPurchaseCosts(currentUser)) {
+    alert('⛔ عفواً، بيانات أسعار وتكاليف رسائل الجذوع متاحة للشركاء (المدير التنفيذي ومدير المشروعات) ومدير الحسابات فقط.');
     return;
   }
   const allShps = getLogicalLogShipmentsList();
@@ -38840,6 +39598,7 @@ function openShipmentFullCostingReportModal(shipmentKeyOverride = '', fixedModeO
 }
 
 function printShipmentFullCostingReportPdf(shipmentKey = '', fixedMode = 'prorated_days') {
+  if (!canSeeLogPurchaseCosts(currentUser)) return;
   const m = computeShipmentDetailedCostingMetrics(shipmentKey || _shipmentCostSelectedKey, fixedMode || _shipmentCostFixedMode);
   if (!m) return;
   const shp = m.shipment;
