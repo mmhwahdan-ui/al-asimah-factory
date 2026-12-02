@@ -8029,6 +8029,17 @@ function resolveScrapTxWeightKgAndTon(tx) {
 }
 
 function getActualAdminScrapSalesSummary() {
+  const allShipments = typeof getLogicalLogShipmentsList === 'function' ? getLogicalLogShipmentsList() : [];
+  const txToShipmentLabel = new Map();
+  for (const shp of allShipments) {
+    for (const stx of (shp.actualSoldScrapTxs || [])) {
+      if (!stx || !stx.id) continue;
+      const lbl = `${shp.supplierName} (${shp.containersCount} حاوية)`;
+      const prev = txToShipmentLabel.get(stx.id);
+      txToShipmentLabel.set(stx.id, prev && !prev.includes(lbl) ? `${prev} + ${lbl}` : lbl);
+    }
+  }
+
   const allTxs = Array.isArray(state?.adminCustodyTransactions) ? state.adminCustodyTransactions : [];
   const sales = allTxs
     .filter(tx => tx && (tx.categoryKey === 'scrap_sale' || tx.categoryKey === 'firewood_sale') && tx.direction === 'in')
@@ -8043,7 +8054,8 @@ function getActualAdminScrapSalesSummary() {
         weightTon: w.ton,
         amount,
         pricePerKg,
-        pricePerTon
+        pricePerTon,
+        matchedShipmentLabel: tx.shipmentLabel || txToShipmentLabel.get(tx.id) || 'الرسالة الحالية'
       };
     })
     .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
@@ -8053,8 +8065,23 @@ function getActualAdminScrapSalesSummary() {
   const totalAmount = +sales.reduce((s, r) => s + r.amount, 0).toFixed(2);
   const avgPricePerKg = totalKg > 0 ? +(totalAmount / totalKg).toFixed(2) : 0;
   const avgPricePerTon = totalTon > 0 ? +(totalAmount / totalTon).toFixed(2) : 0;
+  const totalOperatedLogsTon = +allShipments.reduce((s, shp) => s + Number(shp.processedWeightTon || 0), 0).toFixed(3);
+  const overallActualScrapPct = (totalOperatedLogsTon > 0 && totalTon > 0)
+    ? +((totalTon / totalOperatedLogsTon) * 100).toFixed(2)
+    : 0;
 
-  return { sales, count: sales.length, totalKg, totalTon, totalAmount, avgPricePerKg, avgPricePerTon };
+  return {
+    sales,
+    allShipments,
+    count: sales.length,
+    totalKg,
+    totalTon,
+    totalAmount,
+    avgPricePerKg,
+    avgPricePerTon,
+    totalOperatedLogsTon,
+    overallActualScrapPct
+  };
 }
 
 function renderScrapWarehouse() {
@@ -8068,9 +8095,9 @@ function renderScrapWarehouse() {
     <div class="card" style="margin-bottom:16px;border:2px solid #16a34a;background:linear-gradient(135deg,rgba(22,163,74,0.05),rgba(217,119,6,0.04));">
       <div class="card-header">
         <div>
-          <div class="card-title" style="color:#15803d;">♻️ الهالك والقصاقيص الفعلية الصادرة والمباعة (مربوطة تلقائياً بعهدة وتسوية المدير الإداري)</div>
+          <div class="card-title" style="color:#15803d;">♻️ مخزن الهالك والقصاقيص الفعلي (مربوط تلقائياً بمبيعات الهوالك الفعلية عند المدير الإداري)</div>
           <small style="color:var(--text-muted);font-weight:700;">
-            كل عملية بيع هوالك وقصاقيص مسجلة في عهدة أو تسوية المدير الإداري تظهر هنا أوتوماتيكياً ككميات هالك فعلي صادر ومباع من المصنع
+            الوزن والسعر الفعلي المعتمد للهالك ونسبة الهالك لكل رسالة يُحسب أوتوماتيكياً من مبيعات الهوالك الفعلية بالوزن عند المدير الإداري
           </small>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -8092,6 +8119,11 @@ function renderScrapWarehouse() {
           <div style="font-weight:900;font-size:1.15rem;color:#15803d;">${fmtNum(actualSales.totalTon, 3)} طن</div>
           <small style="color:var(--primary);font-weight:800;">(${fmtNum(actualSales.totalKg, 0)} كجم)</small>
         </div>
+        <div style="background:var(--bg-card);padding:11px 13px;border-radius:10px;border-right:4px solid #dc2626;">
+          <small style="color:var(--text-muted);font-weight:800;">📊 نسبة الهالك الفعلي من الجذوع المشغّلة</small>
+          <div style="font-weight:900;font-size:1.15rem;color:#dc2626;">${fmtNum(actualSales.overallActualScrapPct, 2)}%</div>
+          <small style="color:var(--text-muted);font-weight:700;">من إجمالي ${fmtNum(actualSales.totalOperatedLogsTon, 2)} طن جذوع مشغّلة</small>
+        </div>
         <div style="background:var(--bg-card);padding:11px 13px;border-radius:10px;border-right:4px solid #0284c7;">
           <small style="color:var(--text-muted);font-weight:800;">🚚 عدد نقلات / حركات بيع الهالك</small>
           <div style="font-weight:900;font-size:1.15rem;color:#0369a1;">${actualSales.count} حركة</div>
@@ -8106,12 +8138,69 @@ function renderScrapWarehouse() {
         ` : ''}
       </div>
 
+      <!-- Per-Shipment Actual Scrap Percentage Table -->
+      ${actualSales.allShipments.length > 0 ? `
+        <div style="margin-bottom:16px;">
+          <div style="font-weight:900;color:#0f766e;font-size:0.92rem;margin-bottom:8px;">
+            🚢 نسبة الهالك الفعلي لكل رسالة جذوع (محسوبة أوتوماتيكياً من مبيعات الهوالك الفعلية بالطن ÷ وزن الجذوع المشغّلة بالطن):
+          </div>
+          <div class="table-responsive">
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>الرسالة</th>
+                  <th>الحاويات / فترة التشغيل</th>
+                  <th>الجذوع المشغّلة (م³ / طن)</th>
+                  <th>الهالك الفعلي المباع (كجم)</th>
+                  <th>الهالك الفعلي المباع (طن)</th>
+                  <th>نسبة الهالك الفعلي (%)</th>
+                  ${showScrapSaleMoney ? '<th>إجمالي قيمة بيع الهالك</th>' : ''}
+                </tr>
+              </thead>
+              <tbody>
+                ${actualSales.allShipments.map((shp, idx) => `
+                  <tr>
+                    <td><strong>${idx + 1}</strong></td>
+                    <td><strong>🚢 ${shp.supplierName}</strong><br/><small style="color:var(--text-muted);">دخول: ${shp.arrivalDate || '—'}</small></td>
+                    <td><strong>${shp.containersCount} حاوية</strong><br/><small>${shp.firstLogProcessedDate ? `${shp.firstLogProcessedDate} ⬅ ${shp.lastLogProcessedDate}` : 'لم يبدأ التشغيل'}</small></td>
+                    <td><strong>${fmtNum(shp.processedLogsM3, 3)} م³</strong><br/><small style="color:#0284c7;font-weight:800;">(${fmtNum(shp.processedWeightTon, 2)} طن)</small></td>
+                    <td><strong style="color:var(--primary);">${shp.actualSoldScrapKg > 0 ? `${fmtNum(shp.actualSoldScrapKg, 0)} كجم` : '—'}</strong></td>
+                    <td><strong style="color:#15803d;">${shp.actualSoldScrapTon > 0 ? `${fmtNum(shp.actualSoldScrapTon, 3)} طن` : '—'}</strong></td>
+                    <td>
+                      ${shp.actualSoldScrapTon > 0
+                        ? `<span class="badge" style="background:#dc2626;color:#fff;font-weight:900;font-size:0.86rem;">${fmtNum(shp.actualSoldScrapPct, 2)}%</span>`
+                        : `<span class="badge badge-warning">0%</span>`}
+                    </td>
+                    ${showScrapSaleMoney ? `<td><strong style="color:#b45309;">${shp.actualSoldScrapAmountEgp > 0 ? fmtMoney(shp.actualSoldScrapAmountEgp) : '—'}</strong></td>` : ''}
+                  </tr>
+                `).join('')}
+              </tbody>
+              <tfoot>
+                <tr style="background:rgba(15,118,110,0.12);font-weight:900;">
+                  <td colspan="3" style="text-align:center;">إجمالي جميع الرسائل (${actualSales.allShipments.length} رسالة)</td>
+                  <td>${fmtNum(actualSales.totalOperatedLogsTon, 2)} طن مشغّل</td>
+                  <td style="color:var(--primary);">${fmtNum(actualSales.totalKg, 0)} كجم</td>
+                  <td style="color:#15803d;">${fmtNum(actualSales.totalTon, 3)} طن</td>
+                  <td style="color:#dc2626;">${fmtNum(actualSales.overallActualScrapPct, 2)}%</td>
+                  ${showScrapSaleMoney ? `<td style="color:#b45309;">${fmtMoney(actualSales.totalAmount)}</td>` : ''}
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      ` : ''}
+
+      <div style="font-weight:900;color:#15803d;font-size:0.92rem;margin-bottom:8px;">
+        📋 كشف حركات بيع الهوالك والقصاقيص الفعلية بالتفصيل (${actualSales.count} حركة):
+      </div>
       <div class="table-responsive">
         <table>
           <thead>
             <tr>
               <th>#</th>
               <th>التاريخ</th>
+              <th>الرسالة التابعة لها</th>
               <th>البيان / المشتري</th>
               <th>الوزن بالكيلو (كجم)</th>
               <th>الوزن بالطن</th>
@@ -8123,7 +8212,7 @@ function renderScrapWarehouse() {
           <tbody>
             ${actualSales.sales.length === 0 ? `
               <tr>
-                <td colspan="${showScrapSaleMoney ? 9 : 7}" style="text-align:center;padding:18px;color:var(--text-muted);font-weight:700;">
+                <td colspan="${showScrapSaleMoney ? 10 : 8}" style="text-align:center;padding:18px;color:var(--text-muted);font-weight:700;">
                   لا توجد حركات بيع هوالك وقصاقيص مسجلة في عهدة المدير الإداري حتى الآن.
                 </td>
               </tr>
@@ -8133,6 +8222,7 @@ function renderScrapWarehouse() {
                 <tr>
                   <td><strong>${idx + 1}</strong></td>
                   <td><strong>${tx.date || '—'}</strong></td>
+                  <td><small style="font-weight:800;color:#0f766e;">🚢 ${tx.matchedShipmentLabel}</small></td>
                   <td>
                     <strong>${tx.categoryLabel || '♻️ بيع هوالك وقصاقيص قشرة'}</strong>
                     ${tx.notes ? `<br/><small style="color:var(--text-muted);font-weight:700;">${tx.notes}</small>` : ''}
@@ -8156,7 +8246,7 @@ function renderScrapWarehouse() {
           ${actualSales.sales.length > 0 ? `
             <tfoot>
               <tr style="background:rgba(22,163,74,0.12);font-weight:900;border-top:2px solid #16a34a;">
-                <td colspan="3" style="text-align:center;">إجمالي الهالك الفعلي المباع (${actualSales.count} حركة)</td>
+                <td colspan="4" style="text-align:center;">إجمالي الهالك الفعلي المباع (${actualSales.count} حركة)</td>
                 <td style="color:var(--primary);">${fmtNum(actualSales.totalKg, 0)} كجم</td>
                 <td style="color:#15803d;">${fmtNum(actualSales.totalTon, 3)} طن</td>
                 ${showScrapSaleMoney ? `
@@ -8171,66 +8261,53 @@ function renderScrapWarehouse() {
       </div>
     </div>
 
-    <div class="card">
-      <div class="card-header">
-        <div>
-          <div class="card-title">📦 أرصدة مخزن الهالك والدرجة الثانية والقصاقيص المتاحة حالياً بالمصنع</div>
-          <small style="color:var(--text-muted);">أرصدة القصاقيص وقلب الجذوع (الكوز/الدرافيل) وكسر القشرة الموجودة حالياً قبل البيع</small>
+    ${stockItems.length > 0 ? `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">📦 أرصدة هالك قديمة مسجلة يدوياً (${stockItems.length})</div>
+          </div>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          ${canEditWh ? `
-            <button class="btn btn-sm btn-primary" onclick="openAddScrapModal()">➕ تسجيل رصيد هالك / قصاقيص متاح</button>
-          ` : ''}
+        <div class="table-responsive">
+          <table>
+            <thead>
+              <tr>
+                <th>الكود</th>
+                <th>بيان الصنف / القصاقيص</th>
+                <th>نوع الخشب</th>
+                <th>التصنيف</th>
+                <th>الكمية</th>
+                ${showPrices ? '<th>السعر التقديري</th><th>القيمة التقديرية</th>' : ''}
+                <th>ملاحظات</th>
+                <th>إجراءات</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${stockItems.map(sc => `
+                <tr>
+                  <td><strong>${sc.code}</strong></td>
+                  <td>${sc.name}</td>
+                  <td>${sc.woodTypeName}</td>
+                  <td><span class="badge badge-warning">${sc.category}</span></td>
+                  <td><strong>${fmtNum(sc.quantity, 2)} ${sc.unit}</strong></td>
+                  ${showPrices ? `<td>${fmtMoney(sc.estimatedPricePerUnit)}</td><td>${fmtMoney(Number(sc.quantity) * Number(sc.estimatedPricePerUnit))}</td>` : ''}
+                  <td>${sc.notes || '-'}</td>
+                  <td>
+                    <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                      ${canEditWh ? `<button class="btn btn-sm btn-outline" onclick="dispatchScrapItem('${sc.id}')">صرف / بيع هالك</button>` : ''}
+                      ${isFullAdmin(currentUser) ? `
+                        <button class="btn btn-sm btn-accent" onclick="openEditScrapModal('${sc.id}')">✏️ تعديل</button>
+                        <button class="btn btn-sm btn-danger" onclick="deleteScrapRecord('${sc.id}')">🗑️ حذف</button>
+                      ` : ''}
+                    </div>
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
         </div>
       </div>
-
-      <div class="table-responsive">
-        <table>
-          <thead>
-            <tr>
-              <th>الكود</th>
-              <th>بيان الصنف / القصاقيص</th>
-              <th>نوع الخشب</th>
-              <th>التصنيف</th>
-              <th>الكمية المتاحة</th>
-              ${showPrices ? '<th>السعر التقديري للوحدة</th><th>القيمة التقديرية</th>' : ''}
-              <th>ملاحظات</th>
-              <th>إجراءات</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${stockItems.length === 0 ? `
-              <tr>
-                <td colspan="${showPrices ? 9 : 7}" style="text-align:center;padding:14px;color:var(--text-muted);">
-                  لا توجد أرصدة هالك مخزنة حالياً — جميع الكميات الفعلية المباعة مسجلة في جدول الهالك الفعلي المباع بالأعلى.
-                </td>
-              </tr>
-            ` : stockItems.map(sc => `
-              <tr>
-                <td><strong>${sc.code}</strong></td>
-                <td>${sc.name}</td>
-                <td>${sc.woodTypeName}</td>
-                <td><span class="badge badge-warning">${sc.category}</span></td>
-                <td><strong>${fmtNum(sc.quantity, 2)} ${sc.unit}</strong></td>
-                ${showPrices ? `<td>${fmtMoney(sc.estimatedPricePerUnit)}</td><td>${fmtMoney(Number(sc.quantity) * Number(sc.estimatedPricePerUnit))}</td>` : ''}
-                <td>${sc.notes || '-'}</td>
-                <td>
-                  <div style="display:flex;gap:5px;flex-wrap:wrap;">
-                    ${canEditWh ? `
-                      <button class="btn btn-sm btn-outline" onclick="dispatchScrapItem('${sc.id}')">صرف / بيع هالك</button>
-                    ` : ''}
-                    ${isFullAdmin(currentUser) ? `
-                      <button class="btn btn-sm btn-accent" onclick="openEditScrapModal('${sc.id}')">✏️ تعديل</button>
-                      <button class="btn btn-sm btn-danger" onclick="deleteScrapRecord('${sc.id}')">🗑️ حذف</button>
-                    ` : ''}
-                  </div>
-                </td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>
-      </div>
-    </div>
+    ` : ''}
   `;
 }
 
@@ -21589,9 +21666,9 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=135', window.location.href);
+  const urlObj = new URL('./print.html?v=136', window.location.href);
   urlObj.searchParams.set('job', jobId);
-  urlObj.searchParams.set('v', '135');
+  urlObj.searchParams.set('v', '136');
   if (landscape) urlObj.searchParams.set('l', '1');
   if (extraOptions && extraOptions.orderId) {
     urlObj.searchParams.set('orderId', extraOptions.orderId);
@@ -23327,16 +23404,56 @@ function printRawMaterialsReportPdf() {
 function printScrapReportPdf() {
   const showPrices = canSeeFinancialPrices();
   const showScrapSaleMoney = showPrices || canAccessAdminCustodyWindow(currentUser);
-  const items = (state.scrapItems || []).filter(sc => Number(sc.quantity || 0) !== 0);
   const actualSales = getActualAdminScrapSalesSummary();
 
+  const perShipmentTableHtml = actualSales.allShipments.length > 0 ? `
+    <h3 style="margin:6px 0 8px 0;color:#0f766e;">1️⃣ نسبة الهالك الفعلي لكل رسالة جذوع (الهالك الفعلي المباع ÷ وزن الجذوع المشغّلة):</h3>
+    <table class="pdf-report-table">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>الرسالة</th>
+          <th>الجذوع المشغّلة (طن)</th>
+          <th>الهالك الفعلي المباع (كجم)</th>
+          <th>الهالك الفعلي المباع (طن)</th>
+          <th>نسبة الهالك الفعلي (%)</th>
+          ${showScrapSaleMoney ? '<th>إجمالي قيمة البيع (ج.م)</th>' : ''}
+        </tr>
+      </thead>
+      <tbody>
+        ${actualSales.allShipments.map((shp, idx) => `
+          <tr>
+            <td>${idx + 1}</td>
+            <td><strong>${shp.supplierName}</strong> (${shp.containersCount} حاوية)</td>
+            <td>${fmtNum(shp.processedWeightTon, 2)} طن (${fmtNum(shp.processedLogsM3, 3)} م³)</td>
+            <td><strong>${shp.actualSoldScrapKg > 0 ? `${fmtNum(shp.actualSoldScrapKg, 0)} كجم` : '—'}</strong></td>
+            <td><strong>${shp.actualSoldScrapTon > 0 ? `${fmtNum(shp.actualSoldScrapTon, 3)} طن` : '—'}</strong></td>
+            <td style="font-weight:900;color:#dc2626;">${fmtNum(shp.actualSoldScrapPct, 2)}%</td>
+            ${showScrapSaleMoney ? `<td><strong>${shp.actualSoldScrapAmountEgp > 0 ? fmtMoney(shp.actualSoldScrapAmountEgp) : '—'}</strong></td>` : ''}
+          </tr>
+        `).join('')}
+      </tbody>
+      <tfoot>
+        <tr style="background:#e2e8f0;font-weight:900;">
+          <td colspan="2">الإجمالي العام (${actualSales.allShipments.length} رسالة)</td>
+          <td>${fmtNum(actualSales.totalOperatedLogsTon, 2)} طن</td>
+          <td>${fmtNum(actualSales.totalKg, 0)} كجم</td>
+          <td>${fmtNum(actualSales.totalTon, 3)} طن</td>
+          <td style="color:#dc2626;">${fmtNum(actualSales.overallActualScrapPct, 2)}%</td>
+          ${showScrapSaleMoney ? `<td>${fmtMoney(actualSales.totalAmount)}</td>` : ''}
+        </tr>
+      </tfoot>
+    </table>
+  ` : '';
+
   const salesTableHtml = `
-    <h3 style="margin:6px 0 8px 0;color:#15803d;">1️⃣ الهالك والقصاقيص الفعلية الصادرة والمباعة (من عهدة وتسوية المدير الإداري — ${actualSales.count} حركة):</h3>
+    <h3 style="margin:14px 0 8px 0;color:#15803d;">2️⃣ كشف حركات بيع الهوالك والقصاقيص الفعلية (من عهدة وتسوية المدير الإداري — ${actualSales.count} حركة):</h3>
     <table class="pdf-report-table">
       <thead>
         <tr>
           <th>#</th>
           <th>التاريخ</th>
+          <th>الرسالة</th>
           <th>البيان / المشتري</th>
           <th>الوزن (كجم)</th>
           <th>الوزن (طن)</th>
@@ -23346,11 +23463,12 @@ function printScrapReportPdf() {
       </thead>
       <tbody>
         ${actualSales.sales.length === 0 ? `
-          <tr><td colspan="${showScrapSaleMoney ? 8 : 6}">لا توجد مبيعات هوالك مسجلة حالياً</td></tr>
+          <tr><td colspan="${showScrapSaleMoney ? 9 : 7}">لا توجد مبيعات هوالك مسجلة حالياً</td></tr>
         ` : actualSales.sales.map((tx, idx) => `
           <tr>
             <td>${idx + 1}</td>
             <td><strong>${tx.date || '—'}</strong></td>
+            <td><small>${tx.matchedShipmentLabel}</small></td>
             <td><strong>${tx.categoryLabel || 'بيع هوالك وقصاقيص'}</strong>${tx.notes ? ` — ${tx.notes}` : ''}</td>
             <td><strong>${tx.weightKg > 0 ? `${fmtNum(tx.weightKg, 0)} كجم` : '—'}</strong></td>
             <td><strong>${tx.weightTon > 0 ? `${fmtNum(tx.weightTon, 3)} طن` : '—'}</strong></td>
@@ -23365,7 +23483,7 @@ function printScrapReportPdf() {
       ${actualSales.sales.length > 0 ? `
         <tfoot>
           <tr style="background:#dcfce7;font-weight:900;">
-            <td colspan="3">الإجمالي الفعلي للهالك المباع (${actualSales.count} حركة)</td>
+            <td colspan="4">الإجمالي الفعلي للهالك المباع (${actualSales.count} حركة)</td>
             <td>${fmtNum(actualSales.totalKg, 0)} كجم</td>
             <td>${fmtNum(actualSales.totalTon, 3)} طن</td>
             ${showScrapSaleMoney ? `
@@ -23379,39 +23497,10 @@ function printScrapReportPdf() {
     </table>
   `;
 
-  const stockTableHtml = items.length > 0 ? `
-    <h3 style="margin:14px 0 8px 0;">2️⃣ أرصدة مخزن الهالك المتاحة حالياً بالمصنع (${items.length} صنف):</h3>
-    <table class="pdf-report-table">
-      <thead>
-        <tr>
-          <th>الكود</th>
-          <th>نوع الهالك / المخلفات</th>
-          <th>المصدر</th>
-          <th>الكمية المتاحة</th>
-          <th>الوحدة</th>
-          ${showPrices ? '<th>السعر التقديري للوحدة</th><th>القيمة التقديرية</th>' : ''}
-        </tr>
-      </thead>
-      <tbody>
-        ${items.map(sc => `
-          <tr>
-            <td><strong>${sc.code}</strong></td>
-            <td><strong>${sc.name}</strong></td>
-            <td>${sc.source || sc.woodTypeName || '-'}</td>
-            <td><strong>${fmtNum(sc.quantity, 2)}</strong></td>
-            <td>${sc.unit}</td>
-            ${showPrices ? `<td>${fmtMoney(sc.estimatedUnitPrice || sc.estimatedPricePerUnit)}</td><td><strong>${fmtMoney(Number(sc.quantity || 0) * Number(sc.estimatedUnitPrice || sc.estimatedPricePerUnit || 0))}</strong></td>` : ''}
-          </tr>
-        `).join('')}
-      </tbody>
-    </table>
-  ` : '';
+  const subtitle = `الهالك الفعلي المباع: ${fmtNum(actualSales.totalTon, 3)} طن (${fmtNum(actualSales.totalKg, 0)} كجم) | نسبة الهالك الفعلي: ${fmtNum(actualSales.overallActualScrapPct, 2)}%` +
+    (showScrapSaleMoney ? ` | إجمالي المبيعات: ${fmtMoney(actualSales.totalAmount)}` : '');
 
-  const subtitle = `الهالك الفعلي المباع: ${fmtNum(actualSales.totalTon, 3)} طن (${fmtNum(actualSales.totalKg, 0)} كجم) في ${actualSales.count} حركة` +
-    (showScrapSaleMoney ? ` | إجمالي المبيعات: ${fmtMoney(actualSales.totalAmount)}` : '') +
-    (items.length > 0 ? ` | أرصدة متاحة بالمخزن: ${items.length} صنف` : '');
-
-  triggerOfficialReportPdf('♻️ تقرير مخزن الهالك والقصاقيص الفعلية الصادرة والمباعة', subtitle, salesTableHtml + stockTableHtml, false);
+  triggerOfficialReportPdf('♻️ تقرير مخزن الهالك ونسبة الهالك الفعلي للرسائل', subtitle, perShipmentTableHtml + salesTableHtml, false);
 }
 
 function printSparePartsReportPdf() {
@@ -27801,6 +27890,7 @@ function renderLogContainersAndSerialsSection() {
     totalExpectedVanishedTon += cm.expectedVanishedTon;
     totalExpectedFinishedM3 += cm.expectedFinishedM3;
   }
+  const actualScrapOverall = getActualAdminScrapSalesSummary();
 
   // Filter logs ONLY inside the selected shipment (or selected container within this shipment)
   const q = normalizeArabicAiText(logSerialSearchQuery || '').trim().toLowerCase();
@@ -27886,12 +27976,14 @@ function renderLogContainersAndSerialsSection() {
           <div style="font-weight:900;font-size:1.03rem;color:#0284c7;">${fmtNum(processedLogs.length, 0)} جذع مُشغّل</div>
           <small style="font-weight:700;">تكعيب مُشغّل: ${fmtNum(processedVolM3, 4)} م³</small>
         </div>
-        <div style="background:var(--bg-card);padding:11px;border-radius:10px;border-right:4px solid #d97706;box-shadow:0 2px 5px rgba(0,0,0,0.04);cursor:pointer;" onclick="openContainerShipmentYieldWindowModal()">
-          <small style="color:var(--text-muted);">⚖️ المتوقع (قشرة + هالك 50%)</small>
-          <div style="font-weight:900;font-size:0.84rem;color:#b45309;line-height:1.38;">
-            قشرة متوقعة: <strong>${fmtNum(totalExpectedFinishedM3, 3)} م³</strong><br/>
-            <span style="color:var(--danger);">♻️ هالك فعلي: ${fmtNum(totalExpectedScrapTon, 3)} طن</span> | <span style="color:#64748b;">🔥 منعدم: ${fmtNum(totalExpectedVanishedTon, 3)} طن</span>
+        <div style="background:var(--bg-card);padding:11px;border-radius:10px;border-right:4px solid #dc2626;box-shadow:0 2px 5px rgba(0,0,0,0.04);cursor:pointer;" onclick="openContainerShipmentYieldWindowModal()">
+          <small style="color:var(--text-muted);font-weight:800;">♻️ الهالك الفعلي المباع (من مبيعات الإداري)</small>
+          <div style="font-weight:900;font-size:0.95rem;color:#dc2626;line-height:1.38;">
+            ${fmtNum(actualScrapOverall.totalTon, 3)} طن <small style="color:var(--primary);">(${fmtNum(actualScrapOverall.totalKg, 0)} كجم)</small>
           </div>
+          <small style="color:#b91c1c;font-weight:900;">
+            نسبة الهالك الفعلي: <strong>${fmtNum(actualScrapOverall.overallActualScrapPct, 2)}%</strong> (${actualScrapOverall.count} نقلة)
+          </small>
         </div>
       </div>
 
@@ -27930,6 +28022,12 @@ function renderLogContainersAndSerialsSection() {
                   </div>
                   ${shp.firstLogProcessedDate && shp.lastLogProcessedDate && shp.lastLogProcessedDate !== shp.firstLogProcessedDate ? `
                     <div style="font-size:0.74rem;color:#5b21b6;font-weight:800;margin-top:3px;">🔄 آخر تشغيل تلقائي: ${shp.lastLogProcessedDate}</div>
+                  ` : ''}
+                  ${shp.actualSoldScrapTon > 0 ? `
+                    <div style="margin-top:5px;padding:4px 7px;background:rgba(220,38,38,0.08);border-radius:6px;font-size:0.74rem;color:#b91c1c;font-weight:900;display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+                      <span>♻️ هالك فعلي مباع: ${fmtNum(shp.actualSoldScrapTon, 3)} طن (${fmtNum(shp.actualSoldScrapKg, 0)} كجم)</span>
+                      <span>نسبة: ${fmtNum(shp.actualSoldScrapPct, 2)}%</span>
+                    </div>
                   ` : ''}
                   ${showLogCosts ? `
                     <div style="margin-top:6px;padding-top:6px;border-top:1px dashed rgba(5,150,105,0.45);font-size:0.76rem;">
@@ -27992,6 +28090,7 @@ function renderLogContainersAndSerialsSection() {
                 <span>📅 تاريخ دخول الرسالة: <strong style="color:var(--primary);">${selectedShipment.arrivalDate || '—'}</strong></span>
                 <span>⚙️ تاريخ بدء التشغيل التلقائي: <strong style="color:#5b21b6;">${selectedShipment.firstLogProcessedDate || 'لم يبدأ بعد'}</strong></span>
                 <span>🔄 آخر تاريخ تشغيل: <strong style="color:#0284c7;">${selectedShipment.lastLogProcessedDate || '—'}</strong></span>
+                <span>♻️ الهالك الفعلي المباع: <strong style="color:#dc2626;">${fmtNum(selectedShipment.actualSoldScrapTon, 3)} طن (${fmtNum(selectedShipment.actualSoldScrapKg, 0)} كجم) — نسبة ${fmtNum(selectedShipment.actualSoldScrapPct, 2)}%</strong></span>
                 ${showLogCosts ? (selectedShipment.isEntryCostApprovedEgp ? `
                   <span style="color:#047857;">✅ إجمالي تكلفة الدخول المعتمدة (ج.م): <strong>${fmtMoney(selectedShipment.approvedTotalEntryCostEgp)}</strong> (${fmtMoney(selectedShipment.rawPurchaseCostPerM3Egp)}/م³)</span>
                 ` : `
@@ -30781,9 +30880,6 @@ function openContainerShipmentYieldWindowModal(preselectContainerId = '') {
 
         <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-top:14px;">
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button type="button" class="btn btn-accent" style="font-weight:900;" onclick="transferShipmentBatchScrapToWarehouse()">
-              ♻️ ترحيل الهالك الفعلي فقط (50% من الفرق) إلى مخزن الهالك الآن
-            </button>
             <button type="button" class="btn btn-outline" style="font-weight:800;" onclick="printShipmentYieldAnalysisReportPdf()">
               🖨️ طباعة تقرير تصافي وهالك الرسالة المجمعة PDF
             </button>
@@ -30904,14 +31000,47 @@ function computeShipmentBatchYieldMetrics() {
   const totalLossTon = +(totalLossM3 * avgDensityTonPerM3).toFixed(3);
   const totalLossPct = +Math.max(0, 100 - netYieldPct).toFixed(2);
 
-  // Domain Rule: 50% of non-yield difference is Actual Recoverable Scrap, 50% is Vanished Loss (Shrinkage + Burned Outer Bark/Kalaf)
-  const actualScrapPct = +(totalLossPct * 0.5).toFixed(2);
-  const actualScrapM3 = +(totalLossM3 * 0.5).toFixed(4);
-  const actualScrapTon = +(actualScrapM3 * avgDensityTonPerM3).toFixed(3);
+  // Pull Actual Sold Scrap Weight & Value from Admin Manager's scrap sales matched to the selected shipment(s)
+  const allLogicalShps = getLogicalLogShipmentsList();
+  const selCidSet = new Set(shipmentYieldSelectedContainerIds);
+  let actualSoldScrapKg = 0;
+  let actualSoldScrapTon = 0;
+  let actualSoldScrapAmountEgp = 0;
+  let actualSoldScrapCount = 0;
+  for (const shp of allLogicalShps) {
+    const matchedCount = shp.containerIds.filter(cid => selCidSet.has(cid)).length;
+    if (matchedCount === 0) continue;
+    const shareRatio = shp.containersCount > 0 ? (matchedCount / shp.containersCount) : 1;
+    actualSoldScrapKg += Number(shp.actualSoldScrapKg || 0) * shareRatio;
+    actualSoldScrapTon += Number(shp.actualSoldScrapTon || 0) * shareRatio;
+    actualSoldScrapAmountEgp += Number(shp.actualSoldScrapAmountEgp || 0) * shareRatio;
+    actualSoldScrapCount += Number(shp.actualSoldScrapCount || 0);
+  }
+  actualSoldScrapKg = +actualSoldScrapKg.toFixed(2);
+  actualSoldScrapTon = +actualSoldScrapTon.toFixed(3);
+  actualSoldScrapAmountEgp = +actualSoldScrapAmountEgp.toFixed(2);
+  const actualScrapDenomTon = processedWeightTon > 0 ? processedWeightTon : baseRawTon;
+  const actualSoldScrapPct = (actualScrapDenomTon > 0 && actualSoldScrapTon > 0)
+    ? +((actualSoldScrapTon / actualScrapDenomTon) * 100).toFixed(2)
+    : 0;
 
-  const vanishedLossPct = +(totalLossPct * 0.5).toFixed(2);
-  const vanishedLossM3 = +(totalLossM3 * 0.5).toFixed(4);
-  const vanishedLossTon = +(vanishedLossM3 * avgDensityTonPerM3).toFixed(3);
+  // Theoretical reference vs Actual Sold Scrap (when actual sold scrap exists, use it as the official actual scrap!)
+  const theoreticalScrapPct = +(totalLossPct * 0.5).toFixed(2);
+  const theoreticalScrapM3 = +(totalLossM3 * 0.5).toFixed(4);
+  const theoreticalScrapTon = +(theoreticalScrapM3 * avgDensityTonPerM3).toFixed(3);
+
+  const hasActualSoldScrap = actualSoldScrapTon > 0;
+  const actualScrapTon = hasActualSoldScrap ? actualSoldScrapTon : theoreticalScrapTon;
+  const actualScrapPct = hasActualSoldScrap ? actualSoldScrapPct : theoreticalScrapPct;
+  const actualScrapM3 = avgDensityTonPerM3 > 0 ? +(actualScrapTon / avgDensityTonPerM3).toFixed(4) : theoreticalScrapM3;
+
+  const vanishedLossTon = hasActualSoldScrap
+    ? +Math.max(0, totalLossTon - actualSoldScrapTon).toFixed(3)
+    : +(totalLossM3 * 0.5 * avgDensityTonPerM3).toFixed(3);
+  const vanishedLossM3 = avgDensityTonPerM3 > 0 ? +(vanishedLossTon / avgDensityTonPerM3).toFixed(4) : +(totalLossM3 * 0.5).toFixed(4);
+  const vanishedLossPct = hasActualSoldScrap
+    ? +Math.max(0, totalLossPct - actualSoldScrapPct).toFixed(2)
+    : +(totalLossPct * 0.5).toFixed(2);
 
   return {
     containers,
@@ -30935,6 +31064,14 @@ function computeShipmentBatchYieldMetrics() {
     totalLossM3,
     totalLossTon,
     totalLossPct,
+    hasActualSoldScrap,
+    actualSoldScrapKg,
+    actualSoldScrapTon,
+    actualSoldScrapPct,
+    actualSoldScrapAmountEgp,
+    actualSoldScrapCount,
+    theoreticalScrapPct,
+    theoreticalScrapTon,
     actualScrapPct,
     actualScrapM3,
     actualScrapTon,
@@ -30974,13 +31111,14 @@ function recalcShipmentYieldAnalyzerLive() {
       </div>
 
       <div style="background:rgba(220,38,38,0.07);padding:12px;border-radius:12px;border:2px solid #dc2626;">
-        <small style="color:#b91c1c;font-weight:900;">♻️ 2. الهالك الفعلي فقط (نصف الفرق 50%)</small>
+        <small style="color:#b91c1c;font-weight:900;">♻️ 2. ${m.hasActualSoldScrap ? 'الهالك الفعلي المباع (من مبيعات المدير الإداري ✅)' : 'الهالك التقديري (بانتظار تسجيل مبيعات الهوالك)'}</small>
         <div style="font-weight:900;font-size:1.2rem;color:#dc2626;margin-top:2px;">
-          ${fmtNum(m.actualScrapPct, 1)}% (${fmtNum(m.actualScrapTon, 3)} طن)
+          ${fmtNum(m.actualScrapPct, 2)}% (${fmtNum(m.actualScrapTon, 3)} طن)
         </div>
         <small style="font-weight:800;color:#b91c1c;">
-          تكعيب الهالك الفعلي: <strong>${fmtNum(m.actualScrapM3, 3)} م³</strong><br/>
-          (نصف إجمالي الفاقد البالغ ${fmtNum(m.totalLossPct, 1)}%)
+          ${m.hasActualSoldScrap
+            ? `الوزن المباع فعلياً: <strong>${fmtNum(m.actualSoldScrapKg, 0)} كجم</strong> (${m.actualSoldScrapCount} حركة)${(canSeeFinancialPrices() || canAccessAdminCustodyWindow(currentUser)) ? `<br/>إجمالي البيع: <strong>${fmtMoney(m.actualSoldScrapAmountEgp)}</strong>` : ''}`
+            : `تكعيب تقديري: <strong>${fmtNum(m.actualScrapM3, 3)} م³</strong> (مرجعي 50% من الفاقد)`}
         </small>
       </div>
 
@@ -35583,10 +35721,15 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                     </select>
                   </div>
                   <div class="form-group" style="margin:0;">
-                    <label style="font-weight:800;">خصم الكمية من مخزن الهالك (اختياري)</label>
-                    <select id="adm-scr-item-id" class="form-control" style="font-weight:700;">
-                      <option value="">-- بدون خصم من صنف محدد / بيع مباشر --</option>
-                      ${scrapStockItems.filter(sc => Number(sc.quantity || 0) > 0).map(sc => `<option value="${sc.id}">${sc.name} (المتاح: ${fmtNum(sc.quantity, 3)} ${sc.unit || 'طن'})</option>`).join('')}
+                    <label style="font-weight:800;">🚢 تابعة لرسالة الجذوع (لحساب نسبة الهالك الفعلي)</label>
+                    <select id="adm-scr-shipment-key" class="form-control" style="font-weight:800;border-color:#0f766e;">
+                      ${(() => {
+                        const allShps = typeof getLogicalLogShipmentsList === 'function' ? getLogicalLogShipmentsList() : [];
+                        const defShp = allShps.find(s => s.isStarted && !s.isProductionClosed) || allShps.find(s => s.isStarted) || allShps[0];
+                        return allShps.length === 0
+                          ? `<option value="">-- الرسالة الحالية --</option>`
+                          : allShps.map((s, idx) => `<option value="${s.shipmentKey}" ${defShp && defShp.shipmentKey === s.shipmentKey ? 'selected' : ''}>رسالة #${idx + 1}: ${s.supplierName} (${s.containersCount} حاوية)</option>`).join('');
+                      })()}
                     </select>
                   </div>
                   <div class="form-group" style="margin:0;">
@@ -36548,7 +36691,11 @@ function submitAdminScrapOrFirewoodForm(e) {
   if (e) e.preventDefault();
   if (!canEditAdminCustodyRecords(currentUser)) return;
   const opType = document.getElementById('adm-scr-type')?.value || 'scrap_sale';
-  const scrapItemId = document.getElementById('adm-scr-item-id')?.value || '';
+  const shipmentKey = (document.getElementById('adm-scr-shipment-key')?.value || '').trim();
+  const matchedShp = shipmentKey && typeof getLogicalLogShipmentsList === 'function'
+    ? getLogicalLogShipmentsList().find(s => s.shipmentKey === shipmentKey)
+    : null;
+  const shipmentLabel = matchedShp ? `${matchedShp.supplierName} (${matchedShp.containersCount} حاوية)` : '';
   const rawQty = Math.max(0, Number(document.getElementById('adm-scr-qty')?.value || 0));
   const weightUnit = document.getElementById('adm-scr-unit')?.value || 'kg';
   const qtyKg = weightUnit === 'kg' ? +rawQty.toFixed(2) : +(rawQty * 1000).toFixed(2);
@@ -36566,16 +36713,6 @@ function submitAdminScrapOrFirewoodForm(e) {
     : '1️⃣ شراء خشب حريق للغلاية';
   const now = getMonotonicIso();
 
-  // Deduct from scrap warehouse if scrapItemId selected
-  if (!isBuy && scrapItemId && qtyTon > 0) {
-    const scItem = (state?.scrapItems || []).find(s => s.id === scrapItemId);
-    if (scItem) {
-      const deductAmt = String(scItem.unit || '').includes('كجم') || String(scItem.unit || '').includes('كيلو') ? qtyKg : qtyTon;
-      scItem.quantity = +Math.max(0, Number(scItem.quantity || 0) - deductAmt).toFixed(3);
-      scItem.updatedAt = now;
-    }
-  }
-
   state.adminCustodyTransactions = state.adminCustodyTransactions || [];
   state.adminCustodyTransactions.unshift({
     id: uid('admcust'),
@@ -36583,12 +36720,13 @@ function submitAdminScrapOrFirewoodForm(e) {
     direction,
     categoryKey: opType,
     categoryLabel,
+    shipmentKey,
+    shipmentLabel,
     weightUnit,
     quantityKg: qtyKg,
     quantityTon: qtyTon,
     unitPrice,
     unitLabel: weightUnit === 'kg' ? 'كجم' : 'طن',
-    scrapItemId,
     amount: +totalAmount.toFixed(2),
     notes,
     createdBy: currentUser?.name || 'المدير الإداري',
@@ -36597,7 +36735,7 @@ function submitAdminScrapOrFirewoodForm(e) {
     updatedAt: now
   });
 
-  saveState(`${categoryLabel} بمبلغ ${fmtMoney(totalAmount)}${qtyKg > 0 ? ' (الوزن: ' + fmtNum(qtyKg, 0) + ' كجم / ' + fmtNum(qtyTon, 3) + ' طن)' : ''} بواسطة ${currentUser?.name}`);
+  saveState(`${categoryLabel} بمبلغ ${fmtMoney(totalAmount)}${qtyKg > 0 ? ' (الوزن: ' + fmtNum(qtyKg, 0) + ' كجم / ' + fmtNum(qtyTon, 3) + ' طن)' : ''}${shipmentLabel ? ' — ' + shipmentLabel : ''} بواسطة ${currentUser?.name}`);
   openAdminCustodyAndTimesheetWindowModal('scrap_sale', date.slice(0, 7));
 }
 
@@ -39391,6 +39529,75 @@ function getLogicalLogShipmentsList() {
     shp.actualYieldPct = (shp.processedLogsM3 > 0 && shp.producedVeneerM3 > 0)
       ? +((shp.producedVeneerM3 / shp.processedLogsM3) * 100).toFixed(2)
       : 0;
+    shp.actualSoldScrapKg = 0;
+    shp.actualSoldScrapTon = 0;
+    shp.actualSoldScrapAmountEgp = 0;
+    shp.actualSoldScrapCount = 0;
+    shp.actualSoldScrapTxs = [];
+    shp.actualSoldScrapPct = 0;
+  }
+
+  // Attribute ALL Actual Sold Scrap transactions (from Admin Manager custody/settlement) to each shipment
+  const allScrapSaleTxs = (Array.isArray(state?.adminCustodyTransactions) ? state.adminCustodyTransactions : [])
+    .filter(tx => tx && (tx.categoryKey === 'scrap_sale' || tx.categoryKey === 'firewood_sale') && tx.direction === 'in');
+  if (allScrapSaleTxs.length > 0 && shipments.length > 0) {
+    const overlapWeightsByDate = computeShipmentDateOverlapWeights(shipments);
+    const activeFallbackShp = shipments.find(s => s.isStarted && !s.isProductionClosed)
+      || shipments.find(s => s.isStarted)
+      || shipments[0];
+
+    for (const tx of allScrapSaleTxs) {
+      const wInfo = resolveScrapTxWeightKgAndTon(tx);
+      const txAmt = +Math.max(0, Number(tx.amount || 0)).toFixed(2);
+      const txDate = String(tx.date || '').slice(0, 10);
+
+      // Priority 1: Explicit shipmentKey tagged on the scrap sale transaction
+      const explicitShp = tx.shipmentKey ? shipments.find(s => s.shipmentKey === tx.shipmentKey) : null;
+      if (explicitShp) {
+        explicitShp.actualSoldScrapKg = +(explicitShp.actualSoldScrapKg + wInfo.kg).toFixed(2);
+        explicitShp.actualSoldScrapTon = +(explicitShp.actualSoldScrapTon + wInfo.ton).toFixed(3);
+        explicitShp.actualSoldScrapAmountEgp = +(explicitShp.actualSoldScrapAmountEgp + txAmt).toFixed(2);
+        explicitShp.actualSoldScrapCount += 1;
+        explicitShp.actualSoldScrapTxs.push({ ...tx, allocKg: wInfo.kg, allocTon: wInfo.ton, allocAmt: txAmt, weightPct: 100 });
+        continue;
+      }
+
+      // Priority 2: Automatic operating-date match (splits proportionally if 2 shipments overlap on that date)
+      const dateInfo = txDate ? overlapWeightsByDate.get(txDate) : null;
+      if (dateInfo && dateInfo.activeList.length > 0) {
+        for (const s of dateInfo.activeList) {
+          const w = Number(dateInfo.wMap.get(s.shipmentKey) ?? 0);
+          if (w <= 0) continue;
+          const allocKg = +(wInfo.kg * w).toFixed(2);
+          const allocTon = +(wInfo.ton * w).toFixed(3);
+          const allocAmt = +(txAmt * w).toFixed(2);
+          s.actualSoldScrapKg = +(s.actualSoldScrapKg + allocKg).toFixed(2);
+          s.actualSoldScrapTon = +(s.actualSoldScrapTon + allocTon).toFixed(3);
+          s.actualSoldScrapAmountEgp = +(s.actualSoldScrapAmountEgp + allocAmt).toFixed(2);
+          s.actualSoldScrapCount += 1;
+          s.actualSoldScrapTxs.push({ ...tx, allocKg, allocTon, allocAmt, weightPct: +(w * 100).toFixed(1) });
+        }
+        continue;
+      }
+
+      // Priority 3: Nearest started shipment on or before txDate, else active fallback shipment
+      const startedBefore = shipments.filter(s => s.isStarted && (!txDate || s.effectiveStartDate <= txDate));
+      const targetShp = startedBefore.length > 0 ? startedBefore[startedBefore.length - 1] : activeFallbackShp;
+      if (targetShp) {
+        targetShp.actualSoldScrapKg = +(targetShp.actualSoldScrapKg + wInfo.kg).toFixed(2);
+        targetShp.actualSoldScrapTon = +(targetShp.actualSoldScrapTon + wInfo.ton).toFixed(3);
+        targetShp.actualSoldScrapAmountEgp = +(targetShp.actualSoldScrapAmountEgp + txAmt).toFixed(2);
+        targetShp.actualSoldScrapCount += 1;
+        targetShp.actualSoldScrapTxs.push({ ...tx, allocKg: wInfo.kg, allocTon: wInfo.ton, allocAmt: txAmt, weightPct: 100 });
+      }
+    }
+
+    for (const shp of shipments) {
+      const denomTon = shp.processedWeightTon > 0 ? shp.processedWeightTon : shp.totalWeightTon;
+      shp.actualSoldScrapPct = (denomTon > 0 && shp.actualSoldScrapTon > 0)
+        ? +((shp.actualSoldScrapTon / denomTon) * 100).toFixed(2)
+        : 0;
+    }
   }
 
   return shipments;
@@ -39577,7 +39784,9 @@ function computeShipmentDetailedCostingMetrics(shipmentKey, fixedMode = 'prorate
 
       const rawAmt = Math.max(0, Number(tx.amount || 0));
       const allocAmt = +(rawAmt * w).toFixed(2);
-      const rawTon = Math.max(0, Number(tx.quantityTon || 0));
+      const rawTon = (tx.categoryKey === 'scrap_sale' || tx.categoryKey === 'firewood_sale')
+        ? resolveScrapTxWeightKgAndTon(tx).ton
+        : Math.max(0, Number(tx.quantityTon || 0));
       const allocTon = +(rawTon * w).toFixed(3);
 
       if (tx.direction === 'in') {
@@ -40278,7 +40487,7 @@ function openShipmentFullCostingReportModal(shipmentKeyOverride = '', fixedModeO
               الإداري: ${fmtMoney(m.totalAdminOperatingExpensesEgp)}${canSeeConfidential ? ` + الحسابات: ${fmtMoney(m.totalAcctAllocatedExpensesEgp)}` : ''}
             </small>
             ${m.totalScrapSalesDeductedEgp > 0 ? `
-              <small style="color:#16a34a;font-weight:900;">♻️ خُصم بيع هوالك: −${fmtMoney(m.totalScrapSalesDeductedEgp)} (−${fmtMoney(m.scrapSavingsPerVeneerM3)}/م³)</small>
+              <small style="color:#16a34a;font-weight:900;">♻️ خُصم بيع هوالك: −${fmtMoney(m.totalScrapSalesDeductedEgp)} (−${fmtMoney(m.scrapSavingsPerVeneerM3)}/م³)${m.totalScrapSalesTon > 0 ? ` | وزن فعلي: ${fmtNum(m.totalScrapSalesTon, 3)} طن (${fmtNum(shp.actualSoldScrapPct, 2)}%)` : ''}</small>
             ` : ''}
           </div>
 
