@@ -9749,7 +9749,7 @@ function renderProduction() {
           <button id="orders-search-clear-btn" type="button" class="btn btn-sm btn-outline" style="display:${ordersSearchQuery.trim() ? 'inline-flex' : 'none'};" onclick="document.getElementById('orders-search-input').value=''; handleOrdersSearchInput('');">إلغاء البحث</button>
         </div>
         <div class="table-responsive">
-          <table>
+          <table class="orders-main-table ${canSeeFinancialPrices() ? 'cols-6' : 'cols-5'}">
             <thead>
               <tr>
                 <th>رقم الطلبية والتاريخ</th>
@@ -10006,7 +10006,7 @@ function renderApprovals() {
         </div>
       ` : `
         <div class="table-responsive">
-          <table>
+          <table class="approvals-main-table ${canSeeFinancialPrices() ? 'cols-7' : 'cols-6'}">
             <thead>
               <tr>
                 <th>رقم الطلبية</th>
@@ -10337,7 +10337,7 @@ function renderAccounting() {
       </div>
 
       <div class="table-responsive">
-        <table>
+        <table class="clients-main-table">
           <thead>
             <tr>
               <th>الكود</th>
@@ -21700,9 +21700,9 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=137', window.location.href);
+  const urlObj = new URL('./print.html?v=138', window.location.href);
   urlObj.searchParams.set('job', jobId);
-  urlObj.searchParams.set('v', '137');
+  urlObj.searchParams.set('v', '138');
   if (landscape) urlObj.searchParams.set('l', '1');
   if (extraOptions && extraOptions.orderId) {
     urlObj.searchParams.set('orderId', extraOptions.orderId);

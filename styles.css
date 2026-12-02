@@ -491,6 +491,8 @@ body {
   padding: 12px 14px;
   box-shadow: var(--shadow-sm);
   margin-bottom: 14px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .card-header {
@@ -1672,27 +1674,71 @@ body.is-printing-mode #print-area {
   html,
   body,
   .sidebar-nav,
-  .modal-backdrop,
-  .table-responsive,
-  .matrix-wrapper {
+  .modal-backdrop {
     scrollbar-width: none;
     -ms-overflow-style: none;
   }
   html::-webkit-scrollbar,
   body::-webkit-scrollbar,
   .sidebar-nav::-webkit-scrollbar,
-  .modal-backdrop::-webkit-scrollbar,
-  .table-responsive::-webkit-scrollbar,
-  .matrix-wrapper::-webkit-scrollbar {
+  .modal-backdrop::-webkit-scrollbar {
     width: 0;
     height: 0;
     display: none;
+  }
+
+  /* Keep a clean slim horizontal scrollbar ONLY when a table genuinely overflows on small screens */
+  .table-responsive,
+  .matrix-wrapper {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(100, 116, 139, 0.45) transparent;
+    max-width: 100%;
+  }
+  .table-responsive::-webkit-scrollbar,
+  .matrix-wrapper::-webkit-scrollbar {
+    height: 7px;
+    width: 7px;
+  }
+  .table-responsive::-webkit-scrollbar-thumb,
+  .matrix-wrapper::-webkit-scrollbar-thumb {
+    background: rgba(100, 116, 139, 0.45);
+    border-radius: 999px;
+  }
+  .table-responsive::-webkit-scrollbar-track,
+  .matrix-wrapper::-webkit-scrollbar-track {
+    background: transparent;
   }
 
   /* Remove nested inner vertical scrollbars on all tables across the system */
   .table-responsive {
     max-height: none !important;
     overflow-y: visible !important;
+  }
+
+  /* System-wide table overflow guard: allow badges, buttons & text inside table cells to wrap cleanly */
+  table:not(.matrix-table):not(.ts-paper-grid) th {
+    white-space: normal !important;
+    line-height: 1.3;
+  }
+  table:not(.matrix-table):not(.ts-paper-grid) td {
+    overflow-wrap: anywhere;
+    word-wrap: break-word;
+  }
+  table:not(.matrix-table):not(.ts-paper-grid) td .badge {
+    white-space: normal !important;
+    max-width: 100%;
+    text-align: right;
+    line-height: 1.35;
+    flex-shrink: 1;
+    border-radius: 8px;
+  }
+  table:not(.matrix-table):not(.ts-paper-grid) td .btn,
+  table:not(.matrix-table):not(.ts-paper-grid) td .btn-sm {
+    white-space: normal !important;
+    max-width: 100%;
+    line-height: 1.28;
+    flex-shrink: 1;
+    text-align: center;
   }
 
   /* Make all data/workspace modals open Full-Screen edge-to-edge */
@@ -1771,14 +1817,58 @@ body.is-printing-mode #print-area {
   }
   th, td {
     padding: 5px 6px;
-    word-break: normal !important;
-    overflow-wrap: normal !important;
+    word-break: normal;
+    overflow-wrap: anywhere;
     white-space: normal;
   }
   th {
     font-size: 0.74rem;
-    white-space: nowrap;
+    white-space: normal;
   }
+
+  /* Guaranteed 100%-fit proportional column layouts for main wide operational tables (Statement & Actions column ALWAYS visible!) */
+  table.orders-main-table,
+  table.approvals-main-table,
+  table.clients-main-table {
+    table-layout: fixed !important;
+    width: 100% !important;
+  }
+  table.orders-main-table.cols-6 th:nth-child(1) { width: 11%; }
+  table.orders-main-table.cols-6 th:nth-child(2) { width: 12%; }
+  table.orders-main-table.cols-6 th:nth-child(3) { width: 30%; }
+  table.orders-main-table.cols-6 th:nth-child(4) { width: 11%; }
+  table.orders-main-table.cols-6 th:nth-child(5) { width: 16%; }
+  table.orders-main-table.cols-6 th:nth-child(6) { width: 20%; }
+
+  table.orders-main-table.cols-5 th:nth-child(1) { width: 13%; }
+  table.orders-main-table.cols-5 th:nth-child(2) { width: 14%; }
+  table.orders-main-table.cols-5 th:nth-child(3) { width: 34%; }
+  table.orders-main-table.cols-5 th:nth-child(4) { width: 18%; }
+  table.orders-main-table.cols-5 th:nth-child(5) { width: 21%; }
+
+  table.approvals-main-table.cols-7 th:nth-child(1) { width: 10%; }
+  table.approvals-main-table.cols-7 th:nth-child(2) { width: 12%; }
+  table.approvals-main-table.cols-7 th:nth-child(3) { width: 24%; }
+  table.approvals-main-table.cols-7 th:nth-child(4) { width: 11%; }
+  table.approvals-main-table.cols-7 th:nth-child(5) { width: 12%; }
+  table.approvals-main-table.cols-7 th:nth-child(6) { width: 14%; }
+  table.approvals-main-table.cols-7 th:nth-child(7) { width: 17%; }
+
+  table.approvals-main-table.cols-6 th:nth-child(1) { width: 11%; }
+  table.approvals-main-table.cols-6 th:nth-child(2) { width: 13%; }
+  table.approvals-main-table.cols-6 th:nth-child(3) { width: 28%; }
+  table.approvals-main-table.cols-6 th:nth-child(4) { width: 14%; }
+  table.approvals-main-table.cols-6 th:nth-child(5) { width: 15%; }
+  table.approvals-main-table.cols-6 th:nth-child(6) { width: 19%; }
+
+  table.clients-main-table th:nth-child(1) { width: 7%; }
+  table.clients-main-table th:nth-child(2) { width: 15%; }
+  table.clients-main-table th:nth-child(3) { width: 8%; }
+  table.clients-main-table th:nth-child(4) { width: 11%; }
+  table.clients-main-table th:nth-child(5) { width: 12%; }
+  table.clients-main-table th:nth-child(6) { width: 13%; }
+  table.clients-main-table th:nth-child(7) { width: 18%; }
+  table.clients-main-table th:nth-child(8) { width: 16%; }
 }
 
 @media screen and (max-width: 960px) {
