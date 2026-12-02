@@ -1747,13 +1747,16 @@ function normalizeState(s) {
     'users', 'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
     'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
     'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
-    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
+    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
     'auditLogs', 'chatMessages', 'deletedIds', 'undoHistory'
   ];
   for (const k of arrayKeys) {
     if (!Array.isArray(s[k])) {
       s[k] = k === 'users' ? def.users : [];
     }
+  }
+  if (typeof ensureNov1To15TreasurySettlementSeeded === 'function') {
+    ensureNov1To15TreasurySettlementSeeded(s);
   }
   if (s.users.length === 0) s.users = def.users;
   s.restoredIds = (s.restoredIds && typeof s.restoredIds === 'object') ? s.restoredIds : {};
@@ -2520,7 +2523,7 @@ function smartMergeClientState(current, incoming) {
       'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
       'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
       'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
-      'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
+      'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
       'auditLogs', 'chatMessages', 'undoHistory'
     ];
     const cleanedIncoming = {
@@ -2541,7 +2544,7 @@ function smartMergeClientState(current, incoming) {
     'users', 'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
     'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
     'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
-    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
+    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
     'auditLogs', 'chatMessages', 'undoHistory'
   ];
 
@@ -2634,7 +2637,7 @@ function getDefaultInitialState() {
     ],
     pallets: [], rawMaterials: [], logContainers: [], logItems: [], scrapItems: [], spareParts: [], productionOrders: [],
     approvalRequests: [], warehouseMovements: [], salesReturns: [], partners: [], palletMovements: [], financialTransactions: [], checksUnderCollection: [],
-    adminCustodyTransactions: [], adminCustodySettlements: [], accountsManagerExpenses: [], workerRoster: [], managementStaffRoster: [], workerTimesheetEntries: [],
+    adminCustodyTransactions: [], adminCustodySettlements: [], accountsManagerExpenses: [], accountsTreasuryTransactions: [], accountsTreasurySettlements: [], partnerCustodyTransactions: [], partnerCustodySettlements: [], workerRoster: [], managementStaffRoster: [], workerTimesheetEntries: [],
     treasuryBalances: { cashVault: 0, bankAccount: 0, checksUnderCollection: 0 },
     auditLogs: [], chatMessages: [], deletedIds: []
   };
@@ -2942,6 +2945,10 @@ const UNDO_COLLECTION_KEYS = [
   'adminCustodyTransactions',
   'adminCustodySettlements',
   'accountsManagerExpenses',
+  'accountsTreasuryTransactions',
+  'accountsTreasurySettlements',
+  'partnerCustodyTransactions',
+  'partnerCustodySettlements',
   'workerRoster',
   'managementStaffRoster',
   'workerTimesheetEntries',
@@ -2966,6 +2973,10 @@ const UNDO_COLLECTION_LABELS = {
   adminCustodyTransactions: 'عهدة ومبيعات هوالك ومصروفات المدير الإداري',
   adminCustodySettlements: 'محاضر تسويات عهدة المدير الإداري المقفلة',
   accountsManagerExpenses: 'مصروفات مدير الحسابات وجاري الشركاء',
+  accountsTreasuryTransactions: 'حركات تسوية خزينة مدير الحسابات',
+  accountsTreasurySettlements: 'محاضر تسويات خزينة مدير الحسابات',
+  partnerCustodyTransactions: 'حركات عهد الشركاء (م. عبدالمنعم / م. وهدان)',
+  partnerCustodySettlements: 'محاضر تسويات عهد الشركاء',
   workerRoster: 'سجل عمال المصنع',
   managementStaffRoster: 'سجل مرتبات الإدارة',
   workerTimesheetEntries: 'التايم شيت والأجور اليومية والإضافي للعمال',
@@ -5740,6 +5751,16 @@ function openAccountingToolsWindowModal() {
           ` : ''}
 
           ${canEditFin ? `
+            ${typeof canAccessPartnerCustodyWindow === 'function' && canAccessPartnerCustodyWindow(currentUser) ? `
+              <button type="button" class="hub-option-card" onclick="closeModal(); openPartnerCustodyStandaloneModal();">
+                <div class="hub-option-icon" style="background:linear-gradient(135deg,#7c3aed,#5b21b6);">🤝</div>
+                <div class="hub-option-info">
+                  <div class="hub-option-title">تسويات عهد الشركاء (م. عبدالمنعم & م. محمد وهدان)</div>
+                  <div class="hub-option-sub">إدخال فواتير التليفون والإنترنت، تحويلات للإداري أو للبنك أو لجاري الشركاء، والتقفيل والطباعة</div>
+                </div>
+              </button>
+            ` : ''}
+
             <button type="button" class="hub-option-card" onclick="closeModal(); openPalletDepositAccountModal();">
               <div class="hub-option-icon" style="background:linear-gradient(135deg,#7c3aed,#6d28d9);">🛡️</div>
               <div class="hub-option-info">
@@ -10320,6 +10341,11 @@ function renderAccounting() {
               ⏳ أعمار الديون وجدول التحصيل ▾
             </button>
           `}
+          ${typeof canAccessPartnerCustodyWindow === 'function' && canAccessPartnerCustodyWindow(currentUser) ? `
+            <button class="btn" style="background:linear-gradient(135deg,#7c3aed,#5b21b6);color:#fff;font-weight:900;" onclick="openPartnerCustodyStandaloneModal()">
+              👤🤝 تسويات عهد الشركاء (م. عبدالمنعم / م. وهدان)
+            </button>
+          ` : ''}
           ${renderPrintShareHubButtonHtml('acc_all_clients', 'كشف حسابات جميع العملاء وأرصدة البالتات', printAllClientsAccountingReportPdf, '', '', '📤 طباعة ومشاركة كشف العملاء ▾', 'btn btn-outline')}
         </div>
       </div>
@@ -16985,15 +17011,26 @@ function openClientPaymentModal(clientId) {
               <input id="cpay-amount" type="number" step="0.5" min="1" class="form-control" value="${m.netDebt > 0 ? m.netDebt : 10000}" required autofocus style="font-weight:800;border-color:var(--success);" />
             </div>
             <div class="form-group">
-              <label>طريقة الدفع / الخزينة</label>
+              <label>طريقة الدفع / الخزينة (ربط تلقائي بالتسويات)</label>
               <select id="cpay-method" class="form-control" onchange="toggleClientPaymentCheckFields()">
-                <option value="نقدي بالخزينة">💵 نقدي بالخزينة</option>
-                <option value="تحويل بنكي">🏦 تحويل بنكي</option>
+                <option value="نقدي بالخزينة">💵 نقدي بالخزينة (يدخل تسوية مدير الحسابات تلقائياً)</option>
+                <option value="تحويل لم. عبدالمنعم">👤 تحويل / فودافون كاش — م. عبدالمنعم (يدخل عهدة م. عبدالمنعم تلقائياً)</option>
+                <option value="تحويل لم. محمد وهدان">👤 تحويل / فودافون كاش — م. محمد وهدان (يدخل عهدة م. وهدان تلقائياً)</option>
+                <option value="تحويل بنكي">🏦 تحويل بنكي لحساب الشركة</option>
                 <option value="شيك تحت التحصيل">📝 شيك تحت التحصيل (يُضاف للمدفوعات عند التحصيل)</option>
                 <option value="شيك بنكي محصل فوراً">✅ شيك بنكي محصل فوراً</option>
                 <option value="تسوية حسابية">📒 تسوية حسابية</option>
               </select>
             </div>
+            ${m.orders && m.orders.length > 0 ? `
+              <div class="form-group" style="grid-column: 1 / -1;">
+                <label>📋 ربط الدفعة بطلبية محددة للعميل (اختياري — للتطابق في التسوية):</label>
+                <select id="cpay-order-id" class="form-control" style="font-weight:700;">
+                  <option value="">-- دفعة عامة على حساب العميل --</option>
+                  ${m.orders.slice(0, 20).map(o => `<option value="${o.id}">${o.orderNumber} (${o.date}) — صافي: ${fmtMoney(o.netTotalAmount || 0)}</option>`).join('')}
+                </select>
+              </div>
+            ` : ''}
 
             <div id="cpay-check-extra-fields" style="display:none;grid-column: 1 / -1;background:rgba(245,158,11,0.08);border:1.5px solid #d97706;border-radius:10px;padding:10px 12px;">
               <div style="font-weight:800;color:#b45309;font-size:0.82rem;margin-bottom:8px;">
@@ -17114,7 +17151,9 @@ function submitClientPayment(e, clientId) {
           ? 'إشعار خصم / مستحقات للعميل'
           : 'سند تحصيل دفعة من عميل';
 
-    state.financialTransactions.unshift({
+    const selectedOrderId = (document.getElementById('cpay-order-id')?.value || '').trim();
+    const linkedOrderObj = selectedOrderId ? (state.productionOrders || []).find(o => o && o.id === selectedOrderId) : null;
+    const newFinTx = {
       id: uid('fin'),
       voucherNo: vchNo,
       date: opDate,
@@ -17123,6 +17162,8 @@ function submitClientPayment(e, clientId) {
       typeLabel: finalTypeLabel,
       partnerId: pt.id,
       partnerName: pt.name,
+      orderId: linkedOrderObj?.id || '',
+      orderNumber: linkedOrderObj?.orderNumber || '',
       description: notes || (isPalletDeposit ? `تأمين بالتات - العميل ${pt.name}` : `دفعة محصلة من العميل ${pt.name}`),
       totalAmount: amount,
       paidAmount: amount,
@@ -17131,7 +17172,8 @@ function submitClientPayment(e, clientId) {
       createdBy: currentUser.name,
       approvedBy: currentUser.name,
       updatedAt: now
-    });
+    };
+    state.financialTransactions.unshift(newFinTx);
 
     if (finalType === 'pallet_deposit_refund') {
       if (method.includes('بنك') || method.includes('شيك')) {
@@ -17144,6 +17186,9 @@ function submitClientPayment(e, clientId) {
         state.treasuryBalances.bankAccount = Number(state.treasuryBalances.bankAccount || 0) + amount;
       } else if (method.includes('نقدي')) {
         state.treasuryBalances.cashVault = Number(state.treasuryBalances.cashVault || 0) + amount;
+      }
+      if (typeof autoSyncClientPaymentToTreasuryAndPartnerCustody === 'function') {
+        autoSyncClientPaymentToTreasuryAndPartnerCustody(newFinTx, pt, linkedOrderObj);
       }
     }
   }
@@ -21700,9 +21745,9 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=139', window.location.href);
+  const urlObj = new URL('./print.html?v=140', window.location.href);
   urlObj.searchParams.set('job', jobId);
-  urlObj.searchParams.set('v', '139');
+  urlObj.searchParams.set('v', '140');
   if (landscape) urlObj.searchParams.set('l', '1');
   if (extraOptions && extraOptions.orderId) {
     urlObj.searchParams.set('orderId', extraOptions.orderId);
@@ -35395,6 +35440,36 @@ function computeAccountsManagerAndBreakEvenMetrics(monthFilter = '') {
     }
   }
 
+  // Also include ALL Operating Expenses recorded inside Accounts Manager Treasury Settlements (analysisKey === 'expenses')
+  // AND Operating Expenses paid from Partner Custody Settlements (txType === 'expense_out') so NO Accounts Manager expense is EVER ignored in Break-Even!
+  const allTreasuryExpTxs = (Array.isArray(state?.accountsTreasuryTransactions) ? state.accountsTreasuryTransactions : [])
+    .filter(t => t && t.direction === 'out' && t.analysisKey === 'expenses' && (mStr === 'all' || String(t.date || '').slice(0, 7) === mStr));
+  for (const tx of allTreasuryExpTxs) {
+    const amt = Math.max(0, Number(tx.amount || 0));
+    if (amt <= 0) continue;
+    const catKey = tx.expenseSubCategoryKey || 'general_admin_exp';
+    const catEntry = acctCategoryMap.get(catKey) || acctCategoryMap.get('general_admin_exp');
+    if (catEntry) {
+      catEntry.totalAmount = +(catEntry.totalAmount + amt).toFixed(2);
+      catEntry.count += 1;
+    }
+    totalAcctOperatingExpenses = +(totalAcctOperatingExpenses + amt).toFixed(2);
+  }
+
+  const allPartnerCustExpTxs = (Array.isArray(state?.partnerCustodyTransactions) ? state.partnerCustodyTransactions : [])
+    .filter(t => t && t.direction === 'out' && t.txType === 'expense_out' && (mStr === 'all' || String(t.date || '').slice(0, 7) === mStr));
+  for (const tx of allPartnerCustExpTxs) {
+    const amt = Math.max(0, Number(tx.amount || 0));
+    if (amt <= 0) continue;
+    const catKey = tx.expenseSubCategoryKey || 'telecom_internet';
+    const catEntry = acctCategoryMap.get(catKey) || acctCategoryMap.get('general_admin_exp');
+    if (catEntry) {
+      catEntry.totalAmount = +(catEntry.totalAmount + amt).toFixed(2);
+      catEntry.count += 1;
+    }
+    totalAcctOperatingExpenses = +(totalAcctOperatingExpenses + amt).toFixed(2);
+  }
+
   // Automatic Break-Even Wage Inclusion:
   // If basic_wages has not yet been manually posted for this month, automatically include accrued Management Salaries + Labor Net Payable Salaries
   // so that wages & salaries are ALWAYS included in the Monthly Break-Even calculation!
@@ -38161,6 +38236,15 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
           <button type="button" class="btn ${_acctExpModalSubTab === 'admin_custody_view' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openAccountsManagerBreakEvenWindowModal('admin_custody_view')">
             👁️💼 5️⃣ مراجعة حسابات وعهدة ومبيعات هوالك المدير الإداري
           </button>
+          <button type="button" class="btn ${_acctExpModalSubTab === 'treasury_settlement' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;border-color:#0f766e;" onclick="openAccountsManagerBreakEvenWindowModal('treasury_settlement')">
+            🏦📒 6️⃣ تسوية حركة الخزينة (تسويات مدير الحسابات)
+          </button>
+          <button type="button" class="btn ${_acctExpModalSubTab === 'partner_custody' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;border-color:#7c3aed;" onclick="openAccountsManagerBreakEvenWindowModal('partner_custody')">
+            👤🤝 7️⃣ تسويات عهد الشركاء (م. عبدالمنعم / م. وهدان)
+          </button>
+          <button type="button" class="btn ${_acctExpModalSubTab === 'followup_ledgers' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;border-color:#0284c7;" onclick="openAccountsManagerBreakEvenWindowModal('followup_ledgers')">
+            📊 8️⃣ كشوف المتابعة المستقلة (البنوك / القروض / العملة / الأصول)
+          </button>
         </div>
 
         ${_acctExpModalSubTab === 'breakeven' ? `
@@ -38644,6 +38728,12 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
               </div>
             `;
           })()}
+        ` : _acctExpModalSubTab === 'treasury_settlement' ? `
+          ${typeof renderAccountsTreasurySettlementTabHtml === 'function' ? renderAccountsTreasurySettlementTabHtml() : ''}
+        ` : _acctExpModalSubTab === 'partner_custody' ? `
+          ${typeof renderPartnerCustodyTabHtml === 'function' ? renderPartnerCustodyTabHtml() : ''}
+        ` : _acctExpModalSubTab === 'followup_ledgers' ? `
+          ${typeof renderFollowUpLedgersTabHtml === 'function' ? renderFollowUpLedgersTabHtml() : ''}
         ` : `
           <!-- Tab 5: Full Oversight on Admin Manager's Custody & Scrap Sales -->
           <div style="background:rgba(124,58,237,0.08);border:1.5px solid #7c3aed;border-radius:12px;padding:12px 14px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
