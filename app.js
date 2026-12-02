@@ -21700,9 +21700,9 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=138', window.location.href);
+  const urlObj = new URL('./print.html?v=139', window.location.href);
   urlObj.searchParams.set('job', jobId);
-  urlObj.searchParams.set('v', '138');
+  urlObj.searchParams.set('v', '139');
   if (landscape) urlObj.searchParams.set('l', '1');
   if (extraOptions && extraOptions.orderId) {
     urlObj.searchParams.set('orderId', extraOptions.orderId);
@@ -37559,34 +37559,49 @@ function printDailyPaperTimesheetPdf(dateStr = '') {
   ensureDefaultWorkersAndManagementRosterSeeded();
   const dayName = getArabicDayNameFromDate(dStr);
   const rows = (state?.workerTimesheetEntries || []).filter(ts => ts && ts.date === dStr);
+  const activeWorkers = (state?.workerRoster || []).filter(w => w && w.active !== false);
 
   // Format date as YYYY / MM / DD matching the paper header
   const formattedDate = dStr.replace(/-/g, ' / ');
 
-  const minPaperRows = Math.max(14, rows.length);
+  // If no entries saved for this date yet, pre-fill active workers' codes & names with blank shift/signature/notes cells ready for handwritten use!
+  const effectiveRows = rows.length > 0
+    ? rows
+    : activeWorkers.map(w => ({
+        workerCode: w.code || '',
+        workerName: w.name || '',
+        shifts: {},
+        attendanceStatus: 'present',
+        _isBlankTemplateRow: true
+      }));
+
+  const minPaperRows = Math.max(14, effectiveRows.length);
   let tableRowsHtml = '';
   for (let i = 0; i < minPaperRows; i++) {
-    const ts = rows[i];
+    const ts = effectiveRows[i];
     if (!ts) {
       tableRowsHtml += `
-        <tr style="height:28px;">
+        <tr style="height:32px;">
           <td style="border:1.5px solid #0f172a;font-weight:900;">${i + 1}</td>
           <td style="border:1.5px solid #0f172a;"></td>
           <td style="border:1.5px solid #0f172a;"></td>
-          ${TIMESHEET_DEPARTMENTS.map(d => `<td style="border:1.5px solid #0f172a;border-right:2px solid ${d.borderClr};background:${d.cellBg};">—</td><td style="border:1.5px solid #0f172a;background:${d.cellBg};">—</td>`).join('')}
-          <td style="border:1.5px solid #0f172a;background:#eef2ff;"></td>
-          <td style="border:1.5px solid #0f172a;background:#f8fafc;"></td>
+          ${TIMESHEET_DEPARTMENTS.map(d => `<td style="border:1.5px solid #0f172a;border-right:2px solid ${d.borderClr};background:${d.cellBg};"></td><td style="border:1.5px solid #0f172a;background:${d.cellBg};"></td>`).join('')}
+          <td style="border:1.5px solid #0f172a;background:#ffffff;"></td>
+          <td style="border:1.5px solid #0f172a;background:#ffffff;"></td>
         </tr>
       `;
     } else {
       const shMap = ts.shifts || {};
       const isAbs = ts.attendanceStatus === 'absent';
       tableRowsHtml += `
-        <tr style="height:28px;">
+        <tr style="height:32px;">
           <td style="border:1.5px solid #0f172a;font-weight:900;background:#e2e8f0;">${i + 1}</td>
           <td style="border:1.5px solid #0f172a;font-weight:900;background:#f1f5f9;">${ts.workerCode || ''}</td>
           <td style="border:1.5px solid #0f172a;font-weight:900;text-align:right;padding:4px 8px;">${ts.workerName || ''}</td>
           ${TIMESHEET_DEPARTMENTS.map(d => {
+            if (ts._isBlankTemplateRow) {
+              return `<td style="border:1.5px solid #0f172a;border-right:2px solid ${d.borderClr};background:${d.cellBg};"></td><td style="border:1.5px solid #0f172a;background:${d.cellBg};"></td>`;
+            }
             const sh = shMap[d.key];
             if (isAbs && d.key === 'driver') {
               return `<td style="border:1.5px solid #0f172a;border-right:2px solid ${d.borderClr};background:${d.cellBg};color:#dc2626;font-weight:900;">غ</td><td style="border:1.5px solid #0f172a;background:${d.cellBg};color:#dc2626;font-weight:900;">غ</td>`;
@@ -37595,15 +37610,8 @@ function printDailyPaperTimesheetPdf(dateStr = '') {
             const tTxt = (sh && sh.to) ? `${sh.to} ${/[صم]/.test(String(sh.to)) ? '' : (sh.toPeriod || 'م')}`.trim() : '—';
             return `<td style="border:1.5px solid #0f172a;border-right:2px solid ${d.borderClr};background:${d.cellBg};font-weight:900;">${fTxt}</td><td style="border:1.5px solid #0f172a;background:${d.cellBg};font-weight:900;">${tTxt}</td>`;
           }).join('')}
-          <td style="border:1.5px solid #0f172a;font-weight:900;background:#eef2ff;">
-            ${ts.penaltyDays > 0 ? `خصم ${ts.penaltyDays} يوم` : isAbs ? 'غ' : (ts.signatureText || ts.workerName)}
-          </td>
-          <td style="border:1.5px solid #0f172a;font-size:11px;background:#f8fafc;">
-            ${!isAbs ? `${fmtNum(ts.totalWorkedHours || 0, 1)} س` : 'غياب'}
-            ${ts.overtimeHours > 0 ? ` (+${fmtNum(ts.overtimeHours, 1)} س إضافي = ${fmtMoney(ts.overtimeAmount)})` : ''}
-            ${ts.shortageHours > 0 && !isAbs ? ` (−${fmtNum(ts.shortageHours, 1)} س نقص)` : ''}
-            ${ts.notes ? ' — ' + ts.notes : ''}
-          </td>
+          <td style="border:1.5px solid #0f172a;background:#ffffff;"></td>
+          <td style="border:1.5px solid #0f172a;background:#ffffff;"></td>
         </tr>
       `;
     }
@@ -37611,7 +37619,9 @@ function printDailyPaperTimesheetPdf(dateStr = '') {
 
   triggerOfficialReportPdf(
     `📋 كشف حضور وانصراف وتايم شيت العمالة اليومي — اليوم/ ${dayName} — التاريخ/ ${formattedDate}`,
-    `عدد العمال المسجلين باليوم: ${rows.length} عامل | إجمالي ساعات الإضافي لليوم: ${fmtNum(rows.reduce((s, r) => s + Number(r.overtimeHours || 0), 0), 1)} ساعة | إجمالي قيمة إضافي اليوم: ${fmtMoney(rows.reduce((s, r) => s + Number(r.overtimeAmount || 0), 0))}`,
+    rows.length > 0
+      ? `عدد العمال المسجلين باليوم: ${rows.length} عامل | إجمالي ساعات الإضافي لليوم: ${fmtNum(rows.reduce((s, r) => s + Number(r.overtimeHours || 0), 0), 1)} ساعة | إجمالي قيمة إضافي اليوم: ${fmtMoney(rows.reduce((s, r) => s + Number(r.overtimeAmount || 0), 0))}`
+      : `كشف التايم شيت اليومي الجاهز للتوقيع اليدوي والملاحظات — العمالة النشطة: ${activeWorkers.length} عامل`,
     `
       <div style="display:flex;justify-content:space-between;align-items:center;font-weight:900;font-size:15px;margin-bottom:10px;padding:6px 12px;border:2px solid #0f172a;border-radius:8px;background:#f8fafc;">
         <div>اليوم / <span style="font-size:17px;color:#0369a1;">${dayName}</span></div>
@@ -37620,15 +37630,15 @@ function printDailyPaperTimesheetPdf(dateStr = '') {
       <table class="pdf-report-table" style="border-collapse:collapse;width:100%;text-align:center;border:2px solid #0f172a;">
         <thead>
           <tr style="background:#e2e8f0;color:#0f172a;">
-            <th rowspan="2" style="border:1.5px solid #0f172a;width:32px;background:#cbd5e1;">م</th>
-            <th rowspan="2" style="border:1.5px solid #0f172a;width:58px;background:#e2e8f0;">الكود</th>
-            <th rowspan="2" style="border:1.5px solid #0f172a;min-width:140px;background:#f1f5f9;">الاسم</th>
+            <th rowspan="2" style="border:1.5px solid #0f172a;width:30px;background:#cbd5e1;">م</th>
+            <th rowspan="2" style="border:1.5px solid #0f172a;width:54px;background:#e2e8f0;">الكود</th>
+            <th rowspan="2" style="border:1.5px solid #0f172a;min-width:135px;background:#f1f5f9;">الاسم</th>
             ${TIMESHEET_DEPARTMENTS.map(d => `<th colspan="2" style="border:1.5px solid #0f172a;border-right:2px solid ${d.borderClr};background:${d.hdrBg};color:${d.hdrText};">${d.label}</th>`).join('')}
-            <th rowspan="2" style="border:1.5px solid #0f172a;width:95px;background:#c7d2fe;color:#312e81;">توقيع</th>
-            <th rowspan="2" style="border:1.5px solid #0f172a;width:135px;background:#e2e8f0;">ملاحظات</th>
+            <th rowspan="2" style="border:1.5px solid #0f172a;width:110px;background:#c7d2fe;color:#312e81;">التوقيع</th>
+            <th rowspan="2" style="border:1.5px solid #0f172a;width:165px;background:#e2e8f0;">ملاحظات</th>
           </tr>
           <tr style="background:#f1f5f9;color:#0f172a;">
-            ${TIMESHEET_DEPARTMENTS.map(d => `<th style="border:1.5px solid #0f172a;border-right:2px solid ${d.borderClr};width:44px;background:${d.subBg};color:${d.hdrText};">من</th><th style="border:1.5px solid #0f172a;width:44px;background:${d.subBg};color:${d.hdrText};">إلى</th>`).join('')}
+            ${TIMESHEET_DEPARTMENTS.map(d => `<th style="border:1.5px solid #0f172a;border-right:2px solid ${d.borderClr};width:42px;background:${d.subBg};color:${d.hdrText};">من</th><th style="border:1.5px solid #0f172a;width:42px;background:${d.subBg};color:${d.hdrText};">إلى</th>`).join('')}
           </tr>
         </thead>
         <tbody>
