@@ -130,6 +130,12 @@ function buildMasterBackupSectionHtml(sectionKey, ctx) {
 
   const wrapSection = (secTitle, secSub, innerHtml) => `
     <div class="pdf-report-wrap" dir="rtl" style="direction:rtl;text-align:right;font-family:'Cairo','Segoe UI',Tahoma,Arial,sans-serif;background:#fff;color:#000;border:2px solid #0f172a;border-radius:8px;padding:10px 12px;">
+      <style>
+        .pdf-report-wrap h3 { margin: 8px 0 4px 0; font-size: 12px; font-weight: 900; color: #0f172a; }
+        .pdf-report-table { width: 100%; border-collapse: collapse; font-size: 10px; margin-bottom: 6px; }
+        .pdf-report-table th, .pdf-report-table td { border: 1px solid #334155; padding: 3px 5px; text-align: center; vertical-align: middle; line-height: 1.25; color: #000; font-weight: 700; }
+        .pdf-report-table th { background: #e2e8f0; font-weight: 900; color: #000; }
+      </style>
       <div class="pdf-report-header" style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0f172a;padding-bottom:6px;margin-bottom:8px;">
         <div style="text-align:right;">
           <div style="font-size:15px;font-weight:900;color:#0f172a;">🏭 ${factoryName}</div>
@@ -765,6 +771,67 @@ function previewMasterBackupFullReport() {
   }
 }
 
+async function ensureMasterBackupPdfLibsLoaded() {
+  if (typeof ensureHtml2CanvasLoaded === 'function') {
+    await ensureHtml2CanvasLoaded();
+  }
+  if (typeof window.html2pdf === 'function' || (window.jspdf && typeof window.jspdf.jsPDF === 'function') || typeof window.jsPDF === 'function') {
+    return true;
+  }
+  return new Promise((resolve) => {
+    const existing = document.querySelector('script[data-h2pdf-master="1"]');
+    if (existing) {
+      setTimeout(() => resolve(typeof window.html2pdf === 'function' || typeof window.jsPDF === 'function'), 2000);
+      return;
+    }
+    const s = document.createElement('script');
+    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+    s.async = true;
+    s.setAttribute('data-h2pdf-master', '1');
+    s.onload = () => resolve(true);
+    s.onerror = () => resolve(false);
+    document.head.appendChild(s);
+    setTimeout(() => resolve(typeof window.html2pdf === 'function' || typeof window.jsPDF === 'function'), 4500);
+  });
+}
+
+async function createCleanMasterJsPdfInstance() {
+  const JsPdfCtor = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
+  if (typeof JsPdfCtor === 'function') {
+    return new JsPdfCtor({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
+  }
+  if (typeof window.html2pdf === 'function') {
+    const dummy = document.createElement('div');
+    dummy.style.cssText = 'position:fixed;left:-9999px;top:0;width:10px;height:10px;background:#ffffff;';
+    document.body.appendChild(dummy);
+    try {
+      const worker = window.html2pdf()
+        .set({ jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait', compress: true } })
+        .from(dummy)
+        .toPdf();
+      const protoPdf = await worker.get('pdf');
+      if (protoPdf) {
+        try {
+          if (typeof protoPdf.constructor === 'function') {
+            return new protoPdf.constructor({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
+          }
+        } catch (_) {}
+        // Safe reuse of protoPdf: add a fresh blank page and remove the dummy page 1
+        try {
+          if (typeof protoPdf.addPage === 'function' && typeof protoPdf.deletePage === 'function') {
+            protoPdf.addPage();
+            protoPdf.deletePage(1);
+          }
+        } catch (_) {}
+        return protoPdf;
+      }
+    } finally {
+      try { dummy.remove(); } catch (_) {}
+    }
+  }
+  return null;
+}
+
 async function generateAndDownloadMasterBackupPdf(btnEl = null) {
   if (!canDownloadMasterBackupArchive(currentUser)) return;
   const selectedKeys = getSelectedMasterBackupSectionKeys();
@@ -782,27 +849,16 @@ async function generateAndDownloadMasterBackupPdf(btnEl = null) {
     btnEl.innerHTML = '⏳ جاري تجميع ملف الـ PDF الشامل...';
   }
   if (progWrap) progWrap.style.display = 'block';
+  if (progText) progText.textContent = '⏳ جاري تجهيز محرك الـ PDF وتجميع البيانات...';
+  if (progBar) progBar.style.width = '5%';
 
   try {
+    await ensureMasterBackupPdfLibsLoaded();
     const ctx = collectUnifiedMasterBackupContext();
-
-    // Initialize shared jsPDF instance (A4 Portrait)
-    let pdfObj = null;
-    const JsPdfCtor = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
-    if (typeof JsPdfCtor === 'function') {
-      pdfObj = new JsPdfCtor({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
-    } else if (typeof window.html2pdf === 'function') {
-      const dummy = document.createElement('div');
-      dummy.style.cssText = 'width:4px;height:4px;background:#ffffff;';
-      const worker = window.html2pdf().set({ jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait', compress: true } }).from(dummy).toPdf();
-      const protoPdf = await worker.get('pdf');
-      pdfObj = (protoPdf && typeof protoPdf.constructor === 'function')
-        ? new protoPdf.constructor({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true })
-        : protoPdf;
-    }
+    const pdfObj = await createCleanMasterJsPdfInstance();
 
     if (!pdfObj || typeof captureReportElementToCenteredCanvas !== 'function') {
-      alert('⚠️ محرك تجهيز الـ PDF غير جاهز الآن — سيتم فتح المعاينة الشاملة للطباعة أو الحفظ كـ PDF.');
+      alert('⚠️ محرك تجهيز الـ PDF غير متاح حالياً (تأكد من الإنترنت) — سيتم فتح المعاينة الشاملة للحفظ كـ PDF.');
       previewMasterBackupFullReport();
       return;
     }
@@ -817,19 +873,21 @@ async function generateAndDownloadMasterBackupPdf(btnEl = null) {
     for (let sIdx = 0; sIdx < selectedKeys.length; sIdx++) {
       const sKey = selectedKeys[sIdx];
       const secMeta = MASTER_BACKUP_SECTIONS.find(s => s.key === sKey) || { title: sKey };
-      const pct = Math.max(8, Math.round(((sIdx + 0.3) / selectedKeys.length) * 100));
+      const pct = Math.max(10, Math.round(((sIdx + 0.35) / selectedKeys.length) * 92));
       if (progText) progText.textContent = `⏳ جاري تجهيز القسم (${sIdx + 1} من ${selectedKeys.length}): ${secMeta.title}...`;
       if (progBar) progBar.style.width = `${pct}%`;
-      await new Promise(r => setTimeout(r, 25));
+      await new Promise(r => setTimeout(r, 30));
 
       const holder = document.createElement('div');
-      holder.style.cssText = 'position:fixed;left:-9999px;top:0;width:780px;background:#fff;direction:rtl;';
+      holder.style.cssText = 'position:fixed;left:-9999px;top:0;width:780px;background:#fff;direction:rtl;color:#000;';
       holder.innerHTML = buildMasterBackupSectionHtml(sKey, ctx);
       document.body.appendChild(holder);
 
       let canvas = null;
       try {
         canvas = await captureReportElementToCenteredCanvas(holder, false);
+      } catch (secErr) {
+        console.warn('Section capture warning:', sKey, secErr);
       } finally {
         try { holder.remove(); } catch (_) {}
       }
@@ -837,7 +895,7 @@ async function generateAndDownloadMasterBackupPdf(btnEl = null) {
 
       const imgW = canvas.width;
       const imgH = canvas.height;
-      const pageMaxSourceH = Math.floor(imgW * (availH / availW));
+      const pageMaxSourceH = Math.max(100, Math.floor(imgW * (availH / availW)));
 
       if (imgH <= pageMaxSourceH * 1.08) {
         if (totalPdfPagesAdded > 0) pdfObj.addPage();
@@ -848,34 +906,40 @@ async function generateAndDownloadMasterBackupPdf(btnEl = null) {
           drawW = +(drawH * (imgW / imgH)).toFixed(2);
         }
         const offsetX = +((pageW - drawW) / 2).toFixed(2);
-        pdfObj.addImage(canvas.toDataURL('image/jpeg', 0.90), 'JPEG', offsetX, marginMm, drawW, drawH, undefined, 'FAST');
+        pdfObj.addImage(canvas.toDataURL('image/jpeg', 0.88), 'JPEG', offsetX, marginMm, drawW, drawH, undefined, 'FAST');
         totalPdfPagesAdded++;
       } else {
         let curY = 0;
         const c2d = canvas.getContext('2d');
-        while (curY < imgH - 8) {
+        let safetyLoops = 0;
+        while (curY < imgH - 8 && safetyLoops < 40) {
+          safetyLoops++;
           let sliceH = Math.min(pageMaxSourceH, imgH - curY);
           if (curY + sliceH < imgH && c2d) {
-            const searchRange = Math.min(80, Math.floor(sliceH * 0.15));
-            const scanStart = Math.max(curY + 40, curY + sliceH - searchRange);
-            const strip = c2d.getImageData(0, scanStart, imgW, curY + sliceH - scanStart).data;
-            const rowsCount = curY + sliceH - scanStart;
-            for (let r = rowsCount - 1; r >= 0; r--) {
-              let isWhite = true;
-              const rOff = r * imgW * 4;
-              for (let x = 32; x < imgW - 32; x += 4) {
-                const i = rOff + x * 4;
-                if (strip[i] < 245 || strip[i + 1] < 245 || strip[i + 2] < 245) {
-                  isWhite = false;
+            try {
+              const searchRange = Math.min(80, Math.floor(sliceH * 0.15));
+              const scanStart = Math.max(curY + 40, curY + sliceH - searchRange);
+              const scanLen = Math.max(1, (curY + sliceH) - scanStart);
+              const strip = c2d.getImageData(0, scanStart, imgW, scanLen).data;
+              for (let r = scanLen - 1; r >= 0; r--) {
+                let isWhite = true;
+                const rOff = r * imgW * 4;
+                for (let x = 32; x < imgW - 32; x += 4) {
+                  const i = rOff + x * 4;
+                  if (strip[i] < 245 || strip[i + 1] < 245 || strip[i + 2] < 245) {
+                    isWhite = false;
+                    break;
+                  }
+                }
+                if (isWhite) {
+                  const candidateH = (scanStart + r) - curY;
+                  if (candidateH >= 60) sliceH = candidateH;
                   break;
                 }
               }
-              if (isWhite) {
-                sliceH = (scanStart + r) - curY;
-                break;
-              }
-            }
+            } catch (_) {}
           }
+          sliceH = Math.max(20, Math.min(imgH - curY, sliceH));
           const sliceCanvas = document.createElement('canvas');
           sliceCanvas.width = imgW;
           sliceCanvas.height = sliceH;
@@ -887,25 +951,40 @@ async function generateAndDownloadMasterBackupPdf(btnEl = null) {
           }
           if (totalPdfPagesAdded > 0) pdfObj.addPage();
           const drawW = availW;
-          const drawH = +(drawW * (sliceH / imgW)).toFixed(2);
-          pdfObj.addImage(sliceCanvas.toDataURL('image/jpeg', 0.90), 'JPEG', marginMm, marginMm, drawW, drawH, undefined, 'FAST');
+          const drawH = Math.min(availH, +(drawW * (sliceH / imgW)).toFixed(2));
+          pdfObj.addImage(sliceCanvas.toDataURL('image/jpeg', 0.88), 'JPEG', marginMm, marginMm, drawW, drawH, undefined, 'FAST');
           totalPdfPagesAdded++;
           curY += sliceH;
         }
       }
     }
 
+    if (totalPdfPagesAdded === 0) {
+      throw new Error('لم يتم توليد أي صفحات من الأقسام المحددة');
+    }
+
     if (progBar) progBar.style.width = '100%';
     if (progText) progText.textContent = `✅ تم تجهيز ملف الـ PDF الشامل (${totalPdfPagesAdded} صفحة) — جاري التنزيل على جهازك الآن...`;
 
     const fileName = `Al-Asimah_Master_Backup_${todayStr()}.pdf`;
-    pdfObj.save(fileName);
+    try {
+      const pdfBlob = pdfObj.output('blob');
+      if (pdfBlob && typeof triggerBlobDownload === 'function') {
+        triggerBlobDownload(pdfBlob, fileName);
+      } else {
+        pdfObj.save(fileName);
+      }
+    } catch (_) {
+      pdfObj.save(fileName);
+    }
+
     if (typeof showToast === 'function') {
       showToast(`✅ تم تنزيل الأرشيف الاحتياطي الشامل (${fileName} — ${totalPdfPagesAdded} صفحة) بنجاح!`, 'success');
     }
   } catch (err) {
     console.error('Master backup PDF error:', err);
-    alert('⚠️ حدث خطأ أثناء تجميع الـ PDF — يمكنك استخدام زر "معاينة / طباعة على الشاشة" أو "نسخة الاسترجاع JSON".');
+    if (progText) progText.textContent = `⚠️ تعذر التنزيل المباشر (${err?.message || 'خطأ غير متوقع'}) — يمكنك الضغط على "معاينة / طباعة على الشاشة" ثم Save as PDF.`;
+    alert(`⚠️ حدث خطأ أثناء تجهيز الـ PDF (${err?.message || 'خطأ في الذاكرة أو الاتصال'}).\n\nيمكنك الضغط على زر "👁️ معاينة / طباعة على الشاشة" أو "💾 نسخة الاسترجاع JSON".`);
   } finally {
     if (btnEl) {
       btnEl.disabled = false;
