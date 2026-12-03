@@ -157,6 +157,45 @@ function isAccountsManagerRole(user = currentUser) {
   return Boolean(user.roleKey === 'accounts_manager' || user.roleKey === 'accounting_manager' || user.id === 'u-3');
 }
 
+function isTempAccountsManagerDelegationEnabled() {
+  const flag = state?.factoryInfo?.tempGrantAccountsManagerToAccountant;
+  return flag === undefined ? true : Boolean(flag);
+}
+
+function isAccountantTempDelegatedAccountsManager(user = currentUser) {
+  if (!user) return false;
+  const isAccountant = Boolean(user.roleKey === 'accountant' || user.id === 'u-4');
+  if (!isAccountant) return false;
+  return isTempAccountsManagerDelegationEnabled();
+}
+
+function toggleTempAccountsManagerDelegationByPartner() {
+  if (!isFullAdmin(currentUser)) {
+    alert('⛔ التحكم في التفويض المؤقت لصلاحيات مدير الحسابات للمحاسب حصري للشركاء (م. عبدالمنعم و م. محمد وهدان) فقط.');
+    return;
+  }
+  const cur = isTempAccountsManagerDelegationEnabled();
+  const next = !cur;
+  const confirmMsg = next
+    ? '👑🔑 هل تريد تفعيل التفويض المؤقت لمنح المحاسب صلاحيات مدير الحسابات (تسوية الخزينة + المصروفات + تكاليف الرسائل)؟'
+    : '👑🔒 هل تريد إيقاف التفويض المؤقت وإرجاع صلاحيات المحاسب لوضعها الأصلي على جميع الأجهزة؟';
+  if (!confirm(confirmMsg)) return;
+
+  state.factoryInfo = state.factoryInfo || {};
+  state.factoryInfo.tempGrantAccountsManagerToAccountant = next;
+  state.factoryInfo.tempGrantAccountsManagerUpdatedBy = currentUser?.name || 'الشركاء';
+  state.factoryInfo.tempGrantAccountsManagerUpdatedAt = getMonotonicIso();
+  saveState(next
+    ? `👑🔑 تفعيل التفويض المؤقت لصلاحيات مدير الحسابات إلى المحاسب بواسطة ${currentUser?.name}`
+    : `👑🔒 إيقاف التفويض المؤقت لصلاحيات مدير الحسابات عن المحاسب بواسطة ${currentUser?.name}`
+  );
+  if (typeof showToast === 'function') {
+    showToast(next ? '✅ تم تفعيل التفويض المؤقت للمحاسب على كل الأجهزة' : '🔒 تم إيقاف التفويض المؤقت وإرجاع صلاحيات المحاسب للأصل', next ? 'success' : 'warning');
+  }
+  closeModal();
+  render();
+}
+
 function isAdminManagerRole(user = currentUser) {
   if (!user) return false;
   return Boolean(user.roleKey === 'admin_manager' || user.id === 'u-5');
@@ -187,16 +226,16 @@ function canSeeVeneerSalePrices(user = currentUser) {
   return isAdminManagerRole(user) || isWarehouseKeeperOnly(user);
 }
 
-// رؤية أسعار وتكاليف رسائل الجذوع وشراء خامات الأخشاب (حصرياً للشركاء ومدير الحسابات فقط!)
+// رؤية أسعار وتكاليف رسائل الجذوع وشراء خامات الأخشاب (للشركاء ومدير الحسابات + المحاسب أثناء التفويض المؤقت)
 function canSeeLogPurchaseCosts(user = currentUser) {
   if (!user) return false;
-  return isFullAdmin(user) || isAccountsManagerRole(user);
+  return isFullAdmin(user) || isAccountsManagerRole(user) || isAccountantTempDelegatedAccountsManager(user);
 }
 
-// صلاحية إدخال واعتماد تكلفة دخول رسائل الجذوع بالجنيه المصري (CIF + تخليص جمركي + مصاريف أخرى) — للشركاء ومدير الحسابات فقط!
+// صلاحية إدخال واعتماد تكلفة دخول رسائل الجذوع بالجنيه المصري (CIF + تخليص جمركي + مصاريف أخرى) — للشركاء ومدير الحسابات + المحاسب أثناء التفويض المؤقت
 function canEditShipmentEntryCosts(user = currentUser) {
   if (!user) return false;
-  return isFullAdmin(user) || isAccountsManagerRole(user);
+  return isFullAdmin(user) || isAccountsManagerRole(user) || isAccountantTempDelegatedAccountsManager(user);
 }
 
 // 1) صلاحية إصدار أوامر التجهيز الجديدة (ممنوعة عن أمين المخزن ومدير الحسابات - مدير الحسابات مشاهدة فقط بدون تشغيل)
@@ -5444,6 +5483,14 @@ function openExecutiveToolsWindowModal() {
         </div>
 
         <div class="hub-window-grid">
+          <button type="button" class="hub-option-card" style="border:2px solid ${isTempAccountsManagerDelegationEnabled() ? '#047857' : '#64748b'};" onclick="toggleTempAccountsManagerDelegationByPartner();">
+            <div class="hub-option-icon" style="background:linear-gradient(135deg,${isTempAccountsManagerDelegationEnabled() ? '#047857,#059669' : '#475569,#334155'});">${isTempAccountsManagerDelegationEnabled() ? '🔑' : '🔒'}</div>
+            <div class="hub-option-info">
+              <div class="hub-option-title">تفويض صلاحيات مدير الحسابات للمحاسب (${isTempAccountsManagerDelegationEnabled() ? 'مفعّل مؤقتاً ✅' : 'متوقف 🔒'})</div>
+              <div class="hub-option-sub">${isTempAccountsManagerDelegationEnabled() ? 'اضغط هنا لإيقاف التفويض المؤقت وإرجاع صلاحيات المحاسب للأصل فوراً على كل الأجهزة' : 'اضغط هنا لمنح المحاسب صلاحيات مدير الحسابات مؤقتاً (الخزينة والمصروفات وتكلفة الرسائل)'}</div>
+            </div>
+          </button>
+
           <button type="button" class="hub-option-card" onclick="closeModal(); openClientPiecePriceAdjustmentModal();">
             <div class="hub-option-icon" style="background:linear-gradient(135deg,#dc2626,#b91c1c);">💲</div>
             <div class="hub-option-info">
@@ -22354,7 +22401,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=145', window.location.href);
+  const urlObj = new URL('./print.html?v=146', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '140');
   if (landscape) urlObj.searchParams.set('l', '1');
@@ -39463,6 +39510,13 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
             </small>
           </div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            ${isFullAdmin(currentUser) ? `
+              <button type="button" class="btn btn-sm" style="background:${isTempAccountsManagerDelegationEnabled() ? '#047857' : '#475569'};color:#fff;font-weight:900;border:2px solid ${isTempAccountsManagerDelegationEnabled() ? '#34d399' : '#94a3b8'};" onclick="toggleTempAccountsManagerDelegationByPartner()" title="تحكم الشركاء في تفويض صلاحيات مدير الحسابات للمحاسب مؤقتاً">
+                ${isTempAccountsManagerDelegationEnabled() ? '🔑 تفويض المحاسب: مفعّل (اضغط للإيقاف)' : '🔒 تفويض المحاسب: متوقف (اضغط للتفعيل)'}
+              </button>
+            ` : isAccountantTempDelegatedAccountsManager(currentUser) ? `
+              <span class="badge badge-success" style="padding:5px 10px;font-size:0.78rem;">🔑 تفويض مؤقت مفعّل لك من الشركاء</span>
+            ` : ''}
             <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#059669,#047857);color:#fff;font-weight:900;border:2px solid #6ee7b7;" onclick="openShipmentEntryCostEgpModal('', 'accounts')">
               💰🚢 اعتماد تكلفة دخول الرسائل (ج.م)
             </button>

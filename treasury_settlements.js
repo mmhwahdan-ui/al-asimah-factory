@@ -52,7 +52,9 @@ function canEditOpenPartnerCustody(user = currentUser) {
 
 function canEditAccountsTreasurySettlement(user = currentUser) {
   if (!user) return false;
-  return isFullAdmin(user) || isAccountsManagerRole(user);
+  return isFullAdmin(user)
+    || isAccountsManagerRole(user)
+    || (typeof isAccountantTempDelegatedAccountsManager === 'function' && isAccountantTempDelegatedAccountsManager(user));
 }
 
 function canApproveSettlementAsPartner(user = currentUser) {
