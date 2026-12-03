@@ -105,6 +105,7 @@ function createDefaultQuotationItem() {
     itemDescription: 'قشرة حور بلجيكي',
     lengthCm: 250,
     widthCm: 125,
+    customThkMode: false,
     thicknessId: chosenThk.id,
     thicknessMm: Number(chosenThk.mm || 1.5),
     direction: chosenThk.direction || 'qas',
@@ -754,6 +755,14 @@ function onQuotationDraftItemChanged(idx, field, val) {
       it.widthCm = Number(parts[1]) || 125;
     }
   } else if (field === 'thicknessId') {
+    if (val === '__custom__') {
+      it.customThkMode = true;
+      it.thicknessId = `th-custom-${it.thicknessMm || 1.5}-${it.direction || 'qas'}`;
+      renderQuotationDraftItemsTable();
+      recalcQuotationFormPreview();
+      return;
+    }
+    it.customThkMode = false;
     const tObj = (typeof getSortedThicknesses === 'function' ? getSortedThicknesses() : []).find(t => t.id === val);
     if (tObj) {
       it.thicknessId = tObj.id;
@@ -766,6 +775,29 @@ function onQuotationDraftItemChanged(idx, field, val) {
       }
       renderQuotationDraftItemsTable();
     }
+  } else if (field === 'customThicknessMm') {
+    it.customThkMode = true;
+    const mm = Math.max(0.1, Number(val || 0));
+    it.thicknessMm = mm;
+    it.thicknessId = `th-custom-${mm}-${it.direction || 'qas'}`;
+  } else if (field === 'customDirection') {
+    it.direction = val === 'sada' ? 'sada' : 'qas';
+    it.directionLabel = it.direction === 'sada' ? 'اتجاه سدا' : 'اتجاه قص';
+    if (it.customThkMode) {
+      it.thicknessId = `th-custom-${it.thicknessMm || 1.5}-${it.direction}`;
+    }
+  } else if (field === 'toggleCustomThk') {
+    it.customThkMode = !it.customThkMode;
+    if (!it.customThkMode) {
+      const sorted = typeof getSortedThicknesses === 'function' ? getSortedThicknesses() : [];
+      if (sorted[0]) {
+        it.thicknessId = sorted[0].id;
+        it.thicknessMm = Number(sorted[0].mm || 1.5);
+        it.direction = sorted[0].direction || 'qas';
+        it.directionLabel = it.direction === 'sada' ? 'اتجاه سدا' : 'اتجاه قص';
+      }
+    }
+    renderQuotationDraftItemsTable();
   } else if (field === 'gradeId') {
     const gObj = (state?.catalog?.grades || []).find(g => g.id === val);
     if (gObj) {
@@ -833,9 +865,24 @@ function renderQuotationDraftItemsTable() {
                 </select>
               </td>
               <td>
-                <select class="form-control" style="min-width:125px;font-weight:800;" onchange="onQuotationDraftItemChanged(${idx}, 'thicknessId', this.value)">
-                  ${sortedThk.map(t => `<option value="${t.id}" ${it.thicknessId === t.id ? 'selected' : ''}>${t.mm} مم (${t.direction === 'sada' ? 'سدا' : 'قص'})</option>`).join('')}
-                </select>
+                ${sortedThk.length > 0 && !it.customThkMode ? `
+                  <select class="form-control" style="min-width:145px;font-weight:800;" onchange="onQuotationDraftItemChanged(${idx}, 'thicknessId', this.value)">
+                    ${sortedThk.map(t => `<option value="${t.id}" ${it.thicknessId === t.id ? 'selected' : ''}>${t.mm} مم (${t.direction === 'sada' ? 'سدا' : 'قص'})</option>`).join('')}
+                    <option value="__custom__">➕ تخانة أخرى غير مسجلة (مم)...</option>
+                  </select>
+                ` : `
+                  <div style="display:flex;flex-direction:column;gap:3px;">
+                    <div style="display:flex;gap:4px;align-items:center;">
+                      <input type="number" step="0.05" min="0.1" class="form-control" style="width:68px;padding:4px 6px;font-weight:900;text-align:center;border-color:#7c3aed;color:#5b21b6;" value="${it.thicknessMm}" placeholder="مم" oninput="onQuotationDraftItemChanged(${idx}, 'customThicknessMm', this.value)" title="اكتب أي تخانة بالمليمتر (مثال: 1.35 أو 2.8)" />
+                      <select class="form-control" style="width:62px;padding:4px 4px;font-weight:800;font-size:0.75rem;" onchange="onQuotationDraftItemChanged(${idx}, 'customDirection', this.value)">
+                        <option value="qas" ${it.direction !== 'sada' ? 'selected' : ''}>قص</option>
+                        <option value="sada" ${it.direction === 'sada' ? 'selected' : ''}>سدا</option>
+                      </select>
+                      ${sortedThk.length > 0 ? `<button type="button" class="btn btn-sm btn-outline" style="padding:2px 6px;font-size:0.7rem;" onclick="onQuotationDraftItemChanged(${idx}, 'toggleCustomThk')" title="العودة لقائمة التخانات المسجلة">📋</button>` : ''}
+                    </div>
+                    <small style="color:#7c3aed;font-weight:800;font-size:0.68rem;">تخانة مخصصة (مم)</small>
+                  </div>
+                `}
               </td>
               <td>
                 <select class="form-control" style="min-width:95px;font-weight:800;" onchange="onQuotationDraftItemChanged(${idx}, 'gradeId', this.value)">
@@ -1306,7 +1353,7 @@ function convertPriceQuotationToPrepOrder(quoteId) {
       itemDescription: it.itemDescription || 'قشرة حور بلجيكي',
       lengthCm: Number(it.lengthCm || 250),
       widthCm: Number(it.widthCm || 125),
-      customThkMode: false,
+      customThkMode: Boolean(it.customThkMode),
       thicknessId: it.thicknessId,
       thicknessMm: Number(it.thicknessMm || 1.5),
       direction: it.direction || 'qas',
