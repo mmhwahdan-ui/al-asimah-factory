@@ -775,35 +775,47 @@ async function ensureMasterBackupPdfLibsLoaded() {
   if (typeof ensureHtml2CanvasLoaded === 'function') {
     await ensureHtml2CanvasLoaded();
   }
-  if (typeof window.html2pdf === 'function' || (window.jspdf && typeof window.jspdf.jsPDF === 'function') || typeof window.jsPDF === 'function') {
-    return true;
-  }
+  const hasRealJsPdf = () => Boolean(
+    (window.jspdf && typeof window.jspdf.jsPDF === 'function') ||
+    typeof window.jsPDF === 'function'
+  );
+  if (hasRealJsPdf()) return true;
+
   return new Promise((resolve) => {
-    const existing = document.querySelector('script[data-h2pdf-master="1"]');
+    const existing = document.querySelector('script[data-jspdf-master="1"]');
     if (existing) {
-      setTimeout(() => resolve(typeof window.html2pdf === 'function' || typeof window.jsPDF === 'function'), 2000);
+      existing.addEventListener('load', () => resolve(hasRealJsPdf()), { once: true });
+      existing.addEventListener('error', () => resolve(hasRealJsPdf()), { once: true });
+      setTimeout(() => resolve(hasRealJsPdf()), 3500);
       return;
     }
     const s = document.createElement('script');
-    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
     s.async = true;
-    s.setAttribute('data-h2pdf-master', '1');
-    s.onload = () => resolve(true);
-    s.onerror = () => resolve(false);
+    s.setAttribute('data-jspdf-master', '1');
+    s.onload = () => resolve(hasRealJsPdf());
+    s.onerror = () => resolve(hasRealJsPdf());
     document.head.appendChild(s);
-    setTimeout(() => resolve(typeof window.html2pdf === 'function' || typeof window.jsPDF === 'function'), 4500);
+    setTimeout(() => resolve(hasRealJsPdf()), 4500);
   });
 }
 
 async function createCleanMasterJsPdfInstance() {
-  const JsPdfCtor = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
-  if (typeof JsPdfCtor === 'function') {
-    return new JsPdfCtor({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
+  const isValidJsPdf = (obj) => Boolean(obj && typeof obj.addImage === 'function' && typeof obj.addPage === 'function');
+
+  const JsPdfCtor = (window.jspdf && typeof window.jspdf.jsPDF === 'function' && window.jspdf.jsPDF)
+    || (typeof window.jsPDF === 'function' && window.jsPDF)
+    || null;
+  if (JsPdfCtor) {
+    try {
+      const inst = new JsPdfCtor({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
+      if (isValidJsPdf(inst)) return inst;
+    } catch (_) {}
   }
+
   if (typeof window.html2pdf === 'function') {
     const dummy = document.createElement('div');
-    dummy.style.cssText = 'position:fixed;left:-9999px;top:0;width:10px;height:10px;background:#ffffff;';
-    document.body.appendChild(dummy);
+    dummy.style.cssText = 'width:4px;height:4px;background:#ffffff;';
     try {
       const worker = window.html2pdf()
         .set({ jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait', compress: true } })
@@ -812,22 +824,22 @@ async function createCleanMasterJsPdfInstance() {
       const protoPdf = await worker.get('pdf');
       if (protoPdf) {
         try {
-          if (typeof protoPdf.constructor === 'function') {
-            return new protoPdf.constructor({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
+          if (typeof protoPdf.constructor === 'function' && protoPdf.constructor !== Object) {
+            const fresh = new protoPdf.constructor({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
+            if (isValidJsPdf(fresh)) return fresh;
           }
         } catch (_) {}
-        // Safe reuse of protoPdf: add a fresh blank page and remove the dummy page 1
-        try {
-          if (typeof protoPdf.addPage === 'function' && typeof protoPdf.deletePage === 'function') {
-            protoPdf.addPage();
-            protoPdf.deletePage(1);
-          }
-        } catch (_) {}
-        return protoPdf;
+        if (isValidJsPdf(protoPdf)) {
+          try {
+            if (typeof protoPdf.deletePage === 'function') {
+              protoPdf.addPage();
+              protoPdf.deletePage(1);
+            }
+          } catch (_) {}
+          return protoPdf;
+        }
       }
-    } finally {
-      try { dummy.remove(); } catch (_) {}
-    }
+    } catch (_) {}
   }
   return null;
 }
