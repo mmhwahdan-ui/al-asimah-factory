@@ -22667,7 +22667,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=170', window.location.href);
+  const urlObj = new URL('./print.html?v=171', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '170');
   if (landscape) urlObj.searchParams.set('l', '1');
@@ -37580,10 +37580,14 @@ async function syncWorkerRosterLiveFromCloud(forceManual = false) {
     state.workerRoster = Array.from(localMap.values());
     ensureDefaultWorkersAndManagementRosterSeeded();
 
-    // Also pull latest scrap sales / admin custody if newer on cloud
+    // Also pull latest scrap sales / admin custody & closed settlements if newer on cloud
     if (Array.isArray(remote.adminCustodyTransactions) && remote.adminCustodyTransactions.length > 0) {
       const delSet = new Set(Array.isArray(state.deletedIds) ? state.deletedIds : []);
       state.adminCustodyTransactions = smartMergeListClient(state.adminCustodyTransactions || [], remote.adminCustodyTransactions, delSet, Number(state.lastResetAt || 0));
+    }
+    if (Array.isArray(remote.adminCustodySettlements) && remote.adminCustodySettlements.length > 0) {
+      const delSet = new Set(Array.isArray(state.deletedIds) ? state.deletedIds : []);
+      state.adminCustodySettlements = smartMergeListClient(state.adminCustodySettlements || [], remote.adminCustodySettlements, delSet, Number(state.lastResetAt || 0));
     }
 
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -38440,17 +38444,35 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
           </div>
         ` : `
           <!-- Tab 4: Formal Custody Settlement Between Scrap Sales, Custody Feeds & Expenses + Close & Start Fresh Settlement -->
+          ${(() => {
+            const activeSelectedSettlement = (_adminCustodySettlementFilter && _adminCustodySettlementFilter !== 'unsettled' && _adminCustodySettlementFilter !== 'all')
+              ? allSettlements.find(s => s && s.id === _adminCustodySettlementFilter)
+              : null;
+            const pendingPartnerApprovalCount = allSettlements.filter(s => s && !s.isPartnerApproved).length;
+            return `
           <div style="background:linear-gradient(135deg,rgba(217,119,6,0.08),rgba(124,58,237,0.06));border:2px solid #d97706;border-radius:14px;padding:14px 16px;margin-bottom:14px;">
             <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
               <div>
-                <div style="font-weight:900;color:#b45309;font-size:1.02rem;">
-                  ⚖️📄 محضر وكشف تسوية عهدة المدير الإداري (${_adminCustodySettlementFilter === 'unsettled' ? 'التسوية الحالية المفتوحة' : _adminCustodySettlementFilter === 'all' ? 'شامل كل التسويات' : (allSettlements.find(s => s.id === _adminCustodySettlementFilter)?.title || 'تسوية مقفلة')}):
+                <div style="font-weight:900;color:#b45309;font-size:1.02rem;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <span>⚖️📄 محضر وكشف تسوية عهدة المدير الإداري (${_adminCustodySettlementFilter === 'unsettled' ? 'التسوية الحالية المفتوحة' : _adminCustodySettlementFilter === 'all' ? 'شامل كل التسويات' : (activeSelectedSettlement?.title || 'تسوية مقفلة')}):</span>
+                  ${activeSelectedSettlement ? (activeSelectedSettlement.isPartnerApproved
+                    ? `<span class="badge" style="background:#16a34a;color:#fff;font-size:0.78rem;padding:4px 10px;font-weight:900;">👑🔒 معتمدة نهائياً — ${activeSelectedSettlement.approvedBy || 'أحد الشريكين'}${activeSelectedSettlement.approvedAt ? ` (${String(activeSelectedSettlement.approvedAt).slice(0, 10)})` : ''}</span>`
+                    : `<span class="badge" style="background:#f59e0b;color:#fff;font-size:0.78rem;padding:4px 10px;font-weight:900;">⏳ مقفلة — بانتظار اعتماد أحد الشريكين (عبد المنعم / وهدان)</span>`) : ''}
                 </div>
                 <small style="color:var(--text-muted);font-weight:700;">
                   مقارنة تفصيلية بين ما دخل عهدة المدير الإداري من (بيع الهوالك والقصاقيص + دفعات العهدة) مقابل ما صرفه في البنود الفعلية (لا يظهر أي بند قيمته صفر)
                 </small>
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                ${activeSelectedSettlement && isPartnerFullControl ? (activeSelectedSettlement.isPartnerApproved ? `
+                  <button type="button" class="btn btn-outline" style="font-weight:900;border:2px solid #d97706;color:#b45309;" onclick="unapproveAdminCustodySettlementByPartner('${activeSelectedSettlement.id}')">
+                    👑🔓 فك اعتماد الشريك
+                  </button>
+                ` : `
+                  <button type="button" class="btn btn-success" style="font-weight:900;background:linear-gradient(135deg,#16a34a,#15803d);border:none;box-shadow:0 2px 8px rgba(22,163,74,0.28);" onclick="approveAdminCustodySettlementByPartner('${activeSelectedSettlement.id}')">
+                    👑✅ اعتماد التسوية نهائياً (صلاحية الشركاء)
+                  </button>
+                `) : ''}
                 ${canEdit ? `
                   <button type="button" class="btn" style="font-weight:900;background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;" onclick="openAdminCustodyAndTimesheetWindowModal('custody')">
                     ⏮️➕ إضافة عهدة مرحّلة سابقة
@@ -38473,6 +38495,14 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
               </div>
             </div>
 
+            ${pendingPartnerApprovalCount > 0 && isPartnerFullControl ? `
+              <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;background:rgba(245,158,11,0.14);border:1.5px solid #d97706;border-radius:10px;padding:8px 12px;margin-bottom:10px;">
+                <strong style="color:#92400e;font-size:0.84rem;">
+                  👑⏳ يوجد (${pendingPartnerApprovalCount}) تسوية مقفلة لعهدة المدير الإداري بانتظار اعتماد أحد الشريكين (عبد المنعم / وهدان) من سجل التسويات بالأسفل أو بالضغط عليها.
+                </strong>
+              </div>
+            ` : ''}
+
             <!-- Filter Bar Between Active Unsettled vs Closed Archive Settlements -->
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--bg-surface);padding:8px 12px;border-radius:10px;border:1px solid var(--border-color);margin-bottom:12px;">
               <strong style="font-size:0.82rem;color:#b45309;">📂 عرض التسوية:</strong>
@@ -38480,8 +38510,8 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                 ⏳ التسوية الحالية المفتوحة (${unsettledM.unsettledTxs.length} حركة)
               </button>
               ${allSettlements.map(st => `
-                <button type="button" class="btn btn-sm ${_adminCustodySettlementFilter === st.id ? 'btn-primary' : 'btn-outline'}" style="font-weight:800;" onclick="openAdminCustodyAndTimesheetWindowModal('settlement', '', '${st.id}')">
-                  🔒 ${st.code} (${st.closedDate})
+                <button type="button" class="btn btn-sm ${_adminCustodySettlementFilter === st.id ? 'btn-primary' : 'btn-outline'}" style="font-weight:800;${_adminCustodySettlementFilter !== st.id ? (st.isPartnerApproved ? 'border-color:#16a34a;color:#15803d;' : 'border-color:#d97706;color:#b45309;') : ''}" onclick="openAdminCustodyAndTimesheetWindowModal('settlement', '', '${st.id}')">
+                  ${st.isPartnerApproved ? '👑🔒' : '🔒⏳'} ${st.code} (${st.closedDate})${st.isPartnerApproved ? ' — معتمدة' : ' — بانتظار الاعتماد'}
                 </button>
               `).join('')}
               <button type="button" class="btn btn-sm ${_adminCustodySettlementFilter === 'all' ? 'btn-primary' : 'btn-outline'}" onclick="openAdminCustodyAndTimesheetWindowModal('settlement', '', 'all')">
@@ -38670,11 +38700,11 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
               `;
             })()}
 
-            <!-- Closed Settlements History Table (Print & WhatsApp Each Settlement Individually) -->
+            <!-- Closed Settlements History Table (Print, WhatsApp & Partner Approval Each Settlement Individually) -->
             ${allSettlements.length > 0 ? `
               <div style="margin-top:16px;padding-top:12px;border-top:2px dashed #d97706;">
                 <div style="font-weight:900;color:#b45309;font-size:0.94rem;margin-bottom:8px;">
-                  📚 سجل محاضر التسويات السابقة المقفلة (${allSettlements.length} تسوية — ${isPartnerFullControl ? '👑 بصفتك شريكاً يمكنك عرض وتعديل أو حذف أي بند تفصيلي داخلها' : 'تعديل أو حذف بنودها متاح للشركاء فقط'}):
+                  📚 سجل محاضر التسويات السابقة المقفلة (${allSettlements.length} تسوية — ${isPartnerFullControl ? '👑 بصفتك شريكاً يمكنك اعتماد التسوية نهائياً أو فك الاعتماد أو التعديل داخلها' : 'اعتماد التسويات أو تعديل بنودها صلاحية حصرية للشركاء فقط'}):
                 </div>
                 <div class="table-responsive">
                   <table>
@@ -38688,13 +38718,14 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                         <th>إجمالي المصروفات (-)</th>
                         <th>صافي التسوية عند التقفيل</th>
                         <th>قُفلت بواسطة</th>
-                        <th>طباعة وإرسال كل تسوية على حدة</th>
+                        <th>حالة الاعتماد</th>
+                        <th>الاعتماد والطباعة والإرسال</th>
                       </tr>
                     </thead>
                     <tbody>
                       ${allSettlements.map(st => `
-                        <tr style="background:${_adminCustodySettlementFilter === st.id ? 'rgba(217,119,6,0.12)' : ''};">
-                          <td><strong style="color:#b45309;">🔒 ${st.code}</strong></td>
+                        <tr style="background:${_adminCustodySettlementFilter === st.id ? 'rgba(217,119,6,0.12)' : st.isPartnerApproved ? 'rgba(22,163,74,0.05)' : ''};">
+                          <td><strong style="color:${st.isPartnerApproved ? '#15803d' : '#b45309'};">${st.isPartnerApproved ? '👑🔒' : '🔒'} ${st.code}</strong></td>
                           <td><strong>${st.closedDate}</strong></td>
                           <td>${st.txCount || 0} حركة</td>
                           <td style="color:#16a34a;font-weight:800;">${st.scrapSalesEgp > 0 ? '+ ' + fmtMoney(st.scrapSalesEgp) : '—'}</td>
@@ -38707,7 +38738,16 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                           </td>
                           <td><small>${st.closedBy || '-'}</small></td>
                           <td>
+                            ${st.isPartnerApproved
+                              ? `<span class="badge" style="background:#16a34a;color:#fff;font-weight:900;font-size:0.74rem;padding:3px 7px;">👑🔒 معتمدة</span><br><small style="color:#15803d;font-weight:800;">${st.approvedBy || 'أحد الشريكين'}${st.approvedAt ? ` — ${String(st.approvedAt).slice(0, 10)}` : ''}</small>`
+                              : `<span class="badge" style="background:#f59e0b;color:#fff;font-weight:900;font-size:0.74rem;padding:3px 7px;">⏳ بانتظار اعتماد شريك</span>`}
+                          </td>
+                          <td>
                             <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                              ${isPartnerFullControl ? (st.isPartnerApproved
+                                ? `<button type="button" class="btn btn-sm btn-outline" style="padding:2px 7px;border-color:#d97706;color:#b45309;font-weight:900;" onclick="unapproveAdminCustodySettlementByPartner('${st.id}')" title="فك اعتماد الشريك لإتاحة التعديل">👑🔓 فك الاعتماد</button>`
+                                : `<button type="button" class="btn btn-sm btn-success" style="padding:2px 8px;background:#16a34a;border-color:#16a34a;color:#fff;font-weight:900;" onclick="approveAdminCustodySettlementByPartner('${st.id}')" title="اعتماد نهائي للتسوية من أحد الشريكين">👑✅ اعتماد التسوية</button>`)
+                                : ''}
                               <button type="button" class="btn btn-sm btn-outline" style="padding:2px 7px;font-weight:800;" onclick="openAdminCustodyAndTimesheetWindowModal('settlement', '', '${st.id}')">👁️ عرض</button>
                               <button type="button" class="btn btn-sm btn-primary" style="padding:2px 8px;background:#b45309;border-color:#b45309;font-weight:800;" onclick="printAdminCustodySettlementVoucherPdf('all', '${st.id}')">🖨️ طباعة PDF</button>
                               <button type="button" class="btn btn-sm" style="padding:2px 8px;background:#0284c7;color:#fff;font-weight:800;" onclick="sendReportViaWhatsAppImage(() => printAdminCustodySettlementVoucherPdf('all', '${st.id}'))">🖼️ واتساب صورة</button>
@@ -38722,6 +38762,8 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
               </div>
             ` : ''}
           </div>
+          `;
+          })()}
         `}
       </div>
     </div>
@@ -38802,7 +38844,11 @@ function closeCurrentAdminCustodySettlementAndStartNew() {
 
   const now = getMonotonicIso();
   state.adminCustodySettlements = Array.isArray(state.adminCustodySettlements) ? state.adminCustodySettlements : [];
-  const nextNum = state.adminCustodySettlements.length + 1;
+  const existingMaxNum = state.adminCustodySettlements.reduce((mx, s) => {
+    const mNum = String(s?.code || '').match(/(\d+)$/);
+    return Math.max(mx, mNum ? Number(mNum[1]) : 0);
+  }, state.adminCustodySettlements.length);
+  const nextNum = existingMaxNum + 1;
   const settlementId = uid('admstl');
   const settlementCode = `STL-${String(nextNum).padStart(3, '0')}`;
   const closedDate = todayStr();
@@ -38815,6 +38861,7 @@ function closeCurrentAdminCustodySettlementAndStartNew() {
     tx.settlementId = settlementId;
     tx.settlementCode = settlementCode;
     tx.isSettled = true;
+    tx.isPartnerApproved = false;
     tx.settledAt = now;
     tx.updatedAt = now;
   }
@@ -38869,13 +38916,101 @@ function closeCurrentAdminCustodySettlementAndStartNew() {
     netBalanceEgp: netBal,
     carriedForwardToNextSettlement: Math.abs(netBal) >= 0.01,
     carryoverTxId,
+    isPartnerApproved: false,
+    approvedBy: '',
+    approvedById: '',
+    approvedAt: '',
     updatedAt: now
   };
 
   state.adminCustodySettlements.unshift(newSettlementRecord);
   _adminCustodySettlementFilter = 'unsettled';
   saveState(`🔒🔄 تقفيل محضر تسوية عهدة المدير الإداري (${settlementCode}) وترحيل فرق العهدة (${fmtMoney(netBal)}) أوتوماتيك إلى التسوية التالية`);
+  if (typeof showToast === 'function') {
+    showToast(`✅ تم تقفيل التسوية (${settlementCode}) وترحيل الرصيد (${fmtMoney(netBal)}) للتسوية الجديدة — بانتظار اعتماد أحد الشريكين`, 'success');
+  }
   openAdminCustodyAndTimesheetWindowModal('settlement', '', 'unsettled');
+}
+
+function approveAdminCustodySettlementByPartner(settlementId) {
+  if (!canPartnerEditOrDeleteSettledCustody(currentUser)) {
+    alert('⛔ عفواً، اعتماد تسوية عهدة المدير الإداري صلاحية حصرية للشركاء فقط (عبد المنعم ووهدان)!');
+    return;
+  }
+  const st = (state?.adminCustodySettlements || []).find(s => s && s.id === settlementId);
+  if (!st) return;
+  if (st.isPartnerApproved) {
+    if (typeof showToast === 'function') showToast(`ℹ️ التسوية (${st.code}) معتمدة بالفعل بواسطة ${st.approvedBy || 'أحد الشريكين'}.`, 'info');
+    return;
+  }
+
+  const ok = confirm(
+    `👑✅ تأكيد الاعتماد النهائي لتسوية عهدة المدير الإداري (${st.code}):\n\n` +
+    `• الفترة: ${st.fromDate || '—'} إلى ${st.toDate || st.closedDate}\n` +
+    `• عدد الحركات: ${st.txCount || 0} حركة\n` +
+    `• إجمالي الوارد للعهدة: ${fmtMoney(st.totalInflowsEgp || 0)}\n` +
+    `• إجمالي المصروفات: ${fmtMoney(st.totalExpensesEgp || 0)}\n` +
+    `• صافي الرصيد المرحّل: ${fmtMoney(Math.abs(st.netBalanceEgp || 0))} (${(st.netBalanceEgp || 0) >= 0 ? 'فائض طرف المدير الإداري' : 'عجز مستحق للمدير الإداري'})\n\n` +
+    `هل تريد اعتماد هذه التسوية نهائياً باسم الشريك (${currentUser?.name || 'الشريك'}) وقفلها ضد أي تعديل؟`
+  );
+  if (!ok) return;
+
+  const now = getMonotonicIso();
+  st.isPartnerApproved = true;
+  st.approvedBy = currentUser?.name || 'أحد الشريكين';
+  st.approvedById = currentUser?.id || '';
+  st.approvedAt = now;
+  st.updatedAt = now;
+
+  for (const tx of (state?.adminCustodyTransactions || [])) {
+    if (tx && tx.settlementId === st.id) {
+      tx.isPartnerApproved = true;
+      tx.updatedAt = now;
+    }
+  }
+
+  saveState(`👑✅ اعتماد نهائي لتسوية عهدة المدير الإداري (${st.code}) بواسطة الشريك (${st.approvedBy})`);
+  if (typeof showToast === 'function') {
+    showToast(`👑✅ تم اعتماد التسوية (${st.code}) نهائياً بواسطة ${st.approvedBy}`, 'success');
+  }
+  openAdminCustodyAndTimesheetWindowModal('settlement', '', st.id);
+}
+
+function unapproveAdminCustodySettlementByPartner(settlementId) {
+  if (!canPartnerEditOrDeleteSettledCustody(currentUser)) {
+    alert('⛔ عفواً، فك اعتماد تسوية عهدة المدير الإداري صلاحية حصرية للشركاء فقط (عبد المنعم ووهدان)!');
+    return;
+  }
+  const st = (state?.adminCustodySettlements || []).find(s => s && s.id === settlementId);
+  if (!st) return;
+  if (!st.isPartnerApproved) return;
+
+  const ok = confirm(
+    `👑🔓 تأكيد فك اعتماد الشريك عن التسوية (${st.code}):\n` +
+    `• كانت معتمدة بواسطة: ${st.approvedBy || 'أحد الشريكين'}\n\n` +
+    `هل تريد فك الاعتماد لإتاحة المراجعة أو التعديل (للشركاء فقط) ثم إعادة الاعتماد لاحقاً؟`
+  );
+  if (!ok) return;
+
+  const now = getMonotonicIso();
+  st.isPartnerApproved = false;
+  st.approvedBy = '';
+  st.approvedById = '';
+  st.approvedAt = '';
+  st.updatedAt = now;
+
+  for (const tx of (state?.adminCustodyTransactions || [])) {
+    if (tx && tx.settlementId === st.id) {
+      tx.isPartnerApproved = false;
+      tx.updatedAt = now;
+    }
+  }
+
+  saveState(`👑🔓 فك اعتماد الشريك عن تسوية عهدة المدير الإداري (${st.code}) بواسطة (${currentUser?.name})`);
+  if (typeof showToast === 'function') {
+    showToast(`👑🔓 تم فك اعتماد التسوية (${st.code}) — يمكنك التعديل ثم إعادة الاعتماد`, 'warning');
+  }
+  openAdminCustodyAndTimesheetWindowModal('settlement', '', st.id);
 }
 
 function toggleAdminCustodyBankCheckBox() {
@@ -39124,9 +39259,14 @@ function openEditAdminCustodyTxModal(txId) {
   const tx = (state?.adminCustodyTransactions || []).find(x => x && x.id === txId);
   if (!tx) return;
   const isLocked = Boolean(tx.settlementId || tx.isSettled);
+  const parentSettlement = tx.settlementId ? (state?.adminCustodySettlements || []).find(s => s && s.id === tx.settlementId) : null;
   if (isLocked) {
     if (!canPartnerEditOrDeleteSettledCustody(currentUser)) {
       alert(`⛔ عفواً، تعديل بنود التسويات المقفلة (${tx.settlementCode || 'تسوية قديمة'}) صلاحية حصرية للشركاء فقط (عبد المنعم ووهدان)!`);
+      return;
+    }
+    if (parentSettlement?.isPartnerApproved || tx.isPartnerApproved) {
+      alert(`👑🔒 التسوية (${parentSettlement?.code || tx.settlementCode || ''}) معتمدة نهائياً بواسطة (${parentSettlement?.approvedBy || 'أحد الشريكين'})!\nيرجى الضغط على زر "👑🔓 فك الاعتماد" أولاً قبل تعديل أي بند داخلها.`);
       return;
     }
   } else if (!canEditAdminCustodyRecords(currentUser)) {
@@ -39201,9 +39341,14 @@ function submitEditAdminCustodyTxForm(e, txId) {
   const tx = (state?.adminCustodyTransactions || []).find(x => x && x.id === txId);
   if (!tx) return;
   const isLocked = Boolean(tx.settlementId || tx.isSettled);
+  const parentSettlement = tx.settlementId ? (state?.adminCustodySettlements || []).find(s => s && s.id === tx.settlementId) : null;
   if (isLocked) {
     if (!canPartnerEditOrDeleteSettledCustody(currentUser)) {
       alert('⛔ عفواً، تعديل بنود التسويات المقفلة صلاحية حصرية للشركاء فقط (عبد المنعم ووهدان)!');
+      return;
+    }
+    if (parentSettlement?.isPartnerApproved || tx.isPartnerApproved) {
+      alert(`👑🔒 التسوية (${parentSettlement?.code || tx.settlementCode || ''}) معتمدة نهائياً — يرجى فك الاعتماد أولاً قبل الحفظ.`);
       return;
     }
   } else if (!canEditAdminCustodyRecords(currentUser)) {
@@ -39253,12 +39398,17 @@ function submitEditAdminCustodyTxForm(e, txId) {
 }
 
 function deleteAdminCustodyTransaction(txId) {
-  const tx = (state?.adminCustodyTransactions || []).find(x => x.id === txId);
+  const tx = (state?.adminCustodyTransactions || []).find(x => x && x.id === txId);
   if (!tx) return;
   const isLocked = Boolean(tx.settlementId || tx.isSettled);
+  const parentSettlement = tx.settlementId ? (state?.adminCustodySettlements || []).find(s => s && s.id === tx.settlementId) : null;
   if (isLocked) {
     if (!canPartnerEditOrDeleteSettledCustody(currentUser)) {
       alert(`🔒 لا يمكن حذف أو تعديل هذا البند لأنه تم تقفيله ضمن التسوية (${tx.settlementCode || 'تسوية مقفلة'}) — هذه الصلاحية حصرية للشركاء فقط (عبد المنعم ووهدان)!`);
+      return;
+    }
+    if (parentSettlement?.isPartnerApproved || tx.isPartnerApproved) {
+      alert(`👑🔒 التسوية (${parentSettlement?.code || tx.settlementCode || ''}) معتمدة نهائياً بواسطة (${parentSettlement?.approvedBy || 'أحد الشريكين'})!\nيرجى الضغط على زر "👑🔓 فك الاعتماد" أولاً قبل حذف أي بند داخلها.`);
       return;
     }
     if (!confirm(`👑 تأكيد صلاحية الشركاء:\nهل أنت متأكد من حذف هذا البند من التسوية المقفلة (${tx.settlementCode || ''})؟\n• البند: ${tx.categoryLabel}\n• المبلغ: ${fmtMoney(tx.amount)}\n• التاريخ: ${tx.date}\n\nسيتم إعادة احتساب إجماليات التسوية وترحيل الفرق للتسوية التالية تلقائياً.`)) return;
@@ -40011,6 +40161,12 @@ function printAdminCustodySettlementVoucherPdf(monthStr = '', settlementScope = 
     `مبيعات الهوالك: ${fmtMoney(m.monthTotalScrapAndFirewoodRevenue)} | دفعات العهدة: ${fmtMoney(m.monthCustodyFeeds)} | إجمالي المصروفات: ${fmtMoney(m.monthTotalExpenses)} | صافي التسوية: ${fmtMoney(periodNetBalance)}`,
     `
       <!-- Top Settlement Reconciliation Box (Zero lines automatically hidden) -->
+      ${matchedSettlement ? `
+        <div style="border:2px solid ${matchedSettlement.isPartnerApproved ? '#16a34a' : '#d97706'};background:${matchedSettlement.isPartnerApproved ? '#f0fdf4' : '#fffbeb'};border-radius:8px;padding:6px 10px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;font-weight:900;font-size:11.5px;color:${matchedSettlement.isPartnerApproved ? '#15803d' : '#92400e'};">
+          <span>${matchedSettlement.isPartnerApproved ? `👑✅ تسوية معتمدة نهائياً من الشريك: ${matchedSettlement.approvedBy || 'أحد الشريكين'}` : '⏳ تسوية مقفلة — بانتظار اعتماد أحد الشريكين (عبد المنعم / وهدان)'}</span>
+          <span>${matchedSettlement.isPartnerApproved && matchedSettlement.approvedAt ? `تاريخ الاعتماد: ${String(matchedSettlement.approvedAt).slice(0, 10)}` : `تاريخ التقفيل: ${matchedSettlement.closedDate || '—'}`}</span>
+        </div>
+      ` : ''}
       <div style="border:1.5px solid #0f172a;border-radius:8px;padding:7px 9px;margin-bottom:8px;background:#f8fafc;">
         <h3 style="margin:0 0 6px 0;color:#0f172a;text-align:center;border-bottom:1.5px solid #cbd5e1;padding-bottom:4px;font-size:12.5px;">
           ⚖️ ملخص المقاصة وتسوية عهدة المدير الإداري بين مبيعات الهوالك والمصروفات ${matchedSettlement ? `(${matchedSettlement.code})` : ''}
@@ -40119,7 +40275,10 @@ function printAdminCustodySettlementVoucherPdf(monthStr = '', settlementScope = 
       <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:14px;text-align:center;font-weight:900;font-size:11.5px;page-break-inside:avoid;break-inside:avoid;">
         <div style="border-top:1.5px solid #0f172a;padding-top:6px;">توقيع المدير الإداري (صاحب العهدة)</div>
         <div style="border-top:1.5px solid #0f172a;padding-top:6px;">مراجعة واعتماد مدير الحسابات</div>
-        <div style="border-top:1.5px solid #0f172a;padding-top:6px;">اعتماد الشركاء (عبد المنعم / وهدان)</div>
+        <div style="border-top:1.5px solid #0f172a;padding-top:6px;">
+          اعتماد الشركاء (عبد المنعم / وهدان)
+          ${matchedSettlement?.isPartnerApproved ? `<div style="margin-top:4px;color:#15803d;font-size:10.5px;">✅ معتمدة إلكترونياً: ${matchedSettlement.approvedBy || 'أحد الشريكين'} (${String(matchedSettlement.approvedAt || '').slice(0, 10)})</div>` : ''}
+        </div>
       </div>
     `,
     false
