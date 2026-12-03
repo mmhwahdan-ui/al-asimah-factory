@@ -2391,6 +2391,8 @@ function renderAccountsTreasurySettlementTabHtml() {
                   </button>
                 ` : ''}
               </div>
+              <input id="search-at-exp-subcat" type="text" class="form-control" placeholder="🔍 اكتب أول حرفين للبحث في البنود (مرتب، زراعة، اتصالات...)" oninput="filterExpenseCategorySelectLive('search-at-exp-subcat', 'at-exp-subcat', 'accounts_manager', true)" style="margin:3px 0;padding:4px 8px;font-size:0.76rem;border-color:#0284c7;" autocomplete="off" />
+              <small id="search-at-exp-subcat-badge" style="display:block;font-size:0.7rem;"></small>
               <select id="at-exp-subcat" class="form-control" style="font-weight:800;border-color:#dc2626;">
                 ${(typeof getAccountsManagerExpenseCategories === 'function' ? getAccountsManagerExpenseCategories() : ACCOUNTS_MANAGER_EXPENSE_CATEGORIES).filter(c => c.key !== 'partners_current').map(c => `<option value="${c.key}">${c.label}</option>`).join('')}
               </select>
@@ -2861,6 +2863,8 @@ function renderPartnerCustodyTabHtml() {
                   </button>
                 ` : ''}
               </div>
+              <input id="search-pc-exp-subcat" type="text" class="form-control" placeholder="🔍 اكتب أول حرفين للبحث في البنود (اتصالات، انتقالات، بوفيه...)" oninput="filterExpenseCategorySelectLive('search-pc-exp-subcat', 'pc-exp-subcat', 'accounts_manager', true)" style="margin:3px 0;padding:4px 8px;font-size:0.76rem;border-color:#0284c7;" autocomplete="off" />
+              <small id="search-pc-exp-subcat-badge" style="display:block;font-size:0.7rem;"></small>
               <select id="pc-exp-subcat" class="form-control" style="font-weight:800;">
                 ${(typeof getAccountsManagerExpenseCategories === 'function' ? getAccountsManagerExpenseCategories() : ACCOUNTS_MANAGER_EXPENSE_CATEGORIES).filter(c => c.key !== 'partners_current').map(c => `<option value="${c.key}" ${c.key === 'telecom_internet' ? 'selected' : ''}>${c.label}</option>`).join('')}
               </select>

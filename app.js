@@ -22402,7 +22402,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=147', window.location.href);
+  const urlObj = new URL('./print.html?v=148', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '140');
   if (landscape) urlObj.searchParams.set('l', '1');
@@ -36077,6 +36077,69 @@ function getAccountsManagerExpenseCategories() {
   return [...ACCOUNTS_MANAGER_EXPENSE_CATEGORIES, ...customList];
 }
 
+function normalizeArabicSearchToken(str) {
+  return String(str || '')
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function filterExpenseCategorySelectLive(searchInputId, selectId, scope = 'admin_custody', excludePartnersCurrent = false) {
+  const inp = document.getElementById(searchInputId);
+  const sel = document.getElementById(selectId);
+  if (!inp || !sel) return;
+
+  let fullList = [];
+  if (scope === 'admin_custody') {
+    const dirId = selectId === 'edit-adm-cust-cat' ? 'edit-adm-cust-dir' : 'adm-cust-dir';
+    const dirVal = document.getElementById(dirId)?.value || 'out';
+    fullList = dirVal === 'in' ? ADMIN_CUSTODY_INFLOW_CATEGORIES : getAdminCustodyExpenseCategories();
+  } else {
+    fullList = getAccountsManagerExpenseCategories();
+    if (excludePartnersCurrent) {
+      fullList = fullList.filter(c => c.key !== 'partners_current');
+    }
+  }
+
+  const q = normalizeArabicSearchToken(inp.value);
+  const tokens = q ? q.split(' ').filter(Boolean) : [];
+  const filtered = tokens.length === 0
+    ? fullList
+    : fullList.filter(c => {
+        const hay = normalizeArabicSearchToken(`${c.label || ''} ${c.rawName || ''}`);
+        return tokens.every(t => hay.includes(t));
+      });
+
+  const prevVal = sel.value;
+  if (filtered.length === 0) {
+    sel.innerHTML = `<option value="">❌ لا يوجد بند مطابق لـ "${inp.value.trim()}" — اضغط ➕ بند جديد لإضافته</option>`;
+  } else {
+    sel.innerHTML = filtered.map(c => `<option value="${c.key}">${c.label}</option>`).join('');
+    if (tokens.length > 0) {
+      sel.value = filtered[0].key;
+    } else if (filtered.some(c => c.key === prevVal)) {
+      sel.value = prevVal;
+    }
+  }
+
+  const badgeEl = document.getElementById(`${searchInputId}-badge`);
+  if (badgeEl) {
+    if (!q) {
+      badgeEl.textContent = '';
+    } else if (filtered.length > 0) {
+      badgeEl.style.color = '#047857';
+      badgeEl.textContent = `✅ مطابق: ${filtered.length} (تم اختيار: ${filtered[0].label})`;
+    } else {
+      badgeEl.style.color = '#b91c1c';
+      badgeEl.textContent = '❌ لا توجد نتائج مطابقة';
+    }
+  }
+}
+
 function closeCustomExpenseCategoryOverlay() {
   const el = document.getElementById('custom-exp-cat-overlay');
   if (el) el.remove();
@@ -37465,6 +37528,8 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                       </button>
                     ` : ''}
                   </div>
+                  <input id="search-adm-cust-cat" type="text" class="form-control" placeholder="🔍 اكتب أول حرفين للبحث (سولار، أنابيب، كهرباء...)" oninput="filterExpenseCategorySelectLive('search-adm-cust-cat', 'adm-cust-cat', 'admin_custody', false)" style="margin:4px 0;padding:5px 8px;font-size:0.78rem;border-color:#0284c7;" autocomplete="off" />
+                  <small id="search-adm-cust-cat-badge" style="display:block;font-size:0.72rem;min-height:0;"></small>
                   <select id="adm-cust-cat" class="form-control" style="font-weight:800;" required>
                     ${getAdminCustodyExpenseCategories().map(c => `<option value="${c.key}">${c.label}</option>`).join('')}
                   </select>
@@ -38501,6 +38566,10 @@ function closeCurrentAdminCustodySettlementAndStartNew() {
 function toggleAdminCustodyCategoryOptions() {
   const dirEl = document.getElementById('adm-cust-dir');
   const catEl = document.getElementById('adm-cust-cat');
+  const searchEl = document.getElementById('search-adm-cust-cat');
+  const badgeEl = document.getElementById('search-adm-cust-cat-badge');
+  if (searchEl) searchEl.value = '';
+  if (badgeEl) badgeEl.textContent = '';
   if (!dirEl || !catEl) return;
   if (dirEl.value === 'in') {
     catEl.innerHTML = ADMIN_CUSTODY_INFLOW_CATEGORIES.map(c => `<option value="${c.key}">${c.label}</option>`).join('');
@@ -38748,6 +38817,8 @@ function openEditAdminCustodyTxModal(txId) {
             </div>
             <div class="form-group" style="grid-column:1 / -1;">
               <label style="font-weight:800;">البند</label>
+              <input id="search-edit-adm-cust-cat" type="text" class="form-control" placeholder="🔍 اكتب أول حرفين للبحث في البنود..." oninput="filterExpenseCategorySelectLive('search-edit-adm-cust-cat', 'edit-adm-cust-cat', 'admin_custody', false)" style="margin:4px 0;padding:5px 8px;font-size:0.78rem;border-color:#0284c7;" autocomplete="off" />
+              <small id="search-edit-adm-cust-cat-badge" style="display:block;font-size:0.72rem;"></small>
               <select id="edit-adm-cust-cat" class="form-control" style="font-weight:800;">
                 ${catList.map(c => `<option value="${c.key}" ${c.key === tx.categoryKey ? 'selected' : ''}>${c.label}</option>`).join('')}
               </select>
@@ -39966,6 +40037,8 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
                       </button>
                     ` : ''}
                   </div>
+                  <input id="search-acct-exp-cat" type="text" class="form-control" placeholder="🔍 اكتب أول حرفين للبحث السريع (مرتب، إيجار، زراعة، تأمين، اتصالات...)" oninput="filterExpenseCategorySelectLive('search-acct-exp-cat', 'acct-exp-cat', 'accounts_manager', false)" style="margin:4px 0;padding:5px 9px;font-size:0.8rem;border-color:#0284c7;" autocomplete="off" />
+                  <small id="search-acct-exp-cat-badge" style="display:block;font-size:0.72rem;"></small>
                   <select id="acct-exp-cat" class="form-control" style="font-weight:900;border-color:#059669;" required>
                     ${getAccountsManagerExpenseCategories().map(c => `<option value="${c.key}">${c.label}</option>`).join('')}
                   </select>
