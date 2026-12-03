@@ -325,13 +325,13 @@ function canEditExistingOrderStatement(user = currentUser, ord = null) {
   return false;
 }
 
-// 10) صلاحية تعديل بيان تحميل السيارة بعد تحميلها وخروجها (حصرياً عند الشركاء فقط: المدير التنفيذي ومدير المشروعات)
+// 10) صلاحية تعديل بيان تحميل السيارة بعد تحميلها وخروجها (حصرياً عند الشركاء فقط: عبد المنعم ووهدان)
 function canEditLoadedCarDispatchStatement(user = currentUser) {
   if (!user) return false;
   return isFullAdmin(user) || canApproveExecutiveStage(user);
 }
 
-// المرتجع يدخل المخزن مرة أخرى بعد موافقة المدير التنفيذي أو مدير المشروعات أو المحاسب فقط (مدير الحسابات مشاهدة فقط)
+// المرتجع يدخل المخزن مرة أخرى بعد موافقة عبد المنعم أو وهدان أو المحاسب فقط (مدير الحسابات مشاهدة فقط)
 function canApproveSalesReturn(user = currentUser) {
   if (!user) return false;
   if (isAccountsManagerRole(user) || isAdminManagerRole(user) || isWarehouseKeeperOnly(user) || isReadOnlyObserverRole(user)) return false;
@@ -1502,7 +1502,7 @@ function checkIncomingNotifications(prevLogs = [], newLogs = [], prevChats = [],
         return;
       }
       if (curStage === 'pending_executive' && (isFullAdmin(currentUser) || canApproveExecutiveStage(currentUser))) {
-        const msg = `📋 بيان وأمر تجهيز طلبية جديد (${ord.orderNumber}) للعميل (${ord.clientName}) بانتظار موافقة المدير التنفيذي أو مدير المشروعات ليظهر للمخزن والمدير الإداري`;
+        const msg = `📋 بيان وأمر تجهيز طلبية جديد (${ord.orderNumber}) للعميل (${ord.clientName}) بانتظار موافقة عبد المنعم أو وهدان ليظهر للمخزن والمدير الإداري`;
         playLongAlertSound(true);
         showLiveBannerAlert({
           id: stageAlertKey,
@@ -1855,6 +1855,15 @@ function normalizeState(s) {
     if (defUser) {
       if (!u.name || u.name.includes('\uFFFD')) u.name = defUser.name;
       if (!u.roleTitle || u.roleTitle.includes('\uFFFD')) u.roleTitle = defUser.roleTitle;
+    }
+    // v149: Rename ceo -> عبد المنعم and projects_manager -> وهدان across cached/synced state
+    if (u.roleKey === 'ceo' || u.id === 'u-1') {
+      if (!u.name || u.name.includes('المدير التنفيذي') || u.name.includes('CEO')) u.name = 'عبد المنعم';
+      if (!u.roleTitle || u.roleTitle.includes('المدير التنفيذي') || u.roleTitle.includes('CEO')) u.roleTitle = 'عبد المنعم - كامل الصلاحيات';
+    }
+    if (u.roleKey === 'projects_manager' || u.id === 'u-2') {
+      if (!u.name || u.name.includes('مدير المشروعات')) u.name = 'وهدان';
+      if (!u.roleTitle || u.roleTitle.includes('مدير المشروعات')) u.roleTitle = 'وهدان - كامل الصلاحيات';
     }
     u.permissions = u.permissions || {};
     if (u.permissions.dashboard === undefined) u.permissions.dashboard = true;
@@ -2666,8 +2675,8 @@ function getDefaultInitialState() {
     },
     catalog: { woodTypes: [], thicknesses: [], grades: [], dimensions: [{ id: 'dim-std', lengthCm: 250, widthCm: 125, label: '250 × 125 سم (المقاس الطبيعي القياسي)', isDefault: true }], cellPrices: {} },
     users: [
-      { id: 'u-1', code: 'USR-01', name: 'المدير التنفيذي', roleKey: 'ceo', roleTitle: 'المدير التنفيذي (CEO) - كامل الصلاحيات', pin: '1111', avatarColor: '#d97706', active: true, permissions: { ...fullPerms } },
-      { id: 'u-2', code: 'USR-02', name: 'مدير المشروعات', roleKey: 'projects_manager', roleTitle: 'مدير المشروعات - كامل الصلاحيات', pin: '2222', avatarColor: '#2563eb', active: true, permissions: { ...fullPerms } },
+      { id: 'u-1', code: 'USR-01', name: 'عبد المنعم', roleKey: 'ceo', roleTitle: 'عبد المنعم - كامل الصلاحيات', pin: '1111', avatarColor: '#d97706', active: true, permissions: { ...fullPerms } },
+      { id: 'u-2', code: 'USR-02', name: 'وهدان', roleKey: 'projects_manager', roleTitle: 'وهدان - كامل الصلاحيات', pin: '2222', avatarColor: '#2563eb', active: true, permissions: { ...fullPerms } },
       { id: 'u-3', code: 'USR-03', name: 'مدير الحسابات', roleKey: 'accounts_manager', roleTitle: 'مدير الحسابات والمالية (إشراف ومراجعة وتكاليف)', pin: '3333', avatarColor: '#059669', active: true, permissions: { dashboard: true, warehouses: true, warehouseIssueReceive: false, production: false, approvals: true, approveFinancial: false, approveExecutive: false, approveWarehouse: false, salesAccounting: true, clientsSuppliers: true, editFinancialRecords: false, reports: true, settingsUsers: false } },
       { id: 'u-4', code: 'USR-04', name: 'المحاسب', roleKey: 'accountant', roleTitle: 'محاسب المبيعات والخزينة', pin: '4444', avatarColor: '#10b981', active: true, permissions: { dashboard: true, warehouses: true, warehouseIssueReceive: false, production: true, approvals: true, approveFinancial: true, approveExecutive: false, approveWarehouse: false, salesAccounting: true, clientsSuppliers: true, editFinancialRecords: true, reports: true, settingsUsers: false } },
       { id: 'u-5', code: 'USR-05', name: 'المدير الإداري', roleKey: 'admin_manager', roleTitle: 'المدير الإداري وشؤون التشغيل', pin: '5555', avatarColor: '#7c3aed', active: true, permissions: { dashboard: true, warehouses: true, warehouseIssueReceive: false, production: true, approvals: true, approveFinancial: false, approveExecutive: false, approveWarehouse: true, salesAccounting: false, clientsSuppliers: true, editFinancialRecords: false, reports: true, settingsUsers: false } },
@@ -2968,7 +2977,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ============================================================================
-// UNIVERSAL UNDO & RESTORATION ENGINE (نظام التراجع الشامل وإرجاع الشيء لأصله قبل التعديل — خاص بالمدير التنفيذي ومدير المشروعات)
+// UNIVERSAL UNDO & RESTORATION ENGINE (نظام التراجع الشامل وإرجاع الشيء لأصله قبل التعديل — خاص بعبد المنعم ووهدان)
 // ============================================================================
 const UNDO_COLLECTION_KEYS = [
   'pallets',
@@ -3177,7 +3186,7 @@ function recordUndoStepFromBaseline(beforeSnap, afterState, logMessage) {
       updatedAt: nowIso,
       actionLabel: logMessage || diff.changesSummary || 'تعديل في النظام',
       actorId: currentUser ? currentUser.id : 'u-1',
-      actorName: currentUser ? currentUser.name : 'المدير التنفيذي',
+      actorName: currentUser ? currentUser.name : 'عبد المنعم',
       actorRole: currentUser ? currentUser.roleTitle : '',
       targetTab: activeTab || 'dashboard',
       changesSummary: diff.changesSummary,
@@ -3210,7 +3219,7 @@ function getAvailableUndoEntries() {
 
 async function triggerImmediateUndo() {
   if (!isFullAdmin(currentUser)) {
-    alert('⛔ صلاحية التراجع (Undo) وإرجاع البيانات لأصلها مخصصة للمدير التنفيذي ومدير المشروعات فقط.');
+    alert('⛔ صلاحية التراجع (Undo) وإرجاع البيانات لأصلها مخصصة لعبد المنعم ووهدان فقط.');
     return;
   }
   const entries = getAvailableUndoEntries();
@@ -3223,7 +3232,7 @@ async function triggerImmediateUndo() {
 
 async function executeUndoEntry(undoId, skipConfirm = false) {
   if (!isFullAdmin(currentUser)) {
-    alert('⛔ صلاحية التراجع (Undo) وإرجاع البيانات لأصلها مخصصة للمدير التنفيذي ومدير المشروعات فقط.');
+    alert('⛔ صلاحية التراجع (Undo) وإرجاع البيانات لأصلها مخصصة لعبد المنعم ووهدان فقط.');
     return;
   }
   const entries = getAvailableUndoEntries();
@@ -3477,7 +3486,7 @@ function renderUniversalUndoBarHtml() {
 
 function openUndoHistoryModal() {
   if (!isFullAdmin(currentUser)) {
-    alert('⛔ هذه الصلاحية مخصصة للمدير التنفيذي ومدير المشروعات فقط.');
+    alert('⛔ هذه الصلاحية مخصصة لعبد المنعم ووهدان فقط.');
     return;
   }
   const modalRoot = document.getElementById('modal-root');
@@ -3494,7 +3503,7 @@ function openUndoHistoryModal() {
               ↩️ سجل التراجع الشامل وإرجاع البيانات والأرصدة لأصلها قبل التعديل (Undo / Redo Center)
             </div>
             <small style="color:var(--text-muted);">
-              صلاحية المدير التنفيذي ومدير المشروعات: يمكنك التراجع عن آخر عملية أو أي عملية سابقة في المخازن أو الطلبيات أو حسابات العملاء وإرجاع كل شيء لحالته الأصلية قبل التعديل مباشرةً.
+              صلاحية عبد المنعم ووهدان: يمكنك التراجع عن آخر عملية أو أي عملية سابقة في المخازن أو الطلبيات أو حسابات العملاء وإرجاع كل شيء لحالته الأصلية قبل التعديل مباشرةً.
             </small>
           </div>
           <div style="display:flex;gap:8px;align-items:center;">
@@ -5474,7 +5483,7 @@ function openExecutiveToolsWindowModal() {
         <div class="card-header" style="border-bottom:2px solid #0f766e;padding-bottom:12px;">
           <div>
             <div class="card-title" style="color:#0f766e;font-size:1.1rem;">
-              👑 شباك أدوات الإدارة التنفيذية ومدير المشروعات
+              👑 شباك أدوات الإدارة التنفيذية ووهدان
             </div>
             <small style="color:var(--text-muted);font-weight:700;">
               اختر الأداة المطلوبة (تعديل حسابات وأسعار العملاء / تنفيذ طلبية قديمة / التراجع الفوري Undo / شيت الإكسيل)
@@ -6233,7 +6242,7 @@ function isDirectConversationBetween(m, userAId, userBId) {
 
 function canUserSeeChatMessage(user, msg) {
   if (!user || !msg) return false;
-  if (isFullAdmin(user)) return true; // المدير التنفيذي ومدير المشروعات يرون كافة المحادثات والمهام
+  if (isFullAdmin(user)) return true; // عبد المنعم ووهدان يرون كافة المحادثات والمهام
   if (
     msg.senderId === user.id ||
     msg.assignedToUserId === user.id ||
@@ -7016,7 +7025,7 @@ function renderQuickAccessHomeTab() {
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
           <div>
             <div style="font-size:1.18rem;font-weight:900;color:var(--primary);">
-              ⚡ الوصول السريع المبسّط — م. محمد وهدان (${currentUser?.name || 'مدير المشروعات'})
+              ⚡ الوصول السريع المبسّط — وهدان
             </div>
             <small style="font-size:0.84rem;">
               اختر ما تحتاجه مباشرةً بدون زحمة جداول — واضغط على النجمة (☆) لتثبيت أي زر في مفضّلتك
@@ -7169,7 +7178,7 @@ function renderDashboard() {
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
           <div>
             <div style="font-weight:900;font-size:1.06rem;color:#6d28d9;">
-              🔄 بانتظار موافقة (المدير التنفيذي أو مدير المشروعات أو المحاسب فقط): يوجد (${pendingSalesReturns.length}) طلب مرتجع مبيعات ليدخل رصيد المخزن مرة أخرى!
+              🔄 بانتظار موافقة (عبد المنعم أو وهدان أو المحاسب فقط): يوجد (${pendingSalesReturns.length}) طلب مرتجع مبيعات ليدخل رصيد المخزن مرة أخرى!
             </div>
             <div style="font-size:0.88rem;margin-top:6px;display:flex;flex-direction:column;gap:4px;">
               ${pendingSalesReturns.map(sr => `
@@ -7192,7 +7201,7 @@ function renderDashboard() {
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
           <div>
             <div style="font-weight:900;font-size:1rem;color:#b45309;">
-              ⏳ يوجد (${pendingSalesReturns.length}) مرتجع مبيعات مسجل وبانتظار موافقة (المدير التنفيذي أو مدير المشروعات أو المحاسب فقط) ليدخل رصيد المخزن مرة أخرى.
+              ⏳ يوجد (${pendingSalesReturns.length}) مرتجع مبيعات مسجل وبانتظار موافقة (عبد المنعم أو وهدان أو المحاسب فقط) ليدخل رصيد المخزن مرة أخرى.
             </div>
             <div style="font-size:0.85rem;margin-top:4px;">
               ${pendingSalesReturns.map(sr => `<strong>${sr.returnNumber}</strong> (${fmtNum(sr.sheetsCount || 0, 0)} قطعة — ${sr.thkMm} مم ${sr.directionLabel || ''} × ${sr.gradeName || ''})`).join(' — ')}
@@ -7264,7 +7273,7 @@ function renderDashboard() {
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
           <div>
             <div style="font-weight:900;font-size:1.05rem;color:#1d4ed8;">
-              📋 بانتظار موافقة المدير التنفيذي / مدير المشروعات: يوجد (${execPendingOrders.length}) بيان طلبية جديد ليظهر للمدير الإداري وأمين المخزن!
+              📋 بانتظار موافقة عبد المنعم / وهدان: يوجد (${execPendingOrders.length}) بيان طلبية جديد ليظهر للمدير الإداري وأمين المخزن!
             </div>
           </div>
           <button class="btn btn-primary flash-approval-btn" onclick="setTab('production')">
@@ -8036,7 +8045,7 @@ function renderFinishedVeneerWarehouse() {
           </div>
           <small style="color:var(--text-muted);font-size:0.78rem;">
             ${canEditWh
-              ? '⚠️ <strong>ملاحظة هامة:</strong> مرتجع المبيعات لا يدخل رصيد المخزن مرة أخرى إلا بعد موافقة <strong>(المدير التنفيذي أو مدير المشروعات أو المحاسب فقط)</strong>.'
+              ? '⚠️ <strong>ملاحظة هامة:</strong> مرتجع المبيعات لا يدخل رصيد المخزن مرة أخرى إلا بعد موافقة <strong>(عبد المنعم أو وهدان أو المحاسب فقط)</strong>.'
               : '🔒 حسابك مخصص للاطلاع والطباعة وإرسال الواتساب (صورة / PDF) في المخازن — غير مسموح بالتعديل في أرصدة أو أسعار المخازن.'}
           </small>
         </div>
@@ -8507,7 +8516,7 @@ function renderSalesReturnsSection() {
             🔄 سجل مرتجع المبيعات واعتماد دخوله للمخزن مرة أخرى (${returnsList.length} سجل ${pendingCount > 0 ? `— ⏳ ${pendingCount} بانتظار الموافقة` : ''})
           </div>
           <small style="color:var(--text-muted);">
-            🔒 <strong>قاعدة النظام الإلزامية:</strong> عند تسجيل مرتجع مبيعات، <strong>لا تضاف الكمية لرصيد المخزن فوراً</strong>، بل تدخل المخزن مرة أخرى فقط بعد موافقة <strong>(المدير التنفيذي أو مدير المشروعات أو المحاسب فقط)</strong>.
+            🔒 <strong>قاعدة النظام الإلزامية:</strong> عند تسجيل مرتجع مبيعات، <strong>لا تضاف الكمية لرصيد المخزن فوراً</strong>، بل تدخل المخزن مرة أخرى فقط بعد موافقة <strong>(عبد المنعم أو وهدان أو المحاسب فقط)</strong>.
           </small>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -8524,7 +8533,7 @@ function renderSalesReturnsSection() {
 
       ${returnsList.length === 0 ? `
         <div style="padding:14px 16px;font-size:0.88rem;color:var(--text-muted);background:var(--bg-elevated);border-radius:10px;">
-          لا توجد مرتجعات مبيعات مسجلة حالياً. لتسجيل مرتجع مبيعات اضغط على <strong>"🔄 إضافة مرتجع مبيعات"</strong> أعلى الصفحة أو داخل أي خلية، وسيتم إرساله لاعتماد (المدير التنفيذي أو مدير المشروعات أو المحاسب) ليدخل المخزن.
+          لا توجد مرتجعات مبيعات مسجلة حالياً. لتسجيل مرتجع مبيعات اضغط على <strong>"🔄 إضافة مرتجع مبيعات"</strong> أعلى الصفحة أو داخل أي خلية، وسيتم إرساله لاعتماد (عبد المنعم أو وهدان أو المحاسب) ليدخل المخزن.
         </div>
       ` : `
         <div class="table-responsive">
@@ -8597,7 +8606,7 @@ function renderSalesReturnsSection() {
                           </button>
                         ` : isPending ? `
                           <span style="font-size:0.78rem;color:var(--text-muted);font-weight:700;">
-                            🔒 يعتمد فقط من التنفيذي أو مدير المشروعات أو المحاسب
+                            🔒 يعتمد فقط من التنفيذي أو وهدان أو المحاسب
                           </span>
                         ` : ''}
                         ${isFullAdmin(currentUser) ? `
@@ -10379,8 +10388,8 @@ function renderProduction() {
           <span style="color:var(--text-muted);">${canSeeFinancialPrices() ? 'يحدد العميل + عدة تخانات (قص/سدا) وجودات + تعديل الأسعار والخصم في بيان العميل.' : 'يحدد العميل + عدة تخانات (قص/سدا) وجودات والكميات المطلوبة بالقطعة والمتر المكعب.'}</span>
         </div>
         <div style="background:var(--bg-surface);padding:10px 12px;border-radius:10px;border-right:4px solid #2563eb;">
-          <strong>2️⃣ موافقة التنفيذي / مدير المشروعات</strong><br/>
-          <span style="color:var(--text-muted);">لا يظهر البيان للمدير الإداري وأمين المخزن إلا بعد موافقة المدير التنفيذي أو مدير المشروعات.</span>
+          <strong>2️⃣ موافقة التنفيذي / وهدان</strong><br/>
+          <span style="color:var(--text-muted);">لا يظهر البيان للمدير الإداري وأمين المخزن إلا بعد موافقة عبد المنعم أو وهدان.</span>
         </div>
         <div style="background:var(--bg-surface);padding:10px 12px;border-radius:10px;border-right:4px solid #0284c7;">
           <strong>3️⃣ موافقة المدير الإداري / أمين المخزن</strong><br/>
@@ -10399,7 +10408,7 @@ function renderProduction() {
           <div class="card-title">${canSeeFinancialPrices() ? '📋 أوامر تجهيز طلبية للعميل (متعدد التخانات والجودات + بيان العميل وتعديل الأسعار والخصم)' : '📋 أوامر تجهيز طلبية للعميل (كميات التخانات والجودات المطلوب تجهيزها بالمخزن)'}</div>
           <small style="color:var(--text-muted);">
             حسابك الحالي: <strong>${currentUser.name} (${currentUser.roleTitle})</strong>
-            ${hiddenForWarehouseCount > 0 ? ` | 🔒 يوجد (${hiddenForWarehouseCount}) طلبية قيد مراجعة المدير التنفيذي/مدير المشروعات ستظهر لك فور موافقتهما` : ''}
+            ${hiddenForWarehouseCount > 0 ? ` | 🔒 يوجد (${hiddenForWarehouseCount}) طلبية قيد مراجعة عبد المنعم/وهدان ستظهر لك فور موافقتهما` : ''}
           </small>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -11933,7 +11942,7 @@ function renderUsersPermissionsSettings() {
         <div>
           <div class="card-title">👥 إدارة الـ 8 مستخدمين وتخصيص الصلاحيات والباسوردات (PIN)</div>
           <small style="color:var(--text-muted);">
-            🔒 <strong>المدير التنفيذي</strong> و<strong>مدير المشروعات</strong> لهما كامل الصلاحيات الدائمة وحق منح الصلاحيات وتغيير باسوردات جميع المستخدمين والموبايلات، <strong>ولا يحق لأي مستخدم تعديل صلاحياته</strong>.
+            🔒 <strong>عبد المنعم</strong> و<strong>وهدان</strong> لهما كامل الصلاحيات الدائمة وحق منح الصلاحيات وتغيير باسوردات جميع المستخدمين والموبايلات، <strong>ولا يحق لأي مستخدم تعديل صلاحياته</strong>.
           </small>
         </div>
         <button class="btn btn-primary" onclick="openPasswordsManagerModal()">
@@ -12026,7 +12035,7 @@ function renderBackupSettings() {
 
 function resetAllFactoryData() {
   if (!isFullAdmin(currentUser)) {
-    alert('⛔ هذه الصلاحية مخصصة للمدير التنفيذي ومدير المشروعات فقط!');
+    alert('⛔ هذه الصلاحية مخصصة لعبد المنعم ووهدان فقط!');
     return;
   }
   const modalRoot = document.getElementById('modal-root');
@@ -12793,7 +12802,7 @@ function openNewClientOrderPrepModal(preselectedClientId = '', isOldOrderMode = 
             </div>
             <small style="color:var(--text-muted);">
               ${isOldOrderMode
-                ? 'خاص بالمدير التنفيذي ومدير المشروعات: تنفيذ طلبيات سابقة/قديمة للعميل وتحديد هل تخرج من المخازن أم لا، مع تعديل الرصيد الافتتاحي وعمل حسابات العميل تراكمياً بعد الرصيد الافتتاحي'
+                ? 'خاص بعبد المنعم ووهدان: تنفيذ طلبيات سابقة/قديمة للعميل وتحديد هل تخرج من المخازن أم لا، مع تعديل الرصيد الافتتاحي وعمل حسابات العميل تراكمياً بعد الرصيد الافتتاحي'
                 : 'تجهيز طلبية العميل من جدول الكميات والأسعار مع إمكانية طباعة وتصدير <strong>بيان طلبية PDF</strong> كامل باللوجو والختم والتفقيط بالحروف'}
             </small>
           </div>
@@ -12845,7 +12854,7 @@ function openNewClientOrderPrepModal(preselectedClientId = '', isOldOrderMode = 
             <div style="background:rgba(15,118,110,0.07);border:2px solid #0f766e;border-radius:12px;padding:14px;margin-bottom:14px;">
               <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
                 <div style="font-weight:900;color:#0f766e;font-size:0.95rem;">
-                  👑 صلاحية المدير التنفيذي ومدير المشروعات: تعديل الرصيد الافتتاحي للعميل + تنفيذ طلبيات قديمة + تحديد الخروج من المخازن
+                  👑 صلاحية عبد المنعم ووهدان: تعديل الرصيد الافتتاحي للعميل + تنفيذ طلبيات قديمة + تحديد الخروج من المخازن
                 </div>
                 <span class="badge" style="background:#0f766e;color:#fff;">مربوط بحسابات العميل قابلة للتعديل مستقبلاً</span>
               </div>
@@ -12990,7 +12999,7 @@ function openNewClientOrderPrepModal(preselectedClientId = '', isOldOrderMode = 
           <div id="ord-totals-preview" class="calc-preview-box"></div>
 
           <div style="background:rgba(37,99,235,0.08);border:1px solid rgba(37,99,235,0.25);padding:10px 14px;border-radius:10px;margin-top:12px;font-size:0.84rem;">
-            🔒 <strong>مسار الاعتماد التلقائي:</strong> فور حفظ الطلبية والبيان، سيتم إرساله إلى <strong>المدير التنفيذي أو مدير المشروعات</strong> للموافقة عليه أولاً، ولن يظهر للمدير الإداري وأمين المخزن إلا بعد موافقة المدير التنفيذي أو مدير المشروعات.
+            🔒 <strong>مسار الاعتماد التلقائي:</strong> فور حفظ الطلبية والبيان، سيتم إرساله إلى <strong>عبد المنعم أو وهدان</strong> للموافقة عليه أولاً، ولن يظهر للمدير الإداري وأمين المخزن إلا بعد موافقة عبد المنعم أو وهدان.
           </div>
 
           <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-top:16px;">
@@ -13817,7 +13826,7 @@ function submitNewClientOrderPrep(e, andPrintPdf = false, explicitExitMode = '')
     );
   } else {
     saveState(
-      `📋 إنشاء أمر تجهيز طلبية وبيان للعميل (${clientObj.name} - ${clientObj.code || ''}) رقم ${newOrder.orderNumber} بصافي ${fmtMoney(newOrder.netTotalAmount)} — بانتظار موافقة المدير التنفيذي أو مدير المشروعات`,
+      `📋 إنشاء أمر تجهيز طلبية وبيان للعميل (${clientObj.name} - ${clientObj.code || ''}) رقم ${newOrder.orderNumber} بصافي ${fmtMoney(newOrder.netTotalAmount)} — بانتظار موافقة عبد المنعم أو وهدان`,
       ['admin_manager', 'warehouse_keeper', 'operations_manager']
     );
   }
@@ -14007,7 +14016,7 @@ function renderClientOrderStatementModalDOM(orderId, preserveFormFields = false)
 
         ${ord.stage === 'completed' && isExec ? `
           <div style="background:rgba(2,132,199,0.1);border:2px solid #0284c7;padding:10px 14px;border-radius:10px;margin-bottom:12px;font-size:0.85rem;">
-            🔄 <strong>صلاحية المدير التنفيذي / مدير المشروعات (تعديل مع إرجاع أرصدة المخازن تلقائياً):</strong><br/>
+            🔄 <strong>صلاحية عبد المنعم / وهدان (تعديل مع إرجاع أرصدة المخازن تلقائياً):</strong><br/>
             هذه الطلبية تم صرفها بالفعل من المخزن. عند تعديل أي كمية أو مقاس أو تخانة أو جودة وحفظ التعديل، سيقوم النظام <strong>بإرجاع الأرصدة القديمة للمخزن تلقائياً وخصم الأرصدة الجديدة</strong> وتحديث فاتورة العميل وإذن الصرف فوراً!
           </div>
         ` : ''}
@@ -14077,7 +14086,7 @@ function renderClientOrderStatementModalDOM(orderId, preserveFormFields = false)
             <div style="background:linear-gradient(135deg,rgba(15,118,110,0.08),rgba(217,119,6,0.10));border:1.5px dashed #0f766e;padding:10px 14px;border-radius:10px;margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
               <div style="font-size:0.82rem;">
                 ➕ <strong>طلب العميل شغل زيادة على البيان قبل أو أثناء التحميل؟</strong><br/>
-                <span style="color:var(--text-muted);">يمكن للمحاسب أو الشركاء (المدير التنفيذي / مدير المشروعات) زيادة كمية أي صنف موجود بالجدول أو إضافة بند/صنف جديد وتحديد السعر ونسبة الخصم، وسيتم التحديث تلقائياً في حسابات العميل وعند أمين المخزن للتحميل.</span>
+                <span style="color:var(--text-muted);">يمكن للمحاسب أو الشركاء (عبد المنعم / وهدان) زيادة كمية أي صنف موجود بالجدول أو إضافة بند/صنف جديد وتحديد السعر ونسبة الخصم، وسيتم التحديث تلقائياً في حسابات العميل وعند أمين المخزن للتحميل.</span>
               </div>
               <button type="button" class="btn btn-sm btn-primary" style="font-weight:900;background:#0f766e;" onclick="addNewItemRowToStatementModal('${ord.id}')">
                 ➕ إضافة بند / صنف زيادة على البيان
@@ -14296,7 +14305,7 @@ function renderClientOrderStatementModalDOM(orderId, preserveFormFields = false)
               ` : ''}
               ${ord.stage === 'pending_executive' && isFullAdmin(currentUser) ? `
                 <button type="button" class="btn btn-success" onclick="saveClientOrderStatementChanges(null, '${ord.id}', true)">
-                  ✅ حفظ وموافقة المدير التنفيذي/المشروعات (إرسال للمخزن والمدير الإداري)
+                  ✅ حفظ وموافقة عبد المنعم/المشروعات (إرسال للمخزن والمدير الإداري)
                 </button>
               ` : ''}
               ${ord.stage === 'pending_warehouse_prep' && isWarehouseOrAdmin ? `
@@ -14895,7 +14904,7 @@ function saveClientOrderStatementChanges(e, orderId, alsoApproveExecutive = fals
 // - If stock is NOT sufficient (shortage), it requires Admin Manager / Warehouse Keeper approval.
 function approveOrderExecutive(orderId) {
   if (!canApproveExecutiveStage(currentUser)) {
-    alert('⛔ الموافقة على هذه المرحلة مسموحة فقط للمدير التنفيذي أو مدير المشروعات!');
+    alert('⛔ الموافقة على هذه المرحلة مسموحة فقط لعبد المنعم أو وهدان!');
     return;
   }
   const ord = (state.productionOrders || []).find(o => o.id === orderId);
@@ -15547,7 +15556,7 @@ function openVehicleDispatchVoucherModal(orderId) {
                 </div>
                 <small style="color:var(--text-muted);font-weight:700;">
                   سيتم خصم الكمية المحمّلة الآن فقط من رصيد المخزن الفعلي فوراً، وما يتبقى يُسجّل تلقائياً كـ <strong style="color:#d97706;">(باقي طلبية للعميل)</strong> ليُحمّل في سيارة تالية!
-                  <br/>💡 <span style="color:#0f766e;">في حال طلب العميل شغل زيادة عن البيان أثناء التحميل: يقوم المحاسب أو الشركاء (المدير التنفيذي / مدير المشروعات) بتعديل البيان وإضافة البند/الكمية الزيادة والسعر والخصم قبل التحميل.</span>
+                  <br/>💡 <span style="color:#0f766e;">في حال طلب العميل شغل زيادة عن البيان أثناء التحميل: يقوم المحاسب أو الشركاء (عبد المنعم / وهدان) بتعديل البيان وإضافة البند/الكمية الزيادة والسعر والخصم قبل التحميل.</span>
                 </small>
               </div>
               ${(canApproveExecutiveStage(currentUser) || canEditFinancialAndClientRecords(currentUser)) ? `
@@ -15925,12 +15934,12 @@ function submitVehicleDispatchVoucher(e, orderId) {
 
 // ============================================================================
 // PARTNERS-ONLY: EDIT EXISTING LOADED VEHICLE DISPATCH STATEMENT AFTER LOADING
-// (تعديل بيان تحميل السيارة بعد تحميلها — حصرياً للشركاء فقط: المدير التنفيذي ومدير المشروعات)
+// (تعديل بيان تحميل السيارة بعد تحميلها — حصرياً للشركاء فقط: عبد المنعم ووهدان)
 // Automatically updates: Warehouse Stock + Warehouse Movements + Pallet Ledger + Order Statement & Client Accounting
 // ============================================================================
 function openEditLoadedVehicleDispatchModal(orderId, tripIndex = null) {
   if (!canEditLoadedCarDispatchStatement(currentUser)) {
-    alert('⛔ هذه الصلاحية مقصورة حصرياً على الشركاء فقط (المدير التنفيذي ومدير المشروعات) لتعديل بيان التحميل بعد خروج السيارة!');
+    alert('⛔ هذه الصلاحية مقصورة حصرياً على الشركاء فقط (عبد المنعم ووهدان) لتعديل بيان التحميل بعد خروج السيارة!');
     return;
   }
   const ord = (state.productionOrders || []).find(o => o.id === orderId);
@@ -16182,7 +16191,7 @@ function recalcEditLoadedCarLive() {
 function submitEditLoadedVehicleDispatchModal(e, orderId, tripIndex = 0) {
   if (e) e.preventDefault();
   if (!canEditLoadedCarDispatchStatement(currentUser)) {
-    alert('⛔ هذه الصلاحية مقصورة حصرياً على الشركاء فقط (المدير التنفيذي ومدير المشروعات)!');
+    alert('⛔ هذه الصلاحية مقصورة حصرياً على الشركاء فقط (عبد المنعم ووهدان)!');
     return;
   }
   const ord = (state.productionOrders || []).find(o => o.id === orderId);
@@ -16510,7 +16519,7 @@ function submitEditLoadedVehicleDispatchModal(e, orderId, tripIndex = 0) {
 // ============================================================================
 function cancelRemainingUnloadedOrderBalance(orderId) {
   if (!isFullAdmin(currentUser) && !canApproveExecutiveStage(currentUser)) {
-    alert('⛔ هذه الصلاحية مقصورة حصرياً على الشركاء فقط (المدير التنفيذي ومدير المشروعات) لإلغاء باقي الطلبية وضبط حساب العميل!');
+    alert('⛔ هذه الصلاحية مقصورة حصرياً على الشركاء فقط (عبد المنعم ووهدان) لإلغاء باقي الطلبية وضبط حساب العميل!');
     return;
   }
   const ord = (state.productionOrders || []).find(o => o.id === orderId);
@@ -19564,7 +19573,7 @@ function renderMatrixCellModalUI(selectedWoodId, defaultSheets = 400) {
         ${ctx.op === 'sales_return' ? `
           <div style="background:rgba(124,58,237,0.1);border:2px solid #7c3aed;padding:12px 16px;border-radius:10px;margin-bottom:14px;font-size:0.86rem;">
             🔄 <strong style="color:#6d28d9;">قاعدة إضافة مرتجع المبيعات للمخزن:</strong><br/>
-            عند تسجيل مرتجع مبيعات، <strong>يدخل المرتجع المخزن مرة أخرى بعد موافقة (المدير التنفيذي أو مدير المشروعات أو المحاسب فقط)</strong>.
+            عند تسجيل مرتجع مبيعات، <strong>يدخل المرتجع المخزن مرة أخرى بعد موافقة (عبد المنعم أو وهدان أو المحاسب فقط)</strong>.
           </div>
         ` : ''}
 
@@ -20117,7 +20126,7 @@ function submitMatrixCellOperation(e) {
     return;
   }
 
-  // 2) SALES RETURN (إضافة مرتجع مبيعات — لا يدخل المخزن إلا بعد موافقة المدير التنفيذي أو مدير المشروعات أو المحاسب فقط)
+  // 2) SALES RETURN (إضافة مرتجع مبيعات — لا يدخل المخزن إلا بعد موافقة عبد المنعم أو وهدان أو المحاسب فقط)
   if (ctx.op === 'sales_return') {
     if (sheets <= 0) {
       alert('يرجى إدخال كمية مرتجع المبيعات (عدد القطع أكبر من صفر)!');
@@ -20162,7 +20171,7 @@ function submitMatrixCellOperation(e) {
 
     closeModal();
     saveState(
-      `🔄 تسجيل طلب مرتجع مبيعات رقم (${retNum}) من العميل (${clientName}) بكمية (${sheets} قطعة — مقاس ${dimLabel} — تخانة ${ctx.thkMm} مم ${ctx.directionLabel} × ${ctx.gradeName}) — بانتظار موافقة (المدير التنفيذي أو مدير المشروعات أو المحاسب فقط) ليدخل المخزن مرة أخرى`
+      `🔄 تسجيل طلب مرتجع مبيعات رقم (${retNum}) من العميل (${clientName}) بكمية (${sheets} قطعة — مقاس ${dimLabel} — تخانة ${ctx.thkMm} مم ${ctx.directionLabel} × ${ctx.gradeName}) — بانتظار موافقة (عبد المنعم أو وهدان أو المحاسب فقط) ليدخل المخزن مرة أخرى`
     );
     return;
   }
@@ -20283,10 +20292,10 @@ function submitMatrixCellOperation(e) {
     return;
   }
 
-  // 5) DIRECT SET (تعديل الرصيد المباشر — للمدير التنفيذي ومدير المشروعات فقط)
+  // 5) DIRECT SET (تعديل الرصيد المباشر — لعبد المنعم ووهدان فقط)
   if (ctx.op === 'set') {
     if (!isFullAdmin(currentUser)) {
-      alert('⛔ تعديل الرصيد المباشر مسموح فقط للمدير التنفيذي أو مدير المشروعات!');
+      alert('⛔ تعديل الرصيد المباشر مسموح فقط لعبد المنعم أو وهدان!');
       return;
     }
     const diff = sheets - ctx.currentSheets;
@@ -20323,11 +20332,11 @@ function submitMatrixCellOperation(e) {
 }
 
 // ============================================================================
-// SALES RETURN APPROVAL WORKFLOW (الموافقة للمدير التنفيذي أو مدير المشروعات أو المحاسب فقط)
+// SALES RETURN APPROVAL WORKFLOW (الموافقة لعبد المنعم أو وهدان أو المحاسب فقط)
 // ============================================================================
 function approveSalesReturn(retId) {
   if (!canApproveSalesReturn(currentUser)) {
-    alert('⛔ عفواً، الموافقة على دخول مرتجع المبيعات للمخزن مرة أخرى مسموحة فقط لـ (المدير التنفيذي أو مدير المشروعات أو المحاسب فقط)!');
+    alert('⛔ عفواً، الموافقة على دخول مرتجع المبيعات للمخزن مرة أخرى مسموحة فقط لـ (عبد المنعم أو وهدان أو المحاسب فقط)!');
     return;
   }
 
@@ -20421,7 +20430,7 @@ function approveSalesReturn(retId) {
 
 function rejectSalesReturn(retId) {
   if (!canApproveSalesReturn(currentUser)) {
-    alert('⛔ عفواً، هذه الصلاحية للمدير التنفيذي أو مدير المشروعات أو المحاسب فقط!');
+    alert('⛔ عفواً، هذه الصلاحية لعبد المنعم أو وهدان أو المحاسب فقط!');
     return;
   }
   const ret = (state.salesReturns || []).find(r => r.id === retId);
@@ -20436,7 +20445,7 @@ function rejectSalesReturn(retId) {
 
 function deleteSalesReturnRecord(retId) {
   if (!isFullAdmin(currentUser)) {
-    alert('⛔ الحذف متاح للمدير التنفيذي أو مدير المشروعات فقط.');
+    alert('⛔ الحذف متاح لعبد المنعم أو وهدان فقط.');
     return;
   }
   const ret = (state.salesReturns || []).find(r => r.id === retId);
@@ -20479,7 +20488,7 @@ function deleteSalesReturnRecord(retId) {
 
 function toggleUserPerm(userId, permKey, checked) {
   if (!isFullAdmin(currentUser)) {
-    alert('⛔ عفواً، تعديل الصلاحيات مسموح فقط للمدير التنفيذي ومدير المشروعات!');
+    alert('⛔ عفواً، تعديل الصلاحيات مسموح فقط لعبد المنعم ووهدان!');
     render();
     return;
   }
@@ -20491,7 +20500,7 @@ function toggleUserPerm(userId, permKey, checked) {
   const user = state.users.find(u => u.id === userId);
   if (!user) return;
   if (isFullAdmin(user)) {
-    alert('⛔ المدير التنفيذي ومدير المشروعات يمتلكان كامل الصلاحيات دائماً ولا يمكن تقليصها!');
+    alert('⛔ عبد المنعم ووهدان يمتلكان كامل الصلاحيات دائماً ولا يمكن تقليصها!');
     render();
     return;
   }
@@ -20520,7 +20529,7 @@ function openPasswordsManagerModal(focusUserId = '') {
   const adminMode = isFullAdmin(currentUser);
   const modalRoot = document.getElementById('modal-root');
 
-  // If المدير التنفيذي or مدير المشروعات: show all 8 users to edit any name & password/PIN
+  // If عبد المنعم or وهدان: show all 8 users to edit any name & password/PIN
   // If regular user: show only their own account to change their own password
   const visibleUsers = adminMode ? state.users : [currentUser];
 
@@ -22402,7 +22411,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=148', window.location.href);
+  const urlObj = new URL('./print.html?v=149', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '140');
   if (landscape) urlObj.searchParams.set('l', '1');
@@ -24679,7 +24688,7 @@ function markRecordIdDeleted(id) {
 // 1) Delete Order / Client Statement with Full Automatic Warehouse Stock & Financial Restoration
 function deleteOrderWithStockRestore(orderId, skipConfirm = false) {
   if (!isFullAdmin(currentUser)) {
-    alert('⛔ هذه الصلاحية مخصصة للمدير التنفيذي أو مدير المشروعات فقط.');
+    alert('⛔ هذه الصلاحية مخصصة لعبد المنعم أو وهدان فقط.');
     return;
   }
   const ord = (state.productionOrders || []).find(o => o.id === orderId);
@@ -25309,7 +25318,7 @@ function openEditPartnerModal(clientId) {
 function submitEditPartnerModal(e, clientId) {
   e.preventDefault();
   if (!isFullAdmin(currentUser)) {
-    alert('⛔ عفواً، هذه الصلاحية متاحة للشركاء (المدير التنفيذي ومدير المشروعات) فقط.');
+    alert('⛔ عفواً، هذه الصلاحية متاحة للشركاء (عبد المنعم ووهدان) فقط.');
     return;
   }
   const pt = (state.partners || []).find(p => p.id === clientId);
@@ -25374,7 +25383,7 @@ function recalcPartnerOpeningBalanceLive(oldOpenNet, currentNetDebt) {
 
 function openPartnerEditOpeningBalanceModal(clientId, returnToHistory = false) {
   if (!isFullAdmin(currentUser)) {
-    alert('⛔ عفواً، صلاحية تعديل الرصيد الافتتاحي للعملاء مخصصة للشركاء (المدير التنفيذي ومدير المشروعات) فقط.');
+    alert('⛔ عفواً، صلاحية تعديل الرصيد الافتتاحي للعملاء مخصصة للشركاء (عبد المنعم ووهدان) فقط.');
     return;
   }
   const pt = (state.partners || []).find(p => p.id === clientId);
@@ -25468,7 +25477,7 @@ function openPartnerEditOpeningBalanceModal(clientId, returnToHistory = false) {
 function submitPartnerEditOpeningBalanceForm(e, clientId, returnToHistory = false) {
   if (e && e.preventDefault) e.preventDefault();
   if (!isFullAdmin(currentUser)) {
-    alert('⛔ عفواً، صلاحية تعديل الرصيد الافتتاحي للعملاء مخصصة للشركاء (المدير التنفيذي ومدير المشروعات) فقط.');
+    alert('⛔ عفواً، صلاحية تعديل الرصيد الافتتاحي للعملاء مخصصة للشركاء (عبد المنعم ووهدان) فقط.');
     return;
   }
   const pt = (state.partners || []).find(p => p.id === clientId);
@@ -25583,7 +25592,7 @@ function deletePartnerRecord(clientId) {
 
 function openEditFinancialTxModal(txId) {
   if (!isFullAdmin(currentUser)) {
-    alert('⛔ هذه الصلاحية مخصصة للمدير التنفيذي أو مدير المشروعات فقط.');
+    alert('⛔ هذه الصلاحية مخصصة لعبد المنعم أو وهدان فقط.');
     return;
   }
   const tx = (state.financialTransactions || []).find(t => t.id === txId);
@@ -25846,11 +25855,11 @@ function recalculateClientAccountChainFromOpeningBalance(clientId, forceRelinkAl
 
 // ============================================================================
 // EXECUTIVE & PROJECTS MANAGER: CLIENT ACCOUNT PIECE PRICE CORRECTION & ADJUSTMENT
-// (تعديل حسابات العملاء والرصيد الافتتاحي وأسعار القطع والدفعات — خاص بالمدير التنفيذي ومدير المشروعات)
+// (تعديل حسابات العملاء والرصيد الافتتاحي وأسعار القطع والدفعات — خاص بعبد المنعم ووهدان)
 // ============================================================================
 function openClientPiecePriceAdjustmentModal(preselectedClientId = '', focusOrderId = '', focusReturnId = '') {
   if (!isFullAdmin(currentUser)) {
-    alert('⛔ هذه الصلاحية مخصصة للمدير التنفيذي ومدير المشروعات فقط لتعديل حسابات العملاء.');
+    alert('⛔ هذه الصلاحية مخصصة لعبد المنعم ووهدان فقط لتعديل حسابات العملاء.');
     return;
   }
 
@@ -25901,7 +25910,7 @@ function openClientPiecePriceAdjustmentModal(preselectedClientId = '', focusOrde
               💲 تعديل حسابات العميل: الرصيد الافتتاحي + ربط الطلبيات + أسعار القطعة + الدفعات المسددة
             </div>
             <small style="color:var(--text-muted);">
-              صلاحية المدير التنفيذي ومدير المشروعات: تعديل <strong>الرصيد الافتتاحي</strong> وربط الطلبيات به، وتحديد <strong>هل تخرج الطلبية من المخازن أم لا</strong>، وتعديل <strong>سعر القطعة</strong> و<strong>الدفعات المسددة</strong> في أي وقت.
+              صلاحية عبد المنعم ووهدان: تعديل <strong>الرصيد الافتتاحي</strong> وربط الطلبيات به، وتحديد <strong>هل تخرج الطلبية من المخازن أم لا</strong>، وتعديل <strong>سعر القطعة</strong> و<strong>الدفعات المسددة</strong> في أي وقت.
             </small>
           </div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
@@ -26382,7 +26391,7 @@ function recalcClientPiecePriceModalLive(clientId) {
 function submitClientOrderPiecePricesBatch(e, clientId) {
   e.preventDefault();
   if (!isFullAdmin(currentUser)) {
-    alert('⛔ هذه الصلاحية للمدير التنفيذي ومدير المشروعات فقط.');
+    alert('⛔ هذه الصلاحية لعبد المنعم ووهدان فقط.');
     return;
   }
   const pt = (state.partners || []).find(p => p.id === clientId);
@@ -26709,7 +26718,7 @@ function recalcPiecePriceDiffSectionLive(clientId) {
 function submitClientPiecePriceDiffAdjustment(e, clientId) {
   e.preventDefault();
   if (!isFullAdmin(currentUser)) {
-    alert('⛔ هذه الصلاحية للمدير التنفيذي ومدير المشروعات فقط.');
+    alert('⛔ هذه الصلاحية لعبد المنعم ووهدان فقط.');
     return;
   }
   const pt = (state.partners || []).find(p => p.id === clientId);
@@ -27545,8 +27554,8 @@ function processSmartAiCommand(rawText) {
   }
   else if (isLogSerialProcessCmd) {
     if (!canManageLogSerialsAndProduction(currentUser)) {
-      speechSummary = 'عفواً، صلاحية تشغيل سيريال الجذوع مخصصة للمدير التنفيذي ومدير المشروعات والمدير الإداري فقط.';
-      responseHtml = `<div style="color:var(--danger);font-weight:800;">⛔ صلاحية إدخال وتشغيل سيريال الجذوع مخصصة للمدير التنفيذي ومدير المشروعات والمدير الإداري فقط.</div>`;
+      speechSummary = 'عفواً، صلاحية تشغيل سيريال الجذوع مخصصة لعبد المنعم ووهدان والمدير الإداري فقط.';
+      responseHtml = `<div style="color:var(--danger);font-weight:800;">⛔ صلاحية إدخال وتشغيل سيريال الجذوع مخصصة لعبد المنعم ووهدان والمدير الإداري فقط.</div>`;
     } else {
       const serialTokens = (norm.match(/[a-z0-9\-]{3,}/gi) || []).filter(t => /\d/.test(t));
       if (serialTokens.length > 0) {
@@ -28060,7 +28069,7 @@ let activeLogStatusFilter = 'all'; // 'all' | 'in_stock' | 'processed'
 let logSerialSearchQuery = '';
 let draftImportedLogs = [];
 
-// صلاحيـة إدخال وتشغيل سيريال الجذوع: مدير المشروعات + المدير التنفيذي + المدير الإداري
+// صلاحيـة إدخال وتشغيل سيريال الجذوع: وهدان + عبد المنعم + المدير الإداري
 function canManageLogSerialsAndProduction(user = currentUser) {
   if (!user) return false;
   return ['ceo', 'projects_manager', 'admin_manager'].includes(user.roleKey);
@@ -30847,7 +30856,7 @@ function submitImportLogContainerModal(e) {
 function submitInlineLogSerialProcess(e) {
   if (e) e.preventDefault();
   if (!canManageLogSerialsAndProduction(currentUser)) {
-    alert('⛔ هذه الصلاحية مخصصة فقط للمدير التنفيذي ومدير المشروعات والمدير الإداري!');
+    alert('⛔ هذه الصلاحية مخصصة فقط لعبد المنعم ووهدان والمدير الإداري!');
     return;
   }
   const input = document.getElementById('inline-log-serial-input');
@@ -30947,7 +30956,7 @@ function processLogSerialsBatchByString(serialsStr) {
 
 function toggleSingleLogProcessStatus(logId, markProcessed = true) {
   if (!canManageLogSerialsAndProduction(currentUser)) {
-    alert('⛔ هذه الصلاحية مخصصة للمدير التنفيذي ومدير المشروعات والمدير الإداري فقط!');
+    alert('⛔ هذه الصلاحية مخصصة لعبد المنعم ووهدان والمدير الإداري فقط!');
     return;
   }
   const logItem = (state.logItems || []).find(l => l.id === logId);
@@ -30989,7 +30998,7 @@ function openQuickLogSerialDispatchModal() {
       <div class="modal-box" style="max-width:720px;">
         <div class="card-header">
           <div>
-            <div class="card-title" style="color:#5b21b6;">⚙️ إدخال سيريال الجذوع للتشغيل (المدير التنفيذي / المشروعات / الإداري)</div>
+            <div class="card-title" style="color:#5b21b6;">⚙️ إدخال سيريال الجذوع للتشغيل (عبد المنعم / المشروعات / الإداري)</div>
             <small style="color:var(--text-muted);">يمكنك كتابة أرقام السيريال مباشرة أو تحديد الجذوع من القائمة لتشغيلها وإثباتها في ملخص اليوم فوراً</small>
           </div>
           <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕</button>
@@ -35887,7 +35896,7 @@ function openCibCurrencyExchangeWindowModal(defaultCurrency = '') {
           <div style="background:rgba(124,58,237,0.06);padding:12px 14px;border-radius:12px;border:1.5px dashed #7c3aed;">
             <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
               <div>
-                <strong style="color:#5b21b6;font-size:0.88rem;">✏️ مطابقة / تثبيت سعر شاشة فرع بنك CIB الفعلي (للمدير التنفيذي ومدير المشروعات والحسابات):</strong>
+                <strong style="color:#5b21b6;font-size:0.88rem;">✏️ مطابقة / تثبيت سعر شاشة فرع بنك CIB الفعلي (لعبد المنعم ووهدان والحسابات):</strong>
                 <small style="color:var(--text-muted);display:block;">يمكنك تركه على التحديث التلقائي اللحظي من الإنترنت، أو تثبيت سعر التنفيذ الفعلي في بنك CIB ليظهر لجميع المستخدمين</small>
               </div>
               ${r.isManualOverride ? `
@@ -36027,7 +36036,7 @@ const ADMIN_CUSTODY_EXPENSE_CATEGORIES = [
 const ACCOUNTS_MANAGER_EXPENSE_CATEGORIES = [
   { key: 'basic_wages', label: '1️⃣ الأجور الأساسية (المرتبات الشهرية)' },
   { key: 'factory_rent', label: '2️⃣ الإيجار' },
-  { key: 'partners_current', label: '3️⃣ جاري الشركاء (المدير التنفيذي / مدير المشروعات)', isPartnersCurrent: true },
+  { key: 'partners_current', label: '3️⃣ جاري الشركاء (عبد المنعم / وهدان)', isPartnersCurrent: true },
   { key: 'insurance_policies', label: '4️⃣ وثائق التأمين' },
   { key: 'loan_interest', label: '5️⃣ فوائد القروض' },
   { key: 'partners_admin_exp', label: '6️⃣ مصروفات إدارية بمعرفة الشركاء', isPartnersCurrent: true },
@@ -36334,7 +36343,7 @@ function deleteCustomExpenseCategoryByPartner(catId, scope = 'admin_custody', ta
 
 function canAccessAdminCustodyWindow(user = currentUser) {
   if (!user || isWarehouseKeeperOnly(user)) return false;
-  if (isFullAdmin(user)) return true; // الشركاء: المدير التنفيذي ومدير المشروعات
+  if (isFullAdmin(user)) return true; // الشركاء: عبد المنعم ووهدان
   return ['admin_manager', 'accounts_manager', 'accounting_manager', 'accountant', 'reserve_user'].includes(user.roleKey);
 }
 
@@ -36344,7 +36353,7 @@ function canEditAdminCustodyRecords(user = currentUser) {
   return ['admin_manager', 'accountant'].includes(user.roleKey);
 }
 
-// صلاحية حصرية للشركاء فقط (المدير التنفيذي + مدير المشروعات): تعديل أو حذف البنود التفصيلية داخل التسويات القديمة المقفلة للمدير الإداري
+// صلاحية حصرية للشركاء فقط (عبد المنعم + وهدان): تعديل أو حذف البنود التفصيلية داخل التسويات القديمة المقفلة للمدير الإداري
 function canPartnerEditOrDeleteSettledCustody(user = currentUser) {
   return Boolean(user && isFullAdmin(user));
 }
@@ -36367,7 +36376,7 @@ function canManageWorkerRoster(user = currentUser) {
 function canAccessAccountsManagerConfidentialWindow(user = currentUser) {
   if (!user || isWarehouseKeeperOnly(user)) return false;
   if (user.roleKey === 'admin_manager' || user.id === 'u-5') return false; // ممنوع نهائياً على المدير الإداري
-  if (isFullAdmin(user)) return true; // الشركاء: المدير التنفيذي ومدير المشروعات
+  if (isFullAdmin(user)) return true; // الشركاء: عبد المنعم ووهدان
   return ['accounts_manager', 'accounting_manager', 'accountant', 'reserve_user'].includes(user.roleKey);
 }
 
@@ -37064,8 +37073,8 @@ function computeAccountsManagerAndBreakEvenMetrics(monthFilter = '') {
   let totalPartnersCurrentWithdrawals = 0;
   let totalPartnersCurrentDeposits = 0;
   const partnersBreakdown = {
-    ceo: { name: 'المدير التنفيذي (شريك)', withdrawals: 0, deposits: 0, adminExp: 0 },
-    projects_manager: { name: 'مدير المشروعات (شريك)', withdrawals: 0, deposits: 0, adminExp: 0 }
+    ceo: { name: 'عبد المنعم (شريك)', withdrawals: 0, deposits: 0, adminExp: 0 },
+    projects_manager: { name: 'وهدان (شريك)', withdrawals: 0, deposits: 0, adminExp: 0 }
   };
 
   for (const e of scopedAcctExps) {
@@ -38777,7 +38786,7 @@ function openEditAdminCustodyTxModal(txId) {
   const isLocked = Boolean(tx.settlementId || tx.isSettled);
   if (isLocked) {
     if (!canPartnerEditOrDeleteSettledCustody(currentUser)) {
-      alert(`⛔ عفواً، تعديل بنود التسويات المقفلة (${tx.settlementCode || 'تسوية قديمة'}) صلاحية حصرية للشركاء فقط (المدير التنفيذي ومدير المشروعات)!`);
+      alert(`⛔ عفواً، تعديل بنود التسويات المقفلة (${tx.settlementCode || 'تسوية قديمة'}) صلاحية حصرية للشركاء فقط (عبد المنعم ووهدان)!`);
       return;
     }
   } else if (!canEditAdminCustodyRecords(currentUser)) {
@@ -38854,7 +38863,7 @@ function submitEditAdminCustodyTxForm(e, txId) {
   const isLocked = Boolean(tx.settlementId || tx.isSettled);
   if (isLocked) {
     if (!canPartnerEditOrDeleteSettledCustody(currentUser)) {
-      alert('⛔ عفواً، تعديل بنود التسويات المقفلة صلاحية حصرية للشركاء فقط (المدير التنفيذي ومدير المشروعات)!');
+      alert('⛔ عفواً، تعديل بنود التسويات المقفلة صلاحية حصرية للشركاء فقط (عبد المنعم ووهدان)!');
       return;
     }
   } else if (!canEditAdminCustodyRecords(currentUser)) {
@@ -38909,7 +38918,7 @@ function deleteAdminCustodyTransaction(txId) {
   const isLocked = Boolean(tx.settlementId || tx.isSettled);
   if (isLocked) {
     if (!canPartnerEditOrDeleteSettledCustody(currentUser)) {
-      alert(`🔒 لا يمكن حذف أو تعديل هذا البند لأنه تم تقفيله ضمن التسوية (${tx.settlementCode || 'تسوية مقفلة'}) — هذه الصلاحية حصرية للشركاء فقط (المدير التنفيذي ومدير المشروعات)!`);
+      alert(`🔒 لا يمكن حذف أو تعديل هذا البند لأنه تم تقفيله ضمن التسوية (${tx.settlementCode || 'تسوية مقفلة'}) — هذه الصلاحية حصرية للشركاء فقط (عبد المنعم ووهدان)!`);
       return;
     }
     if (!confirm(`👑 تأكيد صلاحية الشركاء:\nهل أنت متأكد من حذف هذا البند من التسوية المقفلة (${tx.settlementCode || ''})؟\n• البند: ${tx.categoryLabel}\n• المبلغ: ${fmtMoney(tx.amount)}\n• التاريخ: ${tx.date}\n\nسيتم إعادة احتساب إجماليات التسوية وترحيل الفرق للتسوية التالية تلقائياً.`)) return;
@@ -39770,7 +39779,7 @@ function printAdminCustodySettlementVoucherPdf(monthStr = '', settlementScope = 
       <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:14px;text-align:center;font-weight:900;font-size:11.5px;page-break-inside:avoid;break-inside:avoid;">
         <div style="border-top:1.5px solid #0f172a;padding-top:6px;">توقيع المدير الإداري (صاحب العهدة)</div>
         <div style="border-top:1.5px solid #0f172a;padding-top:6px;">مراجعة واعتماد مدير الحسابات</div>
-        <div style="border-top:1.5px solid #0f172a;padding-top:6px;">اعتماد الشركاء (المدير التنفيذي / مدير المشروعات)</div>
+        <div style="border-top:1.5px solid #0f172a;padding-top:6px;">اعتماد الشركاء (عبد المنعم / وهدان)</div>
       </div>
     `,
     false
@@ -39783,7 +39792,7 @@ function printAdminCustodySettlementVoucherPdf(monthStr = '', settlementScope = 
 // ============================================================================
 function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = '') {
   if (!canAccessAccountsManagerConfidentialWindow(currentUser)) {
-    alert('⛔ عفواً، هذا الشباك خاص وسري لمدير الحسابات والشركاء (المدير التنفيذي ومدير المشروعات) فقط — ولا يظهر للمدير الإداري.');
+    alert('⛔ عفواً، هذا الشباك خاص وسري لمدير الحسابات والشركاء (عبد المنعم ووهدان) فقط — ولا يظهر للمدير الإداري.');
     return;
   }
   if (subTab) _acctExpModalSubTab = subTab;
@@ -39806,7 +39815,7 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
               🏦⚖️ منظومة التكاليف ونقطة التعادل الشهرية (540,000 ج / 120 م³ جذوع ⬅ 72 م³ قشرة) وجاري الشركاء
             </div>
             <small style="color:var(--text-muted);font-weight:700;">
-              🔒 <strong style="color:#dc2626;">خاص وسري لمدير الحسابات والشركاء (المدير التنفيذي ومدير المشروعات) فقط</strong> — يشمل الـ 22 بنداً + الاطلاع الكامل على عهدة وهوالك وتايم شيت المدير الإداري
+              🔒 <strong style="color:#dc2626;">خاص وسري لمدير الحسابات والشركاء (عبد المنعم ووهدان) فقط</strong> — يشمل الـ 22 بنداً + الاطلاع الكامل على عهدة وهوالك وتايم شيت المدير الإداري
             </small>
           </div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
@@ -39902,7 +39911,7 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
             🔒📋 2️⃣ مصروفات مدير الحسابات السرية (الـ 22 بنداً)
           </button>
           <button type="button" class="btn ${_acctExpModalSubTab === 'partners' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openAccountsManagerBreakEvenWindowModal('partners')">
-            🤝👑 3️⃣ جاري الشركاء (المدير التنفيذي ومدير المشروعات)
+            🤝👑 3️⃣ جاري الشركاء (عبد المنعم ووهدان)
           </button>
           <button type="button" class="btn ${_acctExpModalSubTab === 'payroll' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openAccountsManagerBreakEvenWindowModal('payroll')">
             👷👔 4️⃣ الأجور والمرتبات (مرتبات الإدارة + مرتبات العمالة والتايم شيت)
@@ -40055,8 +40064,8 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
                   <label style="font-weight:800;">👑 الشريك (لبنود الشركاء)</label>
                   <select id="acct-exp-partner" class="form-control" style="font-weight:800;">
                     <option value="">-- عام للمصنع --</option>
-                    <option value="ceo">👑 المدير التنفيذي (شريك)</option>
-                    <option value="projects_manager">👑 مدير المشروعات (شريك)</option>
+                    <option value="ceo">👑 عبد المنعم (شريك)</option>
+                    <option value="projects_manager">👑 وهدان (شريك)</option>
                   </select>
                 </div>
                 <div class="form-group" style="margin:0;grid-column: span 2;">
@@ -40109,7 +40118,7 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
                     <td>${idx + 1}</td>
                     <td><strong>${e.date}</strong></td>
                     <td><strong>${e.categoryLabel}</strong></td>
-                    <td>${e.partnerRoleKey === 'ceo' ? '👑 المدير التنفيذي' : e.partnerRoleKey === 'projects_manager' ? '👑 مدير المشروعات' : '-'}</td>
+                    <td>${e.partnerRoleKey === 'ceo' ? '👑 عبد المنعم' : e.partnerRoleKey === 'projects_manager' ? '👑 وهدان' : '-'}</td>
                     <td><strong style="color:#dc2626;">${fmtMoney(e.amount)}</strong></td>
                     <td>${e.notes || '-'}</td>
                     <td><small>${e.createdBy || 'مدير الحسابات'}</small></td>
@@ -40120,10 +40129,10 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
             </table>
           </div>
         ` : _acctExpModalSubTab === 'partners' ? `
-          <!-- Tab 3: Partners Current Account (جاري الشركاء: المدير التنفيذي ومدير المشروعات) -->
+          <!-- Tab 3: Partners Current Account (جاري الشركاء: عبد المنعم ووهدان) -->
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin-bottom:14px;">
             <div style="background:var(--bg-card);padding:14px;border-radius:12px;border:2px solid #d97706;">
-              <div style="font-weight:900;color:#b45309;font-size:1rem;margin-bottom:6px;">👑 الشريك الأول: المدير التنفيذي</div>
+              <div style="font-weight:900;color:#b45309;font-size:1rem;margin-bottom:6px;">👑 الشريك الأول: عبد المنعم</div>
               <div style="font-size:0.86rem;line-height:1.8;">
                 • مسحوبات جاري الشركاء: <strong style="color:#dc2626;">${fmtMoney(bm.partnersBreakdown.ceo.withdrawals)}</strong><br/>
                 • مصروفات إدارية بمعرفة الشريك: <strong style="color:#d97706;">${fmtMoney(bm.partnersBreakdown.ceo.adminExp)}</strong><br/>
@@ -40131,7 +40140,7 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
               </div>
             </div>
             <div style="background:var(--bg-card);padding:14px;border-radius:12px;border:2px solid #2563eb;">
-              <div style="font-weight:900;color:#1d4ed8;font-size:1rem;margin-bottom:6px;">👑 الشريك الثاني: مدير المشروعات</div>
+              <div style="font-weight:900;color:#1d4ed8;font-size:1rem;margin-bottom:6px;">👑 الشريك الثاني: وهدان</div>
               <div style="font-size:0.86rem;line-height:1.8;">
                 • مسحوبات جاري الشركاء: <strong style="color:#dc2626;">${fmtMoney(bm.partnersBreakdown.projects_manager.withdrawals)}</strong><br/>
                 • مصروفات إدارية بمعرفة الشريك: <strong style="color:#2563eb;">${fmtMoney(bm.partnersBreakdown.projects_manager.adminExp)}</strong><br/>
@@ -40149,8 +40158,8 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
                 <div class="form-group" style="margin:0;">
                   <label style="font-weight:800;">👑 اختر الشريك</label>
                   <select id="pt-cur-partner" class="form-control" style="font-weight:900;" required>
-                    <option value="ceo">👑 المدير التنفيذي (شريك)</option>
-                    <option value="projects_manager">👑 مدير المشروعات (شريك)</option>
+                    <option value="ceo">👑 عبد المنعم (شريك)</option>
+                    <option value="projects_manager">👑 وهدان (شريك)</option>
                   </select>
                 </div>
                 <div class="form-group" style="margin:0;">
@@ -40192,7 +40201,7 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
                   <tr>
                     <td>${idx + 1}</td>
                     <td><strong>${e.date}</strong></td>
-                    <td><strong>${e.partnerRoleKey === 'projects_manager' ? '👑 مدير المشروعات' : '👑 المدير التنفيذي'}</strong></td>
+                    <td><strong>${e.partnerRoleKey === 'projects_manager' ? '👑 وهدان' : '👑 عبد المنعم'}</strong></td>
                     <td>${e.categoryLabel} ${e.partnerTxType === 'deposit' ? '(إيداع)' : ''}</td>
                     <td><strong style="color:${e.partnerTxType === 'deposit' ? '#16a34a' : '#dc2626'};">${fmtMoney(e.amount)}</strong></td>
                     <td>${e.notes || '-'}</td>
@@ -40533,7 +40542,7 @@ function submitPartnerCurrentAccountForm(e) {
   const partnerTxType = rawType === 'partners_current_deposit' ? 'deposit' : 'withdrawal';
   const catObj = getAccountsManagerExpenseCategories().find(c => c.key === categoryKey);
   const categoryLabel = catObj ? catObj.label : 'جاري الشركاء';
-  const partnerName = partnerRoleKey === 'projects_manager' ? 'مدير المشروعات' : 'المدير التنفيذي';
+  const partnerName = partnerRoleKey === 'projects_manager' ? 'وهدان' : 'عبد المنعم';
   const now = getMonotonicIso();
 
   state.accountsManagerExpenses = state.accountsManagerExpenses || [];
@@ -42002,7 +42011,7 @@ function recalcShipmentEntryCostModalLive(totalLogsM3, containersCount) {
 
 function openShipmentEntryCostEgpModal(shipmentKeyOverride = '', returnTarget = '') {
   if (!canEditShipmentEntryCosts(currentUser)) {
-    alert('⛔ عفواً، صلاحية إدخال واعتماد تكلفة دخول رسائل الجذوع بالجنيه المصري متاحة لمدير الحسابات والشركاء (المدير التنفيذي ومدير المشروعات) فقط.');
+    alert('⛔ عفواً، صلاحية إدخال واعتماد تكلفة دخول رسائل الجذوع بالجنيه المصري متاحة لمدير الحسابات والشركاء (عبد المنعم ووهدان) فقط.');
     return;
   }
   const allShps = getLogicalLogShipmentsList();
@@ -42257,7 +42266,7 @@ function toggleShipmentProductionClosedState(shipmentKey, shouldClose) {
 
 function openShipmentFullCostingReportModal(shipmentKeyOverride = '', fixedModeOverride = '') {
   if (!canSeeLogPurchaseCosts(currentUser)) {
-    alert('⛔ عفواً، بيانات أسعار وتكاليف رسائل الجذوع متاحة للشركاء (المدير التنفيذي ومدير المشروعات) ومدير الحسابات فقط.');
+    alert('⛔ عفواً، بيانات أسعار وتكاليف رسائل الجذوع متاحة للشركاء (عبد المنعم ووهدان) ومدير الحسابات فقط.');
     return;
   }
   const allShps = getLogicalLogShipmentsList();

@@ -16,8 +16,8 @@ const TREASURY_ANALYSIS_CATEGORIES = [
 ];
 
 const OFFICIAL_PARTNERS_MAP = {
-  abdelmonem: { key: 'abdelmonem', roleKey: 'ceo', name: 'م. عبدالمنعم', title: 'المدير التنفيذي (م. عبدالمنعم)' },
-  wahdan: { key: 'wahdan', roleKey: 'projects_manager', name: 'م. محمد وهدان', title: 'مدير المشروعات (م. محمد وهدان)' }
+  abdelmonem: { key: 'abdelmonem', roleKey: 'ceo', name: 'م. عبدالمنعم', title: 'عبد المنعم' },
+  wahdan: { key: 'wahdan', roleKey: 'projects_manager', name: 'م. محمد وهدان', title: 'وهدان' }
 };
 
 const PARTNER_CUSTODY_OUT_TYPES = [
@@ -1656,7 +1656,7 @@ function submitPartnerCustodyTxForm(e, partnerKey) {
         id: linkedAccountsExpenseId,
         date,
         categoryKey: 'partners_current',
-        categoryLabel: '3️⃣ جاري الشركاء (المدير التنفيذي / مدير المشروعات)',
+        categoryLabel: '3️⃣ جاري الشركاء (عبد المنعم / وهدان)',
         partnerRoleKey: profile.roleKey,
         partnerTxType: 'withdrawal',
         amount,
@@ -2402,8 +2402,8 @@ function renderAccountsTreasurySettlementTabHtml() {
               <label style="font-weight:800;font-size:0.76rem;color:#7c3aed;">💼 جهة العهدة (صرف عهدة للمدير الإداري / الشريك أو استلام منها):</label>
               <select id="at-custody-target" class="form-control" style="font-weight:900;border-color:#7c3aed;">
                 <option value="admin_manager">💼 المدير الإداري (تغذية عهدة المدير الإداري تلقائياً)</option>
-                <option value="abdelmonem">👑 م. عبدالمنعم (المدير التنفيذي — عهدة الشريك)</option>
-                <option value="wahdan">👑 م. محمد وهدان (مدير المشروعات — عهدة الشريك)</option>
+                <option value="abdelmonem">👑 عبد المنعم (عهدة الشريك)</option>
+                <option value="wahdan">👑 وهدان (عهدة الشريك)</option>
                 <option value="accountant">📋 المحاسب (إسلام / عهدة المحاسب)</option>
                 <option value="other">أخرى</option>
               </select>
@@ -2441,8 +2441,8 @@ function renderAccountsTreasurySettlementTabHtml() {
             <div id="at-partner-cur-box" class="form-group" style="margin:0;grid-column:span 2;display:none;">
               <label style="font-weight:800;font-size:0.76rem;color:#b45309;">🤝 جاري الشريك:</label>
               <select id="at-partner-cur-key" class="form-control" style="font-weight:900;">
-                <option value="abdelmonem">👑 م. عبدالمنعم (المدير التنفيذي)</option>
-                <option value="wahdan">👑 م. محمد وهدان (مدير المشروعات)</option>
+                <option value="abdelmonem">👑 عبد المنعم</option>
+                <option value="wahdan">👑 وهدان</option>
               </select>
             </div>
 
@@ -2722,7 +2722,7 @@ function renderPartnerCustodyTabHtml() {
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-bottom:12px;">
         <div onclick="_partnerCustodySelectedKey='abdelmonem';_partnerCustodySettlementFilter='unsettled';refreshActivePartnerCustodyView();"
              style="cursor:pointer;padding:11px 14px;border-radius:12px;border:${_partnerCustodySelectedKey === 'abdelmonem' ? '2.5px solid #7c3aed' : '1.5px solid var(--border-color)'};background:${_partnerCustodySelectedKey === 'abdelmonem' ? 'rgba(124,58,237,0.12)' : 'var(--bg-card)'};">
-          <div style="font-weight:900;color:#5b21b6;font-size:0.95rem;">👑 عهدة م. عبدالمنعم (المدير التنفيذي)</div>
+          <div style="font-weight:900;color:#5b21b6;font-size:0.95rem;">👑 عهدة عبد المنعم</div>
           <div style="font-weight:900;font-size:1.18rem;color:${abM.liveBalance > 0 ? '#dc2626' : '#16a34a'};margin-top:3px;">
             صافي العهدة الحالية: ${fmtMoney(abM.liveBalance)}
           </div>
@@ -2731,7 +2731,7 @@ function renderPartnerCustodyTabHtml() {
 
         <div onclick="_partnerCustodySelectedKey='wahdan';_partnerCustodySettlementFilter='unsettled';refreshActivePartnerCustodyView();"
              style="cursor:pointer;padding:11px 14px;border-radius:12px;border:${_partnerCustodySelectedKey === 'wahdan' ? '2.5px solid #0284c7' : '1.5px solid var(--border-color)'};background:${_partnerCustodySelectedKey === 'wahdan' ? 'rgba(2,132,199,0.12)' : 'var(--bg-card)'};">
-          <div style="font-weight:900;color:#0369a1;font-size:0.95rem;">👑 عهدة م. محمد وهدان (مدير المشروعات)</div>
+          <div style="font-weight:900;color:#0369a1;font-size:0.95rem;">👑 عهدة وهدان</div>
           <div style="font-weight:900;font-size:1.18rem;color:${whM.liveBalance > 0 ? '#dc2626' : '#16a34a'};margin-top:3px;">
             صافي العهدة الحالية: ${fmtMoney(whM.liveBalance)}
           </div>
@@ -3168,14 +3168,14 @@ function renderFollowUpLedgersTabHtml() {
             <thead><tr><th>الشريك</th><th>إجمالي الوارد للعهدة</th><th>إجمالي المسوّى / المردود</th><th>صافي العهدة المتبقية طرفه</th><th>فتح التسوية</th></tr></thead>
             <tbody>
               <tr>
-                <td><strong>👑 م. عبدالمنعم (المدير التنفيذي)</strong></td>
+                <td><strong>👑 عبد المنعم</strong></td>
                 <td style="color:#0284c7;font-weight:800;">${fmtMoney(f.abdelmonemCustody.totalIn)}</td>
                 <td style="color:#16a34a;font-weight:800;">${fmtMoney(f.abdelmonemCustody.totalOut)}</td>
                 <td style="font-weight:900;color:${f.abdelmonemCustody.liveBalance > 0 ? '#dc2626' : '#15803d'};">${fmtMoney(f.abdelmonemCustody.liveBalance)}</td>
                 <td><button type="button" class="btn btn-sm btn-primary" onclick="_partnerCustodySelectedKey='abdelmonem';_partnerCustodySettlementFilter='unsettled';openAccountsManagerBreakEvenWindowModal('partner_custody')">📂 فتح تسوية م. عبدالمنعم</button></td>
               </tr>
               <tr>
-                <td><strong>👑 م. محمد وهدان (مدير المشروعات)</strong></td>
+                <td><strong>👑 وهدان</strong></td>
                 <td style="color:#0284c7;font-weight:800;">${fmtMoney(f.wahdanCustody.totalIn)}</td>
                 <td style="color:#16a34a;font-weight:800;">${fmtMoney(f.wahdanCustody.totalOut)}</td>
                 <td style="font-weight:900;color:${f.wahdanCustody.liveBalance > 0 ? '#dc2626' : '#15803d'};">${fmtMoney(f.wahdanCustody.liveBalance)}</td>
@@ -3318,8 +3318,8 @@ function printFollowUpLedgerPdf(ledgerKey = 'partners_custody') {
       <table class="pdf-report-table">
         <thead><tr><th>الشريك</th><th>إجمالي الوارد</th><th>إجمالي المسوّى / المردود</th><th>صافي العهدة المتبقية</th></tr></thead>
         <tbody>
-          <tr><td><strong>م. عبدالمنعم (المدير التنفيذي)</strong></td><td>${fmtMoney(f.abdelmonemCustody.totalIn)}</td><td>${fmtMoney(f.abdelmonemCustody.totalOut)}</td><td><strong>${fmtMoney(f.abdelmonemCustody.liveBalance)}</strong></td></tr>
-          <tr><td><strong>م. محمد وهدان (مدير المشروعات)</strong></td><td>${fmtMoney(f.wahdanCustody.totalIn)}</td><td>${fmtMoney(f.wahdanCustody.totalOut)}</td><td><strong>${fmtMoney(f.wahdanCustody.liveBalance)}</strong></td></tr>
+          <tr><td><strong>عبد المنعم</strong></td><td>${fmtMoney(f.abdelmonemCustody.totalIn)}</td><td>${fmtMoney(f.abdelmonemCustody.totalOut)}</td><td><strong>${fmtMoney(f.abdelmonemCustody.liveBalance)}</strong></td></tr>
+          <tr><td><strong>وهدان</strong></td><td>${fmtMoney(f.wahdanCustody.totalIn)}</td><td>${fmtMoney(f.wahdanCustody.totalOut)}</td><td><strong>${fmtMoney(f.wahdanCustody.liveBalance)}</strong></td></tr>
         </tbody>
       </table>
     `, false);
