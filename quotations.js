@@ -11,7 +11,7 @@ let _pqDraftItems = [];
 let _pqPendingConvertId = '';
 
 const DEFAULT_QUOTATION_TERMS = [
-  'الأسعار الموضحة بالعرض بالـ جنيه المصري (سعر الفرخ).',
+  'الأسعار الموضحة بالعرض بالجنيه المصري (سعر الفرخ).',
   'التسليم: أرض المصنع (ك 44 طريق بلبيس - القاهرة الصحراوي) ما لم يُذكر خلاف ذلك.',
   'الأسعار سارية خلال مدة صلاحية عرض السعر الموضحة أعلاه فقط.',
   'التوريد خلال 2 إلى 4 أيام عمل من تاريخ تأكيد الطلبية وسداد الدفعة المتفق عليها.'
@@ -1135,7 +1135,10 @@ function printPriceQuotationPdf(quoteId) {
   _lastActiveReportGeneratorFn = () => printPriceQuotationPdf(quoteId);
 
   const t = computePriceQuotationTotals(q);
-  const words = typeof numberToArabicTafqeet === 'function' ? numberToArabicTafqeet(t.grandTotal) : '';
+  const rawWords = typeof numberToArabicTafqeet === 'function' ? String(numberToArabicTafqeet(t.grandTotal) || '').trim() : '';
+  const words = rawWords
+    ? (rawWords.includes('فقط') ? rawWords : `فقط ${rawWords} لا غير`)
+    : '';
   const stampSrc = typeof getFactoryStampSrc === 'function' ? getFactoryStampSrc() : '';
   const deliveryLabel = q.deliveryMode === 'included'
     ? 'شامل التوصيل لمقر العميل'
@@ -1147,6 +1150,13 @@ function printPriceQuotationPdf(quoteId) {
     .split(/\r?\n/)
     .map(s => s.trim())
     .filter(Boolean);
+
+  const bankLinesHtml = String(q.bankAccountsText || '')
+    .split(/\r?\n/)
+    .map(s => s.trim())
+    .filter(Boolean)
+    .map(ln => `<div style="margin-top:2px;">${ln}</div>`)
+    .join('');
 
   const itemsRowsHtml = (q.items || []).map((it, idx) => {
     const sh = Number(it.sheetsCount || 0);
@@ -1167,8 +1177,8 @@ function printPriceQuotationPdf(quoteId) {
   }).join('');
 
   const bodyHtml = `
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;background:#f8fafc;border:1.5px solid #cbd5e1;border-radius:10px;padding:10px 14px;font-size:12px;">
-      <div>
+    <div dir="rtl" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;background:#f8fafc;border:1.5px solid #cbd5e1;border-radius:10px;padding:10px 14px;font-size:12px;direction:rtl;">
+      <div style="text-align:right;">
         <div><strong>السادة / العميل:</strong> <span style="font-size:14px;color:#0f172a;font-weight:900;">${q.clientName}</span></div>
         ${q.clientPhone ? `<div><strong>رقم التليفون:</strong> <span dir="ltr">${q.clientPhone}</span></div>` : ''}
         <div><strong>مكان التسليم:</strong> ${q.deliveryPlace || 'أرض المصنع'} (${deliveryLabel})</div>
@@ -1235,33 +1245,39 @@ function printPriceQuotationPdf(quoteId) {
     </table>
 
     ${words ? `
-      <div style="margin-top:8px;padding:7px 12px;background:#eff6ff;border:1.5px solid #93c5fd;border-radius:8px;font-weight:900;font-size:12px;color:#1e3a8a;">
-        ✍️ الإجمالي بالحروف: فقط ${words} لا غير.
+      <div dir="rtl" style="margin-top:8px;padding:7px 12px;background:#eff6ff;border:1.5px solid #93c5fd;border-radius:8px;font-weight:900;font-size:12px;color:#1e3a8a;text-align:right;direction:rtl;">
+        ✍️ الإجمالي بالحروف: ${words}
       </div>
     ` : ''}
 
     ${termsLines.length > 0 ? `
-      <div style="margin-top:12px;padding:10px 14px;border:1.5px solid #cbd5e1;border-radius:10px;background:#ffffff;">
-        <div style="font-weight:900;color:#0f172a;font-size:13px;margin-bottom:6px;border-bottom:1px solid #e2e8f0;padding-bottom:4px;">
+      <div dir="rtl" style="margin-top:12px;padding:10px 14px;border:1.5px solid #cbd5e1;border-radius:10px;background:#ffffff;text-align:right;direction:rtl;">
+        <div style="font-weight:900;color:#0f172a;font-size:13px;margin-bottom:7px;border-bottom:1.5px solid #e2e8f0;padding-bottom:5px;text-align:right;">
           📜 شروط وأحكام عرض السعر:
         </div>
-        <ol style="margin:0;padding-right:18px;font-size:11.5px;line-height:1.7;font-weight:700;color:#1e293b;">
-          ${termsLines.map(ln => `<li>${ln}</li>`).join('')}
-        </ol>
+        <div style="display:flex;flex-direction:column;gap:4px;font-size:12px;line-height:1.65;font-weight:800;color:#0f172a;text-align:right;direction:rtl;">
+          ${termsLines.map((ln, idx) => `
+            <div style="text-align:right;direction:rtl;">
+              <span style="display:inline-block;min-width:20px;font-weight:900;color:#0369a1;">${idx + 1}-</span>
+              <span>${ln}</span>
+            </div>
+          `).join('')}
+        </div>
       </div>
     ` : ''}
 
     ${q.notes ? `
-      <div style="margin-top:8px;padding:7px 12px;border:1px solid #e2e8f0;border-radius:8px;font-size:11.5px;font-weight:700;">
+      <div dir="rtl" style="margin-top:8px;padding:7px 12px;border:1px solid #e2e8f0;border-radius:8px;font-size:11.5px;font-weight:800;text-align:right;direction:rtl;">
         <strong>ملاحظات:</strong> ${q.notes}
       </div>
     ` : ''}
 
-    <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:14px;margin-top:14px;">
-      <div style="flex:1;">
-        ${q.showBankAccounts && q.bankAccountsText ? `
-          <div style="padding:8px 12px;border:1.5px solid #0f766e;border-radius:8px;background:#f0fdfa;font-size:11px;font-weight:800;white-space:pre-line;color:#115e59;">
-            🏦 حسابات التحويل البنكي للشركة:\n${q.bankAccountsText}
+    <div dir="rtl" style="display:flex;justify-content:space-between;align-items:flex-end;gap:14px;margin-top:14px;direction:rtl;">
+      <div style="flex:1;text-align:right;">
+        ${q.showBankAccounts && bankLinesHtml ? `
+          <div style="padding:8px 12px;border:1.5px solid #0f766e;border-radius:8px;background:#f0fdfa;font-size:11.5px;font-weight:800;color:#115e59;text-align:right;direction:rtl;line-height:1.6;">
+            <div style="font-weight:900;margin-bottom:3px;">🏦 حسابات التحويل البنكي للشركة:</div>
+            ${bankLinesHtml}
           </div>
         ` : ''}
       </div>
