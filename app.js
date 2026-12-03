@@ -5075,7 +5075,7 @@ function render() {
               </button>
             ` : ''}
 
-            ${canSeeFinancialPrices() ? `
+            ${canSeeCibExchangeRates(currentUser) ? `
               <button type="button" class="topbar-hub-btn" style="background:linear-gradient(135deg,#0f3c78,#1d4ed8);color:#fff;border-color:#60a5fa;" onclick="openCibCurrencyExchangeWindowModal()" title="شباك أسعار الدولار الأمريكي واليورو الأوروبي لحظياً في بنك CIB المعتمد + حاسبة رسائل الحاويات">
                 🏦 أسعار CIB ($/€)
               </button>
@@ -7020,7 +7020,7 @@ function getQuickAccessActionsCatalog(user = currentUser) {
       color: '#1e3a8a',
       title: 'أسعار العملات CIB ($ / €) وحاسبة الرسائل',
       sub: 'متابعة سعر الصرف اليومي وحساب تكلفة الحاويات',
-      allowed: canSeeFinancialPrices(user),
+      allowed: canSeeCibExchangeRates(user),
       run: () => openCibCurrencyExchangeWindowModal()
     }
   ];
@@ -7465,7 +7465,8 @@ function renderDashboard() {
     })() : ''}
     ${renderActiveShipmentBatchBannerHtml()}
 
-    <!-- Interactive Wood Veneer Calculator -->
+    <!-- Interactive Wood Veneer Calculator (Partners ONLY: عبد المنعم & وهدان) -->
+    ${isFullAdmin(currentUser) ? `
     <div class="card">
       <div class="card-header" style="flex-wrap:wrap;gap:8px;">
         <div>
@@ -7562,6 +7563,7 @@ function renderDashboard() {
         </div>
       </div>
     </div>
+    ` : ''}
 
     <!-- Two Columns: Active Client Preparation Orders & Warehouse Summary by Grade/Thickness -->
     <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(320px, 1fr));gap:16px;">
@@ -22575,7 +22577,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=157', window.location.href);
+  const urlObj = new URL('./print.html?v=158', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '140');
   if (landscape) urlObj.searchParams.set('l', '1');
@@ -35864,8 +35866,13 @@ function updateCibLiveTimestampBadges() {
   }
 }
 
+function canSeeCibExchangeRates(user = currentUser) {
+  if (!user) return false;
+  return Boolean(isFullAdmin(user) || isAccountsManagerRole(user));
+}
+
 function renderCibLiveExchangeRateDashboardCardHtml() {
-  if (!canSeeLogPurchaseCosts(currentUser)) return '';
+  if (!canSeeCibExchangeRates(currentUser)) return '';
   const r = getEffectiveCibExchangeRates();
   const timeText = r.lastUpdatedIso ? `${fmtDate(r.lastUpdatedIso)} — ${fmtTime(r.lastUpdatedIso, true)}` : 'تحديث تلقائي لحظي';
 
@@ -35928,7 +35935,7 @@ function renderCibLiveExchangeRateDashboardCardHtml() {
 }
 
 function openCibCurrencyExchangeWindowModal(defaultCurrency = '') {
-  if (!canSeeLogPurchaseCosts(currentUser)) return;
+  if (!canSeeCibExchangeRates(currentUser)) return;
   if (defaultCurrency === 'USD' || defaultCurrency === 'EUR') {
     _cibCalcCurrency = defaultCurrency;
   }
