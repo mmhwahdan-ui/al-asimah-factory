@@ -5293,19 +5293,44 @@ function renderFlashingDelayedApprovalsBannerHtml(delayedList) {
   if (list.length === 0) return '';
   const first = list[0];
   const flashMode = getApprovalFlashMode();
+
+  // On Quick Access Simple Home, show a sleek 1-line compact bar so the Quick Access Hub stays immediately visible on mobile!
+  if (activeTab === 'quick_home') {
+    return `
+      <div class="card flash-approval-banner" style="padding:9px 12px;margin-bottom:10px;border-radius:12px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+          <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;flex:1;min-width:0;">
+            <span class="badge flash-approval-badge" style="font-size:0.8rem;padding:4px 10px;border-radius:999px;">
+              🚨 موافقات متأخرة (${list.length})
+            </span>
+            <span style="font-weight:900;font-size:0.84rem;color:var(--danger);">${first.title}</span>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <button type="button" class="btn btn-sm flash-approval-btn" style="background:#16a34a;color:#fff;padding:5px 11px;" onclick="${first.onClickJs}">
+              ${first.actionLabel}
+            </button>
+            <button type="button" class="btn btn-sm btn-primary" style="background:#dc2626;border-color:#dc2626;font-weight:900;padding:5px 11px;" onclick="openDelayedApprovalsWindowModal()">
+              🪟 عرض الكل (${list.length})
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   return `
-    <div class="card flash-approval-banner" style="padding:12px 16px;margin-bottom:14px;border-radius:14px;">
+    <div class="card flash-approval-banner" style="padding:12px 14px;margin-bottom:12px;border-radius:14px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
-        <div style="display:flex;align-items:center;gap:10px;flex:1;min-width:250px;">
-          <span class="badge flash-approval-badge" style="font-size:0.86rem;padding:6px 12px;border-radius:999px;">
+        <div style="display:flex;align-items:flex-start;flex-wrap:wrap;gap:8px;flex:1;min-width:0;width:100%;">
+          <span class="badge flash-approval-badge" style="font-size:0.82rem;padding:5px 11px;border-radius:999px;flex-shrink:0;">
             🚨 تنبيه موافقات متأخرة (${list.length})
           </span>
-          <div>
-            <div style="font-weight:900;font-size:0.95rem;color:var(--text-main);">
+          <div style="flex:1;min-width:200px;">
+            <div style="font-weight:900;font-size:0.92rem;color:var(--text-main);line-height:1.45;">
               يوجد (${list.length}) موافقة معلقة بانتظار اعتمادك الآن (${currentUser.name}):
               <span style="color:var(--danger);">${first.title}</span>
             </div>
-            <small style="color:var(--text-muted);font-weight:700;">
+            <small style="color:var(--text-muted);font-weight:700;display:block;margin-top:2px;line-height:1.4;">
               ${first.subtitle}
             </small>
           </div>
@@ -22329,7 +22354,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=144', window.location.href);
+  const urlObj = new URL('./print.html?v=145', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '140');
   if (landscape) urlObj.searchParams.set('l', '1');

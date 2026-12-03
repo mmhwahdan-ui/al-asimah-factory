@@ -2371,3 +2371,41 @@ html[data-vision-mode="ultra"] .stat-value {
   border-color: #d97706;
   color: #b45309;
 }
+
+/* ============================================================================
+   v145: MOBILE TOPBAR & BANNER RESPONSIVE FIX (NO OVERLAP / NO CLIPPING!)
+   ============================================================================ */
+@media screen and (max-width: 960px) {
+  .topbar {
+    padding: 7px 10px !important;
+    gap: 6px !important;
+  }
+  .topbar-header-row {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 7px !important;
+  }
+  .topbar-left {
+    width: 100% !important;
+    justify-content: flex-start !important;
+    min-width: 0 !important;
+  }
+  .topbar-toggle-controls {
+    width: 100% !important;
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    gap: 6px !important;
+    padding-top: 6px;
+    border-top: 1px dashed var(--border-color);
+  }
+  .topbar-toggle-controls > button {
+    font-size: 0.74rem !important;
+    padding: 5px 9px !important;
+    max-width: 100%;
+  }
+  #browser-fullscreen-toggle-btn {
+    display: none !important;
+  }
+}
