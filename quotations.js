@@ -428,9 +428,14 @@ function renderPriceQuotationFormHtml(preselectedClientId = '') {
 
         <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:10px;">
           <div class="form-group" style="margin:0;grid-column:span 2;">
-            <label style="font-weight:900;">👤 العميل *</label>
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:4px;">
+              <label style="font-weight:900;margin:0;">👤 العميل *</label>
+              <button type="button" class="btn btn-sm btn-success" style="padding:3px 10px;font-size:0.76rem;font-weight:900;" onclick="openQuickCodeClientFromQuotationModal()">
+                ➕ تكويد عميل جديد بالكود الآن
+              </button>
+            </div>
             <select id="pq-client-select" class="form-control" style="font-weight:900;border-color:#0284c7;" onchange="onQuotationClientSelectionChanged(this.value)">
-              <option value="__new__" ${isNewClientMode ? 'selected' : ''}>➕ عميل جديد (غير مسجل بالنظام بعد — يُكوّد تلقائياً عند التحويل لطلبية)</option>
+              <option value="__new__" ${isNewClientMode ? 'selected' : ''}>🟡 عميل محتمل (بدون تكويد الآن — يتكوّد تلقائياً عند الموافقة والتحويل لطلبية)</option>
               ${clients.map(c => `<option value="${c.id}" ${selectedClientId === c.id ? 'selected' : ''}>[${c.code || 'CL'}] ${c.name}${c.phone ? ` — ${c.phone}` : ''}</option>`).join('')}
             </select>
           </div>
@@ -592,6 +597,126 @@ function onQuotationClientSelectionChanged(val) {
       if (nameInput) nameInput.value = c.name || '';
       if (phoneInput) phoneInput.value = c.phone || '';
     }
+  }
+}
+
+function openQuickCodeClientFromQuotationModal() {
+  if (!canManagePriceQuotations(currentUser)) {
+    alert('⛔ تكويد عميل جديد من عرض السعر متاح للشركاء والمحاسب فقط.');
+    return;
+  }
+  const nextCode = typeof getNextUniquePartnerCode === 'function'
+    ? getNextUniquePartnerCode('CL')
+    : `CL-${101 + (state?.partners || []).length}`;
+  const preName = (document.getElementById('pq-client-name')?.value || '').trim().replace(/"/g, '&quot;');
+  const prePhone = (document.getElementById('pq-client-phone')?.value || '').trim().replace(/"/g, '&quot;');
+
+  showSettlementSubModal(`
+    <div class="card-header" style="border-bottom:2.5px solid #059669;padding-bottom:10px;margin-bottom:12px;">
+      <div>
+        <div class="card-title" style="color:#047857;font-size:1.05rem;">
+          ➕ تكويد عميل جديد بالكود الرسمي (بدون مسح بيانات عرض السعر)
+        </div>
+        <small style="color:var(--text-muted);font-weight:700;">
+          سيتم حفظ العميل فوراً في دليل العملاء بالكود الرسمي واختياره تلقائياً داخل عرض السعر الحالي
+        </small>
+      </div>
+      <button type="button" class="btn btn-sm btn-outline" onclick="closeSettlementSubModal()">✕</button>
+    </div>
+
+    <form onsubmit="submitQuickCodeClientFromQuotationForm(event)">
+      <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin-bottom:12px;">
+        <div class="form-group" style="margin:0;">
+          <label style="font-weight:900;color:#047857;">🔢 كود العميل *</label>
+          <input id="pqc-code" type="text" class="form-control" value="${nextCode}" required style="font-weight:900;border-color:#059669;" />
+        </div>
+        <div class="form-group" style="margin:0;grid-column:span 2;">
+          <label style="font-weight:900;">👤 اسم العميل / المصنع *</label>
+          <input id="pqc-name" type="text" class="form-control" value="${preName}" placeholder="اكتب اسم العميل بالكامل..." required style="font-weight:900;" />
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label style="font-weight:800;">📲 رقم الموبايل / واتساب</label>
+          <input id="pqc-phone" type="text" dir="ltr" class="form-control" value="${prePhone}" placeholder="01xxxxxxxxx" style="font-weight:800;" />
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label style="font-weight:800;">📍 المدينة / العنوان (اختياري)</label>
+          <input id="pqc-city" type="text" class="form-control" placeholder="مثال: دمياط / بدر / العاشر..." style="font-weight:700;" />
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label style="font-weight:800;">👤 الشخص المسؤول (اختياري)</label>
+          <input id="pqc-contact" type="text" class="form-control" placeholder="اسم المسؤول..." style="font-weight:700;" />
+        </div>
+      </div>
+
+      <div style="display:flex;gap:8px;justify-content:flex-end;">
+        <button type="button" class="btn btn-outline" onclick="closeSettlementSubModal()">إلغاء</button>
+        <button type="submit" class="btn btn-success" style="font-weight:900;">✅ حفظ وتكويد العميل واختياره بالعرض</button>
+      </div>
+    </form>
+  `, 640);
+}
+
+function submitQuickCodeClientFromQuotationForm(e) {
+  if (e && e.preventDefault) e.preventDefault();
+  if (!canManagePriceQuotations(currentUser)) return;
+  const code = (document.getElementById('pqc-code')?.value || '').trim()
+    || (typeof getNextUniquePartnerCode === 'function' ? getNextUniquePartnerCode('CL') : `CL-${101 + (state?.partners || []).length}`);
+  const name = (document.getElementById('pqc-name')?.value || '').trim();
+  const phone = (document.getElementById('pqc-phone')?.value || '').trim();
+  const city = (document.getElementById('pqc-city')?.value || '').trim();
+  const contactPerson = (document.getElementById('pqc-contact')?.value || '').trim();
+
+  if (!name) {
+    alert('⚠️ يرجى كتابة اسم العميل.');
+    return;
+  }
+
+  state.partners = Array.isArray(state.partners) ? state.partners : [];
+  const dup = state.partners.find(p => p && p.type !== 'supplier' && String(p.name || '').trim() === name);
+  let clientObj = dup || null;
+  if (dup) {
+    if (!confirm(`العميل "${dup.name}" مسجّل بالفعل بكود (${dup.code}). هل تريد اختياره في عرض السعر؟`)) return;
+  } else {
+    const now = getMonotonicIso();
+    clientObj = {
+      id: uid('pt'),
+      code,
+      name,
+      type: 'client',
+      phone,
+      city,
+      address: city,
+      contactPerson,
+      openingDebit: 0,
+      openingCredit: 0,
+      balance: 0,
+      openingPalletsDelivered: 0,
+      openingPalletsReceived: 0,
+      createdBy: currentUser?.name || 'الإدارة',
+      createdAt: now,
+      updatedAt: now
+    };
+    state.partners.push(clientObj);
+    saveState(`👤 تكويد عميل جديد بالكود [${clientObj.code}] ${clientObj.name} من شاشة عروض الأسعار بواسطة ${currentUser?.name}`);
+    if (typeof showToast === 'function') {
+      showToast(`✅ تم تكويد العميل الجديد [${clientObj.code}] ${clientObj.name} واختياره في عرض السعر`, 'success');
+    }
+  }
+
+  closeSettlementSubModal();
+
+  // Inject into the live dropdown and select immediately — preserving all typed quotation items & terms!
+  const sel = document.getElementById('pq-client-select');
+  if (sel && clientObj) {
+    let opt = Array.from(sel.options || []).find(o => o.value === clientObj.id);
+    if (!opt && typeof document.createElement === 'function') {
+      opt = document.createElement('option');
+      opt.value = clientObj.id;
+      opt.textContent = `[${clientObj.code || 'CL'}] ${clientObj.name}${clientObj.phone ? ` — ${clientObj.phone}` : ''}`;
+      sel.appendChild(opt);
+    }
+    sel.value = clientObj.id;
+    onQuotationClientSelectionChanged(clientObj.id);
   }
 }
 
@@ -1142,7 +1267,7 @@ function convertPriceQuotationToPrepOrder(quoteId) {
       targetClientId = existingByName.id;
     } else {
       const nextCode = typeof getNextUniquePartnerCode === 'function'
-        ? getNextUniquePartnerCode('client')
+        ? getNextUniquePartnerCode('CL')
         : `CL-${101 + (state?.partners || []).length}`;
       const now = getMonotonicIso();
       clientObj = {
