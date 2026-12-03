@@ -1787,7 +1787,7 @@ function normalizeState(s) {
     'users', 'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
     'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
     'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
-    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
+    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'priceQuotations', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
     'auditLogs', 'chatMessages', 'deletedIds', 'undoHistory'
   ];
   for (const k of arrayKeys) {
@@ -2572,7 +2572,7 @@ function smartMergeClientState(current, incoming) {
       'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
       'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
       'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
-      'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
+      'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'priceQuotations', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
       'auditLogs', 'chatMessages', 'undoHistory'
     ];
     const cleanedIncoming = {
@@ -2593,7 +2593,7 @@ function smartMergeClientState(current, incoming) {
     'users', 'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
     'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
     'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
-    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
+    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'priceQuotations', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
     'auditLogs', 'chatMessages', 'undoHistory'
   ];
 
@@ -2711,7 +2711,7 @@ function getDefaultInitialState() {
     ],
     pallets: [], rawMaterials: [], logContainers: [], logItems: [], scrapItems: [], spareParts: [], productionOrders: [],
     approvalRequests: [], warehouseMovements: [], salesReturns: [], partners: [], palletMovements: [], financialTransactions: [], checksUnderCollection: [],
-    adminCustodyTransactions: [], adminCustodySettlements: [], accountsManagerExpenses: [], accountsTreasuryTransactions: [], accountsTreasurySettlements: [], partnerCustodyTransactions: [], partnerCustodySettlements: [], deletedSettlementsArchive: [], customExpenseCategories: [], companyBankAccounts: [], workerRoster: [], managementStaffRoster: [], workerTimesheetEntries: [],
+    adminCustodyTransactions: [], adminCustodySettlements: [], accountsManagerExpenses: [], accountsTreasuryTransactions: [], accountsTreasurySettlements: [], partnerCustodyTransactions: [], partnerCustodySettlements: [], deletedSettlementsArchive: [], customExpenseCategories: [], companyBankAccounts: [], priceQuotations: [], workerRoster: [], managementStaffRoster: [], workerTimesheetEntries: [],
     treasuryBalances: { cashVault: 0, bankAccount: 0, checksUnderCollection: 0 },
     auditLogs: [], chatMessages: [], deletedIds: []
   };
@@ -3026,7 +3026,7 @@ const UNDO_COLLECTION_KEYS = [
   'accountsTreasurySettlements',
   'partnerCustodyTransactions',
   'partnerCustodySettlements',
-  'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts',
+  'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'priceQuotations',
   'workerRoster',
   'managementStaffRoster',
   'workerTimesheetEntries',
@@ -3058,6 +3058,7 @@ const UNDO_COLLECTION_LABELS = {
   deletedSettlementsArchive: 'سلة استرجاع التسويات المحذوفة',
   customExpenseCategories: 'بنود المصروفات المضافة المخصصة',
   companyBankAccounts: 'دليل حسابات البنوك للشركة',
+  priceQuotations: 'عروض الأسعار للعملاء',
   workerRoster: 'سجل عمال المصنع',
   managementStaffRoster: 'سجل مرتبات الإدارة',
   workerTimesheetEntries: 'التايم شيت والأجور اليومية والإضافي للعمال',
@@ -5075,6 +5076,12 @@ function render() {
               </button>
             ` : ''}
 
+            ${typeof canManagePriceQuotations === 'function' && canManagePriceQuotations(currentUser) ? `
+              <button type="button" class="topbar-hub-btn" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;border-color:#38bdf8;" onclick="openPriceQuotationsWindowModal('list')" title="إصدار عروض أسعار للعملاء (سعر الفرخ فقط) وإرسالها واتساب وتحويلها لأمر تجهيز طلبية">
+                📄 عروض الأسعار
+              </button>
+            ` : ''}
+
             ${canSeeCibExchangeRates(currentUser) ? `
               <button type="button" class="topbar-hub-btn" style="background:linear-gradient(135deg,#0f3c78,#1d4ed8);color:#fff;border-color:#60a5fa;" onclick="openCibCurrencyExchangeWindowModal()" title="شباك أسعار الدولار الأمريكي واليورو الأوروبي لحظياً في بنك CIB المعتمد + حاسبة رسائل الحاويات">
                 🏦 أسعار CIB ($/€)
@@ -6760,6 +6767,16 @@ function getQuickAccessActionsCatalog(user = currentUser) {
       run: () => openNewClientOrderPrepModal()
     },
     {
+      id: 'add_price_quotation',
+      gateway: 'add',
+      icon: '📄',
+      color: '#0369a1',
+      title: 'إصدار عرض سعر لعميل (واتساب + تحويل لطلبية)',
+      sub: 'سعر الفرخ فقط، مدة الصلاحية، شروط العرض، ضريبة وتأمين بالتات اختياري',
+      allowed: typeof canManagePriceQuotations === 'function' && canManagePriceQuotations(user),
+      run: () => openPriceQuotationsWindowModal('form')
+    },
+    {
       id: 'add_client_payment',
       gateway: 'add',
       icon: '💵',
@@ -7014,6 +7031,16 @@ function getQuickAccessActionsCatalog(user = currentUser) {
       run: () => openGlobalQuickSearchWindowModal()
     },
     {
+      id: 'rep_price_quotations',
+      gateway: 'reports',
+      icon: '📄',
+      color: '#0369a1',
+      title: 'سجل عروض الأسعار للعملاء (متابعة وتحويل لطلبية)',
+      sub: 'عرض وإرسال العروض واتساب (PDF/صورة) وتحويل الموافق عليه لأمر تجهيز',
+      allowed: typeof canManagePriceQuotations === 'function' && canManagePriceQuotations(user),
+      run: () => openPriceQuotationsWindowModal('list')
+    },
+    {
       id: 'rep_cib_fx',
       gateway: 'reports',
       icon: '💶',
@@ -7046,6 +7073,8 @@ function openQuickAccessClientAction(mode = 'statement') {
   qaSelectedClientId = cid;
   if (mode === 'payment') {
     openClientPaymentModal(cid);
+  } else if (mode === 'quotation' && typeof openPriceQuotationsWindowModal === 'function') {
+    openPriceQuotationsWindowModal('form', '', cid);
   } else {
     openClientFullHistoryModal(cid, 'all');
   }
@@ -7164,6 +7193,11 @@ function renderQuickAccessHomeTab() {
               ${!isReadOnly ? `
                 <button type="button" class="btn btn-success" style="font-weight:900;padding:9px 16px;" onclick="openQuickAccessClientAction('payment')">
                   💵 تسجيل تحصيل من العميل
+                </button>
+              ` : ''}
+              ${typeof canManagePriceQuotations === 'function' && canManagePriceQuotations(currentUser) ? `
+                <button type="button" class="btn" style="background:#0369a1;color:#fff;font-weight:900;padding:9px 16px;" onclick="openQuickAccessClientAction('quotation')">
+                  📄 عرض سعر للعميل
                 </button>
               ` : ''}
             </div>
@@ -12302,6 +12336,7 @@ async function executeFactoryDataReset(mode = 'full') {
 // ============================================================================
 function closeModal() {
   document.getElementById('modal-root').innerHTML = '';
+  if (typeof _pqPendingConvertId !== 'undefined') _pqPendingConvertId = '';
 }
 
 // 1. Add Finished Veneer Pallet Modal
@@ -13845,6 +13880,9 @@ function submitNewClientOrderPrep(e, andPrintPdf = false, explicitExitMode = '')
   };
 
   state.productionOrders.unshift(newOrder);
+  if (typeof finalizeConvertedQuotationOnOrderCreated === 'function') {
+    finalizeConvertedQuotationOnOrderCreated(newOrder);
+  }
 
   // Rule #3: If created by Executive (not immediate executed), check if finished veneer warehouse has sufficient stock:
   // If sufficient stock exists, auto-bypass warehouse approval ( goes directly to pending_accountant_release while still appearing for warehouse keeper/admin manager to prepare )!
@@ -22577,7 +22615,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=158', window.location.href);
+  const urlObj = new URL('./print.html?v=159', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '140');
   if (landscape) urlObj.searchParams.set('l', '1');
