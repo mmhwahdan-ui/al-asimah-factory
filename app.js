@@ -1787,7 +1787,7 @@ function normalizeState(s) {
     'users', 'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
     'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
     'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
-    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
+    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
     'auditLogs', 'chatMessages', 'deletedIds', 'undoHistory'
   ];
   for (const k of arrayKeys) {
@@ -2563,7 +2563,7 @@ function smartMergeClientState(current, incoming) {
       'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
       'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
       'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
-      'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
+      'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
       'auditLogs', 'chatMessages', 'undoHistory'
     ];
     const cleanedIncoming = {
@@ -2584,7 +2584,7 @@ function smartMergeClientState(current, incoming) {
     'users', 'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
     'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
     'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
-    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
+    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
     'auditLogs', 'chatMessages', 'undoHistory'
   ];
 
@@ -2677,7 +2677,7 @@ function getDefaultInitialState() {
     ],
     pallets: [], rawMaterials: [], logContainers: [], logItems: [], scrapItems: [], spareParts: [], productionOrders: [],
     approvalRequests: [], warehouseMovements: [], salesReturns: [], partners: [], palletMovements: [], financialTransactions: [], checksUnderCollection: [],
-    adminCustodyTransactions: [], adminCustodySettlements: [], accountsManagerExpenses: [], accountsTreasuryTransactions: [], accountsTreasurySettlements: [], partnerCustodyTransactions: [], partnerCustodySettlements: [], deletedSettlementsArchive: [], workerRoster: [], managementStaffRoster: [], workerTimesheetEntries: [],
+    adminCustodyTransactions: [], adminCustodySettlements: [], accountsManagerExpenses: [], accountsTreasuryTransactions: [], accountsTreasurySettlements: [], partnerCustodyTransactions: [], partnerCustodySettlements: [], deletedSettlementsArchive: [], customExpenseCategories: [], workerRoster: [], managementStaffRoster: [], workerTimesheetEntries: [],
     treasuryBalances: { cashVault: 0, bankAccount: 0, checksUnderCollection: 0 },
     auditLogs: [], chatMessages: [], deletedIds: []
   };
@@ -2992,7 +2992,7 @@ const UNDO_COLLECTION_KEYS = [
   'accountsTreasurySettlements',
   'partnerCustodyTransactions',
   'partnerCustodySettlements',
-  'deletedSettlementsArchive',
+  'deletedSettlementsArchive', 'customExpenseCategories',
   'workerRoster',
   'managementStaffRoster',
   'workerTimesheetEntries',
@@ -3022,6 +3022,7 @@ const UNDO_COLLECTION_LABELS = {
   partnerCustodyTransactions: 'حركات عهد الشركاء (م. عبدالمنعم / م. وهدان)',
   partnerCustodySettlements: 'محاضر تسويات عهد الشركاء',
   deletedSettlementsArchive: 'سلة استرجاع التسويات المحذوفة',
+  customExpenseCategories: 'بنود المصروفات المضافة المخصصة',
   workerRoster: 'سجل عمال المصنع',
   managementStaffRoster: 'سجل مرتبات الإدارة',
   workerTimesheetEntries: 'التايم شيت والأجور اليومية والإضافي للعمال',
@@ -22401,7 +22402,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=146', window.location.href);
+  const urlObj = new URL('./print.html?v=147', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '140');
   if (landscape) urlObj.searchParams.set('l', '1');
@@ -36018,6 +36019,7 @@ const ADMIN_CUSTODY_EXPENSE_CATEGORIES = [
   { key: 'road_tolls', label: '🔟 كارتات طريق' },
   { key: 'admin_water', label: '1️⃣1️⃣ المياه' },
   { key: 'pallet_deposit_refund_admin', label: '1️⃣2️⃣ رد تأمين الطبالي' },
+  { key: 'worker_housing_gas_cylinders', label: '1️⃣3️⃣ أنابيب بوتاجاز لسكن العمال' },
   { key: 'opening_deficit_carryover', label: '⏮️ عجز / مديونية عهدة مرحّلة سابقة للمدير الإداري (قبل البرنامج)', isCarryover: true },
   { key: 'settlement_deficit_carryover', label: '🔄 عجز عهدة مرحّل أوتوماتيك من التسوية السابقة (مستحق للمدير الإداري)', isCarryover: true }
 ];
@@ -36046,6 +36048,226 @@ const ACCOUNTS_MANAGER_EXPENSE_CATEGORIES = [
   { key: 'general_admin_exp', label: '2️⃣1️⃣ مصروفات إدارية' },
   { key: 'agriculture_fees', label: '2️⃣2️⃣ رسوم للزراعة' }
 ];
+
+// ============================================================================
+// v147: DYNAMIC CUSTOM EXPENSE CATEGORIES ENGINE
+//       (إضافة بنود مصروفات جديدة بواسطة: الشركاء + المدير الإداري + مدير الحسابات + المحاسب)
+// ============================================================================
+function canAddCustomExpenseCategory(scope = 'admin_custody', user = currentUser) {
+  if (!user || isWarehouseKeeperOnly(user) || isReadOnlyObserverRole(user)) return false;
+  if (isFullAdmin(user)) return true; // الشركاء: م. عبدالمنعم و م. محمد وهدان
+  if (isAccountsManagerRole(user) || user.roleKey === 'accountant' || user.id === 'u-4') return true;
+  if (scope === 'admin_custody' && isAdminManagerRole(user)) return true;
+  return false;
+}
+
+function getAdminCustodyExpenseCategories() {
+  const baseRegular = ADMIN_CUSTODY_EXPENSE_CATEGORIES.filter(c => !c.isCarryover);
+  const baseCarryover = ADMIN_CUSTODY_EXPENSE_CATEGORIES.filter(c => c.isCarryover);
+  const customList = (Array.isArray(state?.customExpenseCategories) ? state.customExpenseCategories : [])
+    .filter(c => c && c.scope === 'admin_custody' && c.key && c.label)
+    .map(c => ({ key: c.key, label: c.label, isCustom: true, id: c.id, rawName: c.rawName || c.label }));
+  return [...baseRegular, ...customList, ...baseCarryover];
+}
+
+function getAccountsManagerExpenseCategories() {
+  const customList = (Array.isArray(state?.customExpenseCategories) ? state.customExpenseCategories : [])
+    .filter(c => c && c.scope === 'accounts_manager' && c.key && c.label)
+    .map(c => ({ key: c.key, label: c.label, isCustom: true, id: c.id, rawName: c.rawName || c.label }));
+  return [...ACCOUNTS_MANAGER_EXPENSE_CATEGORIES, ...customList];
+}
+
+function closeCustomExpenseCategoryOverlay() {
+  const el = document.getElementById('custom-exp-cat-overlay');
+  if (el) el.remove();
+}
+
+function openAddCustomExpenseCategoryModal(scope = 'admin_custody', targetSelectId = '') {
+  if (!canAddCustomExpenseCategory(scope, currentUser)) {
+    alert('⛔ إضافة بنود مصروفات جديدة متاحة للشركاء والمدير الإداري ومدير الحسابات والمحاسب فقط.');
+    return;
+  }
+  closeCustomExpenseCategoryOverlay();
+  const isAdminScope = scope === 'admin_custody';
+  const scopeTitle = isAdminScope
+    ? 'بنود مصروفات عهدة المدير الإداري'
+    : 'بنود مصروفات مدير الحسابات والخزينة وعهد الشركاء';
+  const existingCustom = (Array.isArray(state?.customExpenseCategories) ? state.customExpenseCategories : [])
+    .filter(c => c && c.scope === scope);
+  const isPartner = isFullAdmin(currentUser);
+
+  const overlay = document.createElement('div');
+  overlay.id = 'custom-exp-cat-overlay';
+  overlay.className = 'modal-backdrop';
+  overlay.style.zIndex = '10070';
+  overlay.onclick = (ev) => {
+    if (ev.target === overlay) closeCustomExpenseCategoryOverlay();
+  };
+  overlay.innerHTML = `
+    <div class="modal-box" style="max-width:580px;">
+      <div class="card-header" style="border-bottom:2.5px solid ${isAdminScope ? '#7c3aed' : '#059669'};padding-bottom:8px;margin-bottom:12px;">
+        <div>
+          <div class="card-title" style="color:${isAdminScope ? '#5b21b6' : '#047857'};font-size:1.05rem;">
+            ➕ إضافة بند مصروفات جديد (${scopeTitle})
+          </div>
+          <small style="color:var(--text-muted);font-weight:700;">
+            يُحفظ البند الجديد تلقائياً على جميع الأجهزة ويدخل في التقارير ونقطة التعادل فوراً
+          </small>
+        </div>
+        <button type="button" class="btn btn-sm btn-outline" onclick="closeCustomExpenseCategoryOverlay()">✕</button>
+      </div>
+
+      <form onsubmit="submitAddCustomExpenseCategoryForm(event, '${scope}', '${targetSelectId}')">
+        <div style="display:grid;grid-template-columns:110px 1fr;gap:8px;margin-bottom:12px;align-items:end;">
+          <div class="form-group" style="margin:0;">
+            <label style="font-weight:800;">الأيقونة</label>
+            <select id="new-exp-cat-icon" class="form-control" style="font-size:1.05rem;text-align:center;">
+              <option value="🔥">🔥 غاز/حريق</option>
+              <option value="🏠">🏠 سكن/إعاشة</option>
+              <option value="🛠️">🛠️ صيانة</option>
+              <option value="⚡">⚡ كهرباء/مرافق</option>
+              <option value="🚗">🚗 نقل/وقود</option>
+              <option value="📦">📦 مستلزمات</option>
+              <option value="💊">💊 رعاية/علاج</option>
+              <option value="🧾" selected>🧾 مصروف</option>
+            </select>
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label style="font-weight:900;color:var(--primary);">📝 اسم بند المصروف الجديد *</label>
+            <input id="new-exp-cat-name" type="text" class="form-control" placeholder="مثال: أنابيب بوتاجاز لسكن العمال / أدوات سباكة..." required autofocus style="font-weight:800;" />
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:${existingCustom.length > 0 ? '14px' : '0'};">
+          <button type="button" class="btn btn-outline" onclick="closeCustomExpenseCategoryOverlay()">إلغاء</button>
+          <button type="submit" class="btn btn-success" style="font-weight:900;">💾 حفظ البند وإضافته للقائمة</button>
+        </div>
+      </form>
+
+      ${existingCustom.length > 0 ? `
+        <div style="border-top:1.5px dashed var(--border-color);padding-top:10px;">
+          <div style="font-weight:900;font-size:0.86rem;margin-bottom:6px;color:var(--text-main);">
+            📋 البنود المخصصة المضافة سابقاً في هذا القسم (${existingCustom.length}):
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px;max-height:220px;overflow-y:auto;">
+            ${existingCustom.map(c => `
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;border:1px solid var(--border-color);background:var(--bg-elevated);">
+                <div>
+                  <strong>${c.label}</strong>
+                  <small style="display:block;color:var(--text-muted);">أضافه: ${c.createdBy || 'الإدارة'}</small>
+                </div>
+                ${isPartner ? `
+                  <button type="button" class="btn btn-sm btn-danger" style="padding:3px 8px;font-weight:800;" onclick="deleteCustomExpenseCategoryByPartner('${c.id}', '${scope}', '${targetSelectId}')">
+                    👑🗑️ حذف
+                  </button>
+                ` : ''}
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      ` : ''}
+    </div>
+  `;
+  document.body.appendChild(overlay);
+  setTimeout(() => document.getElementById('new-exp-cat-name')?.focus(), 50);
+}
+
+function submitAddCustomExpenseCategoryForm(e, scope = 'admin_custody', targetSelectId = '') {
+  if (e && e.preventDefault) e.preventDefault();
+  if (!canAddCustomExpenseCategory(scope, currentUser)) return;
+
+  const icon = document.getElementById('new-exp-cat-icon')?.value || '🧾';
+  const rawName = (document.getElementById('new-exp-cat-name')?.value || '').trim();
+  if (!rawName) {
+    alert('⚠️ يرجى كتابة اسم بند المصروف الجديد.');
+    return;
+  }
+
+  const normNew = rawName.replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/\s+/g, ' ').toLowerCase();
+  const existingPool = scope === 'admin_custody' ? getAdminCustodyExpenseCategories() : getAccountsManagerExpenseCategories();
+  const isDup = existingPool.some(c => {
+    const existingNorm = String(c.rawName || c.label || '').replace(/^[^\u0600-\u06FFa-zA-Z]+/, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/\s+/g, ' ').trim().toLowerCase();
+    return existingNorm === normNew;
+  });
+  if (isDup) {
+    alert(`⚠️ البند "${rawName}" موجود بالفعل في القائمة!`);
+    return;
+  }
+
+  const now = getMonotonicIso();
+  const catId = uid('expcat');
+  const catKey = `custom_${scope === 'admin_custody' ? 'adm' : 'acct'}_${Date.now().toString(36)}`;
+  const fullLabel = `${icon} ${rawName}`;
+
+  state.customExpenseCategories = Array.isArray(state.customExpenseCategories) ? state.customExpenseCategories : [];
+  state.customExpenseCategories.push({
+    id: catId,
+    key: catKey,
+    scope,
+    rawName,
+    label: fullLabel,
+    createdBy: currentUser?.name || 'الإدارة',
+    createdById: currentUser?.id || '',
+    createdAt: now,
+    updatedAt: now
+  });
+
+  saveState(`➕ إضافة بند مصروفات جديد (${fullLabel}) في ${scope === 'admin_custody' ? 'عهدة المدير الإداري' : 'مصروفات مدير الحسابات والخزينة'} بواسطة ${currentUser?.name}`);
+  closeCustomExpenseCategoryOverlay();
+  if (typeof showToast === 'function') {
+    showToast(`✅ تم إضافة البند (${fullLabel}) وحفظه لجميع الأجهزة`, 'success');
+  }
+
+  // Immediately refresh the live <select> dropdown(s) and auto-select the newly added category!
+  const updatedList = scope === 'admin_custody' ? getAdminCustodyExpenseCategories() : getAccountsManagerExpenseCategories();
+  const idsToRefresh = [];
+  if (targetSelectId) idsToRefresh.push(targetSelectId);
+  if (scope === 'admin_custody') {
+    ['adm-cust-cat', 'edit-adm-cust-cat'].forEach(id => { if (!idsToRefresh.includes(id)) idsToRefresh.push(id); });
+  } else {
+    ['acct-exp-cat', 'at-exp-subcat', 'pc-exp-subcat'].forEach(id => { if (!idsToRefresh.includes(id)) idsToRefresh.push(id); });
+  }
+
+  for (const sid of idsToRefresh) {
+    const sel = document.getElementById(sid);
+    if (!sel) continue;
+    const listForSel = (sid === 'at-exp-subcat' || sid === 'pc-exp-subcat')
+      ? updatedList.filter(c => c.key !== 'partners_current')
+      : updatedList;
+    // If Admin Custody direction is currently 'in', switch it to 'out' so the new expense category is selected cleanly
+    if (sid === 'adm-cust-cat') {
+      const dirEl = document.getElementById('adm-cust-dir');
+      if (dirEl && dirEl.value !== 'out') dirEl.value = 'out';
+    }
+    sel.innerHTML = listForSel.map(c => `<option value="${c.key}" ${c.key === catKey ? 'selected' : ''}>${c.label}</option>`).join('');
+    sel.value = catKey;
+  }
+}
+
+function deleteCustomExpenseCategoryByPartner(catId, scope = 'admin_custody', targetSelectId = '') {
+  if (!isFullAdmin(currentUser)) {
+    alert('⛔ حذف بنود المصروفات المخصصة متاح للشركاء (م. عبدالمنعم و م. محمد وهدان) فقط.');
+    return;
+  }
+  const cat = (state?.customExpenseCategories || []).find(c => c && c.id === catId);
+  if (!cat) return;
+  if (!confirm(`👑 هل تريد حذف البند المخصص (${cat.label}) من القائمة؟\n(ملاحظة: الحركات المسجلة سابقاً بهذا البند ستبقى محفوظة في السجلات.)`)) return;
+
+  state.deletedIds = Array.isArray(state.deletedIds) ? state.deletedIds : [];
+  state.deletedIds.push(cat.id);
+  state.customExpenseCategories = (state.customExpenseCategories || []).filter(c => c && c.id !== cat.id);
+  saveState(`👑🗑️ حذف بند مصروفات مخصص (${cat.label}) بواسطة ${currentUser?.name}`);
+
+  const updatedList = scope === 'admin_custody' ? getAdminCustodyExpenseCategories() : getAccountsManagerExpenseCategories();
+  const sel = targetSelectId ? document.getElementById(targetSelectId) : null;
+  if (sel) {
+    const listForSel = (targetSelectId === 'at-exp-subcat' || targetSelectId === 'pc-exp-subcat')
+      ? updatedList.filter(c => c.key !== 'partners_current')
+      : updatedList;
+    sel.innerHTML = listForSel.map(c => `<option value="${c.key}">${c.label}</option>`).join('');
+  }
+  openAddCustomExpenseCategoryModal(scope, targetSelectId);
+}
 
 function canAccessAdminCustodyWindow(user = currentUser) {
   if (!user || isWarehouseKeeperOnly(user)) return false;
@@ -36523,7 +36745,7 @@ function computeAdminCustodyAndTimesheetMetrics(monthFilter = '', settlementScop
   let monthOperatingExpensesOnly = 0;
   let monthCarryoverDeficitOutflows = 0;
   const expensesByCategory = new Map();
-  for (const cat of ADMIN_CUSTODY_EXPENSE_CATEGORIES) {
+  for (const cat of getAdminCustodyExpenseCategories()) {
     expensesByCategory.set(cat.key, { ...cat, totalAmount: 0, count: 0 });
   }
 
@@ -36771,7 +36993,7 @@ function computeAccountsManagerAndBreakEvenMetrics(monthFilter = '') {
   });
 
   const acctCategoryMap = new Map();
-  for (const cat of ACCOUNTS_MANAGER_EXPENSE_CATEGORIES) {
+  for (const cat of getAccountsManagerExpenseCategories()) {
     acctCategoryMap.set(cat.key, { ...cat, totalAmount: 0, count: 0 });
   }
 
@@ -37235,9 +37457,16 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                   </select>
                 </div>
                 <div class="form-group" style="margin:0;">
-                  <label style="font-weight:800;">البند المعتمد</label>
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+                    <label style="font-weight:800;margin:0;">البند المعتمد</label>
+                    ${canAddCustomExpenseCategory('admin_custody', currentUser) ? `
+                      <button type="button" class="btn btn-sm btn-outline" style="padding:1px 7px;font-size:0.72rem;border-color:#7c3aed;color:#5b21b6;font-weight:900;" onclick="openAddCustomExpenseCategoryModal('admin_custody', 'adm-cust-cat')" title="إضافة بند مصروف جديد لقائمة عهدة المدير الإداري">
+                        ➕ بند جديد
+                      </button>
+                    ` : ''}
+                  </div>
                   <select id="adm-cust-cat" class="form-control" style="font-weight:800;" required>
-                    ${ADMIN_CUSTODY_EXPENSE_CATEGORIES.map(c => `<option value="${c.key}">${c.label}</option>`).join('')}
+                    ${getAdminCustodyExpenseCategories().map(c => `<option value="${c.key}">${c.label}</option>`).join('')}
                   </select>
                 </div>
                 <div class="form-group" style="margin:0;">
@@ -38276,7 +38505,7 @@ function toggleAdminCustodyCategoryOptions() {
   if (dirEl.value === 'in') {
     catEl.innerHTML = ADMIN_CUSTODY_INFLOW_CATEGORIES.map(c => `<option value="${c.key}">${c.label}</option>`).join('');
   } else {
-    catEl.innerHTML = ADMIN_CUSTODY_EXPENSE_CATEGORIES.map(c => `<option value="${c.key}">${c.label}</option>`).join('');
+    catEl.innerHTML = getAdminCustodyExpenseCategories().map(c => `<option value="${c.key}">${c.label}</option>`).join('');
   }
 }
 
@@ -38290,7 +38519,7 @@ function submitAdminCustodyTransactionForm(e) {
   const notes = (document.getElementById('adm-cust-notes')?.value || '').trim();
   if (amount <= 0) return;
 
-  const allCats = [...ADMIN_CUSTODY_INFLOW_CATEGORIES, ...ADMIN_CUSTODY_EXPENSE_CATEGORIES];
+  const allCats = [...ADMIN_CUSTODY_INFLOW_CATEGORIES, ...getAdminCustodyExpenseCategories()];
   const catObj = allCats.find(c => c.key === categoryKey);
   const categoryLabel = catObj ? catObj.label : categoryKey;
   const now = getMonotonicIso();
@@ -38469,7 +38698,7 @@ function toggleEditAdminCustodyCategoryOptions(presetKey = '') {
   const dirEl = document.getElementById('edit-adm-cust-dir');
   const catEl = document.getElementById('edit-adm-cust-cat');
   if (!dirEl || !catEl) return;
-  const list = dirEl.value === 'in' ? ADMIN_CUSTODY_INFLOW_CATEGORIES : ADMIN_CUSTODY_EXPENSE_CATEGORIES;
+  const list = dirEl.value === 'in' ? ADMIN_CUSTODY_INFLOW_CATEGORIES : getAdminCustodyExpenseCategories();
   catEl.innerHTML = list.map(c => `<option value="${c.key}" ${c.key === presetKey ? 'selected' : ''}>${c.label}</option>`).join('');
 }
 
@@ -38489,7 +38718,7 @@ function openEditAdminCustodyTxModal(txId) {
 
   const modalRoot = document.getElementById('modal-root');
   if (!modalRoot) return;
-  const catList = tx.direction === 'in' ? ADMIN_CUSTODY_INFLOW_CATEGORIES : ADMIN_CUSTODY_EXPENSE_CATEGORIES;
+  const catList = tx.direction === 'in' ? ADMIN_CUSTODY_INFLOW_CATEGORIES : getAdminCustodyExpenseCategories();
 
   modalRoot.innerHTML = `
     <div class="modal-backdrop" onclick="if(event.target===this)openAdminCustodyAndTimesheetWindowModal()">
@@ -38572,7 +38801,7 @@ function submitEditAdminCustodyTxForm(e, txId) {
     return;
   }
 
-  const allCats = [...ADMIN_CUSTODY_INFLOW_CATEGORIES, ...ADMIN_CUSTODY_EXPENSE_CATEGORIES];
+  const allCats = [...ADMIN_CUSTODY_INFLOW_CATEGORIES, ...getAdminCustodyExpenseCategories()];
   const catObj = allCats.find(c => c.key === newCatKey);
   const oldAmt = Number(tx.amount || 0);
   const now = getMonotonicIso();
@@ -39729,9 +39958,16 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
               </div>
               <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;align-items:end;">
                 <div class="form-group" style="margin:0;grid-column: span 2;">
-                  <label style="font-weight:800;">اختر البند من الـ 22 بنداً المعتمدة لمدير الحسابات</label>
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                    <label style="font-weight:800;margin:0;">اختر البند من البنود المعتمدة لمدير الحسابات</label>
+                    ${canAddCustomExpenseCategory('accounts_manager', currentUser) ? `
+                      <button type="button" class="btn btn-sm btn-outline" style="padding:1px 8px;font-size:0.74rem;border-color:#059669;color:#047857;font-weight:900;" onclick="openAddCustomExpenseCategoryModal('accounts_manager', 'acct-exp-cat')" title="إضافة بند مصروف جديد لقائمة مصروفات مدير الحسابات والخزينة وعهد الشركاء">
+                        ➕ بند مصروف جديد
+                      </button>
+                    ` : ''}
+                  </div>
                   <select id="acct-exp-cat" class="form-control" style="font-weight:900;border-color:#059669;" required>
-                    ${ACCOUNTS_MANAGER_EXPENSE_CATEGORIES.map(c => `<option value="${c.key}">${c.label}</option>`).join('')}
+                    ${getAccountsManagerExpenseCategories().map(c => `<option value="${c.key}">${c.label}</option>`).join('')}
                   </select>
                 </div>
                 <div class="form-group" style="margin:0;">
@@ -40178,7 +40414,7 @@ function submitAccountsManagerExpenseForm(e) {
   const notes = (document.getElementById('acct-exp-notes')?.value || '').trim();
   if (amount <= 0) return;
 
-  const catObj = ACCOUNTS_MANAGER_EXPENSE_CATEGORIES.find(c => c.key === categoryKey);
+  const catObj = getAccountsManagerExpenseCategories().find(c => c.key === categoryKey);
   const categoryLabel = catObj ? catObj.label : categoryKey;
   const now = getMonotonicIso();
 
@@ -40222,7 +40458,7 @@ function submitPartnerCurrentAccountForm(e) {
 
   const categoryKey = rawType === 'partners_admin_exp' ? 'partners_admin_exp' : 'partners_current';
   const partnerTxType = rawType === 'partners_current_deposit' ? 'deposit' : 'withdrawal';
-  const catObj = ACCOUNTS_MANAGER_EXPENSE_CATEGORIES.find(c => c.key === categoryKey);
+  const catObj = getAccountsManagerExpenseCategories().find(c => c.key === categoryKey);
   const categoryLabel = catObj ? catObj.label : 'جاري الشركاء';
   const partnerName = partnerRoleKey === 'projects_manager' ? 'مدير المشروعات' : 'المدير التنفيذي';
   const now = getMonotonicIso();
@@ -41425,7 +41661,7 @@ function computeShipmentDetailedCostingMetrics(shipmentKey, fixedMode = 'prorate
 
   // 1) Admin Custody Operating Expenses (All 12 categories, excluding carryovers) + Firewood Tonnage + Scrap Sales Deduction
   const adminCatMap = new Map();
-  for (const c of ADMIN_CUSTODY_EXPENSE_CATEGORIES) {
+  for (const c of getAdminCustodyExpenseCategories()) {
     if (c.isCarryover) continue;
     adminCatMap.set(c.key, { ...c, totalAmount: 0, totalTon: 0, count: 0, txs: [] });
   }
@@ -41483,7 +41719,7 @@ function computeShipmentDetailedCostingMetrics(shipmentKey, fixedMode = 'prorate
 
   // 2) Accounts Manager Expenses (22 categories including Management & Labor Salaries, Rent, Insurance, etc.)
   const acctCatMap = new Map();
-  for (const c of ACCOUNTS_MANAGER_EXPENSE_CATEGORIES) {
+  for (const c of getAccountsManagerExpenseCategories()) {
     acctCatMap.set(c.key, { ...c, totalAmount: 0, count: 0 });
   }
   let totalAcctAllocatedExpensesEgp = 0;

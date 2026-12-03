@@ -2383,9 +2383,16 @@ function renderAccountsTreasurySettlementTabHtml() {
 
             <!-- Conditional Sub-Fields -->
             <div id="at-exp-sub-box" class="form-group" style="margin:0;grid-column:span 2;">
-              <label style="font-weight:800;font-size:0.76rem;color:#dc2626;">📋 البند الفرعي (يدخل أوتوماتيك في نقطة التعادل 540,000 ج):</label>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+                <label style="font-weight:800;font-size:0.76rem;color:#dc2626;margin:0;">📋 البند الفرعي (يدخل أوتوماتيك في نقطة التعادل 540,000 ج):</label>
+                ${(typeof canAddCustomExpenseCategory === 'function' && canAddCustomExpenseCategory('accounts_manager', currentUser)) ? `
+                  <button type="button" class="btn btn-sm btn-outline" style="padding:1px 7px;font-size:0.72rem;border-color:#059669;color:#047857;font-weight:900;" onclick="openAddCustomExpenseCategoryModal('accounts_manager', 'at-exp-subcat')">
+                    ➕ بند جديد
+                  </button>
+                ` : ''}
+              </div>
               <select id="at-exp-subcat" class="form-control" style="font-weight:800;border-color:#dc2626;">
-                ${ACCOUNTS_MANAGER_EXPENSE_CATEGORIES.filter(c => c.key !== 'partners_current').map(c => `<option value="${c.key}">${c.label}</option>`).join('')}
+                ${(typeof getAccountsManagerExpenseCategories === 'function' ? getAccountsManagerExpenseCategories() : ACCOUNTS_MANAGER_EXPENSE_CATEGORIES).filter(c => c.key !== 'partners_current').map(c => `<option value="${c.key}">${c.label}</option>`).join('')}
               </select>
             </div>
 
@@ -2846,9 +2853,16 @@ function renderPartnerCustodyTabHtml() {
               </select>
             </div>
             <div id="pc-exp-sub-box" class="form-group" style="margin:0;grid-column:span 2;">
-              <label style="font-weight:800;font-size:0.76rem;color:#dc2626;">📋 بند المصروف (يدخل نقطة التعادل تلقائياً):</label>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+                <label style="font-weight:800;font-size:0.76rem;color:#dc2626;margin:0;">📋 بند المصروف (يدخل نقطة التعادل تلقائياً):</label>
+                ${(typeof canAddCustomExpenseCategory === 'function' && canAddCustomExpenseCategory('accounts_manager', currentUser)) ? `
+                  <button type="button" class="btn btn-sm btn-outline" style="padding:1px 7px;font-size:0.72rem;border-color:#7c3aed;color:#5b21b6;font-weight:900;" onclick="openAddCustomExpenseCategoryModal('accounts_manager', 'pc-exp-subcat')">
+                    ➕ بند جديد
+                  </button>
+                ` : ''}
+              </div>
               <select id="pc-exp-subcat" class="form-control" style="font-weight:800;">
-                ${ACCOUNTS_MANAGER_EXPENSE_CATEGORIES.filter(c => c.key !== 'partners_current').map(c => `<option value="${c.key}" ${c.key === 'telecom_internet' ? 'selected' : ''}>${c.label}</option>`).join('')}
+                ${(typeof getAccountsManagerExpenseCategories === 'function' ? getAccountsManagerExpenseCategories() : ACCOUNTS_MANAGER_EXPENSE_CATEGORIES).filter(c => c.key !== 'partners_current').map(c => `<option value="${c.key}" ${c.key === 'telecom_internet' ? 'selected' : ''}>${c.label}</option>`).join('')}
               </select>
             </div>
             <div id="pc-bank-box" class="form-group" style="margin:0;grid-column:span 2;display:none;">
