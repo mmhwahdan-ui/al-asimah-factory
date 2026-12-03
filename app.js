@@ -22430,8 +22430,14 @@ async function triggerCleanDirectPrint(btnEl = null) {
       if (sheet) sheet.remove();
     } catch (_) {}
     try {
+      const printElRestore = document.getElementById('print-area');
+      if (printElRestore) {
+        printElRestore.style.removeProperty('display');
+        printElRestore.style.display = 'block';
+      }
       if (document.body) {
         document.body.classList.remove('raster-print-active');
+        document.body.classList.add('is-printing-mode');
         document.body.setAttribute('dir', savedBodyDir);
         document.body.style.removeProperty('direction');
       }
@@ -22486,10 +22492,10 @@ async function triggerCleanDirectPrint(btnEl = null) {
       const sheet = document.createElement('div');
       sheet.id = 'al-asimah-raster-print-sheet';
       sheet.setAttribute('dir', 'ltr');
-      const maxH = isLand ? '192mm' : '272mm';
+      const maxH = isLand ? '194mm' : '276mm';
       sheet.innerHTML = pageDataUrls.map((src, idx) => `
         <div class="raster-print-page" style="display:block;width:100%;margin:0 auto;padding:0;text-align:center;background:#ffffff;${idx < pageDataUrls.length - 1 ? 'page-break-after:always;break-after:page;' : 'page-break-after:auto;break-after:auto;'}">
-          <img src="${src}" alt="Page ${idx + 1}" style="display:block;width:100%;max-width:100%;max-height:${maxH};height:auto;margin:0 auto;object-fit:contain;" />
+          <img src="${src}" alt="Page ${idx + 1}" style="display:block;width:100% !important;max-width:100% !important;max-height:${maxH};height:auto !important;margin:0 auto;object-fit:contain;" />
         </div>
       `).join('');
       document.body.appendChild(sheet);
@@ -22501,6 +22507,12 @@ async function triggerCleanDirectPrint(btnEl = null) {
         new Promise(res => setTimeout(res, 600))
       ]);
 
+      // Hide #print-area explicitly so ONLY the single full-width raster sheet prints (NEVER double!)
+      const printElHide = document.getElementById('print-area');
+      if (printElHide) {
+        printElHide.style.setProperty('display', 'none', 'important');
+      }
+
       // Switch root dir to LTR during print so Chrome physical-printer compositor NEVER shifts RTL content off-page!
       if (document.documentElement) {
         document.documentElement.setAttribute('dir', 'ltr');
@@ -22509,6 +22521,7 @@ async function triggerCleanDirectPrint(btnEl = null) {
       if (document.body) {
         document.body.setAttribute('dir', 'ltr');
         document.body.style.setProperty('direction', 'ltr', 'important');
+        document.body.classList.remove('is-printing-mode');
         document.body.classList.add('raster-print-active');
       }
     } else {
@@ -22624,9 +22637,9 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=164', window.location.href);
+  const urlObj = new URL('./print.html?v=165', window.location.href);
   urlObj.searchParams.set('job', jobId);
-  urlObj.searchParams.set('v', '164');
+  urlObj.searchParams.set('v', '165');
   if (landscape) urlObj.searchParams.set('l', '1');
   if (extraOptions && extraOptions.orderId) {
     urlObj.searchParams.set('orderId', extraOptions.orderId);
@@ -22742,6 +22755,11 @@ function openUniversalPrintDocument(docHtml, docTitle = 'طباعة مستند �
           color: #000000 !important;
           padding: 0 !important;
           margin: 0 !important;
+        }
+        body.raster-print-active #print-area,
+        body.is-printing-mode.raster-print-active #print-area,
+        body.raster-print-active #print-document-content {
+          display: none !important;
         }
       }
       .pdf-report-wrap {

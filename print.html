@@ -467,6 +467,8 @@
         cleaned = true;
         try { const s = document.getElementById('al-asimah-raster-print-sheet'); if (s) s.remove(); } catch (_) {}
         try {
+          const contRestore = document.getElementById('standalone-print-body');
+          if (contRestore) contRestore.style.removeProperty('display');
           if (document.body) {
             document.body.classList.remove('raster-print-active');
             document.body.setAttribute('dir', savedBodyDir);
@@ -508,10 +510,10 @@
           const sheet = document.createElement('div');
           sheet.id = 'al-asimah-raster-print-sheet';
           sheet.setAttribute('dir', 'ltr');
-          const maxH = isLand ? '192mm' : '272mm';
+          const maxH = isLand ? '194mm' : '276mm';
           sheet.innerHTML = pageUrls.map((src, idx) => `
             <div class="raster-print-page" style="display:block;width:100%;margin:0 auto;padding:0;text-align:center;background:#ffffff;${idx < pageUrls.length - 1 ? 'page-break-after:always;break-after:page;' : 'page-break-after:auto;break-after:auto;'}">
-              <img src="${src}" alt="Page ${idx + 1}" style="display:block;width:100%;max-width:100%;max-height:${maxH};height:auto;margin:0 auto;object-fit:contain;" />
+              <img src="${src}" alt="Page ${idx + 1}" style="display:block;width:100% !important;max-width:100% !important;max-height:${maxH};height:auto !important;margin:0 auto;object-fit:contain;" />
             </div>
           `).join('');
           document.body.appendChild(sheet);
@@ -520,6 +522,7 @@
             Promise.all(imgs.map(im => (im.decode ? im.decode().catch(() => {}) : Promise.resolve()))),
             new Promise(res => setTimeout(res, 600))
           ]);
+          if (container) container.style.setProperty('display', 'none', 'important');
           if (document.documentElement) {
             document.documentElement.setAttribute('dir', 'ltr');
             document.documentElement.style.setProperty('direction', 'ltr', 'important');
