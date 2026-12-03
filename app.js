@@ -22412,7 +22412,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=150', window.location.href);
+  const urlObj = new URL('./print.html?v=151', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '140');
   if (landscape) urlObj.searchParams.set('l', '1');
@@ -36257,6 +36257,18 @@ function submitAddCustomExpenseCategoryForm(e, scope = 'admin_custody', targetSe
   }
 
   const normNew = rawName.replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/\s+/g, ' ').toLowerCase();
+
+  // v151 Safeguard: Prevent adding non-expense classifications (Custody / Assets / Bank / Loans / Partners Current) as operating expense categories!
+  const forbiddenKeywords = ['عهده', 'عهد', 'اصول', 'اصل ثابت', 'اصول ثابته', 'قرض', 'قروض', 'جاري الشركاء', 'جاري شريك', 'ايداع بنكي', 'سحب بنكي', 'تحويل بنكي'];
+  const hitForbidden = forbiddenKeywords.find(kw => normNew.includes(kw));
+  if (hitForbidden) {
+    alert(
+      `⛔ لا يجوز إضافة "${rawName}" كبند مصروفات تشغيلية حتى لا يُحسب خطأً ضمن نقطة التعادل (540,000 ج)!\n\n` +
+      `✅ العهد والأصول الثابتة والبنوك والقروض وجاري الشركاء لها تصنيفات مستقلة جاهزة داخل (🏦📒 تسوية حركة الخزينة) — اختر التصنيف المناسب من قائمة "تحليل المصروفات" مباشرةً.`
+    );
+    return;
+  }
+
   const existingPool = scope === 'admin_custody' ? getAdminCustodyExpenseCategories() : getAccountsManagerExpenseCategories();
   const isDup = existingPool.some(c => {
     const existingNorm = String(c.rawName || c.label || '').replace(/^[^\u0600-\u06FFa-zA-Z]+/, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -36726,7 +36738,7 @@ let _workerRosterSearchQuery = '';
 let _workerRosterStatusFilter = 'all'; // 'all' | 'active' | 'suspended'
 let _editingWorkerRosterId = '';
 let _editingMgmtStaffId = '';
-let _acctExpModalSubTab = 'breakeven'; // 'breakeven' | 'expenses' | 'partners' | 'payroll' | 'admin_custody_view'
+let _acctExpModalSubTab = 'treasury_settlement'; // Default to single-entry Cash Treasury Settlement to prevent duplicate/misplaced entries!
 let _acctExpSelectedMonth = '';
 
 function getCurrentYearMonthStr() {
@@ -40092,11 +40104,24 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
             </div>
           </div>
         ` : _acctExpModalSubTab === 'expenses' ? `
-          <!-- Tab 2: Accounts Manager 22 Confidential Categories -->
-          ${canEdit ? `
+          <!-- Tab 2: Accounts Manager 22+ Confidential Categories (Auto-fed from Cash Treasury & Partner Custody; Direct manual form restricted to Partners for non-cash bank expenses only!) -->
+          <div style="background:rgba(15,118,110,0.08);border:2px solid #0f766e;border-radius:12px;padding:11px 14px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+            <div style="flex:1;min-width:240px;">
+              <div style="font-weight:900;color:#0f766e;font-size:0.92rem;">
+                🛡️ حماية ضد تكرار أو خطأ الإدخال: كل المصروفات والعهد والأصول تُسجَّل من تبويب «🏦📒 تسوية حركة الخزينة» فقط!
+              </div>
+              <small style="color:var(--text-main);font-weight:700;">
+                أي مصروف يُسجَّل داخل تسوية الخزينة أو عهد الشركاء يظهر هنا وفي نقطة التعادل تلقائياً — لمنع تكرار الإدخال أو خلط العهد والأصول بالمصروفات.
+              </small>
+            </div>
+            <button type="button" class="btn btn-sm btn-primary" style="background:#0f766e;border-color:#0f766e;font-weight:900;" onclick="openAccountsManagerBreakEvenWindowModal('treasury_settlement')">
+              🏦 الانتقال لتسوية الخزينة للتسجيل
+            </button>
+          </div>
+          ${isFullAdmin(currentUser) ? `
             <form onsubmit="submitAccountsManagerExpenseForm(event)" style="background:rgba(5,150,105,0.06);border:1.5px solid #059669;border-radius:12px;padding:12px 14px;margin-bottom:14px;">
-              <div style="font-weight:900;color:#047857;font-size:0.92rem;margin-bottom:10px;">
-                ➕ تسجيل بند مصروفات جديد (خاص بمدير الحسابات والشركاء — مخفي عن المدير الإداري):
+              <div style="font-weight:900;color:#047857;font-size:0.9rem;margin-bottom:10px;">
+                👑➕ إدخال استثنائي لعبد المنعم ووهدان فقط (مصروف خُصم مباشرةً من البنك خارج الخزينة — مثل فوائد قرض أو إيجار محوّل مباشرةً):
               </div>
               <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;align-items:end;">
                 <div class="form-group" style="margin:0;grid-column: span 2;">
@@ -40550,7 +40575,11 @@ function saveBreakEvenConfigSettings() {
 
 function submitAccountsManagerExpenseForm(e) {
   if (e) e.preventDefault();
-  if (!canEditAccountsManagerConfidentialRecords(currentUser)) return;
+  if (!isFullAdmin(currentUser)) {
+    alert('🛡️ لمنع الأخطاء وتضارب الأرصدة: يرجى تسجيل جميع المصروفات من تبويب (🏦📒 تسوية حركة الخزينة) فقط حتى تُخصم من الخزينة وتدخل نقطة التعادل تلقائياً.');
+    openAccountsManagerBreakEvenWindowModal('treasury_settlement');
+    return;
+  }
   const categoryKey = document.getElementById('acct-exp-cat')?.value || 'basic_wages';
   const amount = Math.max(0, Number(document.getElementById('acct-exp-amt')?.value || 0));
   const date = document.getElementById('acct-exp-date')?.value || todayStr();

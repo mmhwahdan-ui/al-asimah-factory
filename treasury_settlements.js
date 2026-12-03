@@ -1264,10 +1264,23 @@ function submitAccountsTreasuryTxForm(e) {
   if (analysisKey === 'bank') {
     const selAccId = (document.getElementById('at-bank-account-id')?.value || '').trim();
     const accObj = (selAccId && selAccId !== '__manual__') ? getCompanyBankAccountById(selAccId) : null;
+    const hasRegisteredBanks = getCompanyBankAccountsList().length > 0;
+    if (hasRegisteredBanks && !accObj && selAccId !== '__manual__') {
+      alert('⚠️ يرجى اختيار حساب البنك المسحوب منه / المودع به من القائمة أولاً حتى يُسجّل بدقة في كشف البنوك.');
+      return;
+    }
     bankAccountId = accObj ? accObj.id : '';
-    bankName = accObj ? accObj.bankName : ((document.getElementById('at-bank-name')?.value || 'بنك CIB').trim() || 'بنك CIB');
+    bankName = accObj ? accObj.bankName : ((document.getElementById('at-bank-name')?.value || '').trim());
+    if (!bankName) {
+      alert('⚠️ يرجى تحديد اسم البنك.');
+      return;
+    }
     bankAccountNumber = accObj ? accObj.accountNumber : '';
     checkNumber = (document.getElementById('at-check-no')?.value || '').trim();
+    if (direction === 'in' && !checkNumber) {
+      alert('⚠️ عند سحب شيك من البنك للخزينة، يرجى كتابة رقم الشيك في خانة (🔢 رقم الشيك / الإيصال) للتوثيق الدقيق في كشف البنوك.');
+      return;
+    }
   }
   const fxCurrency = analysisKey === 'fx_vault' ? (document.getElementById('at-fx-curr')?.value || 'EUR') : '';
   const fxAmount = analysisKey === 'fx_vault' ? +Math.max(0, Number(document.getElementById('at-fx-amount')?.value || 0)).toFixed(2) : 0;
