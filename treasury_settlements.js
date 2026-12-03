@@ -40,14 +40,39 @@ function canAccessPartnerCustodyWindow(user = currentUser) {
   if (!user) return false;
   if (isFullAdmin(user)) return true;
   if (isAccountsManagerRole(user)) return true;
-  return user.roleKey === 'accountant';
+  return user.roleKey === 'accountant' || user.id === 'u-4';
 }
 
 function canEditOpenPartnerCustody(user = currentUser) {
   if (!user) return false;
   if (isFullAdmin(user)) return true;
   if (isAccountsManagerRole(user)) return true;
-  return user.roleKey === 'accountant';
+  return user.roleKey === 'accountant' || user.id === 'u-4';
+}
+
+function canSetPartnerCustodyOpening(partnerKey = '', user = currentUser) {
+  if (!user) return false;
+  if (canApproveSettlementAsPartner(user)) return true;
+  if (!canEditOpenPartnerCustody(user)) return false;
+  const profile = partnerKey ? getPartnerProfileByKey(partnerKey) : null;
+  if (!profile) return true;
+  const hasApprovedSettlement = (Array.isArray(state?.partnerCustodySettlements) ? state.partnerCustodySettlements : [])
+    .some(s => s && s.partnerKey === profile.key && s.isPartnerApproved);
+  return !hasApprovedSettlement;
+}
+
+function openPartnerCustodyForCurrentUser(partnerKey = '', scopeFilter = '') {
+  if (!canAccessPartnerCustodyWindow(currentUser)) {
+    alert('⛔ تسويات عهد الشركاء متاحة لعبد المنعم ووهدان ومدير الحسابات والمحاسب فقط.');
+    return;
+  }
+  if (partnerKey) _partnerCustodySelectedKey = partnerKey;
+  if (scopeFilter) _partnerCustodySettlementFilter = scopeFilter;
+  if (typeof canAccessAccountsManagerConfidentialWindow === 'function' && canAccessAccountsManagerConfidentialWindow(currentUser) && typeof openAccountsManagerBreakEvenWindowModal === 'function') {
+    openAccountsManagerBreakEvenWindowModal('partner_custody');
+  } else {
+    openPartnerCustodyStandaloneModal(_partnerCustodySelectedKey, _partnerCustodySettlementFilter);
+  }
 }
 
 function canEditAccountsTreasurySettlement(user = currentUser) {
@@ -465,8 +490,8 @@ function getPartnerCustodyOpeningMeta(partnerKey) {
 }
 
 function openPartnerSetCustodyOpeningModal(partnerKey, returnToFollowUp = false) {
-  if (!canApproveSettlementAsPartner(currentUser)) {
-    alert('⛔ إدخال أو تعديل العهدة الافتتاحية للشركاء متاح لعبد المنعم ووهدان فقط.');
+  if (!canSetPartnerCustodyOpening(partnerKey, currentUser)) {
+    alert('⛔ تعديل العهدة الافتتاحية بعد اعتماد تسوية نهائياً متاح لعبد المنعم ووهدان فقط.');
     return;
   }
   const profile = getPartnerProfileByKey(partnerKey);
@@ -481,10 +506,10 @@ function openPartnerSetCustodyOpeningModal(partnerKey, returnToFollowUp = false)
     <div class="card-header" style="border-bottom:2.5px solid #7c3aed;padding-bottom:10px;margin-bottom:12px;">
       <div>
         <div class="card-title" style="color:#5b21b6;font-size:1.06rem;">
-          👑🏁 العهدة الافتتاحية / الرصيد الفعلي — ${profile.title}
+          🏁 العهدة الافتتاحية / الرصيد الفعلي — ${profile.title}
         </div>
         <small style="color:var(--text-muted);font-weight:700;">
-          صلاحية حصرية لعبد المنعم ووهدان — يُضاف الرصيد تلقائياً كبداية لحساب عهدة ${profile.name} ويُرحَّل على كافة التسويات والكشوف
+          متاحة لعبد المنعم ووهدان ومدير الحسابات والمحاسب — يُضاف الرصيد تلقائياً كبداية لحساب عهدة ${profile.name} ويُرحَّل على كافة التسويات والكشوف
         </small>
       </div>
       <button type="button" class="btn btn-sm btn-outline" onclick="closeSettlementSubModal()">✕ إغلاق</button>
@@ -568,8 +593,8 @@ function updatePartnerCustodyOpeningPreview(netMovements = 0) {
 
 function submitPartnerSetCustodyOpeningForm(e, partnerKey, returnToFollowUp = false) {
   if (e && e.preventDefault) e.preventDefault();
-  if (!canApproveSettlementAsPartner(currentUser)) {
-    alert('⛔ صلاحية حصرية لعبد المنعم ووهدان فقط.');
+  if (!canSetPartnerCustodyOpening(partnerKey, currentUser)) {
+    alert('⛔ تعديل العهدة الافتتاحية بعد اعتماد تسوية نهائياً متاح لعبد المنعم ووهدان فقط.');
     return;
   }
   const profile = getPartnerProfileByKey(partnerKey);
@@ -3418,7 +3443,7 @@ function renderPartnerCustodyTabHtml() {
              style="cursor:pointer;padding:11px 14px;border-radius:12px;border:${_partnerCustodySelectedKey === 'abdelmonem' ? '2.5px solid #7c3aed' : '1.5px solid var(--border-color)'};background:${_partnerCustodySelectedKey === 'abdelmonem' ? 'rgba(124,58,237,0.12)' : 'var(--bg-card)'};">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
             <div style="font-weight:900;color:#5b21b6;font-size:0.95rem;">👑 عهدة عبد المنعم</div>
-            ${isPartner ? `
+            ${canSetPartnerCustodyOpening('abdelmonem', currentUser) ? `
               <button type="button" class="btn btn-sm btn-outline" style="padding:2px 8px;font-size:0.72rem;font-weight:900;border-color:#7c3aed;color:#5b21b6;background:#fff;" onclick="event.stopPropagation();openPartnerSetCustodyOpeningModal('abdelmonem', false);">
                 🏁 العهدة الافتتاحية
               </button>
@@ -3434,7 +3459,7 @@ function renderPartnerCustodyTabHtml() {
              style="cursor:pointer;padding:11px 14px;border-radius:12px;border:${_partnerCustodySelectedKey === 'wahdan' ? '2.5px solid #0284c7' : '1.5px solid var(--border-color)'};background:${_partnerCustodySelectedKey === 'wahdan' ? 'rgba(2,132,199,0.12)' : 'var(--bg-card)'};">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
             <div style="font-weight:900;color:#0369a1;font-size:0.95rem;">👑 عهدة وهدان</div>
-            ${isPartner ? `
+            ${canSetPartnerCustodyOpening('wahdan', currentUser) ? `
               <button type="button" class="btn btn-sm btn-outline" style="padding:2px 8px;font-size:0.72rem;font-weight:900;border-color:#0284c7;color:#0369a1;background:#fff;" onclick="event.stopPropagation();openPartnerSetCustodyOpeningModal('wahdan', false);">
                 🏁 العهدة الافتتاحية
               </button>
@@ -3457,9 +3482,9 @@ function renderPartnerCustodyTabHtml() {
           </small>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          ${isPartner ? `
+          ${canSetPartnerCustodyOpening(m.profile.key, currentUser) ? `
             <button type="button" class="btn btn-sm" style="background:#5b21b6;color:#fff;font-weight:900;" onclick="openPartnerSetCustodyOpeningModal('${m.profile.key}', false)">
-              👑🏁 ضبط العهدة الافتتاحية
+              🏁 ضبط العهدة الافتتاحية
             </button>
           ` : ''}
           ${canEdit ? `
@@ -3653,7 +3678,7 @@ function renderPartnerCustodyTabHtml() {
               </td>
               <td>${fmtMoney(m.openingBalance)}</td>
               <td colspan="${(canEdit || isPartner) ? 3 : 2}">
-                ${isPartner ? `<button type="button" class="btn btn-sm btn-outline" style="padding:1px 7px;font-size:0.72rem;font-weight:900;border-color:#7c3aed;color:#5b21b6;" onclick="openPartnerSetCustodyOpeningModal('${m.profile.key}', false)">✏️ تعديل الافتتاحي</button>` : '—'}
+                ${canSetPartnerCustodyOpening(m.profile.key, currentUser) ? `<button type="button" class="btn btn-sm btn-outline" style="padding:1px 7px;font-size:0.72rem;font-weight:900;border-color:#7c3aed;color:#5b21b6;" onclick="openPartnerSetCustodyOpeningModal('${m.profile.key}', false)">✏️ تعديل الافتتاحي</button>` : '—'}
               </td>
             </tr>
             ${m.rows.length === 0 ? `
@@ -3914,8 +3939,8 @@ function renderFollowUpLedgersTabHtml() {
                 <td style="font-weight:900;color:${f.abdelmonemCustody.liveBalance > 0 ? '#dc2626' : '#15803d'};">${fmtMoney(f.abdelmonemCustody.liveBalance)}</td>
                 <td>
                   <div style="display:flex;gap:5px;flex-wrap:wrap;">
-                    <button type="button" class="btn btn-sm btn-primary" onclick="_partnerCustodySelectedKey='abdelmonem';_partnerCustodySettlementFilter='unsettled';openAccountsManagerBreakEvenWindowModal('partner_custody')">📂 فتح تسوية عبد المنعم</button>
-                    ${canApproveSettlementAsPartner(currentUser) ? `<button type="button" class="btn btn-sm btn-outline" style="border-color:#7c3aed;color:#5b21b6;font-weight:900;" onclick="openPartnerSetCustodyOpeningModal('abdelmonem', true)">👑🏁 عهدة افتتاحية</button>` : ''}
+                    <button type="button" class="btn btn-sm btn-primary" onclick="_partnerCustodySelectedKey='abdelmonem';_partnerCustodySettlementFilter='unsettled';openPartnerCustodyForCurrentUser('abdelmonem', 'unsettled')">📂 فتح تسوية عبد المنعم</button>
+                    ${canSetPartnerCustodyOpening('abdelmonem', currentUser) ? `<button type="button" class="btn btn-sm btn-outline" style="border-color:#7c3aed;color:#5b21b6;font-weight:900;" onclick="openPartnerSetCustodyOpeningModal('abdelmonem', true)">🏁 عهدة افتتاحية</button>` : ''}
                   </div>
                 </td>
               </tr>
@@ -3927,8 +3952,8 @@ function renderFollowUpLedgersTabHtml() {
                 <td style="font-weight:900;color:${f.wahdanCustody.liveBalance > 0 ? '#dc2626' : '#15803d'};">${fmtMoney(f.wahdanCustody.liveBalance)}</td>
                 <td>
                   <div style="display:flex;gap:5px;flex-wrap:wrap;">
-                    <button type="button" class="btn btn-sm btn-primary" onclick="_partnerCustodySelectedKey='wahdan';_partnerCustodySettlementFilter='unsettled';openAccountsManagerBreakEvenWindowModal('partner_custody')">📂 فتح تسوية وهدان</button>
-                    ${canApproveSettlementAsPartner(currentUser) ? `<button type="button" class="btn btn-sm btn-outline" style="border-color:#0284c7;color:#0369a1;font-weight:900;" onclick="openPartnerSetCustodyOpeningModal('wahdan', true)">👑🏁 عهدة افتتاحية</button>` : ''}
+                    <button type="button" class="btn btn-sm btn-primary" onclick="_partnerCustodySelectedKey='wahdan';_partnerCustodySettlementFilter='unsettled';openPartnerCustodyForCurrentUser('wahdan', 'unsettled')">📂 فتح تسوية وهدان</button>
+                    ${canSetPartnerCustodyOpening('wahdan', currentUser) ? `<button type="button" class="btn btn-sm btn-outline" style="border-color:#0284c7;color:#0369a1;font-weight:900;" onclick="openPartnerSetCustodyOpeningModal('wahdan', true)">🏁 عهدة افتتاحية</button>` : ''}
                   </div>
                 </td>
               </tr>
