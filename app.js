@@ -2603,7 +2603,32 @@ function smartMergeClientState(current, incoming) {
     forceSnapshotAt: Math.max(curSnap, incSnap),
     restoredIds,
     lastResetAt: minResetTs,
-    factoryInfo: { ...(current.factoryInfo || {}), ...(incoming.factoryInfo || {}) },
+    factoryInfo: (() => {
+      const cf = current.factoryInfo || {};
+      const inf = incoming.factoryInfo || {};
+      const mergedFactory = { ...cf, ...inf };
+      // Deep-merge per-partner opening custody balances & metadata by latest updatedAt
+      const curMeta = cf.partnerCustodyOpeningMeta || {};
+      const incMeta = inf.partnerCustodyOpeningMeta || {};
+      const curBal = cf.partnerCustodyInitialOpeningBalances || {};
+      const incBal = inf.partnerCustodyInitialOpeningBalances || {};
+      const mergedBal = { ...curBal, ...incBal };
+      const mergedMeta = { ...curMeta, ...incMeta };
+      for (const pKey of ['abdelmonem', 'wahdan']) {
+        const cTs = String(curMeta[pKey]?.updatedAt || '');
+        const iTs = String(incMeta[pKey]?.updatedAt || '');
+        if (cTs && (!iTs || cTs > iTs)) {
+          if (curBal[pKey] !== undefined) mergedBal[pKey] = curBal[pKey];
+          mergedMeta[pKey] = curMeta[pKey];
+        } else if (iTs) {
+          if (incBal[pKey] !== undefined) mergedBal[pKey] = incBal[pKey];
+          mergedMeta[pKey] = incMeta[pKey];
+        }
+      }
+      if (Object.keys(mergedBal).length > 0) mergedFactory.partnerCustodyInitialOpeningBalances = mergedBal;
+      if (Object.keys(mergedMeta).length > 0) mergedFactory.partnerCustodyOpeningMeta = mergedMeta;
+      return mergedFactory;
+    })(),
     treasuryBalances: { ...(current.treasuryBalances || {}), ...(incoming.treasuryBalances || {}) },
     catalog: {
       ...(current.catalog || {}),
@@ -22550,7 +22575,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=156', window.location.href);
+  const urlObj = new URL('./print.html?v=157', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '140');
   if (landscape) urlObj.searchParams.set('l', '1');

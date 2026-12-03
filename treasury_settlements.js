@@ -1,7 +1,44 @@
 // ============================================================================
 // ACCOUNTS MANAGER TREASURY SETTLEMENTS, PARTNER CUSTODY SETTLEMENTS
-// & INDEPENDENT FOLLOW-UP LEDGERS (v140)
+// & INDEPENDENT FOLLOW-UP LEDGERS (v157)
 // ============================================================================
+
+// Global safe toast helper (guaranteed defined for both treasury_settlements.js & app.js!)
+if (typeof window !== 'undefined' && typeof window.showToast !== 'function') {
+  window.showToast = function showToast(message, type = 'success', durationMs = 3800) {
+    try {
+      if (typeof document === 'undefined' || !document.body) return;
+      let container = document.getElementById('al-asimah-toast-container');
+      if (!container) {
+        container = document.createElement('div');
+        container.id = 'al-asimah-toast-container';
+        container.style.cssText = 'position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:20050;display:flex;flex-direction:column;gap:8px;max-width:92vw;width:460px;pointer-events:none;';
+        document.body.appendChild(container);
+      }
+      const colors = {
+        success: { bg: '#065f46', border: '#10b981', text: '#ffffff' },
+        warning: { bg: '#92400e', border: '#f59e0b', text: '#ffffff' },
+        error: { bg: '#991b1b', border: '#ef4444', text: '#ffffff' },
+        danger: { bg: '#991b1b', border: '#ef4444', text: '#ffffff' },
+        info: { bg: '#1e3a8a', border: '#3b82f6', text: '#ffffff' }
+      };
+      const pal = colors[type] || colors.success;
+      const el = document.createElement('div');
+      el.style.cssText = `background:${pal.bg};color:${pal.text};border:2px solid ${pal.border};border-radius:12px;padding:11px 16px;font-weight:900;font-size:0.9rem;text-align:center;box-shadow:0 10px 26px rgba(0,0,0,0.32);pointer-events:auto;direction:rtl;transition:opacity 0.25s ease;`;
+      el.textContent = String(message || '');
+      container.appendChild(el);
+      setTimeout(() => {
+        try {
+          el.style.opacity = '0';
+          setTimeout(() => { try { el.remove(); } catch (_) {} }, 260);
+        } catch (_) {}
+      }, Math.max(1500, Number(durationMs || 3800)));
+    } catch (_) {}
+  };
+}
+if (typeof showToast === 'undefined' && typeof window !== 'undefined' && typeof window.showToast === 'function') {
+  var showToast = window.showToast;
+}
 
 const TREASURY_ANALYSIS_CATEGORIES = [
   { key: 'expenses', label: 'مصروفات', icon: '🧾', color: '#dc2626', hitsBreakEven: true },
@@ -625,15 +662,19 @@ function submitPartnerSetCustodyOpeningForm(e, partnerKey, returnToFollowUp = fa
     updatedBy: currentUser?.name || 'الشركاء',
     updatedAt: now
   };
+  state.factoryInfo.updatedAt = now;
 
   recalculatePartnerCustodySettlementChain(profile.key);
   saveState(`👑🏁 ضبط العهدة الافتتاحية لـ ${profile.name} = ${fmtMoney(newOpening)} (صافي العهدة الآن: ${fmtMoney(finalBalance)})${note ? ` — ${note}` : ''} بواسطة ${currentUser?.name}`);
-  showToast(`✅ تم حفظ العهدة الافتتاحية لـ ${profile.name}: ${fmtMoney(newOpening)} (الصافي الآن: ${fmtMoney(finalBalance)})`, 'success');
   closeSettlementSubModal();
+  if (typeof showToast === 'function') {
+    showToast(`✅ تم حفظ العهدة الافتتاحية لـ ${profile.name}: ${fmtMoney(newOpening)} (الصافي الآن: ${fmtMoney(finalBalance)})`, 'success');
+  }
 
   if (returnToFollowUp) {
     openAccountsManagerBreakEvenWindowModal('followup_ledgers');
   } else {
+    _partnerCustodySelectedKey = profile.key;
     refreshActivePartnerCustodyView();
   }
 }
