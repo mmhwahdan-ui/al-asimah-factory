@@ -5680,6 +5680,15 @@ function openSystemSettingsWindowModal() {
         </div>
 
         <div class="hub-window-grid">
+          ${typeof canDownloadMasterBackupArchive === 'function' && canDownloadMasterBackupArchive(currentUser) ? `
+            <button type="button" class="hub-option-card" style="border:2px solid #0f766e;background:rgba(15,118,110,0.08);" onclick="closeModal(); openMasterBackupArchiveModal();">
+              <div class="hub-option-icon" style="background:linear-gradient(135deg,#047857,#0f766e);color:#fff;">🛡️</div>
+              <div class="hub-option-body">
+                <div class="hub-option-title" style="color:#0f766e;">الأرشيف الاحتياطي الشامل للنظام (PDF + JSON)</div>
+                <div class="hub-option-sub">تنزيل ملف PDF واحد شامل لكل التقارير، البنوك، التسويات، العملاء، والمخازن بدون تكرار</div>
+              </div>
+            </button>
+          ` : ''}
           <button type="button" class="hub-option-card" onclick="cycleApprovalFlashMode(openSystemSettingsWindowModal);">
             <div class="hub-option-icon" style="background:linear-gradient(135deg,#f59e0b,#d97706);">💡</div>
             <div class="hub-option-info">
@@ -7039,6 +7048,16 @@ function getQuickAccessActionsCatalog(user = currentUser) {
       sub: 'عرض وإرسال العروض واتساب (PDF/صورة) وتحويل الموافق عليه لأمر تجهيز',
       allowed: typeof canManagePriceQuotations === 'function' && canManagePriceQuotations(user),
       run: () => openPriceQuotationsWindowModal('list')
+    },
+    {
+      id: 'rep_master_backup_pdf',
+      gateway: 'reports',
+      icon: '🛡️',
+      color: '#0f766e',
+      title: 'الأرشيف الاحتياطي الشامل للنظام (ملف PDF واحد + JSON)',
+      sub: 'حفظ كل التقارير، التسويات، البنوك، العملاء، والمخازن على جهازك بدون تكرار',
+      allowed: typeof canDownloadMasterBackupArchive === 'function' && canDownloadMasterBackupArchive(user),
+      run: () => openMasterBackupArchiveModal()
     },
     {
       id: 'rep_cib_fx',
@@ -22648,9 +22667,9 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=166', window.location.href);
+  const urlObj = new URL('./print.html?v=167', window.location.href);
   urlObj.searchParams.set('job', jobId);
-  urlObj.searchParams.set('v', '166');
+  urlObj.searchParams.set('v', '167');
   if (landscape) urlObj.searchParams.set('l', '1');
   if (extraOptions && extraOptions.orderId) {
     urlObj.searchParams.set('orderId', extraOptions.orderId);
