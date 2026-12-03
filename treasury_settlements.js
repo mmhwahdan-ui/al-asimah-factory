@@ -61,6 +61,243 @@ function canApproveSettlementAsPartner(user = currentUser) {
   return Boolean(user && isFullAdmin(user));
 }
 
+// ============================================================================
+// v150: COMPANY BANK ACCOUNTS DIRECTORY (دليل حسابات البنوك للشركة + أرقام الشيكات)
+// ============================================================================
+let _followUpBankAccountFilter = 'all';
+
+function canManageCompanyBankAccounts(user = currentUser) {
+  if (!user || isWarehouseKeeperOnly(user) || isReadOnlyObserverRole(user) || isAdminManagerRole(user)) return false;
+  if (isFullAdmin(user)) return true;
+  return Boolean(isAccountsManagerRole(user) || user.roleKey === 'accountant' || user.id === 'u-4');
+}
+
+function getCompanyBankAccountsList() {
+  return (Array.isArray(state?.companyBankAccounts) ? state.companyBankAccounts : [])
+    .filter(a => a && a.id && (a.bankName || a.accountNumber));
+}
+
+function getCompanyBankAccountById(accId) {
+  if (!accId) return null;
+  return getCompanyBankAccountsList().find(a => a.id === accId) || null;
+}
+
+function formatCompanyBankAccountLabel(acc) {
+  if (!acc) return '';
+  const curTag = acc.currency && acc.currency !== 'EGP' ? ` (${acc.currency})` : '';
+  const brTag = acc.branch ? ` — ${acc.branch}` : '';
+  return `${acc.bankName || 'بنك'} — حساب: ${acc.accountNumber || '—'}${curTag}${brTag}`;
+}
+
+function renderCompanyBankAccountOptionsHtml(selectedId = '', includeManualOption = true) {
+  const list = getCompanyBankAccountsList();
+  const opts = [];
+  if (list.length === 0) {
+    opts.push(`<option value="">-- لم تُضَف حسابات بنوك بعد (اضغط ➕ حساب بنكي أو اكتب يدوياً) --</option>`);
+  } else {
+    opts.push(`<option value="">-- اختر حساب البنك المسحوب منه / المحول إليه --</option>`);
+    for (const a of list) {
+      opts.push(`<option value="${a.id}" ${a.id === selectedId ? 'selected' : ''}>🏦 ${formatCompanyBankAccountLabel(a)}</option>`);
+    }
+  }
+  if (includeManualOption) {
+    opts.push(`<option value="__manual__" ${selectedId === '__manual__' ? 'selected' : ''}>✍️ أخرى / إدخال اسم البنك يدوياً</option>`);
+  }
+  return opts.join('');
+}
+
+function closeCompanyBankAccountsModalOverlay() {
+  const el = document.getElementById('company-bank-accounts-overlay');
+  if (el) el.remove();
+}
+
+function openCompanyBankAccountsModal(targetSelectId = '') {
+  if (!canManageCompanyBankAccounts(currentUser)) {
+    alert('⛔ إضافة وإدارة حسابات البنوك متاحة لعبد المنعم ووهدان ومدير الحسابات والمحاسب فقط.');
+    return;
+  }
+  closeCompanyBankAccountsModalOverlay();
+  const list = getCompanyBankAccountsList();
+  const isPartner = isFullAdmin(currentUser);
+
+  const overlay = document.createElement('div');
+  overlay.id = 'company-bank-accounts-overlay';
+  overlay.className = 'modal-backdrop';
+  overlay.style.zIndex = '10075';
+  overlay.onclick = (ev) => {
+    if (ev.target === overlay) closeCompanyBankAccountsModalOverlay();
+  };
+  overlay.innerHTML = `
+    <div class="modal-box" style="max-width:720px;">
+      <div class="card-header" style="border-bottom:2.5px solid #0f766e;padding-bottom:8px;margin-bottom:12px;">
+        <div>
+          <div class="card-title" style="color:#0f766e;font-size:1.06rem;">🏦🔢 دليل حسابات البنوك الرسمية للشركة (${list.length} حساب)</div>
+          <small style="color:var(--text-muted);font-weight:700;">
+            أضف أسماء البنوك وأرقام الحسابات لتظهر تلقائياً عند صرف عهدة بشيك أو إيداع أو تحويل بنكي وفي كشف البنوك
+          </small>
+        </div>
+        <button type="button" class="btn btn-sm btn-outline" onclick="closeCompanyBankAccountsModalOverlay()">✕</button>
+      </div>
+
+      <form onsubmit="submitAddCompanyBankAccountForm(event, '${targetSelectId}')" style="background:rgba(15,118,110,0.06);border:1.5px solid #0f766e;border-radius:12px;padding:12px;margin-bottom:14px;">
+        <div style="font-weight:900;color:#0f766e;font-size:0.88rem;margin-bottom:8px;">➕ إضافة حساب بنكي جديد للشركة:</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px;align-items:end;">
+          <div class="form-group" style="margin:0;">
+            <label style="font-weight:800;">🏦 اسم البنك *</label>
+            <input id="cb-bank-name" type="text" class="form-control" placeholder="مثال: بنك CIB / البنك الأهلي / بنك مصر" required autofocus style="font-weight:800;" />
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label style="font-weight:900;color:#0f766e;">🔢 رقم الحساب البنكي *</label>
+            <input id="cb-account-no" type="text" class="form-control" placeholder="مثال: 100045678901" required style="font-weight:900;border-color:#0f766e;" />
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label style="font-weight:800;">💱 العملة</label>
+            <select id="cb-currency" class="form-control" style="font-weight:900;">
+              <option value="EGP">ج.م (EGP)</option>
+              <option value="USD">دولار (USD)</option>
+              <option value="EUR">يورو (EUR)</option>
+            </select>
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label style="font-weight:800;">📍 الفرع / وصف (اختياري)</label>
+            <input id="cb-branch" type="text" class="form-control" placeholder="مثال: فرع دمياط / حساب جاري..." />
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label style="font-weight:800;">🏁 رصيد افتتاحي (اختياري)</label>
+            <input id="cb-opening" type="number" step="0.01" value="0" class="form-control" style="font-weight:800;" />
+          </div>
+          <div>
+            <button type="submit" class="btn btn-success" style="width:100%;font-weight:900;padding:8px;">💾 حفظ الحساب البنكي</button>
+          </div>
+        </div>
+      </form>
+
+      <div class="table-responsive" style="max-height:38vh;overflow-y:auto;">
+        <table style="font-size:0.8rem;">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>اسم البنك</th>
+              <th>رقم الحساب البنكي</th>
+              <th>العملة</th>
+              <th>الفرع / الملاحظة</th>
+              <th>الرصيد الافتتاحي</th>
+              ${isPartner ? '<th>حذف</th>' : ''}
+            </tr>
+          </thead>
+          <tbody>
+            ${list.length === 0 ? `
+              <tr><td colspan="${isPartner ? 7 : 6}" style="text-align:center;padding:16px;color:var(--text-muted);font-weight:700;">لم يتم تسجيل حسابات بنكية بعد — أضف أول حساب بنكي من النموذج أعلاه.</td></tr>
+            ` : list.map((a, idx) => `
+              <tr>
+                <td><strong>${idx + 1}</strong></td>
+                <td><strong>🏦 ${a.bankName}</strong></td>
+                <td><span class="badge badge-info" style="font-size:0.82rem;letter-spacing:0.5px;">${a.accountNumber}</span></td>
+                <td><strong>${a.currency || 'EGP'}</strong></td>
+                <td>${a.branch || '—'}</td>
+                <td><strong>${fmtNum(a.openingBalance || 0, 2)} ${a.currency || 'EGP'}</strong></td>
+                ${isPartner ? `
+                  <td>
+                    <button type="button" class="btn btn-sm btn-danger" style="padding:2px 7px;" onclick="deleteCompanyBankAccountByPartner('${a.id}', '${targetSelectId}')">👑🗑️</button>
+                  </td>
+                ` : ''}
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+  setTimeout(() => document.getElementById('cb-bank-name')?.focus(), 50);
+}
+
+function refreshAllBankAccountSelectDropdowns(autoSelectId = '', prioritySelectId = '') {
+  const selectIds = ['at-bank-account-id', 'pc-bank-account-id', 'adm-cust-bank-account-id'];
+  if (prioritySelectId && !selectIds.includes(prioritySelectId)) selectIds.push(prioritySelectId);
+  for (const sid of selectIds) {
+    const sel = document.getElementById(sid);
+    if (!sel) continue;
+    const prev = sel.value;
+    const targetVal = (autoSelectId && (sid === prioritySelectId || !prev)) ? autoSelectId : prev;
+    sel.innerHTML = renderCompanyBankAccountOptionsHtml(targetVal, true);
+    if (targetVal) sel.value = targetVal;
+  }
+}
+
+function submitAddCompanyBankAccountForm(e, targetSelectId = '') {
+  if (e && e.preventDefault) e.preventDefault();
+  if (!canManageCompanyBankAccounts(currentUser)) return;
+
+  const bankName = (document.getElementById('cb-bank-name')?.value || '').trim();
+  const accountNumber = (document.getElementById('cb-account-no')?.value || '').trim();
+  const currency = document.getElementById('cb-currency')?.value || 'EGP';
+  const branch = (document.getElementById('cb-branch')?.value || '').trim();
+  const openingBalance = +Number(document.getElementById('cb-opening')?.value || 0).toFixed(2);
+  if (!bankName || !accountNumber) {
+    alert('⚠️ يرجى إدخال اسم البنك ورقم الحساب البنكي.');
+    return;
+  }
+
+  const dup = getCompanyBankAccountsList().some(a =>
+    String(a.accountNumber || '').replace(/\s+/g, '') === accountNumber.replace(/\s+/g, '') &&
+    String(a.bankName || '').trim() === bankName
+  );
+  if (dup) {
+    alert(`⚠️ رقم الحساب (${accountNumber}) في (${bankName}) مسجّل بالفعل!`);
+    return;
+  }
+
+  const now = getMonotonicIso();
+  const accId = uid('bankacc');
+  state.companyBankAccounts = Array.isArray(state.companyBankAccounts) ? state.companyBankAccounts : [];
+  state.companyBankAccounts.push({
+    id: accId,
+    bankName,
+    accountNumber,
+    currency,
+    branch,
+    openingBalance,
+    createdBy: currentUser?.name || 'الإدارة',
+    createdById: currentUser?.id || '',
+    createdAt: now,
+    updatedAt: now
+  });
+
+  saveState(`🏦➕ إضافة حساب بنكي للشركة: ${bankName} — رقم الحساب (${accountNumber}) [${currency}] بواسطة ${currentUser?.name}`);
+  if (typeof showToast === 'function') {
+    showToast(`✅ تم حفظ الحساب البنكي: ${bankName} (${accountNumber})`, 'success');
+  }
+
+  if (targetSelectId) {
+    closeCompanyBankAccountsModalOverlay();
+    refreshAllBankAccountSelectDropdowns(accId, targetSelectId);
+  } else {
+    openCompanyBankAccountsModal('');
+    refreshAllBankAccountSelectDropdowns(accId, '');
+    if (document.getElementById('modal-root') && _followUpLedgerSubTab === 'bank' && typeof openAccountsManagerBreakEvenWindowModal === 'function') {
+      // Keep bank accounts modal open while user adds multiple accounts; ledger refreshes when closed or reopened
+    }
+  }
+}
+
+function deleteCompanyBankAccountByPartner(accId, targetSelectId = '') {
+  if (!isFullAdmin(currentUser)) {
+    alert('⛔ حذف الحسابات البنكية متاح لعبد المنعم ووهدان فقط.');
+    return;
+  }
+  const acc = getCompanyBankAccountById(accId);
+  if (!acc) return;
+  if (!confirm(`👑 هل تريد حذف الحساب البنكي (${acc.bankName} — ${acc.accountNumber})؟\n(الحركات السابقة المسجلة به ستظل محفوظة.)`)) return;
+
+  state.deletedIds = Array.isArray(state.deletedIds) ? state.deletedIds : [];
+  state.deletedIds.push(acc.id);
+  state.companyBankAccounts = (state.companyBankAccounts || []).filter(a => a && a.id !== acc.id);
+  saveState(`👑🗑️ حذف حساب بنكي من الدليل: ${acc.bankName} (${acc.accountNumber}) بواسطة ${currentUser?.name}`);
+  openCompanyBankAccountsModal(targetSelectId);
+  refreshAllBankAccountSelectDropdowns('', targetSelectId);
+}
+
 function getTreasuryAnalysisMeta(key) {
   return TREASURY_ANALYSIS_CATEGORIES.find(c => c.key === key) || TREASURY_ANALYSIS_CATEGORIES[0];
 }
@@ -472,16 +709,22 @@ function computeIndependentFollowUpLedgers() {
   const abdelmonemCustody = computePartnerCustodyMetrics('abdelmonem', 'all');
   const wahdanCustody = computePartnerCustodyMetrics('wahdan', 'all');
 
-  // 1) Bank Ledger: Bank withdrawals/deposits from Accounts Treasury + Direct Partner Custody -> Company Bank transfers!
+  // 1) Bank Ledger: Accounts Treasury Bank Deposits/Checks + Partner Custody Bank Transfers/Checks + Admin Manager Custody Checks!
+  const companyAccounts = getCompanyBankAccountsList();
   const bankRows = [];
   for (const tx of allTreasuryTxs) {
     if (tx.analysisKey !== 'bank') continue;
-    // In Cash Vault: direction='in' means cash WITHDRAWN from Bank into Vault (-Bank); direction='out' means cash DEPOSITED into Bank (+Bank)
     const isDepositToBank = tx.direction === 'out';
+    const matchedAcc = tx.bankAccountId ? getCompanyBankAccountById(tx.bankAccountId) : null;
+    const extractedCheckMatch = !tx.checkNumber ? String(tx.description || '').match(/شيك[^0-9]*([0-9]{4,})/) : null;
     bankRows.push({
       date: tx.date,
-      source: 'خزينة مدير الحسابات',
-      bankName: tx.bankName || 'البنك',
+      source: isDepositToBank ? 'إيداع من خزينة مدير الحسابات' : 'سحب شيك لعهدة خزينة مدير الحسابات',
+      recipient: tx.createdBy || 'مدير الحسابات',
+      bankAccountId: matchedAcc ? matchedAcc.id : (tx.bankAccountId || ''),
+      bankName: matchedAcc ? matchedAcc.bankName : (tx.bankName || 'البنك'),
+      bankAccountNumber: matchedAcc ? matchedAcc.accountNumber : (tx.bankAccountNumber || ''),
+      checkNumber: tx.checkNumber || (extractedCheckMatch ? extractedCheckMatch[1] : ''),
       voucherNo: tx.voucherNo || '—',
       description: tx.description,
       depositAmt: isDepositToBank ? Number(tx.amount || 0) : 0,
@@ -489,20 +732,62 @@ function computeIndependentFollowUpLedgers() {
     });
   }
   for (const pc of allPartnerTxs) {
-    if (pc.txType !== 'to_company_bank') continue;
+    const isDepositToBank = pc.txType === 'to_company_bank';
+    const isCheckWithdrawal = pc.direction === 'in' && pc.receiptMethod === 'bank_check';
+    if (!isDepositToBank && !isCheckWithdrawal) continue;
+    const matchedAcc = pc.bankAccountId ? getCompanyBankAccountById(pc.bankAccountId) : null;
     bankRows.push({
       date: pc.date,
-      source: `تحويل من عهدة ${pc.partnerName}`,
-      bankName: pc.bankName || 'الحساب البنكي للشركة',
+      source: isDepositToBank ? `تحويل من عهدة ${pc.partnerName}` : `شيك عهدة لـ ${pc.partnerName}`,
+      recipient: pc.partnerName || 'شريك',
+      bankAccountId: matchedAcc ? matchedAcc.id : (pc.bankAccountId || ''),
+      bankName: matchedAcc ? matchedAcc.bankName : (pc.bankName || 'الحساب البنكي للشركة'),
+      bankAccountNumber: matchedAcc ? matchedAcc.accountNumber : (pc.bankAccountNumber || ''),
+      checkNumber: pc.checkNumber || '',
       voucherNo: pc.voucherNo || 'بدون',
       description: pc.description,
-      depositAmt: Number(pc.amount || 0),
-      withdrawAmt: 0
+      depositAmt: isDepositToBank ? Number(pc.amount || 0) : 0,
+      withdrawAmt: isCheckWithdrawal ? Number(pc.amount || 0) : 0
+    });
+  }
+  for (const adm of (Array.isArray(state?.adminCustodyTransactions) ? state.adminCustodyTransactions : [])) {
+    if (!adm || adm.direction !== 'in' || adm.receiptMethod !== 'bank_check') continue;
+    const matchedAcc = adm.bankAccountId ? getCompanyBankAccountById(adm.bankAccountId) : null;
+    bankRows.push({
+      date: adm.date,
+      source: 'شيك تغذية عهدة المدير الإداري',
+      recipient: 'المدير الإداري',
+      bankAccountId: matchedAcc ? matchedAcc.id : (adm.bankAccountId || ''),
+      bankName: matchedAcc ? matchedAcc.bankName : (adm.bankName || 'بنك الشركة'),
+      bankAccountNumber: matchedAcc ? matchedAcc.accountNumber : (adm.bankAccountNumber || ''),
+      checkNumber: adm.checkNumber || '',
+      voucherNo: adm.checkNumber || 'شيك',
+      description: adm.notes || adm.categoryLabel || 'تغذية عهدة بشيك بنكي',
+      depositAmt: 0,
+      withdrawAmt: Number(adm.amount || 0)
     });
   }
   bankRows.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
   const bankTotalDeposits = +bankRows.reduce((s, r) => s + r.depositAmt, 0).toFixed(2);
   const bankTotalWithdrawals = +bankRows.reduce((s, r) => s + r.withdrawAmt, 0).toFixed(2);
+
+  // Per-Bank-Account summary cards
+  const bankAccountsSummary = companyAccounts.map(acc => {
+    const accRows = bankRows.filter(r =>
+      r.bankAccountId === acc.id ||
+      (r.bankAccountNumber && acc.accountNumber && r.bankAccountNumber === acc.accountNumber)
+    );
+    const deps = +accRows.reduce((s, r) => s + r.depositAmt, 0).toFixed(2);
+    const wds = +accRows.reduce((s, r) => s + r.withdrawAmt, 0).toFixed(2);
+    const openBal = +Number(acc.openingBalance || 0).toFixed(2);
+    return {
+      ...acc,
+      txCount: accRows.length,
+      totalDeposits: deps,
+      totalWithdrawals: wds,
+      currentBalance: +(openBal + deps - wds).toFixed(2)
+    };
+  });
 
   // 2) Worker Loans Ledger
   const loanTxs = allTreasuryTxs.filter(t => t.analysisKey === 'worker_loans');
@@ -564,6 +849,7 @@ function computeIndependentFollowUpLedgers() {
     abdelmonemCustody,
     wahdanCustody,
     bankRows,
+    bankAccountsSummary,
     bankTotalDeposits,
     bankTotalWithdrawals,
     bankNetMovement: +(bankTotalDeposits - bankTotalWithdrawals).toFixed(2),
@@ -971,7 +1257,18 @@ function submitAccountsTreasuryTxForm(e) {
   const custodyTarget = analysisKey === 'custody' ? (document.getElementById('at-custody-target')?.value || 'admin_manager') : '';
   const partnerCurKey = analysisKey === 'partners_current' ? (document.getElementById('at-partner-cur-key')?.value || 'abdelmonem') : '';
   const partnerKey = custodyTarget || partnerCurKey || '';
-  const bankName = analysisKey === 'bank' ? (document.getElementById('at-bank-name')?.value || 'بنك CIB').trim() : '';
+  let bankAccountId = '';
+  let bankName = '';
+  let bankAccountNumber = '';
+  let checkNumber = '';
+  if (analysisKey === 'bank') {
+    const selAccId = (document.getElementById('at-bank-account-id')?.value || '').trim();
+    const accObj = (selAccId && selAccId !== '__manual__') ? getCompanyBankAccountById(selAccId) : null;
+    bankAccountId = accObj ? accObj.id : '';
+    bankName = accObj ? accObj.bankName : ((document.getElementById('at-bank-name')?.value || 'بنك CIB').trim() || 'بنك CIB');
+    bankAccountNumber = accObj ? accObj.accountNumber : '';
+    checkNumber = (document.getElementById('at-check-no')?.value || '').trim();
+  }
   const fxCurrency = analysisKey === 'fx_vault' ? (document.getElementById('at-fx-curr')?.value || 'EUR') : '';
   const fxAmount = analysisKey === 'fx_vault' ? +Math.max(0, Number(document.getElementById('at-fx-amount')?.value || 0)).toFixed(2) : 0;
   const fxRate = analysisKey === 'fx_vault' ? +Math.max(0, Number(document.getElementById('at-fx-rate')?.value || 0)).toFixed(2) : 0;
@@ -1049,7 +1346,10 @@ function submitAccountsTreasuryTxForm(e) {
     expenseSubCategoryKey,
     partnerKey,
     partnerName: (partnerKey === 'abdelmonem' || partnerKey === 'wahdan') ? getPartnerProfileByKey(partnerKey).name : '',
+    bankAccountId,
     bankName,
+    bankAccountNumber,
+    checkNumber,
     fxCurrency,
     fxAmount,
     fxRate,
@@ -1405,13 +1705,23 @@ function editAccountsTreasuryOpeningBalanceByPartner() {
 function onPartnerCustodyOutTypeChanged() {
   const dir = document.getElementById('pc-direction')?.value || 'out';
   const outType = document.getElementById('pc-out-type')?.value || 'expense_out';
+  const inMethod = document.getElementById('pc-in-method')?.value || 'cash';
   const outTypeBox = document.getElementById('pc-out-type-box');
+  const inMethodBox = document.getElementById('pc-in-method-box');
   const expSubBox = document.getElementById('pc-exp-sub-box');
   const bankBox = document.getElementById('pc-bank-box');
+  const bankLbl = document.getElementById('pc-bank-box-label');
 
   if (outTypeBox) outTypeBox.style.display = dir === 'out' ? 'block' : 'none';
+  if (inMethodBox) inMethodBox.style.display = dir === 'in' ? 'block' : 'none';
   if (expSubBox) expSubBox.style.display = (dir === 'out' && outType === 'expense_out') ? 'block' : 'none';
-  if (bankBox) bankBox.style.display = (dir === 'out' && outType === 'to_company_bank') ? 'block' : 'none';
+  const showBank = (dir === 'out' && outType === 'to_company_bank') || (dir === 'in' && inMethod === 'bank_check');
+  if (bankBox) bankBox.style.display = showBank ? 'block' : 'none';
+  if (bankLbl) {
+    bankLbl.textContent = dir === 'in'
+      ? '🏦 الحساب البنكي المسحوب منه شيك العهدة + رقم الشيك:'
+      : '🏛️ الحساب البنكي للشركة المحوّل إليه + رقم التحويل/الشيك (لا يدخل عهدة مدير الحسابات):';
+  }
 }
 
 function openStartNewPartnerCustodySettlementModal(partnerKey) {
@@ -1592,15 +1902,28 @@ function submitPartnerCustodyTxForm(e, partnerKey) {
     return;
   }
 
-  const outType = direction === 'in' ? 'manual_in' : (document.getElementById('pc-out-type')?.value || 'expense_out');
+  const inMethod = direction === 'in' ? (document.getElementById('pc-in-method')?.value || 'cash') : 'cash';
+  const isBankCheckIn = direction === 'in' && inMethod === 'bank_check';
+  const outType = direction === 'in' ? (isBankCheckIn ? 'bank_check_in' : 'manual_in') : (document.getElementById('pc-out-type')?.value || 'expense_out');
   const outMeta = PARTNER_CUSTODY_OUT_TYPES.find(x => x.key === outType);
-  const txTypeLabel = direction === 'in' ? '💵 وارد إضافي لعهدة الشريك' : (outMeta ? outMeta.label : 'تسوية عهدة');
+  const txTypeLabel = direction === 'in'
+    ? (isBankCheckIn ? '📝 استلام عهدة بشيك من البنك' : '💵 وارد إضافي لعهدة الشريك')
+    : (outMeta ? outMeta.label : 'تسوية عهدة');
   const expenseSubCategoryKey = (direction === 'out' && outType === 'expense_out')
     ? (document.getElementById('pc-exp-subcat')?.value || 'telecom_internet')
     : '';
-  const bankName = (direction === 'out' && outType === 'to_company_bank')
-    ? (document.getElementById('pc-bank-name')?.value || 'الحساب البنكي للشركة').trim()
-    : '';
+  let bankAccountId = '';
+  let bankName = '';
+  let bankAccountNumber = '';
+  let checkNumber = '';
+  if ((direction === 'out' && outType === 'to_company_bank') || isBankCheckIn) {
+    const selAccId = (document.getElementById('pc-bank-account-id')?.value || '').trim();
+    const accObj = (selAccId && selAccId !== '__manual__') ? getCompanyBankAccountById(selAccId) : null;
+    bankAccountId = accObj ? accObj.id : '';
+    bankName = accObj ? accObj.bankName : ((document.getElementById('pc-bank-name')?.value || 'الحساب البنكي للشركة').trim() || 'الحساب البنكي للشركة');
+    bankAccountNumber = accObj ? accObj.accountNumber : '';
+    checkNumber = (document.getElementById('pc-check-no')?.value || '').trim();
+  }
 
   const now = getMonotonicIso();
   const pcId = uid('pcust');
@@ -1673,6 +1996,11 @@ function submitPartnerCustodyTxForm(e, partnerKey) {
     }
   }
 
+  if (isBankCheckIn) {
+    state.treasuryBalances = state.treasuryBalances || { cashVault: 0, bankAccount: 0, checksUnderCollection: 0 };
+    state.treasuryBalances.bankAccount = +Math.max(0, Number(state.treasuryBalances.bankAccount || 0) - amount).toFixed(2);
+  }
+
   state.partnerCustodyTransactions = state.partnerCustodyTransactions || [];
   state.partnerCustodyTransactions.push({
     id: pcId,
@@ -1682,8 +2010,12 @@ function submitPartnerCustodyTxForm(e, partnerKey) {
     direction,
     txType: outType,
     txTypeLabel,
+    receiptMethod: isBankCheckIn ? 'bank_check' : 'cash',
     expenseSubCategoryKey,
+    bankAccountId,
     bankName,
+    bankAccountNumber,
+    checkNumber,
     amount,
     voucherNo,
     description,
@@ -2410,9 +2742,22 @@ function renderAccountsTreasurySettlementTabHtml() {
             </div>
 
             <div id="at-bank-box" class="form-group" style="margin:0;grid-column:span 2;display:none;">
-              <label style="font-weight:800;font-size:0.76rem;color:#0f766e;">🏦 اسم البنك ورقم الشيك / الإيصال:</label>
-              <input id="at-bank-name" type="text" class="form-control" value="بنك CIB" placeholder="مثال: بنك CIB / الأهلي / مصر..." style="font-weight:800;" />
-              <small id="at-bank-dir-hint" style="color:#0f766e;font-weight:700;">🏦 إيداع بنكي من الخزينة إلى حساب البنك (يُنقص الخزينة ويزيد البنك)</small>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+                <label style="font-weight:800;font-size:0.76rem;color:#0f766e;margin:0;">🏦 حساب البنك المسحوب منه / المودع به + رقم الشيك:</label>
+                ${canManageCompanyBankAccounts(currentUser) ? `
+                  <button type="button" class="btn btn-sm btn-outline" style="padding:1px 7px;font-size:0.72rem;border-color:#0f766e;color:#0f766e;font-weight:900;" onclick="openCompanyBankAccountsModal('at-bank-account-id')">
+                    ➕ إدارة حسابات البنوك
+                  </button>
+                ` : ''}
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:3px;">
+                <select id="at-bank-account-id" class="form-control" style="flex:1;min-width:200px;font-weight:800;border-color:#0f766e;" onchange="const m=document.getElementById('at-bank-name');if(m)m.style.display=(this.value==='__manual__'||!this.value)?'block':'none';">
+                  ${renderCompanyBankAccountOptionsHtml('', true)}
+                </select>
+                <input id="at-check-no" type="text" class="form-control" style="width:160px;font-weight:900;border-color:#0f766e;" placeholder="🔢 رقم الشيك / الإيصال..." />
+              </div>
+              <input id="at-bank-name" type="text" class="form-control" value="بنك CIB" placeholder="اسم البنك (عند الإدخال اليدوي فقط)..." style="margin-top:4px;font-weight:800;${getCompanyBankAccountsList().length > 0 ? 'display:none;' : ''}" />
+              <small id="at-bank-dir-hint" style="color:#0f766e;font-weight:700;display:block;margin-top:2px;">🏦 إيداع بنكي من الخزينة إلى حساب البنك (يُنقص الخزينة ويزيد البنك)</small>
             </div>
 
             <div id="at-fx-box" class="form-group" style="margin:0;grid-column:span 2;display:none;">
@@ -2494,6 +2839,7 @@ function renderAccountsTreasurySettlementTabHtml() {
                     <strong>${r.description}</strong>
                     ${r.isAutoLinkedClientPayment ? ` <span class="badge badge-info" style="font-size:0.66rem;">🔗 مربوط تلقائياً بالعميل</span>` : ''}
                     ${r.linkedAdminCustodyTxId ? ` <span class="badge" style="background:#7c3aed;color:#fff;font-size:0.66rem;">💼 رُحّل لعهدة الإداري</span>` : ''}
+                    ${(r.bankName || r.bankAccountNumber || r.checkNumber) ? `<br/><span class="badge" style="background:#0f766e;color:#fff;font-size:0.68rem;">🏦 ${r.bankName || 'بنك'}${r.bankAccountNumber ? ` | حساب: ${r.bankAccountNumber}` : ''}${r.checkNumber ? ` | شيك/إيصال: ${r.checkNumber}` : ''}</span>` : ''}
                     ${r.fxAmount > 0 ? ` <span class="badge badge-success" style="font-size:0.66rem;">${fmtNum(r.fxAmount, 2)} ${r.fxCurrency} × ${r.fxRate}</span>` : ''}
                   </td>
                   <td style="color:#16a34a;font-weight:900;white-space:nowrap;">${r.receiptAmt > 0 ? fmtMoney(r.receiptAmt) : ''}</td>
@@ -2869,9 +3215,29 @@ function renderPartnerCustodyTabHtml() {
                 ${(typeof getAccountsManagerExpenseCategories === 'function' ? getAccountsManagerExpenseCategories() : ACCOUNTS_MANAGER_EXPENSE_CATEGORIES).filter(c => c.key !== 'partners_current').map(c => `<option value="${c.key}" ${c.key === 'telecom_internet' ? 'selected' : ''}>${c.label}</option>`).join('')}
               </select>
             </div>
+            <div id="pc-in-method-box" class="form-group" style="margin:0;grid-column:span 2;display:none;">
+              <label style="font-weight:800;font-size:0.76rem;color:#0f766e;">💳 طريقة استلام العهدة:</label>
+              <select id="pc-in-method" class="form-control" style="font-weight:900;border-color:#0f766e;" onchange="onPartnerCustodyOutTypeChanged()">
+                <option value="cash">💵 نقدي / تحويل عادي</option>
+                <option value="bank_check">📝 شيك مسحوب من حساب بنكي للشركة</option>
+              </select>
+            </div>
             <div id="pc-bank-box" class="form-group" style="margin:0;grid-column:span 2;display:none;">
-              <label style="font-weight:800;font-size:0.76rem;color:#0f766e;">🏛️ اسم البنك الحساب المحول إليه (لا يدخل عهدة مدير الحسابات):</label>
-              <input id="pc-bank-name" type="text" class="form-control" value="بنك CIB — حساب الشركة" placeholder="اسم البنك / رقم التحويل..." style="font-weight:800;border-color:#0f766e;" />
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+                <label id="pc-bank-box-label" style="font-weight:800;font-size:0.76rem;color:#0f766e;margin:0;">🏛️ الحساب البنكي للشركة + رقم الشيك / التحويل:</label>
+                ${canManageCompanyBankAccounts(currentUser) ? `
+                  <button type="button" class="btn btn-sm btn-outline" style="padding:1px 7px;font-size:0.72rem;border-color:#0f766e;color:#0f766e;font-weight:900;" onclick="openCompanyBankAccountsModal('pc-bank-account-id')">
+                    ➕ حساب بنكي
+                  </button>
+                ` : ''}
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:3px;">
+                <select id="pc-bank-account-id" class="form-control" style="flex:1;min-width:190px;font-weight:800;border-color:#0f766e;" onchange="const m=document.getElementById('pc-bank-name');if(m)m.style.display=(this.value==='__manual__'||!this.value)?'block':'none';">
+                  ${renderCompanyBankAccountOptionsHtml('', true)}
+                </select>
+                <input id="pc-check-no" type="text" class="form-control" style="width:155px;font-weight:900;border-color:#0f766e;" placeholder="🔢 رقم الشيك / التحويل..." />
+              </div>
+              <input id="pc-bank-name" type="text" class="form-control" value="بنك CIB — حساب الشركة" placeholder="اسم البنك (يدوي)..." style="margin-top:4px;font-weight:800;border-color:#0f766e;${getCompanyBankAccountsList().length > 0 ? 'display:none;' : ''}" />
             </div>
             <div class="form-group" style="margin:0;">
               <label style="font-weight:900;font-size:0.76rem;color:#5b21b6;">💰 المبلغ (ج.م) *</label>
@@ -2929,7 +3295,7 @@ function renderPartnerCustodyTabHtml() {
                     <span class="badge ${r.direction === 'in' ? 'badge-info' : r.txType === 'to_company_bank' ? 'badge-success' : 'badge-warning'}" style="font-weight:800;">
                       ${r.txTypeLabel || (r.direction === 'in' ? 'وارد عهدة' : 'منصرف عهدة')}
                     </span>
-                    ${r.bankName ? `<br/><small style="color:#0f766e;font-weight:800;">🏛️ ${r.bankName}</small>` : ''}
+                    ${(r.bankName || r.bankAccountNumber || r.checkNumber) ? `<br/><small style="color:#0f766e;font-weight:800;">🏛️ ${r.bankName || 'بنك'}${r.bankAccountNumber ? ` | حساب: ${r.bankAccountNumber}` : ''}${r.checkNumber ? ` | شيك/تحويل: ${r.checkNumber}` : ''}</small>` : ''}
                   </td>
                   <td><strong>${r.description}</strong></td>
                   <td style="color:#0284c7;font-weight:900;">${r.inAmt > 0 ? fmtMoney(r.inAmt) : ''}</td>
@@ -3184,34 +3550,77 @@ function renderFollowUpLedgersTabHtml() {
             </tbody>
           </table>
         </div>
-      ` : _followUpLedgerSubTab === 'bank' ? `
+      ` : _followUpLedgerSubTab === 'bank' ? (() => {
+        const filteredBankRows = _followUpBankAccountFilter === 'all'
+          ? f.bankRows
+          : f.bankRows.filter(r => {
+              const accObj = getCompanyBankAccountById(_followUpBankAccountFilter);
+              return r.bankAccountId === _followUpBankAccountFilter || (accObj && r.bankAccountNumber && r.bankAccountNumber === accObj.accountNumber);
+            });
+        const filtDeps = +filteredBankRows.reduce((s, r) => s + r.depositAmt, 0).toFixed(2);
+        const filtWds = +filteredBankRows.reduce((s, r) => s + r.withdrawAmt, 0).toFixed(2);
+        return `
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;background:var(--bg-card);padding:9px 12px;border-radius:10px;border:1.5px solid #0f766e;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:1;min-width:220px;">
+            <strong style="font-size:0.84rem;color:#0f766e;">🏦 فلتر حساب البنك:</strong>
+            <select class="form-control" style="flex:1;min-width:220px;max-width:420px;font-weight:900;border-color:#0f766e;" onchange="_followUpBankAccountFilter=this.value;openAccountsManagerBreakEvenWindowModal('followup_ledgers')">
+              <option value="all" ${_followUpBankAccountFilter === 'all' ? 'selected' : ''}>📚 كل البنوك والحسابات معاً (${f.bankRows.length} حركة)</option>
+              ${f.bankAccountsSummary.map(a => `
+                <option value="${a.id}" ${_followUpBankAccountFilter === a.id ? 'selected' : ''}>🏦 ${a.bankName} — حساب: ${a.accountNumber} (${a.txCount} حركة)</option>
+              `).join('')}
+            </select>
+          </div>
+          ${canManageCompanyBankAccounts(currentUser) ? `
+            <button type="button" class="btn btn-sm btn-success" style="font-weight:900;" onclick="openCompanyBankAccountsModal('')">
+              ➕ إدارة وإضافة أرقام حسابات البنوك (${f.bankAccountsSummary.length})
+            </button>
+          ` : ''}
+        </div>
+
+        ${f.bankAccountsSummary.length > 0 ? `
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-bottom:12px;">
+            ${f.bankAccountsSummary.map(a => `
+              <div onclick="_followUpBankAccountFilter='${_followUpBankAccountFilter === a.id ? 'all' : a.id}';openAccountsManagerBreakEvenWindowModal('followup_ledgers')" style="cursor:pointer;background:var(--bg-card);padding:10px 12px;border-radius:10px;border:${_followUpBankAccountFilter === a.id ? '2.5px solid #0f766e' : '1.5px solid var(--border-color)'};border-right:5px solid #0f766e;">
+                <div style="font-weight:900;color:#0f766e;font-size:0.9rem;">🏦 ${a.bankName}</div>
+                <div style="font-size:0.82rem;font-weight:900;color:#1e3a8a;margin:2px 0;">🔢 حساب: ${a.accountNumber} (${a.currency || 'EGP'})</div>
+                <div style="font-size:0.78rem;display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
+                  <span style="color:#15803d;">إيداع: +${fmtMoney(a.totalDeposits)}</span>
+                  <span style="color:#b91c1c;">شيكات/سحب: −${fmtMoney(a.totalWithdrawals)}</span>
+                </div>
+                <div style="font-weight:900;font-size:0.95rem;color:#0f172a;margin-top:3px;">صافي الحساب: ${fmtMoney(a.currentBalance)}</div>
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
+
         <div class="table-responsive">
           <table>
-            <thead><tr><th>التاريخ</th><th>المصدر</th><th>البنك</th><th>البيان</th><th>إيداع بالبنك (+)</th><th>سحب من البنك (−)</th><th>المستند</th></tr></thead>
+            <thead><tr><th>التاريخ</th><th>المصدر / المستلم</th><th>البنك ورقم الحساب</th><th>رقم الشيك / الإيصال</th><th>البيان</th><th>إيداع بالبنك (+)</th><th>سحب / شيك (−)</th><th>المستند</th></tr></thead>
             <tbody>
-              ${f.bankRows.map(r => `
+              ${filteredBankRows.map(r => `
                 <tr>
-                  <td><strong>${r.date}</strong></td>
-                  <td><span class="badge badge-info">${r.source}</span></td>
-                  <td><strong>${r.bankName}</strong></td>
+                  <td style="white-space:nowrap;"><strong>${r.date}</strong></td>
+                  <td><span class="badge badge-info">${r.source}</span>${r.recipient ? `<br/><small>👤 ${r.recipient}</small>` : ''}</td>
+                  <td><strong>🏦 ${r.bankName}</strong>${r.bankAccountNumber ? `<br/><small style="color:#1e3a8a;">🔢 ${r.bankAccountNumber}</small>` : ''}</td>
+                  <td>${r.checkNumber ? `<span class="badge badge-warning" style="font-size:0.78rem;">📝 ${r.checkNumber}</span>` : '—'}</td>
                   <td>${r.description}</td>
-                  <td style="color:#16a34a;font-weight:900;">${r.depositAmt > 0 ? fmtMoney(r.depositAmt) : '—'}</td>
-                  <td style="color:#dc2626;font-weight:900;">${r.withdrawAmt > 0 ? fmtMoney(r.withdrawAmt) : '—'}</td>
+                  <td style="color:#16a34a;font-weight:900;white-space:nowrap;">${r.depositAmt > 0 ? fmtMoney(r.depositAmt) : '—'}</td>
+                  <td style="color:#dc2626;font-weight:900;white-space:nowrap;">${r.withdrawAmt > 0 ? fmtMoney(r.withdrawAmt) : '—'}</td>
                   <td>${r.voucherNo}</td>
                 </tr>
-              `).join('') || '<tr><td colspan="7" style="text-align:center;padding:14px;">لا توجد حركات بنكية مسجلة بعد.</td></tr>'}
+              `).join('') || '<tr><td colspan="8" style="text-align:center;padding:14px;">لا توجد حركات بنكية مسجلة لهذا الحساب بعد.</td></tr>'}
             </tbody>
             <tfoot>
               <tr style="background:rgba(15,118,110,0.12);font-weight:900;">
-                <td colspan="4">الإجمالي (${f.bankRows.length} حركة)</td>
-                <td style="color:#15803d;">${fmtMoney(f.bankTotalDeposits)}</td>
-                <td style="color:#b91c1c;">${fmtMoney(f.bankTotalWithdrawals)}</td>
-                <td>صافي: ${fmtMoney(f.bankNetMovement)}</td>
+                <td colspan="5">الإجمالي (${filteredBankRows.length} حركة)</td>
+                <td style="color:#15803d;">${fmtMoney(filtDeps)}</td>
+                <td style="color:#b91c1c;">${fmtMoney(filtWds)}</td>
+                <td>صافي: ${fmtMoney(+(filtDeps - filtWds).toFixed(2))}</td>
               </tr>
             </tfoot>
           </table>
         </div>
-      ` : _followUpLedgerSubTab === 'worker_loans' ? `
+      `; })() : _followUpLedgerSubTab === 'worker_loans' ? `
         <div class="table-responsive">
           <table>
             <thead><tr><th>اسم العامل</th><th>إجمالي القرض</th><th>المسدد / المخصوم</th><th>المتبقي</th><th>عدد الشهور</th>${canEdit ? '<th>تحصيل قسط</th>' : ''}</tr></thead>
@@ -3324,10 +3733,19 @@ function printFollowUpLedgerPdf(ledgerKey = 'partners_custody') {
       </table>
     `, false);
   } else if (ledgerKey === 'bank') {
-    triggerOfficialReportPdf('🏦 كشف متابعة حركات البنوك (إيداعات وسحوبات)', `إيداعات: ${fmtMoney(f.bankTotalDeposits)} | سحوبات: ${fmtMoney(f.bankTotalWithdrawals)}`, `
+    const selAcc = _followUpBankAccountFilter !== 'all' ? getCompanyBankAccountById(_followUpBankAccountFilter) : null;
+    const rowsPdf = selAcc
+      ? f.bankRows.filter(r => r.bankAccountId === selAcc.id || (r.bankAccountNumber && r.bankAccountNumber === selAcc.accountNumber))
+      : f.bankRows;
+    const depPdf = +rowsPdf.reduce((s, r) => s + r.depositAmt, 0).toFixed(2);
+    const wdPdf = +rowsPdf.reduce((s, r) => s + r.withdrawAmt, 0).toFixed(2);
+    const pdfTitle = selAcc
+      ? `🏦 كشف حساب ${selAcc.bankName} — رقم الحساب (${selAcc.accountNumber})`
+      : '🏦 كشف متابعة حركات البنوك وأرقام الشيكات (شامل كل الحسابات)';
+    triggerOfficialReportPdf(pdfTitle, `إجمالي الإيداعات: ${fmtMoney(depPdf)} | إجمالي السحوبات والشيكات: ${fmtMoney(wdPdf)} | الصافي: ${fmtMoney(+(depPdf - wdPdf).toFixed(2))}`, `
       <table class="pdf-report-table">
-        <thead><tr><th>التاريخ</th><th>المصدر</th><th>البنك</th><th>البيان</th><th>إيداع (+)</th><th>سحب (−)</th><th>المستند</th></tr></thead>
-        <tbody>${f.bankRows.map(r => `<tr><td>${r.date}</td><td>${r.source}</td><td>${r.bankName}</td><td>${r.description}</td><td>${r.depositAmt > 0 ? fmtMoney(r.depositAmt) : '—'}</td><td>${r.withdrawAmt > 0 ? fmtMoney(r.withdrawAmt) : '—'}</td><td>${r.voucherNo}</td></tr>`).join('')}</tbody>
+        <thead><tr><th>التاريخ</th><th>المصدر / المستلم</th><th>البنك ورقم الحساب</th><th>رقم الشيك</th><th>البيان</th><th>إيداع (+)</th><th>سحب / شيك (−)</th><th>المستند</th></tr></thead>
+        <tbody>${rowsPdf.map(r => `<tr><td>${r.date}</td><td>${r.source}${r.recipient ? ` (${r.recipient})` : ''}</td><td><strong>${r.bankName}</strong>${r.bankAccountNumber ? `<br/>حساب: ${r.bankAccountNumber}` : ''}</td><td><strong>${r.checkNumber || '—'}</strong></td><td style="text-align:right;">${r.description}</td><td>${r.depositAmt > 0 ? fmtMoney(r.depositAmt) : '—'}</td><td>${r.withdrawAmt > 0 ? fmtMoney(r.withdrawAmt) : '—'}</td><td>${r.voucherNo}</td></tr>`).join('') || '<tr><td colspan="8">لا توجد حركات بنكية</td></tr>'}</tbody>
       </table>
     `, true);
   } else if (ledgerKey === 'worker_loans') {

@@ -1787,7 +1787,7 @@ function normalizeState(s) {
     'users', 'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
     'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
     'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
-    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
+    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
     'auditLogs', 'chatMessages', 'deletedIds', 'undoHistory'
   ];
   for (const k of arrayKeys) {
@@ -2572,7 +2572,7 @@ function smartMergeClientState(current, incoming) {
       'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
       'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
       'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
-      'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
+      'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
       'auditLogs', 'chatMessages', 'undoHistory'
     ];
     const cleanedIncoming = {
@@ -2593,7 +2593,7 @@ function smartMergeClientState(current, incoming) {
     'users', 'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
     'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
     'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
-    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
+    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
     'auditLogs', 'chatMessages', 'undoHistory'
   ];
 
@@ -2686,7 +2686,7 @@ function getDefaultInitialState() {
     ],
     pallets: [], rawMaterials: [], logContainers: [], logItems: [], scrapItems: [], spareParts: [], productionOrders: [],
     approvalRequests: [], warehouseMovements: [], salesReturns: [], partners: [], palletMovements: [], financialTransactions: [], checksUnderCollection: [],
-    adminCustodyTransactions: [], adminCustodySettlements: [], accountsManagerExpenses: [], accountsTreasuryTransactions: [], accountsTreasurySettlements: [], partnerCustodyTransactions: [], partnerCustodySettlements: [], deletedSettlementsArchive: [], customExpenseCategories: [], workerRoster: [], managementStaffRoster: [], workerTimesheetEntries: [],
+    adminCustodyTransactions: [], adminCustodySettlements: [], accountsManagerExpenses: [], accountsTreasuryTransactions: [], accountsTreasurySettlements: [], partnerCustodyTransactions: [], partnerCustodySettlements: [], deletedSettlementsArchive: [], customExpenseCategories: [], companyBankAccounts: [], workerRoster: [], managementStaffRoster: [], workerTimesheetEntries: [],
     treasuryBalances: { cashVault: 0, bankAccount: 0, checksUnderCollection: 0 },
     auditLogs: [], chatMessages: [], deletedIds: []
   };
@@ -3001,7 +3001,7 @@ const UNDO_COLLECTION_KEYS = [
   'accountsTreasurySettlements',
   'partnerCustodyTransactions',
   'partnerCustodySettlements',
-  'deletedSettlementsArchive', 'customExpenseCategories',
+  'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts',
   'workerRoster',
   'managementStaffRoster',
   'workerTimesheetEntries',
@@ -3032,6 +3032,7 @@ const UNDO_COLLECTION_LABELS = {
   partnerCustodySettlements: 'محاضر تسويات عهد الشركاء',
   deletedSettlementsArchive: 'سلة استرجاع التسويات المحذوفة',
   customExpenseCategories: 'بنود المصروفات المضافة المخصصة',
+  companyBankAccounts: 'دليل حسابات البنوك للشركة',
   workerRoster: 'سجل عمال المصنع',
   managementStaffRoster: 'سجل مرتبات الإدارة',
   workerTimesheetEntries: 'التايم شيت والأجور اليومية والإضافي للعمال',
@@ -22411,7 +22412,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=149', window.location.href);
+  const urlObj = new URL('./print.html?v=150', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '140');
   if (landscape) urlObj.searchParams.set('l', '1');
@@ -37539,9 +37540,32 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                   </div>
                   <input id="search-adm-cust-cat" type="text" class="form-control" placeholder="🔍 اكتب أول حرفين للبحث (سولار، أنابيب، كهرباء...)" oninput="filterExpenseCategorySelectLive('search-adm-cust-cat', 'adm-cust-cat', 'admin_custody', false)" style="margin:4px 0;padding:5px 8px;font-size:0.78rem;border-color:#0284c7;" autocomplete="off" />
                   <small id="search-adm-cust-cat-badge" style="display:block;font-size:0.72rem;min-height:0;"></small>
-                  <select id="adm-cust-cat" class="form-control" style="font-weight:800;" required>
+                  <select id="adm-cust-cat" class="form-control" style="font-weight:800;" onchange="toggleAdminCustodyBankCheckBox()" required>
                     ${getAdminCustodyExpenseCategories().map(c => `<option value="${c.key}">${c.label}</option>`).join('')}
                   </select>
+                </div>
+                <div id="adm-cust-method-box" class="form-group" style="margin:0;display:none;">
+                  <label style="font-weight:800;color:#0f766e;">💳 طريقة استلام العهدة</label>
+                  <select id="adm-cust-receipt-method" class="form-control" style="font-weight:900;border-color:#0f766e;" onchange="toggleAdminCustodyBankCheckBox()">
+                    <option value="cash">💵 نقدي من الخزينة</option>
+                    <option value="bank_check">📝 شيك مسحوب من بنك الشركة</option>
+                  </select>
+                </div>
+                <div id="adm-cust-bank-check-box" class="form-group" style="margin:0;grid-column:span 2;display:none;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+                    <label style="font-weight:800;color:#0f766e;margin:0;">🏦 الحساب البنكي المسحوب منه + رقم الشيك:</label>
+                    ${(typeof canManageCompanyBankAccounts === 'function' && canManageCompanyBankAccounts(currentUser)) ? `
+                      <button type="button" class="btn btn-sm btn-outline" style="padding:1px 7px;font-size:0.72rem;border-color:#0f766e;color:#0f766e;font-weight:900;" onclick="openCompanyBankAccountsModal('adm-cust-bank-account-id')">
+                        ➕ حساب بنكي
+                      </button>
+                    ` : ''}
+                  </div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:3px;">
+                    <select id="adm-cust-bank-account-id" class="form-control" style="flex:1;min-width:190px;font-weight:800;border-color:#0f766e;">
+                      ${typeof renderCompanyBankAccountOptionsHtml === 'function' ? renderCompanyBankAccountOptionsHtml('', true) : '<option value="">-- اختر حساب البنك --</option>'}
+                    </select>
+                    <input id="adm-cust-check-no" type="text" class="form-control" style="width:155px;font-weight:900;border-color:#0f766e;" placeholder="🔢 رقم الشيك..." />
+                  </div>
                 </div>
                 <div class="form-group" style="margin:0;">
                   <label style="font-weight:800;color:var(--primary);">💰 المبلغ (ج.م)</label>
@@ -37611,7 +37635,11 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                       </span>
                     </td>
                     <td><strong>${tx.categoryLabel || '-'}</strong></td>
-                    <td>${tx.notes || '-'} ${tx.quantityTon ? `<span class="badge badge-info">الكمية: ${fmtNum(tx.quantityTon, 3)} ${tx.unitLabel || 'طن'}</span>` : ''}</td>
+                    <td>
+                      ${tx.notes || '-'}
+                      ${tx.quantityTon ? ` <span class="badge badge-info">الكمية: ${fmtNum(tx.quantityTon, 3)} ${tx.unitLabel || 'طن'}</span>` : ''}
+                      ${(tx.receiptMethod === 'bank_check' || tx.checkNumber || tx.bankAccountNumber) ? `<br/><span class="badge" style="background:#0f766e;color:#fff;font-size:0.7rem;">🏦 ${tx.bankName || 'بنك'}${tx.bankAccountNumber ? ` | حساب: ${tx.bankAccountNumber}` : ''}${tx.checkNumber ? ` | شيك رقم: ${tx.checkNumber}` : ''}</span>` : ''}
+                    </td>
                     <td><strong style="color:#16a34a;">${tx.direction === 'in' ? '+ ' + fmtMoney(tx.amount) : '—'}</strong></td>
                     <td><strong style="color:#dc2626;">${tx.direction === 'out' ? '- ' + fmtMoney(tx.amount) : '—'}</strong></td>
                     <td>
@@ -38572,6 +38600,17 @@ function closeCurrentAdminCustodySettlementAndStartNew() {
   openAdminCustodyAndTimesheetWindowModal('settlement', '', 'unsettled');
 }
 
+function toggleAdminCustodyBankCheckBox() {
+  const dirVal = document.getElementById('adm-cust-dir')?.value || 'out';
+  const catVal = document.getElementById('adm-cust-cat')?.value || '';
+  const methodVal = document.getElementById('adm-cust-receipt-method')?.value || 'cash';
+  const methodBox = document.getElementById('adm-cust-method-box');
+  const bankBox = document.getElementById('adm-cust-bank-check-box');
+  const showMethod = dirVal === 'in' && catVal === 'custody_feed';
+  if (methodBox) methodBox.style.display = showMethod ? 'block' : 'none';
+  if (bankBox) bankBox.style.display = (showMethod && methodVal === 'bank_check') ? 'block' : 'none';
+}
+
 function toggleAdminCustodyCategoryOptions() {
   const dirEl = document.getElementById('adm-cust-dir');
   const catEl = document.getElementById('adm-cust-cat');
@@ -38585,6 +38624,7 @@ function toggleAdminCustodyCategoryOptions() {
   } else {
     catEl.innerHTML = getAdminCustodyExpenseCategories().map(c => `<option value="${c.key}">${c.label}</option>`).join('');
   }
+  toggleAdminCustodyBankCheckBox();
 }
 
 function submitAdminCustodyTransactionForm(e) {
@@ -38597,10 +38637,24 @@ function submitAdminCustodyTransactionForm(e) {
   const notes = (document.getElementById('adm-cust-notes')?.value || '').trim();
   if (amount <= 0) return;
 
+  const isBankCheckCustody = direction === 'in' && categoryKey === 'custody_feed' && (document.getElementById('adm-cust-receipt-method')?.value === 'bank_check');
+  const bankAccId = isBankCheckCustody ? (document.getElementById('adm-cust-bank-account-id')?.value || '').trim() : '';
+  const bankAccObj = (bankAccId && typeof getCompanyBankAccountById === 'function') ? getCompanyBankAccountById(bankAccId) : null;
+  const checkNumber = isBankCheckCustody ? (document.getElementById('adm-cust-check-no')?.value || '').trim() : '';
+  if (isBankCheckCustody && (!bankAccObj && !checkNumber)) {
+    alert('⚠️ يرجى اختيار حساب البنك المسحوب منه الشيك وإدخال رقم الشيك.');
+    return;
+  }
+
   const allCats = [...ADMIN_CUSTODY_INFLOW_CATEGORIES, ...getAdminCustodyExpenseCategories()];
   const catObj = allCats.find(c => c.key === categoryKey);
   const categoryLabel = catObj ? catObj.label : categoryKey;
   const now = getMonotonicIso();
+
+  if (isBankCheckCustody) {
+    state.treasuryBalances = state.treasuryBalances || { cashVault: 0, bankAccount: 0, checksUnderCollection: 0 };
+    state.treasuryBalances.bankAccount = +Math.max(0, Number(state.treasuryBalances.bankAccount || 0) - amount).toFixed(2);
+  }
 
   state.adminCustodyTransactions = state.adminCustodyTransactions || [];
   state.adminCustodyTransactions.unshift({
@@ -38611,13 +38665,21 @@ function submitAdminCustodyTransactionForm(e) {
     categoryLabel,
     amount: +amount.toFixed(2),
     notes,
+    receiptMethod: isBankCheckCustody ? 'bank_check' : 'cash',
+    bankAccountId: bankAccObj ? bankAccObj.id : '',
+    bankName: bankAccObj ? bankAccObj.bankName : (isBankCheckCustody ? 'بنك الشركة' : ''),
+    bankAccountNumber: bankAccObj ? bankAccObj.accountNumber : '',
+    checkNumber,
     createdBy: currentUser?.name || 'المدير الإداري',
     createdById: currentUser?.id || '',
     createdAt: now,
     updatedAt: now
   });
 
-  saveState(`💼 ${direction === 'in' ? 'إضافة وارد لعهدة المدير الإداري' : 'صرف من عهدة المدير الإداري'}: (${categoryLabel}) بمبلغ ${fmtMoney(amount)}${notes ? ' — ' + notes : ''}`);
+  const bankLogExtra = isBankCheckCustody
+    ? ` [شيك رقم ${checkNumber || '—'} من ${bankAccObj ? `${bankAccObj.bankName} — حساب ${bankAccObj.accountNumber}` : 'البنك'}]`
+    : '';
+  saveState(`💼 ${direction === 'in' ? 'إضافة وارد لعهدة المدير الإداري' : 'صرف من عهدة المدير الإداري'}: (${categoryLabel}) بمبلغ ${fmtMoney(amount)}${bankLogExtra}${notes ? ' — ' + notes : ''}`);
   openAdminCustodyAndTimesheetWindowModal('custody', date.slice(0, 7));
 }
 
