@@ -1,16 +1,16 @@
-const CACHE_NAME = 'al-asimah-factory-v169';
+const CACHE_NAME = 'al-asimah-factory-v170';
 const META_CACHE_NAME = 'al-asimah-sw-meta-v1';
 const FIREBASE_DEFAULT_URL = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean.json';
 
 const ASSETS = [
   './',
   './index.html',
-  './print.html?v=169',
-  './styles.css?v=169',
-  './treasury_settlements.js?v=169',
-  './quotations.js?v=169',
-  './master_backup_pdf.js?v=169',
-  './app.js?v=169',
+  './print.html?v=170',
+  './styles.css?v=170',
+  './treasury_settlements.js?v=170',
+  './quotations.js?v=170',
+  './master_backup_pdf.js?v=170',
+  './app.js?v=170',
   './manifest.webmanifest',
   './icons/logo.svg',
   './icons/icon-192.png',

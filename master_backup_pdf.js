@@ -9,7 +9,7 @@ const MASTER_BACKUP_SECTIONS = [
   { key: 'banks', title: '2) أرصدة البنوك الـ 6 وآخر حركات البنوك وأرقام الشيكات', icon: '🏦', desc: 'الرصيد الافتتاحي والإيداعات والسحوبات والرصيد الفعلي لكل حساب بنكي' },
   { key: 'treasury', title: '3) تسوية خزينة مدير الحسابات (المفتوحة + أرشيف المقفول)', icon: '💰', desc: 'تفاصيل التسوية الجارية بالمرحل + ملخص كل التسويات السابقة المعتمدة' },
   { key: 'partners_custody', title: '4) عهد الشركاء (عبد المنعم ووهدان) — الافتتاحي والحركات', icon: '👑', desc: 'العهدة الافتتاحية، الحركات المفتوحة، صافي العهدة الحالية، والأرشيف' },
-  { key: 'admin_custody', title: '5) عهدة المدير الإداري والهوالك وقروض العمال والتايم شيت', icon: '💼', desc: 'عهدة الإداري، مبيعات الهوالك، متبقي قروض العمال، وملخص حضور العمال' },
+  { key: 'admin_custody', title: '5) عهدة المدير الإداري + مستحقات العمال من أول الشهر + قروض العمال', icon: '💼', desc: 'عهدة الإداري، الهوالك، كشف مستحقات كل عامل من أول الشهر حتى تاريخ اليوم، وقروض العمال' },
   { key: 'clients', title: '6) حسابات ومديونيات جميع العملاء والموردين والشيكات', icon: '👤', desc: 'كشف أرصدة كل العملاء (مدين/دائن)، رصيد البالتات الخشبية، والشيكات تحت التحصيل' },
   { key: 'warehouses', title: '7) أرصدة المخازن الكاملة (قشرة تامة + جذوع + قطع غيار)', icon: '🪵', desc: 'مصفوفة مخزن القشرة التامة، حاويات وجذوع الخشب الخام المتبقية، وقطع الغيار' },
   { key: 'orders_quotes', title: '8) الطلبيات الجارية والمنفذة + سجل عروض الأسعار', icon: '📋', desc: 'الطلبيات المفتوحة، أحدث الطلبيات المنفذة، وسجل عروض الأسعار للعملاء' },
@@ -395,11 +395,87 @@ function buildMasterBackupSectionHtml(sectionKey, ctx) {
     const adm = ctx.adminCustody;
     const txs = (adm.unsettledTxs || []).slice(-45);
     const loans = ctx.followup.workerLoans || [];
-    const recentTs = (Array.isArray(state?.workerTimesheetEntries) ? state.workerTimesheetEntries : []).slice(0, 25);
+    const curMonth = todayStr().slice(0, 7);
+    const monthStart = `${curMonth}-01`;
+    const workerEntRows = (Array.isArray(adm.workerSummaries) ? adm.workerSummaries : [])
+      .filter(w => w && (w.active || Number(w.daysWorked || 0) > 0 || Number(w.totalOvertimeAmount || 0) > 0 || Number(w.totalBonus || 0) > 0 || Number(w.totalDeductions || 0) > 0))
+      .map(w => {
+        const earnedBase = +Number(w.totalDailyWages || 0).toFixed(2);
+        const otAmt = +Number(w.totalOvertimeAmount || 0).toFixed(2);
+        const bonusAmt = +Number(w.totalBonus || 0).toFixed(2);
+        const dedAmt = +(Number(w.totalDeductions || 0) + Number(w.paidFromAdminCustody || 0)).toFixed(2);
+        const netToDate = +Number(w.netPayableFromTimesheetOnly ?? Math.max(0, earnedBase + otAmt + bonusAmt - dedAmt)).toFixed(2);
+        return {
+          name: w.workerName || '—',
+          jobTitle: w.jobTitle || 'عامل',
+          daysWorked: Number(w.daysWorked || 0),
+          absentDays: Number(w.absentDays || 0),
+          earnedBase,
+          otHours: +Number(w.totalOvertimeHours || 0).toFixed(2),
+          otAmt,
+          bonusAmt,
+          dedAmt,
+          netToDate
+        };
+      });
+    const totDays = workerEntRows.reduce((s, w) => s + w.daysWorked, 0);
+    const totBase = +workerEntRows.reduce((s, w) => s + w.earnedBase, 0).toFixed(2);
+    const totOtHours = +workerEntRows.reduce((s, w) => s + w.otHours, 0).toFixed(2);
+    const totOtAmt = +workerEntRows.reduce((s, w) => s + w.otAmt, 0).toFixed(2);
+    const totBonus = +workerEntRows.reduce((s, w) => s + w.bonusAmt, 0).toFixed(2);
+    const totDed = +workerEntRows.reduce((s, w) => s + w.dedAmt, 0).toFixed(2);
+    const totNetToDate = +workerEntRows.reduce((s, w) => s + w.netToDate, 0).toFixed(2);
+
     return wrapSection(
-      '💼 القسم 5: عهدة المدير الإداري + مبيعات الهوالك + قروض العمال + آخر التايم شيت',
-      `صافي عهدة المدير الإداري الآن: ${fmtMoney(adm.currentCustodyBalance || 0)} | مبيعات الهوالك الجارية: ${fmtMoney(adm.unsettledScrapSalesEgp || 0)} | متبقي قروض العمال: ${fmtMoney(ctx.followup.totalLoansRemaining)}`,
+      '💼 القسم 5: عهدة المدير الإداري + مستحقات العمال من أول الشهر حتى اليوم + قروض العمال',
+      `صافي عهدة الإداري: ${fmtMoney(adm.currentCustodyBalance || 0)} | إجمالي مستحقات العمال (${monthStart} ⬅ ${todayStr()}): ${fmtMoney(totNetToDate)} | قروض العمال: ${fmtMoney(ctx.followup.totalLoansRemaining)}`,
       `
+        <h3>👷 كشف مستحقات العمال التراكمية من أول الشهر (${monthStart}) حتى تاريخ النسخة (${todayStr()}) — (${workerEntRows.length} عامل):</h3>
+        <table class="pdf-report-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>اسم العامل</th>
+              <th>الوظيفة</th>
+              <th>أيام الحضور</th>
+              <th>أجر الأيام (+)</th>
+              <th>الإضافي (س / ج.م)</th>
+              <th>حوافز (+)</th>
+              <th>خصومات / منصرف (−)</th>
+              <th>صافي المستحق حتى اليوم</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${workerEntRows.map((w, idx) => `
+              <tr>
+                <td>${idx + 1}</td>
+                <td style="text-align:right;"><strong>${w.name}</strong></td>
+                <td>${w.jobTitle}</td>
+                <td><strong>${fmtNum(w.daysWorked, 0)}</strong>${w.absentDays > 0 ? ` <small style="color:#dc2626;">(غياب ${w.absentDays})</small>` : ''}</td>
+                <td>${fmtMoney(w.earnedBase)}</td>
+                <td>${w.otHours > 0 || w.otAmt > 0 ? `${fmtNum(w.otHours, 1)} س / ${fmtMoney(w.otAmt)}` : '—'}</td>
+                <td>${w.bonusAmt > 0 ? fmtMoney(w.bonusAmt) : '—'}</td>
+                <td style="color:#dc2626;">${w.dedAmt > 0 ? `− ${fmtMoney(w.dedAmt)}` : '—'}</td>
+                <td style="font-weight:900;color:#047857;background:#f0fdf4;">${fmtMoney(w.netToDate)}</td>
+              </tr>
+            `).join('') || '<tr><td colspan="9">لا توجد مستحقات عمال مسجلة من أول هذا الشهر حتى الآن</td></tr>'}
+          </tbody>
+          ${workerEntRows.length > 0 ? `
+            <tfoot>
+              <tr style="background:#dcfce7;font-weight:900;">
+                <td colspan="3" style="text-align:center;">الإجمالي (${workerEntRows.length} عامل)</td>
+                <td>${fmtNum(totDays, 0)} يوم</td>
+                <td>${fmtMoney(totBase)}</td>
+                <td>${fmtNum(totOtHours, 1)} س / ${fmtMoney(totOtAmt)}</td>
+                <td>${fmtMoney(totBonus)}</td>
+                <td style="color:#dc2626;">− ${fmtMoney(totDed)}</td>
+                <td style="color:#065f46;font-size:11px;">${fmtMoney(totNetToDate)}</td>
+              </tr>
+            </tfoot>
+          ` : ''}
+        </table>
+
+        <h3>💼 حركات عهدة المدير الإداري والهوالك المفتوحة (${txs.length} حركة — الصافي الآن: ${fmtMoney(adm.currentCustodyBalance || 0)}):</h3>
         <table class="pdf-report-table">
           <thead><tr><th>التاريخ</th><th>النوع / البند</th><th>البيان</th><th>وارد / هوالك (+)</th><th>منصرف (−)</th><th>بواسطة</th></tr></thead>
           <tbody>
@@ -425,24 +501,6 @@ function buildMasterBackupSectionHtml(sectionKey, ctx) {
             <thead><tr><th>العامل</th><th>إجمالي القرض</th><th>المسدد</th><th>المتبقي عليه</th></tr></thead>
             <tbody>
               ${loans.map(l => `<tr><td style="text-align:right;"><strong>${l.workerName}</strong></td><td>${fmtMoney(l.totalLoaned)}</td><td>${fmtMoney(l.totalRepaid)}</td><td><strong>${fmtMoney(l.remaining)}</strong></td></tr>`).join('')}
-            </tbody>
-          </table>
-        ` : ''}
-
-        ${recentTs.length > 0 ? `
-          <h3>🕒 آخر قيود التايم شيت وحضور العمال (${recentTs.length} قيد حديث):</h3>
-          <table class="pdf-report-table">
-            <thead><tr><th>التاريخ</th><th>العامل</th><th>الحالة</th><th>ساعات / إضافي</th><th>إجمالي الأجر</th></tr></thead>
-            <tbody>
-              ${recentTs.map(e => `
-                <tr>
-                  <td>${e.date || '—'}</td>
-                  <td style="text-align:right;">${e.workerName || '—'}</td>
-                  <td>${e.status || 'حاضر'}</td>
-                  <td>${e.overtimeHours ? `+${e.overtimeHours} س` : 'عادي'}</td>
-                  <td><strong>${fmtMoney(e.totalWage || e.dailyWage || 0)}</strong></td>
-                </tr>
-              `).join('')}
             </tbody>
           </table>
         ` : ''}
@@ -689,8 +747,8 @@ function collectUnifiedMasterBackupContext() {
     ? computePartnerCustodyMetrics('wahdan', 'unsettled')
     : { initialOpeningBalance: 0, openingBalance: 0, totalIn: 0, totalOut: 0, closingBalance: 0, liveBalance: 0, rows: [], allSettlements: [] };
   const adminCustody = typeof computeAdminCustodyAndTimesheetMetrics === 'function'
-    ? computeAdminCustodyAndTimesheetMetrics('', 'unsettled')
-    : { currentCustodyBalance: 0, unsettledScrapSalesEgp: 0, unsettledTxs: [] };
+    ? computeAdminCustodyAndTimesheetMetrics(todayStr().slice(0, 7), 'unsettled')
+    : { currentCustodyBalance: 0, unsettledScrapSalesEgp: 0, unsettledTxs: [], workerSummaries: [] };
   const breakEven = typeof computeAccountsManagerAndBreakEvenMetrics === 'function'
     ? computeAccountsManagerAndBreakEvenMetrics(todayStr().slice(0, 7))
     : { monthStr: todayStr().slice(0, 7), grossMonthlyExpenses: 0, scrapAndFirewoodDeducted: 0, netMonthlyExpensesAfterScrap: 0, operatedLogsM3: 0, cfg: {} };
