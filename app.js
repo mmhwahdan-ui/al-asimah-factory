@@ -22353,171 +22353,62 @@ function sanitizePrintJobTitle(rawTitle) {
 
 function triggerCleanDirectPrint() {
   try {
-    const contentEl = document.getElementById('print-document-content');
-    const rawHtml = (contentEl && contentEl.innerHTML.trim()) ? contentEl.innerHTML : (_lastPrintDocumentHtml || '');
-    if (!rawHtml) {
-      window.focus();
-      window.print();
-      return;
-    }
-
-    const isLand = Boolean(_lastPrintLandscape);
-    const safeTitle = sanitizePrintJobTitle(_lastPrintDocumentTitle || 'تقرير مصنع العاصمة');
-
-    // Remove previous print iframe if any
+    // v163: NEVER print via a 0x0 opacity:0 hidden iframe (Chromium collapses hidden iframes
+    // to blank/disappearing pages when switching from "Save as PDF" to a physical printer!).
+    // Instead, print the real visible top-level #print-area document directly via window.print().
     const prevIframe = document.getElementById('direct-print-iframe');
     if (prevIframe) {
       try { prevIframe.remove(); } catch (_) {}
     }
 
-    const iframe = document.createElement('iframe');
-    iframe.id = 'direct-print-iframe';
-    iframe.setAttribute('aria-hidden', 'true');
-    iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;opacity:0;pointer-events:none;z-index:-1;';
-    document.body.appendChild(iframe);
+    const isLand = Boolean(_lastPrintLandscape);
+    const safeTitle = sanitizePrintJobTitle(_lastPrintDocumentTitle || 'تقرير مصنع العاصمة');
 
-    const iDoc = iframe.contentDocument || (iframe.contentWindow && iframe.contentWindow.document);
-    if (!iDoc || !iframe.contentWindow) {
-      window.focus();
-      window.print();
-      return;
+    // Apply clean dynamic @page orientation directly in <head> so physical printers respect portrait/landscape
+    let dynPageStyle = document.getElementById('al-asimah-dynamic-page-style');
+    if (!dynPageStyle) {
+      dynPageStyle = document.createElement('style');
+      dynPageStyle.id = 'al-asimah-dynamic-page-style';
+      document.head.appendChild(dynPageStyle);
+    }
+    dynPageStyle.textContent = `@page { size: ${isLand ? 'A4 landscape' : 'A4 portrait'}; margin: 6mm; }`;
+
+    // Ensure top-level print area is active and visible
+    const printEl = document.getElementById('print-area');
+    if (printEl) {
+      if (document.body && document.body.classList) {
+        document.body.classList.add('is-printing-mode');
+      }
+      printEl.style.display = 'block';
     }
 
-    const cleanPrintHtml = `<!DOCTYPE html>
-<html lang="ar" dir="rtl">
-<head>
-  <meta charset="UTF-8" />
-  <title>${safeTitle.replace(/[<>&"]/g, '')}</title>
-  <style>
-    @page {
-      size: ${isLand ? 'A4 landscape' : 'A4 portrait'};
-      margin: 6mm;
-    }
-    * {
-      box-sizing: border-box;
-      font-family: 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif;
-      letter-spacing: normal !important;
-      word-spacing: normal !important;
-      overflow-wrap: normal !important;
-      word-wrap: normal !important;
-      word-break: normal !important;
-      -webkit-print-color-adjust: exact !important;
-      print-color-adjust: exact !important;
-    }
-    html, body {
-      display: block !important;
-      background: #ffffff !important;
-      color: #000000 !important;
-      margin: 0 !important;
-      padding: 0 !important;
-      width: 100% !important;
-      height: auto !important;
-      min-height: 0 !important;
-      overflow: visible !important;
-      direction: rtl !important;
-      text-align: right !important;
-    }
-    .no-print-bar { display: none !important; }
-    .pdf-report-wrap {
-      border: 1.5px solid #0f172a;
-      border-radius: 6px;
-      padding: 6px 9px;
-      direction: rtl;
-      color: #0f172a;
-      background: #ffffff;
-      width: 100%;
-      max-width: 100%;
-      margin: 0 auto !important;
-    }
-    .pdf-report-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      border-bottom: 2px solid #0f172a;
-      padding-bottom: 4px;
-      margin-bottom: 5px;
-    }
-    .pdf-report-wrap h2, .pdf-report-wrap h3, .pdf-report-wrap h4 {
-      margin: 7px 0 4px 0 !important;
-      font-size: 12px;
-      page-break-after: avoid !important;
-      break-after: avoid !important;
-    }
-    table {
-      width: 100% !important;
-      border-collapse: collapse !important;
-      page-break-inside: auto;
-      break-inside: auto;
-    }
-    thead { display: table-header-group !important; }
-    tfoot { display: table-footer-group !important; }
-    tr {
-      page-break-inside: avoid !important;
-      break-inside: avoid !important;
-      page-break-after: auto;
-    }
-    .pdf-report-table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 10px;
-      margin-bottom: 5px;
-    }
-    .pdf-report-table th, .pdf-report-table td {
-      border: 1px solid #334155;
-      padding: 2.5px 4.5px;
-      text-align: center;
-      vertical-align: middle;
-      line-height: 1.2;
-    }
-    .pdf-report-table th {
-      background: #e2e8f0;
-      font-weight: 800;
-      color: #0f172a;
-    }
-    .pdf-report-footer {
-      display: flex;
-      justify-content: space-between;
-      margin-top: 6px;
-      padding-top: 5px;
-      border-top: 1px dashed #64748b;
-      font-size: 10px;
-      font-weight: 700;
-      page-break-inside: avoid;
-      break-inside: avoid;
-    }
-    img { max-width: 100%; }
-  </style>
-</head>
-<body>${rawHtml}</body>
-</html>`;
+    const origTitle = document.title;
+    try { document.title = safeTitle; } catch (_) {}
+    const restoreTitleOnce = () => {
+      try { document.title = origTitle; } catch (_) {}
+    };
+    try {
+      window.addEventListener('afterprint', restoreTitleOnce, { once: true });
+    } catch (_) {}
 
-    iDoc.open();
-    iDoc.write(cleanPrintHtml);
-    iDoc.close();
-
-    const executeIframePrint = () => {
+    const executeTopLevelPrint = () => {
       try {
-        const win = iframe.contentWindow;
-        if (!win) return;
-        const origTitle = document.title;
-        try { document.title = safeTitle; } catch (_) {}
-        win.focus();
-        win.print();
-        setTimeout(() => {
-          try { document.title = origTitle; } catch (_) {}
-        }, 1200);
+        if (typeof window.scrollTo === 'function') window.scrollTo(0, 0);
+        window.focus();
+        window.print();
       } catch (_) {
-        try { window.focus(); window.print(); } catch (__) {}
+        restoreTitleOnce();
       }
     };
 
-    const imgs = Array.from(iDoc.querySelectorAll('img'));
+    const contentEl = document.getElementById('print-document-content') || printEl;
+    const imgs = contentEl ? Array.from(contentEl.querySelectorAll('img')) : [];
     if (imgs.length > 0) {
-      let printed = false;
-      const fireOnce = () => {
-        if (printed) return;
-        printed = true;
-        setTimeout(executeIframePrint, 60);
+      let fired = false;
+      const runOnce = () => {
+        if (fired) return;
+        fired = true;
+        requestAnimationFrame(() => setTimeout(executeTopLevelPrint, 50));
       };
       Promise.all(imgs.map(img => {
         if (img.complete) return Promise.resolve();
@@ -22525,10 +22416,10 @@ function triggerCleanDirectPrint() {
           img.addEventListener('load', r, { once: true });
           img.addEventListener('error', r, { once: true });
         });
-      })).then(fireOnce);
-      setTimeout(fireOnce, 600);
+      })).then(runOnce);
+      setTimeout(runOnce, 500);
     } else {
-      setTimeout(executeIframePrint, 60);
+      requestAnimationFrame(() => setTimeout(executeTopLevelPrint, 40));
     }
   } catch (_) {
     try { window.focus(); window.print(); } catch (__) {}
@@ -22549,7 +22440,7 @@ async function openGeneratedPdfForDirectPrint(btnEl = null) {
       if (!w) {
         triggerBlobDownload(res.blob, res.safeName);
       }
-      setTimeout(() => { try { URL.revokeObjectURL(pdfUrl); } catch (_) {} }, 120000);
+      setTimeout(() => { try { URL.revokeObjectURL(pdfUrl); } catch (_) {} }, 600000);
     } else {
       triggerCleanDirectPrint();
     }
@@ -22615,9 +22506,9 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=162', window.location.href);
+  const urlObj = new URL('./print.html?v=163', window.location.href);
   urlObj.searchParams.set('job', jobId);
-  urlObj.searchParams.set('v', '140');
+  urlObj.searchParams.set('v', '163');
   if (landscape) urlObj.searchParams.set('l', '1');
   if (extraOptions && extraOptions.orderId) {
     urlObj.searchParams.set('orderId', extraOptions.orderId);
@@ -22712,18 +22603,19 @@ function openUniversalPrintDocument(docHtml, docTitle = 'طباعة مستند �
         }
         #app, body.is-printing-mode #app,
         #modal-root, body.is-printing-mode #modal-root,
-        .live-alert-banner, .floating-chat-fab, .floating-smart-dock, .no-print-bar, #direct-print-iframe {
+        .live-alert-banner, .floating-chat-fab, .floating-smart-dock, .no-print-bar, #al-asimah-toast-container {
           display: none !important;
         }
         #print-area, body.is-printing-mode #print-area, #print-area * {
           visibility: visible !important;
           opacity: 1 !important;
         }
-        #print-area, body.is-printing-mode #print-area {
+        #print-area, body.is-printing-mode #print-area, #print-document-content {
           display: block !important;
           position: static !important;
           z-index: auto !important;
           width: 100% !important;
+          max-width: none !important;
           height: auto !important;
           min-height: 0 !important;
           max-height: none !important;
