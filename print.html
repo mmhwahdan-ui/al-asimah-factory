@@ -10,7 +10,7 @@
   <link rel="icon" type="image/svg+xml" href="./icons/logo.svg" />
   <link rel="stylesheet" media="all" href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap" />
   <style id="page-orientation-style">
-    @page { size: A4 portrait; margin: 6mm; }
+    @page { margin: 5mm; }
   </style>
   <style>
     * {
@@ -114,7 +114,46 @@
       page-break-inside: avoid;
       break-inside: avoid;
     }
+    #al-asimah-raster-print-sheet {
+      display: none;
+    }
     @media print {
+      body.raster-print-active .no-print-bar,
+      body.raster-print-active #print-loading-indicator,
+      body.raster-print-active #standalone-print-body {
+        display: none !important;
+      }
+      body.raster-print-active,
+      html[dir="ltr"] body.raster-print-active {
+        display: block !important;
+        direction: ltr !important;
+        text-align: center !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        background: #ffffff !important;
+        width: 100% !important;
+        height: auto !important;
+        overflow: visible !important;
+      }
+      body.raster-print-active #al-asimah-raster-print-sheet {
+        display: block !important;
+        visibility: visible !important;
+        opacity: 1 !important;
+        position: static !important;
+        direction: ltr !important;
+        width: 100% !important;
+        max-width: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #ffffff !important;
+      }
+      body.raster-print-active #al-asimah-raster-print-sheet img {
+        display: block !important;
+        visibility: visible !important;
+        opacity: 1 !important;
+        max-width: 100% !important;
+        margin: 0 auto !important;
+      }
       html, body {
         display: block !important;
         padding: 0 !important;
@@ -363,49 +402,151 @@
       return cleaned || 'Al-Asimah-Factory-Report';
     }
 
-    function triggerBrowserPrintNow() {
-      try {
-        // v163: Print the real top-level print.html document directly (NO 0x0 hidden iframe!).
-        // Hidden iframes collapse to blank pages in Chrome/Edge/Android when switching from "Save as PDF" to a physical printer.
-        const prevIframe = document.getElementById('standalone-direct-print-iframe');
-        if (prevIframe) {
-          try { prevIframe.remove(); } catch (_) {}
+    function sliceStandaloneCanvasToRasterPageUrls(centeredCanvas, containerEl, isLandscape = false) {
+      if (!centeredCanvas || !centeredCanvas.width || !centeredCanvas.height) return [];
+      const pageW = isLandscape ? 297 : 210;
+      const pageH = isLandscape ? 210 : 297;
+      const marginMm = 5;
+      const availW = pageW - marginMm * 2;
+      const availH = pageH - marginMm * 2;
+      const isSinglePageStmt = Boolean(containerEl && containerEl.querySelector('[data-single-page-statement="1"]'));
+      const explicitBreaksCount = containerEl ? containerEl.querySelectorAll('.html2pdf__page-break').length : 0;
+      const imgW = centeredCanvas.width;
+      const imgH = centeredCanvas.height;
+      const pageMaxSourceH = Math.floor(imgW * (availH / availW));
+      if (isSinglePageStmt || (explicitBreaksCount === 0 && imgH <= pageMaxSourceH * 1.15)) {
+        return [centeredCanvas.toDataURL('image/png')];
+      }
+      const urls = [];
+      let curY = 0;
+      const ctx = centeredCanvas.getContext('2d');
+      while (curY < imgH - 8) {
+        let sliceH = Math.min(pageMaxSourceH, imgH - curY);
+        if (curY + sliceH < imgH && ctx) {
+          const searchRange = Math.min(80, Math.floor(sliceH * 0.15));
+          const scanStart = Math.max(curY + 40, curY + sliceH - searchRange);
+          const strip = ctx.getImageData(0, scanStart, imgW, curY + sliceH - scanStart).data;
+          const rowsCount = curY + sliceH - scanStart;
+          for (let r = rowsCount - 1; r >= 0; r--) {
+            let rowIsCleanWhite = true;
+            const rOff = r * imgW * 4;
+            for (let x = 40; x < imgW - 40; x += 4) {
+              const i = rOff + x * 4;
+              if (strip[i] < 245 || strip[i + 1] < 245 || strip[i + 2] < 245) {
+                rowIsCleanWhite = false;
+                break;
+              }
+            }
+            if (rowIsCleanWhite) {
+              sliceH = (scanStart + r) - curY;
+              break;
+            }
+          }
         }
+        const sliceCanvas = document.createElement('canvas');
+        sliceCanvas.width = imgW;
+        sliceCanvas.height = sliceH;
+        const sCtx = sliceCanvas.getContext('2d');
+        if (sCtx) {
+          sCtx.fillStyle = '#ffffff';
+          sCtx.fillRect(0, 0, imgW, sliceH);
+          sCtx.drawImage(centeredCanvas, 0, curY, imgW, sliceH, 0, 0, imgW, sliceH);
+        }
+        urls.push(sliceCanvas.toDataURL('image/png'));
+        curY += sliceH;
+      }
+      return urls;
+    }
+
+    async function triggerBrowserPrintNow() {
+      const savedHtmlDir = document.documentElement ? (document.documentElement.getAttribute('dir') || 'rtl') : 'rtl';
+      const savedBodyDir = document.body ? (document.body.getAttribute('dir') || 'rtl') : 'rtl';
+      let cleaned = false;
+      const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        try { const s = document.getElementById('al-asimah-raster-print-sheet'); if (s) s.remove(); } catch (_) {}
+        try {
+          if (document.body) {
+            document.body.classList.remove('raster-print-active');
+            document.body.setAttribute('dir', savedBodyDir);
+            document.body.style.removeProperty('direction');
+          }
+          if (document.documentElement) {
+            document.documentElement.setAttribute('dir', savedHtmlDir);
+            document.documentElement.style.removeProperty('direction');
+          }
+        } catch (_) {}
+      };
+      try {
+        const prevIframe = document.getElementById('standalone-direct-print-iframe');
+        if (prevIframe) { try { prevIframe.remove(); } catch (_) {} }
+        const oldSheet = document.getElementById('al-asimah-raster-print-sheet');
+        if (oldSheet) { try { oldSheet.remove(); } catch (_) {} }
+
         const safeTitle = sanitizeStandalonePrintTitle(_currentDocTitle || document.title);
         document.title = safeTitle;
 
+        const isLand = Boolean(window._isLandscapeDoc);
         const styleEl = document.getElementById('page-orientation-style');
         if (styleEl) {
-          const isLand = Boolean(window._isLandscapeDoc);
-          styleEl.textContent = `@page { size: ${isLand ? 'A4 landscape' : 'A4 portrait'}; margin: 6mm; }`;
+          styleEl.textContent = isLand ? '@page { size: landscape; margin: 5mm; }' : '@page { margin: 5mm; }';
         }
-
-        const doPrint = () => {
-          try {
-            if (typeof window.scrollTo === 'function') window.scrollTo(0, 0);
-            window.focus();
-            window.print();
-          } catch (_) {}
-        };
 
         const container = document.getElementById('standalone-print-body');
-        const imgs = container ? Array.from(container.querySelectorAll('img')) : [];
-        if (imgs.length > 0) {
-          let fired = false;
-          const runOnce = () => {
-            if (fired) return;
-            fired = true;
-            requestAnimationFrame(() => setTimeout(doPrint, 50));
-          };
-          Promise.all(imgs.map(img => img.complete ? Promise.resolve() : new Promise(r => {
-            img.addEventListener('load', r, { once: true });
-            img.addEventListener('error', r, { once: true });
-          }))).then(runOnce);
-          setTimeout(runOnce, 500);
-        } else {
-          requestAnimationFrame(() => setTimeout(doPrint, 40));
+        let pageUrls = [];
+        if (container && container.innerHTML.trim() && typeof captureStandaloneElementToCenteredCanvas === 'function') {
+          try {
+            const canvas = await captureStandaloneElementToCenteredCanvas();
+            if (canvas) pageUrls = sliceStandaloneCanvasToRasterPageUrls(canvas, container, isLand);
+          } catch (_) {
+            pageUrls = [];
+          }
         }
+
+        if (pageUrls.length > 0) {
+          const sheet = document.createElement('div');
+          sheet.id = 'al-asimah-raster-print-sheet';
+          sheet.setAttribute('dir', 'ltr');
+          const maxH = isLand ? '192mm' : '272mm';
+          sheet.innerHTML = pageUrls.map((src, idx) => `
+            <div class="raster-print-page" style="display:block;width:100%;margin:0 auto;padding:0;text-align:center;background:#ffffff;${idx < pageUrls.length - 1 ? 'page-break-after:always;break-after:page;' : 'page-break-after:auto;break-after:auto;'}">
+              <img src="${src}" alt="Page ${idx + 1}" style="display:block;width:100%;max-width:100%;max-height:${maxH};height:auto;margin:0 auto;object-fit:contain;" />
+            </div>
+          `).join('');
+          document.body.appendChild(sheet);
+          const imgs = Array.from(sheet.querySelectorAll('img'));
+          await Promise.race([
+            Promise.all(imgs.map(im => (im.decode ? im.decode().catch(() => {}) : Promise.resolve()))),
+            new Promise(res => setTimeout(res, 600))
+          ]);
+          if (document.documentElement) {
+            document.documentElement.setAttribute('dir', 'ltr');
+            document.documentElement.style.setProperty('direction', 'ltr', 'important');
+          }
+          if (document.body) {
+            document.body.setAttribute('dir', 'ltr');
+            document.body.style.setProperty('direction', 'ltr', 'important');
+            document.body.classList.add('raster-print-active');
+          }
+        } else {
+          if (document.documentElement) {
+            document.documentElement.setAttribute('dir', 'ltr');
+            document.documentElement.style.setProperty('direction', 'ltr', 'important');
+          }
+          if (document.body) {
+            document.body.setAttribute('dir', 'ltr');
+            document.body.style.setProperty('direction', 'ltr', 'important');
+          }
+        }
+
+        try { window.addEventListener('afterprint', cleanup, { once: true }); } catch (_) {}
+        if (typeof window.scrollTo === 'function') window.scrollTo(0, 0);
+        await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(res, 60))));
+        window.focus();
+        window.print();
       } catch (e) {
+        cleanup();
         try { window.focus(); window.print(); } catch (_) {}
       }
     }
@@ -1099,7 +1240,7 @@
 
       const styleEl = document.getElementById('page-orientation-style');
       if (styleEl) {
-        styleEl.textContent = `@page { size: ${landscape ? 'A4 landscape' : 'A4 portrait'}; margin: 6mm; }`;
+        styleEl.textContent = landscape ? '@page { size: landscape; margin: 5mm; }' : '@page { margin: 5mm; }';
       }
 
       const loadingEl = document.getElementById('print-loading-indicator');

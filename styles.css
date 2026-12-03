@@ -1041,7 +1041,54 @@ body.is-printing-mode #print-area {
   padding: 16px !important;
 }
 
+/* High-DPI LTR Raster Print Sheet (guarantees physical printers like Ricoh/HP/Canon never print blank!) */
+#al-asimah-raster-print-sheet {
+  display: none;
+}
+
 @media print {
+  body.raster-print-active #app,
+  body.raster-print-active #modal-root,
+  body.raster-print-active #print-area,
+  body.raster-print-active .no-print-bar,
+  body.raster-print-active .live-alert-banner,
+  body.raster-print-active .floating-chat-fab,
+  body.raster-print-active .floating-smart-dock,
+  body.raster-print-active #al-asimah-toast-container {
+    display: none !important;
+  }
+  body.raster-print-active,
+  html[dir="ltr"] body.raster-print-active {
+    display: block !important;
+    direction: ltr !important;
+    text-align: center !important;
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
+  body.raster-print-active #al-asimah-raster-print-sheet {
+    display: block !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    position: static !important;
+    direction: ltr !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+  body.raster-print-active #al-asimah-raster-print-sheet img {
+    display: block !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    max-width: 100% !important;
+    margin: 0 auto !important;
+  }
   html, body, body.is-printing-mode {
     background: #ffffff !important;
     color: #000000 !important;

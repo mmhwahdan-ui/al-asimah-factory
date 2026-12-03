@@ -22351,77 +22351,195 @@ function sanitizePrintJobTitle(rawTitle) {
   return cleaned || 'Al-Asimah-Factory-Report';
 }
 
-function triggerCleanDirectPrint() {
-  try {
-    // v163: NEVER print via a 0x0 opacity:0 hidden iframe (Chromium collapses hidden iframes
-    // to blank/disappearing pages when switching from "Save as PDF" to a physical printer!).
-    // Instead, print the real visible top-level #print-area document directly via window.print().
-    const prevIframe = document.getElementById('direct-print-iframe');
-    if (prevIframe) {
-      try { prevIframe.remove(); } catch (_) {}
+function sliceCanvasToRasterPrintPageUrls(centeredCanvas, contentEl, isLandscape = false) {
+  if (!centeredCanvas || !centeredCanvas.width || !centeredCanvas.height) return [];
+  const pageW = isLandscape ? 297 : 210;
+  const pageH = isLandscape ? 210 : 297;
+  const marginMm = 5;
+  const availW = pageW - marginMm * 2;
+  const availH = pageH - marginMm * 2;
+
+  const isSinglePageStmt = Boolean(contentEl && contentEl.querySelector('[data-single-page-statement="1"]'));
+  const explicitBreaksCount = contentEl ? contentEl.querySelectorAll('.html2pdf__page-break').length : 0;
+  const imgW = centeredCanvas.width;
+  const imgH = centeredCanvas.height;
+  const pageMaxSourceH = Math.floor(imgW * (availH / availW));
+
+  if (isSinglePageStmt || (explicitBreaksCount === 0 && imgH <= pageMaxSourceH * 1.15)) {
+    return [centeredCanvas.toDataURL('image/png')];
+  }
+
+  const urls = [];
+  let curY = 0;
+  const ctx = centeredCanvas.getContext('2d');
+  while (curY < imgH - 8) {
+    let sliceH = Math.min(pageMaxSourceH, imgH - curY);
+    if (curY + sliceH < imgH && ctx) {
+      const searchRange = Math.min(80, Math.floor(sliceH * 0.15));
+      const scanStart = Math.max(curY + 40, curY + sliceH - searchRange);
+      const strip = ctx.getImageData(0, scanStart, imgW, curY + sliceH - scanStart).data;
+      const rowsCount = curY + sliceH - scanStart;
+      for (let r = rowsCount - 1; r >= 0; r--) {
+        let rowIsCleanWhite = true;
+        const rOff = r * imgW * 4;
+        for (let x = 40; x < imgW - 40; x += 4) {
+          const i = rOff + x * 4;
+          if (strip[i] < 245 || strip[i + 1] < 245 || strip[i + 2] < 245) {
+            rowIsCleanWhite = false;
+            break;
+          }
+        }
+        if (rowIsCleanWhite) {
+          sliceH = (scanStart + r) - curY;
+          break;
+        }
+      }
     }
+    const sliceCanvas = document.createElement('canvas');
+    sliceCanvas.width = imgW;
+    sliceCanvas.height = sliceH;
+    const sCtx = sliceCanvas.getContext('2d');
+    if (sCtx) {
+      sCtx.fillStyle = '#ffffff';
+      sCtx.fillRect(0, 0, imgW, sliceH);
+      sCtx.drawImage(centeredCanvas, 0, curY, imgW, sliceH, 0, 0, imgW, sliceH);
+    }
+    urls.push(sliceCanvas.toDataURL('image/png'));
+    curY += sliceH;
+  }
+  return urls;
+}
+
+async function triggerCleanDirectPrint(btnEl = null) {
+  const oldBtnHtml = btnEl ? btnEl.innerHTML : '';
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.innerHTML = '⏳ جاري تجهيز الطباعة...';
+  }
+  const origTitle = document.title;
+  const savedHtmlDir = document.documentElement ? (document.documentElement.getAttribute('dir') || 'rtl') : 'rtl';
+  const savedBodyDir = document.body ? (document.body.getAttribute('dir') || 'rtl') : 'rtl';
+  let cleanedUp = false;
+
+  const cleanupAfterPrint = () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    try { document.title = origTitle; } catch (_) {}
+    try {
+      const sheet = document.getElementById('al-asimah-raster-print-sheet');
+      if (sheet) sheet.remove();
+    } catch (_) {}
+    try {
+      if (document.body) {
+        document.body.classList.remove('raster-print-active');
+        document.body.setAttribute('dir', savedBodyDir);
+        document.body.style.removeProperty('direction');
+      }
+      if (document.documentElement) {
+        document.documentElement.setAttribute('dir', savedHtmlDir);
+        document.documentElement.style.removeProperty('direction');
+      }
+    } catch (_) {}
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.innerHTML = oldBtnHtml;
+    }
+  };
+
+  try {
+    // v164: Physical Windows printers (RICOH MP C307, HP, Canon, Epson...) blank out in Chrome
+    // when printing live <html dir="rtl"> CSS grids/flexboxes/webfonts after switching from "Save as PDF".
+    // Fix: Rasterize the report into crisp high-DPI PNG page images inside an LTR-only print sheet!
+    const prevIframe = document.getElementById('direct-print-iframe');
+    if (prevIframe) { try { prevIframe.remove(); } catch (_) {} }
+    const oldSheet = document.getElementById('al-asimah-raster-print-sheet');
+    if (oldSheet) { try { oldSheet.remove(); } catch (_) {} }
 
     const isLand = Boolean(_lastPrintLandscape);
     const safeTitle = sanitizePrintJobTitle(_lastPrintDocumentTitle || 'تقرير مصنع العاصمة');
 
-    // Apply clean dynamic @page orientation directly in <head> so physical printers respect portrait/landscape
     let dynPageStyle = document.getElementById('al-asimah-dynamic-page-style');
     if (!dynPageStyle) {
       dynPageStyle = document.createElement('style');
       dynPageStyle.id = 'al-asimah-dynamic-page-style';
       document.head.appendChild(dynPageStyle);
     }
-    dynPageStyle.textContent = `@page { size: ${isLand ? 'A4 landscape' : 'A4 portrait'}; margin: 6mm; }`;
+    // Avoid hardcoding 'A4 portrait' which can conflict with Letter/custom paper trays on Ricoh/HP drivers!
+    dynPageStyle.textContent = isLand
+      ? '@page { size: landscape; margin: 5mm; }'
+      : '@page { margin: 5mm; }';
 
-    // Ensure top-level print area is active and visible
-    const printEl = document.getElementById('print-area');
-    if (printEl) {
-      if (document.body && document.body.classList) {
+    const contentEl = document.getElementById('print-document-content');
+    let pageDataUrls = [];
+    if (contentEl && contentEl.innerHTML.trim() && typeof captureReportElementToCenteredCanvas === 'function') {
+      try {
+        const centeredCanvas = await captureReportElementToCenteredCanvas(contentEl, isLand);
+        if (centeredCanvas) {
+          pageDataUrls = sliceCanvasToRasterPrintPageUrls(centeredCanvas, contentEl, isLand);
+        }
+      } catch (_) {
+        pageDataUrls = [];
+      }
+    }
+
+    if (pageDataUrls.length > 0) {
+      const sheet = document.createElement('div');
+      sheet.id = 'al-asimah-raster-print-sheet';
+      sheet.setAttribute('dir', 'ltr');
+      const maxH = isLand ? '192mm' : '272mm';
+      sheet.innerHTML = pageDataUrls.map((src, idx) => `
+        <div class="raster-print-page" style="display:block;width:100%;margin:0 auto;padding:0;text-align:center;background:#ffffff;${idx < pageDataUrls.length - 1 ? 'page-break-after:always;break-after:page;' : 'page-break-after:auto;break-after:auto;'}">
+          <img src="${src}" alt="Page ${idx + 1}" style="display:block;width:100%;max-width:100%;max-height:${maxH};height:auto;margin:0 auto;object-fit:contain;" />
+        </div>
+      `).join('');
+      document.body.appendChild(sheet);
+
+      // Decode every raster page image before opening Chrome Print Preview
+      const sheetImgs = Array.from(sheet.querySelectorAll('img'));
+      await Promise.race([
+        Promise.all(sheetImgs.map(im => (im.decode ? im.decode().catch(() => {}) : Promise.resolve()))),
+        new Promise(res => setTimeout(res, 600))
+      ]);
+
+      // Switch root dir to LTR during print so Chrome physical-printer compositor NEVER shifts RTL content off-page!
+      if (document.documentElement) {
+        document.documentElement.setAttribute('dir', 'ltr');
+        document.documentElement.style.setProperty('direction', 'ltr', 'important');
+      }
+      if (document.body) {
+        document.body.setAttribute('dir', 'ltr');
+        document.body.style.setProperty('direction', 'ltr', 'important');
+        document.body.classList.add('raster-print-active');
+      }
+    } else {
+      // Fallback: even without rasterization, switch root to LTR while keeping inner report RTL
+      if (document.documentElement) {
+        document.documentElement.setAttribute('dir', 'ltr');
+        document.documentElement.style.setProperty('direction', 'ltr', 'important');
+      }
+      if (document.body) {
+        document.body.setAttribute('dir', 'ltr');
+        document.body.style.setProperty('direction', 'ltr', 'important');
         document.body.classList.add('is-printing-mode');
       }
-      printEl.style.display = 'block';
     }
 
-    const origTitle = document.title;
     try { document.title = safeTitle; } catch (_) {}
-    const restoreTitleOnce = () => {
-      try { document.title = origTitle; } catch (_) {}
-    };
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.innerHTML = oldBtnHtml;
+    }
+
     try {
-      window.addEventListener('afterprint', restoreTitleOnce, { once: true });
+      window.addEventListener('afterprint', cleanupAfterPrint, { once: true });
     } catch (_) {}
 
-    const executeTopLevelPrint = () => {
-      try {
-        if (typeof window.scrollTo === 'function') window.scrollTo(0, 0);
-        window.focus();
-        window.print();
-      } catch (_) {
-        restoreTitleOnce();
-      }
-    };
-
-    const contentEl = document.getElementById('print-document-content') || printEl;
-    const imgs = contentEl ? Array.from(contentEl.querySelectorAll('img')) : [];
-    if (imgs.length > 0) {
-      let fired = false;
-      const runOnce = () => {
-        if (fired) return;
-        fired = true;
-        requestAnimationFrame(() => setTimeout(executeTopLevelPrint, 50));
-      };
-      Promise.all(imgs.map(img => {
-        if (img.complete) return Promise.resolve();
-        return new Promise(r => {
-          img.addEventListener('load', r, { once: true });
-          img.addEventListener('error', r, { once: true });
-        });
-      })).then(runOnce);
-      setTimeout(runOnce, 500);
-    } else {
-      requestAnimationFrame(() => setTimeout(executeTopLevelPrint, 40));
-    }
+    if (typeof window.scrollTo === 'function') window.scrollTo(0, 0);
+    await new Promise(res => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(res, 60))));
+    window.focus();
+    window.print();
   } catch (_) {
+    cleanupAfterPrint();
     try { window.focus(); window.print(); } catch (__) {}
   }
 }
@@ -22506,9 +22624,9 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=163', window.location.href);
+  const urlObj = new URL('./print.html?v=164', window.location.href);
   urlObj.searchParams.set('job', jobId);
-  urlObj.searchParams.set('v', '163');
+  urlObj.searchParams.set('v', '164');
   if (landscape) urlObj.searchParams.set('l', '1');
   if (extraOptions && extraOptions.orderId) {
     urlObj.searchParams.set('orderId', extraOptions.orderId);
@@ -22564,7 +22682,7 @@ function openUniversalPrintDocument(docHtml, docTitle = 'طباعة مستند �
 
   printEl.innerHTML = `
     <style>
-      @page { size: ${landscape ? 'A4 landscape' : 'A4 portrait'}; margin: 5mm; }
+      ${landscape ? '@page { size: landscape; margin: 5mm; }' : '@page { margin: 5mm; }'}
       body.is-printing-mode {
         background: #ffffff !important;
         color: #000000 !important;
@@ -22726,7 +22844,7 @@ function openUniversalPrintDocument(docHtml, docTitle = 'طباعة مستند �
           ${getWhatsAppSvgIconHtml(20)}
           <span>📄 إرسال واتساب PDF</span>
         </button>
-        <button type="button" onclick="triggerCleanDirectPrint()" style="background:#10b981;color:#fff;border:none;padding:8px 16px;border-radius:8px;font-weight:800;font-size:13px;cursor:pointer;font-family:'Cairo',sans-serif;">
+        <button type="button" onclick="triggerCleanDirectPrint(this)" style="background:#10b981;color:#fff;border:none;padding:8px 16px;border-radius:8px;font-weight:800;font-size:13px;cursor:pointer;font-family:'Cairo',sans-serif;">
           🖨️ طباعة مباشرة على الطابعة
         </button>
         <button type="button" onclick="openGeneratedPdfForDirectPrint(this)" style="background:#0ea5e9;color:#fff;border:none;padding:8px 14px;border-radius:8px;font-weight:800;font-size:13px;cursor:pointer;font-family:'Cairo',sans-serif;" title="فتح ملف PDF قياسي جاهز للطباعة على أي طابعة بدون أخطاء">
