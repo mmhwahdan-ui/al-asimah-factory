@@ -182,7 +182,7 @@ function openCompanyBankAccountsModal(targetSelectId = '') {
               <th>العملة</th>
               <th>الفرع / الملاحظة</th>
               <th>الرصيد الافتتاحي</th>
-              ${isPartner ? '<th>حذف</th>' : ''}
+              ${isPartner ? '<th>إدارة الشركاء</th>' : ''}
             </tr>
           </thead>
           <tbody>
@@ -198,7 +198,10 @@ function openCompanyBankAccountsModal(targetSelectId = '') {
                 <td><strong>${fmtNum(a.openingBalance || 0, 2)} ${a.currency || 'EGP'}</strong></td>
                 ${isPartner ? `
                   <td>
-                    <button type="button" class="btn btn-sm btn-danger" style="padding:2px 7px;" onclick="deleteCompanyBankAccountByPartner('${a.id}', '${targetSelectId}')">👑🗑️</button>
+                    <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                      <button type="button" class="btn btn-sm btn-success" style="padding:2px 8px;font-weight:900;" onclick="openPartnerSetBankActualBalanceModal('${a.id}', true)" title="ضبط الرصيد الفعلي الحالي في هذا البنك">👑💰 ضبط الرصيد</button>
+                      <button type="button" class="btn btn-sm btn-danger" style="padding:2px 7px;" onclick="deleteCompanyBankAccountByPartner('${a.id}', '${targetSelectId}')">👑🗑️</button>
+                    </div>
                   </td>
                 ` : ''}
               </tr>
@@ -297,6 +300,147 @@ function deleteCompanyBankAccountByPartner(accId, targetSelectId = '') {
   saveState(`👑🗑️ حذف حساب بنكي من الدليل: ${acc.bankName} (${acc.accountNumber}) بواسطة ${currentUser?.name}`);
   openCompanyBankAccountsModal(targetSelectId);
   refreshAllBankAccountSelectDropdowns('', targetSelectId);
+}
+
+function closePartnerBankBalanceOverlay() {
+  const el = document.getElementById('partner-bank-balance-overlay');
+  if (el) el.remove();
+}
+
+function openPartnerSetBankActualBalanceModal(accId, returnToDirectory = false) {
+  if (!isFullAdmin(currentUser)) {
+    alert('⛔ صلاحية إدخال وضبط الرصيد الفعلي في البنوك حصرية لعبد المنعم ووهدان فقط.');
+    return;
+  }
+  const acc = getCompanyBankAccountById(accId);
+  if (!acc) return;
+  const led = computeIndependentFollowUpLedgers();
+  const sumObj = led.bankAccountsSummary.find(a => a.id === acc.id) || {
+    totalDeposits: 0, totalWithdrawals: 0, currentBalance: Number(acc.openingBalance || 0), txCount: 0
+  };
+  const netMovements = +(sumObj.totalDeposits - sumObj.totalWithdrawals).toFixed(2);
+  const curSymbol = acc.currency === 'USD' ? '$' : acc.currency === 'EUR' ? '€' : 'ج.م';
+
+  closePartnerBankBalanceOverlay();
+  const overlay = document.createElement('div');
+  overlay.id = 'partner-bank-balance-overlay';
+  overlay.className = 'modal-backdrop';
+  overlay.style.zIndex = '10085';
+  overlay.onclick = (ev) => {
+    if (ev.target === overlay) closePartnerBankBalanceOverlay();
+  };
+  overlay.innerHTML = `
+    <div class="modal-box" style="max-width:560px;">
+      <div class="card-header" style="border-bottom:2.5px solid #047857;padding-bottom:8px;margin-bottom:12px;">
+        <div>
+          <div class="card-title" style="color:#047857;font-size:1.05rem;">👑💰 ضبط الرصيد الفعلي — ${acc.bankName}</div>
+          <small style="color:var(--text-muted);font-weight:800;">🔢 رقم الحساب: ${acc.accountNumber} (${acc.currency || 'EGP'})</small>
+        </div>
+        <button type="button" class="btn btn-sm btn-outline" onclick="closePartnerBankBalanceOverlay()">✕</button>
+      </div>
+
+      <div style="background:var(--bg-elevated);border:1.5px solid var(--border-color);border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:0.84rem;">
+        <div>📊 الحركات المسجلة على هذا الحساب بالنظام: <strong>${sumObj.txCount} حركة</strong> (إيداعات: <strong style="color:#15803d;">+${fmtNum(sumObj.totalDeposits, 2)}</strong> | سحوبات/شيكات: <strong style="color:#b91c1c;">−${fmtNum(sumObj.totalWithdrawals, 2)}</strong>)</div>
+        <div style="margin-top:4px;">🏦 الرصيد الظاهر حالياً بالنظام: <strong style="color:#0f172a;font-size:0.98rem;">${fmtNum(sumObj.currentBalance, 2)} ${curSymbol}</strong></div>
+        ${acc.lastActualBalanceSetAt ? `<small style="display:block;margin-top:3px;color:#0f766e;">آخر مطابقة فعلية: ${fmtNum(acc.lastActualBalanceAmount || 0, 2)} ${curSymbol} بواسطة ${acc.lastActualBalanceSetBy || ''} (${String(acc.lastActualBalanceSetAt).slice(0, 10)})</small>` : ''}
+      </div>
+
+      <form onsubmit="submitPartnerSetBankActualBalanceForm(event, '${acc.id}', ${Boolean(returnToDirectory)})">
+        <div class="form-group" style="margin-bottom:10px;">
+          <label style="font-weight:900;color:#047857;">🎯 طريقة الضبط:</label>
+          <select id="pbb-mode" class="form-control" style="font-weight:900;border-color:#047857;" onchange="updatePartnerBankBalancePreview(${netMovements}, '${curSymbol}')">
+            <option value="actual_now" selected>✅ إدخال الرصيد الفعلي الموجود في البنك الآن (الأسهل والأدق)</option>
+            <option value="opening_only">🏁 إدخال الرصيد الافتتاحي فقط (قبل الحركات المسجلة بالنظام)</option>
+          </select>
+        </div>
+
+        <div class="form-group" style="margin-bottom:10px;">
+          <label style="font-weight:900;color:#047857;font-size:0.95rem;">💰 المبلغ (${curSymbol}) *</label>
+          <input id="pbb-amount" type="number" step="0.01" class="form-control" value="${sumObj.currentBalance}" required autofocus style="font-weight:900;font-size:1.15rem;border:2px solid #047857;" oninput="updatePartnerBankBalancePreview(${netMovements}, '${curSymbol}')" />
+        </div>
+
+        <div id="pbb-preview" style="background:rgba(4,120,87,0.09);border:1.5px solid #047857;border-radius:10px;padding:9px 12px;margin-bottom:14px;font-size:0.84rem;font-weight:800;color:#065f46;"></div>
+
+        <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <button type="button" class="btn btn-outline" onclick="closePartnerBankBalanceOverlay()">إلغاء</button>
+          <button type="submit" class="btn btn-success" style="font-weight:900;padding:8px 18px;">💾 اعتماد وحفظ الرصيد الفعلي</button>
+        </div>
+      </form>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+  updatePartnerBankBalancePreview(netMovements, curSymbol);
+  setTimeout(() => {
+    const inp = document.getElementById('pbb-amount');
+    if (inp) { inp.focus(); inp.select(); }
+  }, 50);
+}
+
+function updatePartnerBankBalancePreview(netMovements = 0, curSymbol = 'ج.م') {
+  const box = document.getElementById('pbb-preview');
+  if (!box) return;
+  const mode = document.getElementById('pbb-mode')?.value || 'actual_now';
+  const val = Number(document.getElementById('pbb-amount')?.value || 0);
+  if (mode === 'actual_now') {
+    const calcOpen = +(val - netMovements).toFixed(2);
+    box.innerHTML = `✅ سيظهر رصيد البنك الفعلي الآن: <strong>${fmtNum(val, 2)} ${curSymbol}</strong> (وسيُحسب الرصيد الافتتاحي المرحّل تلقائياً: ${fmtNum(calcOpen, 2)} ${curSymbol} لتتطابق كل الحركات التالية بدقة).`;
+  } else {
+    const calcNow = +(val + netMovements).toFixed(2);
+    box.innerHTML = `🏁 الرصيد الافتتاحي: <strong>${fmtNum(val, 2)} ${curSymbol}</strong> + صافي الحركات (${fmtNum(netMovements, 2)}) = الرصيد الحالي: <strong>${fmtNum(calcNow, 2)} ${curSymbol}</strong>.`;
+  }
+}
+
+function submitPartnerSetBankActualBalanceForm(e, accId, returnToDirectory = false) {
+  if (e && e.preventDefault) e.preventDefault();
+  if (!isFullAdmin(currentUser)) {
+    alert('⛔ هذه الصلاحية لعبد المنعم ووهدان فقط.');
+    return;
+  }
+  const acc = (state?.companyBankAccounts || []).find(a => a && a.id === accId);
+  if (!acc) return;
+
+  const mode = document.getElementById('pbb-mode')?.value || 'actual_now';
+  const inputVal = +Number(document.getElementById('pbb-amount')?.value || 0).toFixed(2);
+  if (isNaN(inputVal)) return;
+
+  const led = computeIndependentFollowUpLedgers();
+  const sumObj = led.bankAccountsSummary.find(a => a.id === acc.id) || { totalDeposits: 0, totalWithdrawals: 0 };
+  const netMovements = +(sumObj.totalDeposits - sumObj.totalWithdrawals).toFixed(2);
+  const now = getMonotonicIso();
+
+  let newOpening = inputVal;
+  let newActual = +(inputVal + netMovements).toFixed(2);
+  if (mode === 'actual_now') {
+    newActual = inputVal;
+    newOpening = +(inputVal - netMovements).toFixed(2);
+  }
+
+  acc.openingBalance = newOpening;
+  acc.lastActualBalanceAmount = newActual;
+  acc.lastActualBalanceSetBy = currentUser?.name || 'الشركاء';
+  acc.lastActualBalanceSetAt = now;
+  acc.updatedAt = now;
+
+  // Sync overall EGP bankAccount summary in treasuryBalances
+  const refreshed = computeIndependentFollowUpLedgers();
+  const totalEgpBanks = +refreshed.bankAccountsSummary
+    .filter(b => !b.currency || b.currency === 'EGP')
+    .reduce((s, b) => s + Number(b.currentBalance || 0), 0)
+    .toFixed(2);
+  state.treasuryBalances = state.treasuryBalances || { cashVault: 0, bankAccount: 0, checksUnderCollection: 0 };
+  state.treasuryBalances.bankAccount = totalEgpBanks;
+
+  closePartnerBankBalanceOverlay();
+  saveState(`👑💰 ضبط الرصيد الفعلي لحساب (${acc.bankName} — ${acc.accountNumber}) إلى ${fmtNum(newActual, 2)} ${acc.currency || 'EGP'} بواسطة ${currentUser?.name}`);
+  if (typeof showToast === 'function') {
+    showToast(`✅ تم ضبط الرصيد الفعلي لبنك (${acc.bankName}) إلى ${fmtNum(newActual, 2)} ${acc.currency || 'EGP'}`, 'success');
+  }
+  if (returnToDirectory) {
+    openCompanyBankAccountsModal('');
+  }
+  if (typeof openAccountsManagerBreakEvenWindowModal === 'function' && _followUpLedgerSubTab === 'bank') {
+    openAccountsManagerBreakEvenWindowModal('followup_ledgers');
+  }
 }
 
 function getTreasuryAnalysisMeta(key) {
@@ -3615,21 +3759,48 @@ function renderFollowUpLedgersTabHtml() {
           ` : ''}
         </div>
 
-        ${f.bankAccountsSummary.length > 0 ? `
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-bottom:12px;">
-            ${f.bankAccountsSummary.map(a => `
-              <div onclick="_followUpBankAccountFilter='${_followUpBankAccountFilter === a.id ? 'all' : a.id}';openAccountsManagerBreakEvenWindowModal('followup_ledgers')" style="cursor:pointer;background:var(--bg-card);padding:10px 12px;border-radius:10px;border:${_followUpBankAccountFilter === a.id ? '2.5px solid #0f766e' : '1.5px solid var(--border-color)'};border-right:5px solid #0f766e;">
-                <div style="font-weight:900;color:#0f766e;font-size:0.9rem;">🏦 ${a.bankName}</div>
-                <div style="font-size:0.82rem;font-weight:900;color:#1e3a8a;margin:2px 0;">🔢 حساب: ${a.accountNumber} (${a.currency || 'EGP'})</div>
-                <div style="font-size:0.78rem;display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
-                  <span style="color:#15803d;">إيداع: +${fmtMoney(a.totalDeposits)}</span>
-                  <span style="color:#b91c1c;">شيكات/سحب: −${fmtMoney(a.totalWithdrawals)}</span>
-                </div>
-                <div style="font-weight:900;font-size:0.95rem;color:#0f172a;margin-top:3px;">صافي الحساب: ${fmtMoney(a.currentBalance)}</div>
-              </div>
-            `).join('')}
+        ${f.bankAccountsSummary.length > 0 ? (() => {
+          const egpTotal = +f.bankAccountsSummary.filter(b => !b.currency || b.currency === 'EGP').reduce((s, b) => s + Number(b.currentBalance || 0), 0).toFixed(2);
+          const usdTotal = +f.bankAccountsSummary.filter(b => b.currency === 'USD').reduce((s, b) => s + Number(b.currentBalance || 0), 0).toFixed(2);
+          const eurTotal = +f.bankAccountsSummary.filter(b => b.currency === 'EUR').reduce((s, b) => s + Number(b.currentBalance || 0), 0).toFixed(2);
+          const isPartnerExec = isFullAdmin(currentUser);
+          return `
+          <div style="background:linear-gradient(135deg,rgba(4,120,87,0.12),rgba(15,118,110,0.06));border:2px solid #047857;border-radius:10px;padding:10px 14px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+            <div style="font-weight:900;color:#065f46;font-size:0.95rem;">
+              💰 إجمالي السيولة الفعلية في كل البنوك (${f.bankAccountsSummary.length} حساب):
+              <span style="font-size:1.12rem;color:#047857;margin-right:6px;">${fmtMoney(egpTotal)}</span>
+              ${usdTotal !== 0 ? ` | <span style="color:#1d4ed8;">${fmtNum(usdTotal, 2)} $</span>` : ''}
+              ${eurTotal !== 0 ? ` | <span style="color:#7c3aed;">${fmtNum(eurTotal, 2)} €</span>` : ''}
+            </div>
+            ${isPartnerExec ? `<small style="color:#065f46;font-weight:800;">👑 اضغط «ضبط الرصيد الفعلي» على أي بطاقة بنك لإدخال رصيده الفعلي اليوم</small>` : ''}
           </div>
-        ` : ''}
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(255px,1fr));gap:10px;margin-bottom:12px;">
+            ${f.bankAccountsSummary.map(a => {
+              const cSym = a.currency === 'USD' ? '$' : a.currency === 'EUR' ? '€' : 'ج.م';
+              return `
+              <div onclick="_followUpBankAccountFilter='${_followUpBankAccountFilter === a.id ? 'all' : a.id}';openAccountsManagerBreakEvenWindowModal('followup_ledgers')" style="cursor:pointer;background:var(--bg-card);padding:10px 12px;border-radius:10px;border:${_followUpBankAccountFilter === a.id ? '2.5px solid #0f766e' : '1.5px solid var(--border-color)'};border-right:5px solid #0f766e;">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;">
+                  <div>
+                    <div style="font-weight:900;color:#0f766e;font-size:0.92rem;">🏦 ${a.bankName}</div>
+                    <div style="font-size:0.82rem;font-weight:900;color:#1e3a8a;margin:2px 0;">🔢 حساب: ${a.accountNumber} (${a.currency || 'EGP'})</div>
+                  </div>
+                  ${isPartnerExec ? `
+                    <button type="button" class="btn btn-sm btn-success" style="padding:3px 8px;font-size:0.74rem;font-weight:900;white-space:nowrap;" onclick="event.stopPropagation();openPartnerSetBankActualBalanceModal('${a.id}', false)" title="إدخال الرصيد الفعلي الحالي في هذا البنك">
+                      👑💰 ضبط الرصيد
+                    </button>
+                  ` : ''}
+                </div>
+                <div style="font-size:0.78rem;display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
+                  <span style="color:#15803d;">إيداع: +${fmtNum(a.totalDeposits, 2)}</span>
+                  <span style="color:#b91c1c;">شيكات/سحب: −${fmtNum(a.totalWithdrawals, 2)}</span>
+                </div>
+                <div style="font-weight:900;font-size:1.02rem;color:${a.currentBalance < 0 ? '#b91c1c' : '#047857'};margin-top:4px;">
+                  الرصيد الفعلي: ${fmtNum(a.currentBalance, 2)} ${cSym}
+                </div>
+              </div>
+            `; }).join('')}
+          </div>
+        `; })() : ''}
 
         <div class="table-responsive">
           <table>
