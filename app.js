@@ -15371,12 +15371,28 @@ function openAccountantReleaseModal(orderId) {
             </div>
             <div class="form-group">
               <label>طريقة الدفع / التسوية</label>
-              <select id="rel-method" class="form-control">
+              <select id="rel-method" class="form-control" onchange="const b=document.getElementById('rel-bank-account-box');if(b)b.style.display=(this.value==='تحويل بنكي')?'block':'none';">
                 <option value="نقدي بالخزينة">💵 نقدي بالخزينة</option>
                 <option value="تحويل بنكي">🏦 تحويل بنكي</option>
                 <option value="شيك بنكي">📝 شيك بنكي تحت التحصيل</option>
                 <option value="آجل على حساب مديونية العميل">📒 آجل على حساب مديونية العميل</option>
               </select>
+            </div>
+            <div id="rel-bank-account-box" class="form-group" style="display:none;grid-column:1 / -1;background:rgba(15,118,110,0.08);border:1.5px solid #0f766e;border-radius:10px;padding:10px 12px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;">
+                <label style="color:#0f766e;font-weight:900;margin:0;">🏦 اختر حساب البنك الذي تم التحويل عليه + رقم التحويل:</label>
+                ${(typeof canManageCompanyBankAccounts === 'function' && canManageCompanyBankAccounts(currentUser)) ? `
+                  <button type="button" class="btn btn-sm btn-outline" style="padding:1px 7px;font-size:0.72rem;border-color:#0f766e;color:#0f766e;font-weight:900;" onclick="openCompanyBankAccountsModal('rel-bank-account-id')">
+                    ➕ حساب بنكي
+                  </button>
+                ` : ''}
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <select id="rel-bank-account-id" class="form-control" style="flex:1;min-width:220px;font-weight:800;border-color:#0f766e;">
+                  ${typeof renderCompanyBankAccountOptionsHtml === 'function' ? renderCompanyBankAccountOptionsHtml('', false) : '<option value="">-- اختر حساب البنك --</option>'}
+                </select>
+                <input id="rel-transfer-ref" type="text" class="form-control" style="width:170px;font-weight:800;border-color:#0f766e;" placeholder="🔢 رقم التحويل (اختياري)" />
+              </div>
             </div>
             <div class="form-group">
               <label>ملاحظات الحسابات على إذن الصرف</label>
@@ -15450,6 +15466,17 @@ function submitAccountantRelease(e, orderId) {
 
   // NOTE: Stock is NOT deducted at accountant release; it remains in the warehouse marked as "مباع منه" until submitVehicleDispatchVoucher (إذن خروج السيارة) is executed!
 
+  const relBankAccId = (paymentMethod === 'تحويل بنكي') ? (document.getElementById('rel-bank-account-id')?.value || '').trim() : '';
+  const relBankAccObj = (relBankAccId && typeof getCompanyBankAccountById === 'function') ? getCompanyBankAccountById(relBankAccId) : null;
+  const relTransferRef = (paymentMethod === 'تحويل بنكي') ? (document.getElementById('rel-transfer-ref')?.value || '').trim() : '';
+  if (paidAmount > 0 && paymentMethod === 'تحويل بنكي' && typeof getCompanyBankAccountsList === 'function' && getCompanyBankAccountsList().length > 0 && !relBankAccObj) {
+    alert('⚠️ يرجى اختيار حساب البنك الذي تم التحويل إليه من القائمة أولاً.');
+    return;
+  }
+  const finalRelMethod = relBankAccObj
+    ? `تحويل بنكي — ${relBankAccObj.bankName} (${relBankAccObj.accountNumber})`
+    : paymentMethod;
+
   // Record the official sales invoice in client's financial transactions
   state.financialTransactions.unshift({
     id: uid('fin'),
@@ -15464,7 +15491,11 @@ function submitAccountantRelease(e, orderId) {
     totalAmount: netTotal,
     paidAmount,
     remainingAmount: Math.max(0, remainingDebt),
-    paymentMethod,
+    paymentMethod: finalRelMethod,
+    bankAccountId: relBankAccObj ? relBankAccObj.id : '',
+    bankName: relBankAccObj ? relBankAccObj.bankName : '',
+    bankAccountNumber: relBankAccObj ? relBankAccObj.accountNumber : '',
+    checkNumber: relTransferRef,
     createdBy: currentUser.name,
     approvedBy: currentUser.name,
     updatedAt: now
@@ -17699,6 +17730,23 @@ function openClientPaymentModal(clientId) {
               </div>
             ` : ''}
 
+            <div id="cpay-bank-account-box" style="display:none;grid-column: 1 / -1;background:rgba(15,118,110,0.08);border:2px solid #0f766e;border-radius:10px;padding:10px 12px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;">
+                <label style="color:#0f766e;font-weight:900;font-size:0.84rem;margin:0;">🏦 اختر حساب البنك الذي تم التحويل إليه (سيظهر تلقائياً في كشف البنوك):</label>
+                ${(typeof canManageCompanyBankAccounts === 'function' && canManageCompanyBankAccounts(currentUser)) ? `
+                  <button type="button" class="btn btn-sm btn-outline" style="padding:1px 8px;font-size:0.74rem;border-color:#0f766e;color:#0f766e;font-weight:900;" onclick="openCompanyBankAccountsModal('cpay-bank-account-id')">
+                    ➕ إضافة حساب بنكي
+                  </button>
+                ` : ''}
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <select id="cpay-bank-account-id" class="form-control" style="flex:1;min-width:230px;font-weight:900;border-color:#0f766e;">
+                  ${typeof renderCompanyBankAccountOptionsHtml === 'function' ? renderCompanyBankAccountOptionsHtml('', false) : '<option value="">-- اختر حساب البنك --</option>'}
+                </select>
+                <input id="cpay-transfer-ref" type="text" class="form-control" style="width:185px;font-weight:800;border-color:#0f766e;" placeholder="🔢 رقم التحويل / الشيك (اختياري)" />
+              </div>
+            </div>
+
             <div id="cpay-check-extra-fields" style="display:none;grid-column: 1 / -1;background:rgba(245,158,11,0.08);border:1.5px solid #d97706;border-radius:10px;padding:10px 12px;">
               <div style="font-weight:800;color:#b45309;font-size:0.82rem;margin-bottom:8px;">
                 📝 بيانات الشيك تحت التحصيل (سيتم حفظه في سجل الشيكات تحت التحصيل وإضافته لمدفوعات العميل فور الضغط على زر "تم التحصيل"):
@@ -17739,9 +17787,11 @@ function toggleClientPaymentCheckFields() {
   const txType = document.getElementById('cpay-type')?.value || '';
   const method = document.getElementById('cpay-method')?.value || '';
   const box = document.getElementById('cpay-check-extra-fields');
-  if (!box) return;
+  const bankBox = document.getElementById('cpay-bank-account-box');
   const isCheckUnderCol = txType === 'check_under_collection' || method === 'شيك تحت التحصيل';
-  box.style.display = isCheckUnderCol ? 'block' : 'none';
+  const isDirectBank = !isCheckUnderCol && (method === 'تحويل بنكي' || method === 'شيك بنكي محصل فوراً');
+  if (box) box.style.display = isCheckUnderCol ? 'block' : 'none';
+  if (bankBox) bankBox.style.display = isDirectBank ? 'block' : 'none';
 }
 
 function submitClientPayment(e, clientId) {
@@ -17820,6 +17870,18 @@ function submitClientPayment(e, clientId) {
 
     const selectedOrderId = (document.getElementById('cpay-order-id')?.value || '').trim();
     const linkedOrderObj = selectedOrderId ? (state.productionOrders || []).find(o => o && o.id === selectedOrderId) : null;
+    const isDirectBankMethod = method === 'تحويل بنكي' || method === 'شيك بنكي محصل فوراً';
+    const selBankAccId = isDirectBankMethod ? (document.getElementById('cpay-bank-account-id')?.value || '').trim() : '';
+    const bankAccObj = (selBankAccId && typeof getCompanyBankAccountById === 'function') ? getCompanyBankAccountById(selBankAccId) : null;
+    const transferRef = isDirectBankMethod ? (document.getElementById('cpay-transfer-ref')?.value || '').trim() : '';
+    if (isDirectBankMethod && typeof getCompanyBankAccountsList === 'function' && getCompanyBankAccountsList().length > 0 && !bankAccObj) {
+      alert('⚠️ يرجى اختيار حساب البنك الذي تم التحويل إليه من القائمة أولاً حتى يظهر بدقة في كشف البنوك.');
+      return;
+    }
+    const finalPaymentMethod = bankAccObj
+      ? `${method} — ${bankAccObj.bankName} (${bankAccObj.accountNumber})`
+      : method;
+
     const newFinTx = {
       id: uid('fin'),
       voucherNo: vchNo,
@@ -17835,7 +17897,11 @@ function submitClientPayment(e, clientId) {
       totalAmount: amount,
       paidAmount: amount,
       remainingAmount: 0,
-      paymentMethod: method,
+      paymentMethod: finalPaymentMethod,
+      bankAccountId: bankAccObj ? bankAccObj.id : '',
+      bankName: bankAccObj ? bankAccObj.bankName : '',
+      bankAccountNumber: bankAccObj ? bankAccObj.accountNumber : '',
+      checkNumber: transferRef,
       createdBy: currentUser.name,
       approvedBy: currentUser.name,
       updatedAt: now
@@ -17938,12 +18004,21 @@ function openPalletDepositAccountModal(preselectedClientId = '', defaultOpType =
 
             <div class="form-group">
               <label>طريقة الدفع / الخزينة</label>
-              <select id="pdep-method" class="form-control">
+              <select id="pdep-method" class="form-control" onchange="const b=document.getElementById('pdep-bank-account-box');if(b)b.style.display=(this.value==='تحويل بنكي'||this.value==='شيك بنكي محصل فوراً')?'block':'none';">
                 <option value="نقدي بالخزينة">💵 نقدي بالخزينة</option>
                 <option value="تحويل بنكي">🏦 تحويل بنكي</option>
                 <option value="شيك بنكي محصل فوراً">✅ شيك بنكي محصل فوراً</option>
                 <option value="تسوية حسابية">📒 تسوية مع حساب العميل</option>
               </select>
+            </div>
+            <div id="pdep-bank-account-box" class="form-group" style="display:none;grid-column:1 / -1;background:rgba(15,118,110,0.08);border:1.5px solid #0f766e;border-radius:10px;padding:10px 12px;">
+              <label style="color:#0f766e;font-weight:900;">🏦 اختر حساب البنك الذي تم التحويل عليه + رقم التحويل:</label>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
+                <select id="pdep-bank-account-id" class="form-control" style="flex:1;min-width:220px;font-weight:800;border-color:#0f766e;">
+                  ${typeof renderCompanyBankAccountOptionsHtml === 'function' ? renderCompanyBankAccountOptionsHtml('', false) : '<option value="">-- اختر حساب البنك --</option>'}
+                </select>
+                <input id="pdep-transfer-ref" type="text" class="form-control" style="width:170px;font-weight:800;border-color:#0f766e;" placeholder="🔢 رقم التحويل / الشيك" />
+              </div>
             </div>
 
             <div class="form-group" style="grid-column: 1 / -1;">
@@ -18038,6 +18113,16 @@ function submitPalletDepositAccountModal(e) {
   const vchNo = `PDEP-${Date.now().toString().slice(-5)}`;
   const isRefund = opType === 'pallet_deposit_refund';
 
+  const isPdepBank = method === 'تحويل بنكي' || method === 'شيك بنكي محصل فوراً';
+  const pdepBankAccId = isPdepBank ? (document.getElementById('pdep-bank-account-id')?.value || '').trim() : '';
+  const pdepBankAccObj = (pdepBankAccId && typeof getCompanyBankAccountById === 'function') ? getCompanyBankAccountById(pdepBankAccId) : null;
+  const pdepTransferRef = isPdepBank ? (document.getElementById('pdep-transfer-ref')?.value || '').trim() : '';
+  if (isPdepBank && typeof getCompanyBankAccountsList === 'function' && getCompanyBankAccountsList().length > 0 && !pdepBankAccObj) {
+    alert('⚠️ يرجى اختيار حساب البنك الذي تم التحويل عليه من القائمة أولاً.');
+    return;
+  }
+  const finalPdepMethod = pdepBankAccObj ? `${method} — ${pdepBankAccObj.bankName} (${pdepBankAccObj.accountNumber})` : method;
+
   state.financialTransactions = state.financialTransactions || [];
   state.financialTransactions.unshift({
     id: uid('fin'),
@@ -18054,7 +18139,11 @@ function submitPalletDepositAccountModal(e) {
     totalAmount: amount,
     paidAmount: amount,
     remainingAmount: 0,
-    paymentMethod: method,
+    paymentMethod: finalPdepMethod,
+    bankAccountId: pdepBankAccObj ? pdepBankAccObj.id : '',
+    bankName: pdepBankAccObj ? pdepBankAccObj.bankName : '',
+    bankAccountNumber: pdepBankAccObj ? pdepBankAccObj.accountNumber : '',
+    checkNumber: pdepTransferRef,
     createdBy: currentUser?.name || 'الحسابات',
     approvedBy: currentUser?.name || 'الحسابات',
     updatedAt: now
@@ -22412,7 +22501,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=151', window.location.href);
+  const urlObj = new URL('./print.html?v=152', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '140');
   if (landscape) urlObj.searchParams.set('l', '1');

@@ -213,14 +213,15 @@ function openCompanyBankAccountsModal(targetSelectId = '') {
 }
 
 function refreshAllBankAccountSelectDropdowns(autoSelectId = '', prioritySelectId = '') {
-  const selectIds = ['at-bank-account-id', 'pc-bank-account-id', 'adm-cust-bank-account-id'];
+  const selectIds = ['at-bank-account-id', 'pc-bank-account-id', 'adm-cust-bank-account-id', 'cpay-bank-account-id', 'rel-bank-account-id', 'pdep-bank-account-id'];
   if (prioritySelectId && !selectIds.includes(prioritySelectId)) selectIds.push(prioritySelectId);
   for (const sid of selectIds) {
     const sel = document.getElementById(sid);
     if (!sel) continue;
     const prev = sel.value;
     const targetVal = (autoSelectId && (sid === prioritySelectId || !prev)) ? autoSelectId : prev;
-    sel.innerHTML = renderCompanyBankAccountOptionsHtml(targetVal, true);
+    const includeManual = !['cpay-bank-account-id', 'rel-bank-account-id', 'pdep-bank-account-id'].includes(sid);
+    sel.innerHTML = renderCompanyBankAccountOptionsHtml(targetVal, includeManual);
     if (targetVal) sel.value = targetVal;
   }
 }
@@ -765,6 +766,30 @@ function computeIndependentFollowUpLedgers() {
       description: adm.notes || adm.categoryLabel || 'تغذية عهدة بشيك بنكي',
       depositAmt: 0,
       withdrawAmt: Number(adm.amount || 0)
+    });
+  }
+  // Client Bank Transfers & Bank-Collected Payments from financialTransactions (auto-reflects in Bank Ledger!)
+  for (const ft of (Array.isArray(state?.financialTransactions) ? state.financialTransactions : [])) {
+    if (!ft) continue;
+    const paid = Number(ft.paidAmount || 0);
+    if (paid <= 0) continue;
+    const pm = String(ft.paymentMethod || '');
+    const isBankTransfer = Boolean(ft.bankAccountId || ft.bankAccountNumber || pm.includes('تحويل بنكي') || pm.includes('شيك بنكي محصل'));
+    if (!isBankTransfer) continue;
+    const isRefundOut = ft.type === 'pallet_deposit_refund';
+    const matchedAcc = ft.bankAccountId ? getCompanyBankAccountById(ft.bankAccountId) : null;
+    bankRows.push({
+      date: String(ft.date || '').slice(0, 10),
+      source: isRefundOut ? `رد بنكي للعميل (${ft.partnerName || ''})` : `تحويل بنكي من العميل (${ft.partnerName || ''})`,
+      recipient: ft.partnerName || 'عميل',
+      bankAccountId: matchedAcc ? matchedAcc.id : (ft.bankAccountId || ''),
+      bankName: matchedAcc ? matchedAcc.bankName : (ft.bankName || 'تحويل بنكي (غير محدد الحساب)'),
+      bankAccountNumber: matchedAcc ? matchedAcc.accountNumber : (ft.bankAccountNumber || ''),
+      checkNumber: ft.checkNumber || '',
+      voucherNo: ft.voucherNo || '—',
+      description: ft.description || ft.typeLabel || 'تحويل بنكي عميل',
+      depositAmt: isRefundOut ? 0 : paid,
+      withdrawAmt: isRefundOut ? paid : 0
     });
   }
   bankRows.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
