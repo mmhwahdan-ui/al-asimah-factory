@@ -451,6 +451,168 @@ function getPartnerProfileByKey(key) {
   return OFFICIAL_PARTNERS_MAP[key] || OFFICIAL_PARTNERS_MAP.abdelmonem;
 }
 
+// ============================================================================
+// v155: PARTNER INITIAL OPENING CUSTODY BALANCE (العهدة الافتتاحية للشركاء — عبد المنعم / وهدان)
+// ============================================================================
+function getPartnerCustodyInitialOpeningBalance(partnerKey) {
+  const profile = getPartnerProfileByKey(partnerKey);
+  return +Number(state?.factoryInfo?.partnerCustodyInitialOpeningBalances?.[profile.key] || 0).toFixed(2);
+}
+
+function getPartnerCustodyOpeningMeta(partnerKey) {
+  const profile = getPartnerProfileByKey(partnerKey);
+  return state?.factoryInfo?.partnerCustodyOpeningMeta?.[profile.key] || null;
+}
+
+function openPartnerSetCustodyOpeningModal(partnerKey, returnToFollowUp = false) {
+  if (!canApproveSettlementAsPartner(currentUser)) {
+    alert('⛔ إدخال أو تعديل العهدة الافتتاحية للشركاء متاح لعبد المنعم ووهدان فقط.');
+    return;
+  }
+  const profile = getPartnerProfileByKey(partnerKey);
+  const allM = computePartnerCustodyMetrics(profile.key, 'all');
+  const currentOpening = getPartnerCustodyInitialOpeningBalance(profile.key);
+  const netMovements = +(Number(allM.totalIn || 0) - Number(allM.totalOut || 0)).toFixed(2);
+  const currentLive = +(currentOpening + netMovements).toFixed(2);
+  const meta = getPartnerCustodyOpeningMeta(profile.key);
+  const existingNote = (meta?.note || '').replace(/"/g, '&quot;');
+
+  showSettlementSubModal(`
+    <div class="card-header" style="border-bottom:2.5px solid #7c3aed;padding-bottom:10px;margin-bottom:12px;">
+      <div>
+        <div class="card-title" style="color:#5b21b6;font-size:1.06rem;">
+          👑🏁 العهدة الافتتاحية / الرصيد الفعلي — ${profile.title}
+        </div>
+        <small style="color:var(--text-muted);font-weight:700;">
+          صلاحية حصرية لعبد المنعم ووهدان — يُضاف الرصيد تلقائياً كبداية لحساب عهدة ${profile.name} ويُرحَّل على كافة التسويات والكشوف
+        </small>
+      </div>
+      <button type="button" class="btn btn-sm btn-outline" onclick="closeSettlementSubModal()">✕ إغلاق</button>
+    </div>
+
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin-bottom:12px;">
+      <div style="background:rgba(124,58,237,0.08);border:1.5px solid #7c3aed;border-radius:10px;padding:8px 10px;">
+        <div style="font-size:0.74rem;color:#5b21b6;font-weight:800;">🏁 العهدة الافتتاحية المسجلة</div>
+        <div style="font-size:1.04rem;font-weight:900;color:#5b21b6;">${fmtMoney(currentOpening)}</div>
+      </div>
+      <div style="background:rgba(2,132,199,0.08);border:1.5px solid #0284c7;border-radius:10px;padding:8px 10px;">
+        <div style="font-size:0.74rem;color:#0369a1;font-weight:800;">📊 صافي الحركات بالنظام (${allM.rows.length})</div>
+        <div style="font-size:1.04rem;font-weight:900;color:${netMovements >= 0 ? '#0369a1' : '#15803d'};">${netMovements >= 0 ? '+' : ''}${fmtMoney(netMovements)}</div>
+      </div>
+      <div style="background:rgba(220,38,38,0.08);border:1.5px solid #dc2626;border-radius:10px;padding:8px 10px;">
+        <div style="font-size:0.74rem;color:#991b1b;font-weight:800;">💼 صافي العهدة الحالية الآن</div>
+        <div style="font-size:1.04rem;font-weight:900;color:${currentLive > 0 ? '#dc2626' : '#15803d'};">${fmtMoney(currentLive)}</div>
+      </div>
+    </div>
+
+    ${meta?.updatedAt ? `
+      <div style="font-size:0.76rem;color:var(--text-muted);font-weight:700;margin-bottom:10px;">
+        ℹ️ آخر ضبط: بواسطة <strong>${meta.updatedBy || 'الشركاء'}</strong> بتاريخ <strong>${String(meta.updatedAt).slice(0, 10)}</strong>${meta.note ? ` — (${meta.note})` : ''}
+      </div>
+    ` : ''}
+
+    <form onsubmit="submitPartnerSetCustodyOpeningForm(event, '${profile.key}', ${returnToFollowUp ? 'true' : 'false'})">
+      <div class="form-group" style="margin-bottom:10px;">
+        <label style="font-weight:900;color:#5b21b6;">طريقة ضبط العهدة:</label>
+        <select id="pco-mode" class="form-control" style="font-weight:900;border-color:#7c3aed;" onchange="updatePartnerCustodyOpeningPreview(${netMovements})">
+          <option value="opening_only" selected>🏁 إدخال العهدة الافتتاحية (الرصيد السابق قبل حركات النظام)</option>
+          <option value="actual_now">💰 إدخال الرصيد الفعلي للعهدة اليوم (تعديل إجمالي العهدة الحالية مباشرة)</option>
+        </select>
+      </div>
+
+      <div class="form-group" style="margin-bottom:10px;">
+        <label id="pco-val-label" style="font-weight:900;color:#5b21b6;">💰 قيمة العهدة الافتتاحية (ج.م) *</label>
+        <input id="pco-value" type="number" step="0.01" class="form-control" value="${currentOpening}" required style="font-weight:900;font-size:1.1rem;border:2px solid #7c3aed;" oninput="updatePartnerCustodyOpeningPreview(${netMovements})" />
+        <small style="color:var(--text-muted);font-weight:700;">يمكن إدخال 0 لتصفير العهدة الافتتاحية، أو رقم سالب إذا كان للشريك رصيد دائن (له طرف الشركة) قبل بداية النظام.</small>
+      </div>
+
+      <div id="pco-preview-box" style="background:rgba(124,58,237,0.08);border:1.5px solid #7c3aed;border-radius:10px;padding:9px 12px;margin-bottom:10px;font-weight:800;font-size:0.84rem;color:#5b21b6;">
+        🏁 العهدة الافتتاحية: <strong>${fmtMoney(currentOpening)}</strong> + صافي الحركات (${fmtMoney(netMovements)}) = صافي العهدة الآن: <strong>${fmtMoney(currentLive)}</strong>
+      </div>
+
+      <div class="form-group" style="margin-bottom:14px;">
+        <label style="font-weight:800;">📝 ملاحظة / بيان العهدة الافتتاحية (اختياري)</label>
+        <input id="pco-note" type="text" class="form-control" value="${existingNote}" placeholder="مثال: رصيد عهدة مرحّل قبل 1 نوفمبر 2026" style="font-weight:700;" />
+      </div>
+
+      <div style="display:flex;gap:8px;justify-content:flex-end;">
+        <button type="button" class="btn btn-outline" onclick="closeSettlementSubModal()">إلغاء</button>
+        <button type="submit" class="btn btn-primary" style="background:#7c3aed;border-color:#7c3aed;font-weight:900;">
+          👑💾 حفظ واعتماد العهدة الافتتاحية
+        </button>
+      </div>
+    </form>
+  `, 620);
+}
+
+function updatePartnerCustodyOpeningPreview(netMovements = 0) {
+  const mode = document.getElementById('pco-mode')?.value || 'opening_only';
+  const raw = document.getElementById('pco-value')?.value;
+  const val = Number(raw);
+  const lbl = document.getElementById('pco-val-label');
+  const box = document.getElementById('pco-preview-box');
+  if (lbl) {
+    lbl.textContent = mode === 'actual_now'
+      ? '💰 الرصيد الفعلي الحالي للعهدة طرف الشريك اليوم (ج.م) *'
+      : '💰 قيمة العهدة الافتتاحية (قبل حركات النظام) (ج.م) *';
+  }
+  if (!box || isNaN(val)) return;
+  if (mode === 'actual_now') {
+    const calcOpening = +(val - Number(netMovements || 0)).toFixed(2);
+    box.innerHTML = `✅ سيظهر صافي العهدة الفعلية الآن: <strong>${fmtMoney(val)}</strong> (وستُحسب العهدة الافتتاحية المرحّلة تلقائياً: <strong>${fmtMoney(calcOpening)}</strong>)`;
+  } else {
+    const calcNow = +(val + Number(netMovements || 0)).toFixed(2);
+    box.innerHTML = `🏁 العهدة الافتتاحية: <strong>${fmtMoney(val)}</strong> + صافي الحركات (${fmtMoney(netMovements)}) = صافي العهدة الآن: <strong>${fmtMoney(calcNow)}</strong>`;
+  }
+}
+
+function submitPartnerSetCustodyOpeningForm(e, partnerKey, returnToFollowUp = false) {
+  if (e && e.preventDefault) e.preventDefault();
+  if (!canApproveSettlementAsPartner(currentUser)) {
+    alert('⛔ صلاحية حصرية لعبد المنعم ووهدان فقط.');
+    return;
+  }
+  const profile = getPartnerProfileByKey(partnerKey);
+  const mode = document.getElementById('pco-mode')?.value || 'opening_only';
+  const inputVal = Number(document.getElementById('pco-value')?.value);
+  const note = (document.getElementById('pco-note')?.value || '').trim();
+  if (isNaN(inputVal)) {
+    alert('⚠️ يرجى إدخال مبلغ صحيح.');
+    return;
+  }
+
+  const allM = computePartnerCustodyMetrics(profile.key, 'all');
+  const netMovements = +(Number(allM.totalIn || 0) - Number(allM.totalOut || 0)).toFixed(2);
+  const newOpening = mode === 'actual_now'
+    ? +(inputVal - netMovements).toFixed(2)
+    : +inputVal.toFixed(2);
+  const finalBalance = +(newOpening + netMovements).toFixed(2);
+  const now = getMonotonicIso();
+
+  state.factoryInfo = state.factoryInfo || {};
+  state.factoryInfo.partnerCustodyInitialOpeningBalances = state.factoryInfo.partnerCustodyInitialOpeningBalances || {};
+  state.factoryInfo.partnerCustodyInitialOpeningBalances[profile.key] = newOpening;
+  state.factoryInfo.partnerCustodyOpeningMeta = state.factoryInfo.partnerCustodyOpeningMeta || {};
+  state.factoryInfo.partnerCustodyOpeningMeta[profile.key] = {
+    amount: newOpening,
+    mode,
+    note,
+    updatedBy: currentUser?.name || 'الشركاء',
+    updatedAt: now
+  };
+
+  recalculatePartnerCustodySettlementChain(profile.key);
+  saveState(`👑🏁 ضبط العهدة الافتتاحية لـ ${profile.name} = ${fmtMoney(newOpening)} (صافي العهدة الآن: ${fmtMoney(finalBalance)})${note ? ` — ${note}` : ''} بواسطة ${currentUser?.name}`);
+  showToast(`✅ تم حفظ العهدة الافتتاحية لـ ${profile.name}: ${fmtMoney(newOpening)} (الصافي الآن: ${fmtMoney(finalBalance)})`, 'success');
+  closeSettlementSubModal();
+
+  if (returnToFollowUp) {
+    openAccountsManagerBreakEvenWindowModal('followup_ledgers');
+  } else {
+    refreshActivePartnerCustodyView();
+  }
+}
+
 function getNextAccountsTreasuryVoucherNo() {
   const txs = Array.isArray(state?.accountsTreasuryTransactions) ? state.accountsTreasuryTransactions : [];
   let maxNum = 2400;
@@ -737,17 +899,19 @@ function computeAccountsTreasurySettlementMetrics(scopeFilter = 'unsettled') {
 }
 
 function recalculatePartnerCustodySettlementChain(partnerKey) {
+  const profile = getPartnerProfileByKey(partnerKey);
   const settlements = (Array.isArray(state?.partnerCustodySettlements) ? state.partnerCustodySettlements : [])
-    .filter(s => s && s.partnerKey === partnerKey)
+    .filter(s => s && s.partnerKey === profile.key)
     .sort((a, b) => String(a.fromDate || a.closedAt || '').localeCompare(String(b.fromDate || b.closedAt || '')));
   const allTxs = (Array.isArray(state?.partnerCustodyTransactions) ? state.partnerCustodyTransactions : [])
-    .filter(t => t && t.partnerKey === partnerKey);
+    .filter(t => t && t.partnerKey === profile.key);
   const now = getMonotonicIso();
 
-  let runningCarry = 0;
+  const hasConfiguredInitial = state?.factoryInfo?.partnerCustodyInitialOpeningBalances?.[profile.key] !== undefined;
+  let runningCarry = hasConfiguredInitial ? getPartnerCustodyInitialOpeningBalance(profile.key) : 0;
   for (let i = 0; i < settlements.length; i++) {
     const st = settlements[i];
-    if (i === 0) runningCarry = Number(st.openingBalance || 0);
+    if (i === 0 && !hasConfiguredInitial) runningCarry = Number(st.openingBalance || 0);
     else st.openingBalance = +runningCarry.toFixed(2);
 
     const stTxs = allTxs.filter(t => t.settlementId === st.id);
@@ -765,6 +929,7 @@ function recalculatePartnerCustodySettlementChain(partnerKey) {
 function computePartnerCustodyMetrics(partnerKey = 'abdelmonem', scopeFilter = 'unsettled') {
   ensureNov1To15TreasurySettlementSeeded(state);
   const profile = getPartnerProfileByKey(partnerKey);
+  const initialOpening = getPartnerCustodyInitialOpeningBalance(profile.key);
   const allTxs = (Array.isArray(state?.partnerCustodyTransactions) ? state.partnerCustodyTransactions : [])
     .filter(t => t && t.partnerKey === profile.key);
   const allSettlements = (Array.isArray(state?.partnerCustodySettlements) ? state.partnerCustodySettlements : [])
@@ -777,10 +942,10 @@ function computePartnerCustodyMetrics(partnerKey = 'abdelmonem', scopeFilter = '
   let scopedTxs = [];
 
   if (scopeFilter === 'unsettled') {
-    openingBalance = latestClosed ? Number(latestClosed.closingBalance || 0) : 0;
+    openingBalance = latestClosed ? Number(latestClosed.closingBalance || 0) : initialOpening;
     scopedTxs = allTxs.filter(t => !t.settlementId && !t.isSettled);
   } else if (scopeFilter === 'all') {
-    openingBalance = allSettlements.length > 0 ? Number(allSettlements[0].openingBalance || 0) : 0;
+    openingBalance = allSettlements.length > 0 ? Number(allSettlements[0].openingBalance || 0) : initialOpening;
     scopedTxs = allTxs;
   } else {
     selectedSettlement = allSettlements.find(s => s.id === scopeFilter) || null;
@@ -823,7 +988,7 @@ function computePartnerCustodyMetrics(partnerKey = 'abdelmonem', scopeFilter = '
   });
 
   // Live current balance across all open txs for header badge
-  const liveOpenStart = latestClosed ? Number(latestClosed.closingBalance || 0) : 0;
+  const liveOpenStart = latestClosed ? Number(latestClosed.closingBalance || 0) : initialOpening;
   const liveOpenTxs = allTxs.filter(t => !t.settlementId && !t.isSettled);
   const liveBalance = +(liveOpenStart
     + liveOpenTxs.filter(t => t.direction === 'in').reduce((s, t) => s + Number(t.amount || 0), 0)
@@ -835,6 +1000,7 @@ function computePartnerCustodyMetrics(partnerKey = 'abdelmonem', scopeFilter = '
     selectedSettlement,
     allSettlements,
     latestClosed,
+    initialOpeningBalance: initialOpening,
     openingBalance: +Number(openingBalance || 0).toFixed(2),
     totalIn,
     totalOut,
@@ -3250,20 +3416,34 @@ function renderPartnerCustodyTabHtml() {
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-bottom:12px;">
         <div onclick="_partnerCustodySelectedKey='abdelmonem';_partnerCustodySettlementFilter='unsettled';refreshActivePartnerCustodyView();"
              style="cursor:pointer;padding:11px 14px;border-radius:12px;border:${_partnerCustodySelectedKey === 'abdelmonem' ? '2.5px solid #7c3aed' : '1.5px solid var(--border-color)'};background:${_partnerCustodySelectedKey === 'abdelmonem' ? 'rgba(124,58,237,0.12)' : 'var(--bg-card)'};">
-          <div style="font-weight:900;color:#5b21b6;font-size:0.95rem;">👑 عهدة عبد المنعم</div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+            <div style="font-weight:900;color:#5b21b6;font-size:0.95rem;">👑 عهدة عبد المنعم</div>
+            ${isPartner ? `
+              <button type="button" class="btn btn-sm btn-outline" style="padding:2px 8px;font-size:0.72rem;font-weight:900;border-color:#7c3aed;color:#5b21b6;background:#fff;" onclick="event.stopPropagation();openPartnerSetCustodyOpeningModal('abdelmonem', false);">
+                🏁 العهدة الافتتاحية
+              </button>
+            ` : ''}
+          </div>
           <div style="font-weight:900;font-size:1.18rem;color:${abM.liveBalance > 0 ? '#dc2626' : '#16a34a'};margin-top:3px;">
             صافي العهدة الحالية: ${fmtMoney(abM.liveBalance)}
           </div>
-          <small style="color:var(--text-muted);font-weight:700;">حركات مفتوحة: ${abM.openTxsCount} | تسويات مقفلة: ${abM.allSettlements.length}</small>
+          <small style="color:var(--text-muted);font-weight:700;">🏁 افتتاحي: ${fmtMoney(abM.initialOpeningBalance)} | حركات مفتوحة: ${abM.openTxsCount} | مقفلة: ${abM.allSettlements.length}</small>
         </div>
 
         <div onclick="_partnerCustodySelectedKey='wahdan';_partnerCustodySettlementFilter='unsettled';refreshActivePartnerCustodyView();"
              style="cursor:pointer;padding:11px 14px;border-radius:12px;border:${_partnerCustodySelectedKey === 'wahdan' ? '2.5px solid #0284c7' : '1.5px solid var(--border-color)'};background:${_partnerCustodySelectedKey === 'wahdan' ? 'rgba(2,132,199,0.12)' : 'var(--bg-card)'};">
-          <div style="font-weight:900;color:#0369a1;font-size:0.95rem;">👑 عهدة وهدان</div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+            <div style="font-weight:900;color:#0369a1;font-size:0.95rem;">👑 عهدة وهدان</div>
+            ${isPartner ? `
+              <button type="button" class="btn btn-sm btn-outline" style="padding:2px 8px;font-size:0.72rem;font-weight:900;border-color:#0284c7;color:#0369a1;background:#fff;" onclick="event.stopPropagation();openPartnerSetCustodyOpeningModal('wahdan', false);">
+                🏁 العهدة الافتتاحية
+              </button>
+            ` : ''}
+          </div>
           <div style="font-weight:900;font-size:1.18rem;color:${whM.liveBalance > 0 ? '#dc2626' : '#16a34a'};margin-top:3px;">
             صافي العهدة الحالية: ${fmtMoney(whM.liveBalance)}
           </div>
-          <small style="color:var(--text-muted);font-weight:700;">حركات مفتوحة: ${whM.openTxsCount} | تسويات مقفلة: ${whM.allSettlements.length}</small>
+          <small style="color:var(--text-muted);font-weight:700;">🏁 افتتاحي: ${fmtMoney(whM.initialOpeningBalance)} | حركات مفتوحة: ${whM.openTxsCount} | مقفلة: ${whM.allSettlements.length}</small>
         </div>
       </div>
 
@@ -3273,10 +3453,15 @@ function renderPartnerCustodyTabHtml() {
             🤝📋 كشف وتسوية عهدة ${m.profile.title} (${headerSubtitle})
           </div>
           <small style="color:var(--text-muted);font-weight:700;">
-            يُدخلها المحاسب (تليفون، إنترنت، مصاريف، تحويل للمدير الإداري، رد لمدير الحسابات، تحويل لجاري الشركاء، أو تحويل مباشر للحساب البنكي للشركة) — وبعد اعتماد أحد الشريكين تُقفل نهائياً ضد التعديل!
+            يُدخلها الشريك أو المحاسب (تليفون، إنترنت، مصاريف، تحويل للمدير الإداري، رد لمدير الحسابات، تحويل لجاري الشركاء، أو تحويل مباشر للحساب البنكي للشركة) — وبعد اعتماد أحد الشريكين تُقفل نهائياً ضد التعديل!
           </small>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          ${isPartner ? `
+            <button type="button" class="btn btn-sm" style="background:#5b21b6;color:#fff;font-weight:900;" onclick="openPartnerSetCustodyOpeningModal('${m.profile.key}', false)">
+              👑🏁 ضبط العهدة الافتتاحية
+            </button>
+          ` : ''}
           ${canEdit ? `
             <button type="button" class="btn btn-sm btn-success" style="background:#059669;border-color:#059669;font-weight:900;" onclick="openStartNewPartnerCustodySettlementModal('${m.profile.key}')">
               ➕ بدء تسوية جديدة
@@ -3461,9 +3646,15 @@ function renderPartnerCustodyTabHtml() {
           </thead>
           <tbody>
             <tr style="background:rgba(124,58,237,0.08);font-weight:900;">
-              <td colspan="6" style="text-align:center;">🏁 رصيد عهدة ${m.profile.name} المرحّل من التسوية السابقة</td>
+              <td colspan="6" style="text-align:center;">
+                ${(!m.latestClosed || _partnerCustodySettlementFilter === 'all' || (m.selectedSettlement && m.allSettlements[0]?.id === m.selectedSettlement.id))
+                  ? `🏁 العهدة الافتتاحية لـ ${m.profile.name}${getPartnerCustodyOpeningMeta(m.profile.key)?.note ? ` (${getPartnerCustodyOpeningMeta(m.profile.key).note})` : ''}`
+                  : `🏁 رصيد عهدة ${m.profile.name} المرحّل من التسوية السابقة`}
+              </td>
               <td>${fmtMoney(m.openingBalance)}</td>
-              <td colspan="${(canEdit || isPartner) ? 3 : 2}">—</td>
+              <td colspan="${(canEdit || isPartner) ? 3 : 2}">
+                ${isPartner ? `<button type="button" class="btn btn-sm btn-outline" style="padding:1px 7px;font-size:0.72rem;font-weight:900;border-color:#7c3aed;color:#5b21b6;" onclick="openPartnerSetCustodyOpeningModal('${m.profile.key}', false)">✏️ تعديل الافتتاحي</button>` : '—'}
+              </td>
             </tr>
             ${m.rows.length === 0 ? `
               <tr><td colspan="${(canEdit || isPartner) ? 10 : 9}" style="text-align:center;padding:18px;color:var(--text-muted);font-weight:700;">لا توجد حركات مسجلة في هذه الفترة لعهدة ${m.profile.name}.</td></tr>
@@ -3639,7 +3830,7 @@ function printPartnerCustodySettlementPdf(partnerKey = 'abdelmonem', scopeFilter
         </thead>
         <tbody>
           <tr style="background:#f1f5f9;font-weight:900;">
-            <td colspan="6">الرصيد المرحّل من التسوية السابقة</td>
+            <td colspan="6">${(!m.latestClosed || scopeFilter === 'all' || (m.selectedSettlement && m.allSettlements[0]?.id === m.selectedSettlement.id)) ? 'العهدة الافتتاحية' : 'الرصيد المرحّل من التسوية السابقة'}</td>
             <td>${fmtMoney(m.openingBalance)}</td>
             <td>—</td>
           </tr>
@@ -3713,21 +3904,33 @@ function renderFollowUpLedgersTabHtml() {
       ${_followUpLedgerSubTab === 'partners_custody' ? `
         <div class="table-responsive">
           <table>
-            <thead><tr><th>الشريك</th><th>إجمالي الوارد للعهدة</th><th>إجمالي المسوّى / المردود</th><th>صافي العهدة المتبقية طرفه</th><th>فتح التسوية</th></tr></thead>
+            <thead><tr><th>الشريك</th><th>العهدة الافتتاحية</th><th>إجمالي الوارد للعهدة</th><th>إجمالي المسوّى / المردود</th><th>صافي العهدة المتبقية طرفه</th><th>إجراء</th></tr></thead>
             <tbody>
               <tr>
                 <td><strong>👑 عبد المنعم</strong></td>
+                <td style="color:#5b21b6;font-weight:900;">${fmtMoney(f.abdelmonemCustody.initialOpeningBalance)}</td>
                 <td style="color:#0284c7;font-weight:800;">${fmtMoney(f.abdelmonemCustody.totalIn)}</td>
                 <td style="color:#16a34a;font-weight:800;">${fmtMoney(f.abdelmonemCustody.totalOut)}</td>
                 <td style="font-weight:900;color:${f.abdelmonemCustody.liveBalance > 0 ? '#dc2626' : '#15803d'};">${fmtMoney(f.abdelmonemCustody.liveBalance)}</td>
-                <td><button type="button" class="btn btn-sm btn-primary" onclick="_partnerCustodySelectedKey='abdelmonem';_partnerCustodySettlementFilter='unsettled';openAccountsManagerBreakEvenWindowModal('partner_custody')">📂 فتح تسوية م. عبدالمنعم</button></td>
+                <td>
+                  <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                    <button type="button" class="btn btn-sm btn-primary" onclick="_partnerCustodySelectedKey='abdelmonem';_partnerCustodySettlementFilter='unsettled';openAccountsManagerBreakEvenWindowModal('partner_custody')">📂 فتح تسوية عبد المنعم</button>
+                    ${canApproveSettlementAsPartner(currentUser) ? `<button type="button" class="btn btn-sm btn-outline" style="border-color:#7c3aed;color:#5b21b6;font-weight:900;" onclick="openPartnerSetCustodyOpeningModal('abdelmonem', true)">👑🏁 عهدة افتتاحية</button>` : ''}
+                  </div>
+                </td>
               </tr>
               <tr>
                 <td><strong>👑 وهدان</strong></td>
+                <td style="color:#5b21b6;font-weight:900;">${fmtMoney(f.wahdanCustody.initialOpeningBalance)}</td>
                 <td style="color:#0284c7;font-weight:800;">${fmtMoney(f.wahdanCustody.totalIn)}</td>
                 <td style="color:#16a34a;font-weight:800;">${fmtMoney(f.wahdanCustody.totalOut)}</td>
                 <td style="font-weight:900;color:${f.wahdanCustody.liveBalance > 0 ? '#dc2626' : '#15803d'};">${fmtMoney(f.wahdanCustody.liveBalance)}</td>
-                <td><button type="button" class="btn btn-sm btn-primary" onclick="_partnerCustodySelectedKey='wahdan';_partnerCustodySettlementFilter='unsettled';openAccountsManagerBreakEvenWindowModal('partner_custody')">📂 فتح تسوية م. وهدان</button></td>
+                <td>
+                  <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                    <button type="button" class="btn btn-sm btn-primary" onclick="_partnerCustodySelectedKey='wahdan';_partnerCustodySettlementFilter='unsettled';openAccountsManagerBreakEvenWindowModal('partner_custody')">📂 فتح تسوية وهدان</button>
+                    ${canApproveSettlementAsPartner(currentUser) ? `<button type="button" class="btn btn-sm btn-outline" style="border-color:#0284c7;color:#0369a1;font-weight:900;" onclick="openPartnerSetCustodyOpeningModal('wahdan', true)">👑🏁 عهدة افتتاحية</button>` : ''}
+                  </div>
+                </td>
               </tr>
             </tbody>
           </table>
@@ -3932,12 +4135,12 @@ function printFollowUpLedgerPdf(ledgerKey = 'partners_custody') {
   const f = computeIndependentFollowUpLedgers();
   _lastActiveReportGeneratorFn = () => printFollowUpLedgerPdf(ledgerKey);
   if (ledgerKey === 'partners_custody') {
-    triggerOfficialReportPdf('👤 كشف متابعة أرصدة عهد الشركاء', `م. عبدالمنعم: ${fmtMoney(f.abdelmonemCustody.liveBalance)} | م. محمد وهدان: ${fmtMoney(f.wahdanCustody.liveBalance)}`, `
+    triggerOfficialReportPdf('👤 كشف متابعة أرصدة عهد الشركاء', `عبد المنعم: ${fmtMoney(f.abdelmonemCustody.liveBalance)} | وهدان: ${fmtMoney(f.wahdanCustody.liveBalance)}`, `
       <table class="pdf-report-table">
-        <thead><tr><th>الشريك</th><th>إجمالي الوارد</th><th>إجمالي المسوّى / المردود</th><th>صافي العهدة المتبقية</th></tr></thead>
+        <thead><tr><th>الشريك</th><th>العهدة الافتتاحية</th><th>إجمالي الوارد</th><th>إجمالي المسوّى / المردود</th><th>صافي العهدة المتبقية</th></tr></thead>
         <tbody>
-          <tr><td><strong>عبد المنعم</strong></td><td>${fmtMoney(f.abdelmonemCustody.totalIn)}</td><td>${fmtMoney(f.abdelmonemCustody.totalOut)}</td><td><strong>${fmtMoney(f.abdelmonemCustody.liveBalance)}</strong></td></tr>
-          <tr><td><strong>وهدان</strong></td><td>${fmtMoney(f.wahdanCustody.totalIn)}</td><td>${fmtMoney(f.wahdanCustody.totalOut)}</td><td><strong>${fmtMoney(f.wahdanCustody.liveBalance)}</strong></td></tr>
+          <tr><td><strong>عبد المنعم</strong></td><td>${fmtMoney(f.abdelmonemCustody.initialOpeningBalance)}</td><td>${fmtMoney(f.abdelmonemCustody.totalIn)}</td><td>${fmtMoney(f.abdelmonemCustody.totalOut)}</td><td><strong>${fmtMoney(f.abdelmonemCustody.liveBalance)}</strong></td></tr>
+          <tr><td><strong>وهدان</strong></td><td>${fmtMoney(f.wahdanCustody.initialOpeningBalance)}</td><td>${fmtMoney(f.wahdanCustody.totalIn)}</td><td>${fmtMoney(f.wahdanCustody.totalOut)}</td><td><strong>${fmtMoney(f.wahdanCustody.liveBalance)}</strong></td></tr>
         </tbody>
       </table>
     `, false);
