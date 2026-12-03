@@ -22355,7 +22355,7 @@ function sliceCanvasToRasterPrintPageUrls(centeredCanvas, contentEl, isLandscape
   if (!centeredCanvas || !centeredCanvas.width || !centeredCanvas.height) return [];
   const pageW = isLandscape ? 297 : 210;
   const pageH = isLandscape ? 210 : 297;
-  const marginMm = 5;
+  const marginMm = 4;
   const availW = pageW - marginMm * 2;
   const availH = pageH - marginMm * 2;
 
@@ -22365,11 +22365,21 @@ function sliceCanvasToRasterPrintPageUrls(centeredCanvas, contentEl, isLandscape
   const imgH = centeredCanvas.height;
   const pageMaxSourceH = Math.floor(imgW * (availH / availW));
 
+  const makePageEntry = (src, wPx, hPx) => {
+    let drawW = availW;
+    let drawH = +(drawW * (hPx / Math.max(1, wPx))).toFixed(2);
+    if (drawH > availH) {
+      drawH = availH;
+      drawW = +(drawH * (wPx / Math.max(1, hPx))).toFixed(2);
+    }
+    return { src, drawW, drawH };
+  };
+
   if (isSinglePageStmt || (explicitBreaksCount === 0 && imgH <= pageMaxSourceH * 1.15)) {
-    return [centeredCanvas.toDataURL('image/png')];
+    return [makePageEntry(centeredCanvas.toDataURL('image/png'), imgW, imgH)];
   }
 
-  const urls = [];
+  const pages = [];
   let curY = 0;
   const ctx = centeredCanvas.getContext('2d');
   while (curY < imgH - 8) {
@@ -22404,10 +22414,10 @@ function sliceCanvasToRasterPrintPageUrls(centeredCanvas, contentEl, isLandscape
       sCtx.fillRect(0, 0, imgW, sliceH);
       sCtx.drawImage(centeredCanvas, 0, curY, imgW, sliceH, 0, 0, imgW, sliceH);
     }
-    urls.push(sliceCanvas.toDataURL('image/png'));
+    pages.push(makePageEntry(sliceCanvas.toDataURL('image/png'), imgW, sliceH));
     curY += sliceH;
   }
-  return urls;
+  return pages;
 }
 
 async function triggerCleanDirectPrint(btnEl = null) {
@@ -22470,32 +22480,33 @@ async function triggerCleanDirectPrint(btnEl = null) {
       dynPageStyle.id = 'al-asimah-dynamic-page-style';
       document.head.appendChild(dynPageStyle);
     }
-    // Avoid hardcoding 'A4 portrait' which can conflict with Letter/custom paper trays on Ricoh/HP drivers!
+    // Lock exact printable A4 physical width (200mm portrait / 287mm landscape) so Chrome NEVER auto-shrinks 2x HiDPI bitmaps to 50%!
+    const sheetWmm = isLand ? 287 : 200;
     dynPageStyle.textContent = isLand
-      ? '@page { size: landscape; margin: 5mm; }'
-      : '@page { margin: 5mm; }';
+      ? `@page { size: landscape; margin: 4mm; } @media print { html, body.raster-print-active, #al-asimah-raster-print-sheet { width: ${sheetWmm}mm !important; max-width: ${sheetWmm}mm !important; min-width: 0 !important; margin: 0 !important; padding: 0 !important; zoom: 1 !important; } }`
+      : `@page { margin: 4mm; } @media print { html, body.raster-print-active, #al-asimah-raster-print-sheet { width: ${sheetWmm}mm !important; max-width: ${sheetWmm}mm !important; min-width: 0 !important; margin: 0 !important; padding: 0 !important; zoom: 1 !important; } }`;
 
     const contentEl = document.getElementById('print-document-content');
-    let pageDataUrls = [];
+    let pageEntries = [];
     if (contentEl && contentEl.innerHTML.trim() && typeof captureReportElementToCenteredCanvas === 'function') {
       try {
         const centeredCanvas = await captureReportElementToCenteredCanvas(contentEl, isLand);
         if (centeredCanvas) {
-          pageDataUrls = sliceCanvasToRasterPrintPageUrls(centeredCanvas, contentEl, isLand);
+          pageEntries = sliceCanvasToRasterPrintPageUrls(centeredCanvas, contentEl, isLand);
         }
       } catch (_) {
-        pageDataUrls = [];
+        pageEntries = [];
       }
     }
 
-    if (pageDataUrls.length > 0) {
+    if (pageEntries.length > 0) {
       const sheet = document.createElement('div');
       sheet.id = 'al-asimah-raster-print-sheet';
       sheet.setAttribute('dir', 'ltr');
-      const maxH = isLand ? '194mm' : '276mm';
-      sheet.innerHTML = pageDataUrls.map((src, idx) => `
-        <div class="raster-print-page" style="display:block;width:100%;margin:0 auto;padding:0;text-align:center;background:#ffffff;${idx < pageDataUrls.length - 1 ? 'page-break-after:always;break-after:page;' : 'page-break-after:auto;break-after:auto;'}">
-          <img src="${src}" alt="Page ${idx + 1}" style="display:block;width:100% !important;max-width:100% !important;max-height:${maxH};height:auto !important;margin:0 auto;object-fit:contain;" />
+      sheet.style.cssText = `width:${sheetWmm}mm;max-width:${sheetWmm}mm;margin:0;padding:0;background:#ffffff;direction:ltr;`;
+      sheet.innerHTML = pageEntries.map((pg, idx) => `
+        <div class="raster-print-page" style="display:block;width:${sheetWmm}mm;max-width:${sheetWmm}mm;margin:0 auto;padding:0;text-align:center;background:#ffffff;${idx < pageEntries.length - 1 ? 'page-break-after:always;break-after:page;' : 'page-break-after:auto;break-after:auto;'}">
+          <img src="${pg.src}" alt="Page ${idx + 1}" style="display:block !important;width:${pg.drawW}mm !important;height:${pg.drawH}mm !important;max-width:${sheetWmm}mm !important;margin:0 auto !important;" />
         </div>
       `).join('');
       document.body.appendChild(sheet);
@@ -22637,9 +22648,9 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=165', window.location.href);
+  const urlObj = new URL('./print.html?v=166', window.location.href);
   urlObj.searchParams.set('job', jobId);
-  urlObj.searchParams.set('v', '165');
+  urlObj.searchParams.set('v', '166');
   if (landscape) urlObj.searchParams.set('l', '1');
   if (extraOptions && extraOptions.orderId) {
     urlObj.searchParams.set('orderId', extraOptions.orderId);
