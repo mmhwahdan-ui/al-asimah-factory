@@ -403,7 +403,9 @@ function buildMasterBackupSectionHtml(sectionKey, ctx) {
         const earnedBase = +Number(w.totalDailyWages || 0).toFixed(2);
         const otAmt = +Number(w.totalOvertimeAmount || 0).toFixed(2);
         const bonusAmt = +Number(w.totalBonus || 0).toFixed(2);
-        const dedAmt = +(Number(w.totalDeductions || 0) + Number(w.paidFromAdminCustody || 0)).toFixed(2);
+        // earnedBase (totalDailyWages) already reflects actual worked hours (shortage deducted inside daily wage),
+        // so deductions shown here must match netPayableFromTimesheetOnly exactly (absence/penalties + manual advances + paidFromCustody)
+        const dedAmt = +(Number(w.totalAbsencePenaltyDeduction || 0) + Number(w.totalManualDeductions || 0) + Number(w.paidFromAdminCustody || 0)).toFixed(2);
         const netToDate = +Number(w.netPayableFromTimesheetOnly ?? Math.max(0, earnedBase + otAmt + bonusAmt - dedAmt)).toFixed(2);
         return {
           name: w.workerName || '—',

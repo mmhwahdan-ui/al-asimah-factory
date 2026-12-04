@@ -8853,6 +8853,12 @@ function resolveScrapTxWeightKgAndTon(tx) {
   return { kg: +(raw * 1000).toFixed(2), ton: +raw.toFixed(3), displayUnit: 'ton' };
 }
 
+function formatScrapWeightBadgeText(tx) {
+  const w = resolveScrapTxWeightKgAndTon(tx);
+  if (w.kg <= 0 && w.ton <= 0) return '';
+  return `${fmtNum(w.kg, 0)} كجم (${fmtNum(w.ton, 3)} طن)`;
+}
+
 function getActualAdminScrapSalesSummary() {
   const allShipments = typeof getLogicalLogShipmentsList === 'function' ? getLogicalLogShipmentsList() : [];
   const txToShipmentLabel = new Map();
@@ -22667,7 +22673,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=171', window.location.href);
+  const urlObj = new URL('./print.html?v=172', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '170');
   if (landscape) urlObj.searchParams.set('l', '1');
@@ -33879,7 +33885,7 @@ function computePartnersDailyActivityByUser(dateStr) {
       sortIso: tx.updatedAt || tx.createdAt || tx.date,
       category: isScrap ? '♻️ بيع هوالك (إداري)' : (tx.direction === 'in' ? '💼📥 وارد عهدة إداري' : '💼📤 مصروف عهدة إداري'),
       color: isScrap ? '#059669' : (tx.direction === 'in' ? '#15803d' : '#be185d'),
-      details: `${tx.categoryLabel || '—'}: ${tx.notes || '—'}${tx.quantityTon ? ` (${fmtNum(tx.quantityTon, 3)} ${tx.unitLabel || 'طن'})` : ''}`,
+      details: `${tx.categoryLabel || '—'}: ${tx.notes || '—'}${formatScrapWeightBadgeText(tx) ? ` (${formatScrapWeightBadgeText(tx)})` : ''}`,
       metric: `${tx.direction === 'in' ? '+' : '−'} ${fmtMoney(tx.amount || 0)}`
     });
   }
@@ -34623,7 +34629,7 @@ function openDailyFactorySummaryWindowModal(selectedDate = '', subTab = '', user
                           <td><strong>${idx + 1}</strong></td>
                           <td>${tx.direction === 'in' ? '<span class="badge badge-success">📥 وارد / إيراد</span>' : '<span class="badge badge-danger">📤 مصروف</span>'}</td>
                           <td><strong>${tx.categoryLabel || '—'}</strong></td>
-                          <td>${tx.notes || '—'}${tx.quantityTon ? ` <span style="color:#0369a1;font-weight:800;">(${fmtNum(tx.quantityTon, 3)} ${tx.unitLabel || 'طن'})</span>` : ''}</td>
+                          <td>${tx.notes || '—'}${formatScrapWeightBadgeText(tx) ? ` <span style="color:#0369a1;font-weight:800;">(${formatScrapWeightBadgeText(tx)})</span>` : ''}</td>
                           <td style="color:#15803d;font-weight:900;white-space:nowrap;">${tx.direction === 'in' ? '+ ' + fmtMoney(tx.amount) : '—'}</td>
                           <td style="color:#dc2626;font-weight:900;white-space:nowrap;">${tx.direction === 'out' ? '− ' + fmtMoney(tx.amount) : '—'}</td>
                         </tr>
@@ -34767,7 +34773,7 @@ function printDailyFactorySummaryReportPdf(dateStr = '') {
       <td>${i + 1}</td>
       <td>${tx.direction === 'in' ? '📥 وارد / إيراد' : '📤 مصروف'}</td>
       <td><strong>${tx.categoryLabel || '—'}</strong></td>
-      <td>${tx.notes || '—'}${tx.quantityTon ? ` (${fmtNum(tx.quantityTon, 3)} ${tx.unitLabel || 'طن'})` : ''}</td>
+      <td>${tx.notes || '—'}${formatScrapWeightBadgeText(tx) ? ` (${formatScrapWeightBadgeText(tx)})` : ''}</td>
       <td style="color:#15803d;font-weight:900;white-space:nowrap;">${tx.direction === 'in' ? '+ ' + fmtMoney(tx.amount) : '—'}</td>
       <td style="color:#dc2626;font-weight:900;white-space:nowrap;">${tx.direction === 'out' ? '− ' + fmtMoney(tx.amount) : '—'}</td>
     </tr>
@@ -37044,7 +37050,7 @@ function computeAdminCustodyAndTimesheetMetrics(monthFilter = '', settlementScop
         allTimeScrapAndFirewoodSales += amt;
         if (!isLocked) {
           unsettledScrapSalesEgp += amt;
-          unsettledScrapSalesTon += Math.max(0, Number(tx.quantityTon || 0));
+          unsettledScrapSalesTon += resolveScrapTxWeightKgAndTon(tx).ton;
         }
       } else {
         allTimeCustodyFeeds += amt;
@@ -37107,7 +37113,7 @@ function computeAdminCustodyAndTimesheetMetrics(monthFilter = '', settlementScop
     if (tx.direction === 'in') {
       if (tx.categoryKey === 'scrap_sale') {
         monthScrapSalesEgp += amt;
-        monthScrapSalesTon += Math.max(0, Number(tx.quantityTon || 0));
+        monthScrapSalesTon += resolveScrapTxWeightKgAndTon(tx).ton;
       } else if (tx.categoryKey === 'firewood_sale') {
         monthFirewoodSalesEgp += amt;
       } else {
@@ -37919,7 +37925,7 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                     <td><strong>${tx.categoryLabel || '-'}</strong></td>
                     <td>
                       ${tx.notes || '-'}
-                      ${tx.quantityTon ? ` <span class="badge badge-info">الكمية: ${fmtNum(tx.quantityTon, 3)} ${tx.unitLabel || 'طن'}</span>` : ''}
+                      ${formatScrapWeightBadgeText(tx) ? ` <span class="badge badge-info">الوزن: ${formatScrapWeightBadgeText(tx)}</span>` : ''}
                       ${(tx.receiptMethod === 'bank_check' || tx.checkNumber || tx.bankAccountNumber) ? `<br/><span class="badge" style="background:#0f766e;color:#fff;font-size:0.7rem;">🏦 ${tx.bankName || 'بنك'}${tx.bankAccountNumber ? ` | حساب: ${tx.bankAccountNumber}` : ''}${tx.checkNumber ? ` | شيك رقم: ${tx.checkNumber}` : ''}</span>` : ''}
                     </td>
                     <td><strong style="color:#16a34a;">${tx.direction === 'in' ? '+ ' + fmtMoney(tx.amount) : '—'}</strong></td>
@@ -38679,7 +38685,7 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                               <td>${idx + 1}</td>
                               <td><strong>${tx.date}</strong></td>
                               <td><strong>${tx.categoryLabel || '—'}</strong></td>
-                              <td>${tx.notes || '—'}${tx.quantityTon ? ` <span class="badge badge-info">${fmtNum(tx.quantityTon, 3)} ${tx.unitLabel || 'طن'}</span>` : ''}</td>
+                              <td>${tx.notes || '—'}${formatScrapWeightBadgeText(tx) ? ` <span class="badge badge-info">${formatScrapWeightBadgeText(tx)}</span>` : ''}</td>
                               <td><strong style="color:#dc2626;white-space:nowrap;">− ${fmtMoney(tx.amount)}</strong></td>
                               ${canEdit ? `
                                 <td style="white-space:nowrap;">
@@ -39184,7 +39190,7 @@ function recalculateAdminCustodySettlementChain() {
       if (t.direction === 'in') {
         if (t.categoryKey === 'scrap_sale') {
           scrapEgp += amt;
-          scrapTon += Number(t.quantityTon || 0);
+          scrapTon += resolveScrapTxWeightKgAndTon(t).ton;
         } else if (isCarry(t)) {
           carryIn += amt;
         } else {
@@ -39317,8 +39323,8 @@ function openEditAdminCustodyTxModal(txId) {
               <input id="edit-adm-cust-amt" type="number" step="0.01" min="0.01" class="form-control" value="${Number(tx.amount || 0)}" required style="font-weight:900;border:2px solid var(--primary);" />
             </div>
             <div class="form-group">
-              <label style="font-weight:800;">⚖️ الوزن / الكمية (اختياري)</label>
-              <input id="edit-adm-cust-qty" type="number" step="0.001" min="0" class="form-control" value="${Number(tx.quantityTon || 0)}" style="font-weight:800;" />
+              <label style="font-weight:800;">⚖️ الوزن بالطن (مثال: 1.020 طن = 1020 كجم — اختياري)</label>
+              <input id="edit-adm-cust-qty" type="number" step="0.001" min="0" class="form-control" value="${resolveScrapTxWeightKgAndTon(tx).ton}" style="font-weight:800;" />
             </div>
             <div class="form-group" style="grid-column:1 / -1;">
               <label style="font-weight:800;">📝 البيان والملاحظات</label>
@@ -39378,9 +39384,16 @@ function submitEditAdminCustodyTxForm(e, txId) {
   tx.isCarryover = Boolean(catObj?.isCarryover || tx.carriedFromSettlementId);
   tx.amount = +newAmt.toFixed(2);
   if (newQty > 0) {
-    tx.quantityTon = +newQty.toFixed(3);
-    if (!tx.unitLabel) tx.unitLabel = 'طن';
+    // If user typed kg (>= 50), normalize cleanly to kg + ton so tons are never inflated
+    const isTypedKg = newQty >= 50;
+    const normKg = isTypedKg ? +newQty.toFixed(2) : +(newQty * 1000).toFixed(2);
+    const normTon = isTypedKg ? +(newQty / 1000).toFixed(3) : +newQty.toFixed(3);
+    tx.quantityKg = normKg;
+    tx.quantityTon = normTon;
+    tx.weightUnit = isTypedKg ? 'kg' : 'ton';
+    tx.unitLabel = isTypedKg ? 'كجم' : 'طن';
   } else {
+    tx.quantityKg = 0;
     tx.quantityTon = 0;
   }
   tx.notes = newNotes;
@@ -40021,7 +40034,7 @@ function printAdminCustodyAndTimesheetReportPdf(monthStr = '') {
       <td>${tx.date}</td>
       <td>${tx.direction === 'in' ? '📥 وارد للعهدة' : '📤 منصرف عهدة'}</td>
       <td><strong>${tx.categoryLabel}</strong></td>
-      <td>${tx.notes || '—'} ${tx.quantityTon ? `(${fmtNum(tx.quantityTon, 3)} طن)` : ''}</td>
+      <td>${tx.notes || '—'} ${formatScrapWeightBadgeText(tx) ? `(${formatScrapWeightBadgeText(tx)})` : ''}</td>
       <td>${tx.direction === 'in' ? '+ ' + fmtMoney(tx.amount) : '—'}</td>
       <td>${tx.direction === 'out' ? '- ' + fmtMoney(tx.amount) : '—'}</td>
     </tr>
@@ -40125,7 +40138,7 @@ function printAdminCustodySettlementVoucherPdf(monthStr = '', settlementScope = 
       <td>${i + 1}</td>
       <td><strong>${tx.date}</strong></td>
       <td><strong>${tx.categoryLabel}</strong></td>
-      <td>${tx.quantityTon ? `${fmtNum(tx.quantityTon, 3)} طن` : '—'}</td>
+      <td>${formatScrapWeightBadgeText(tx) || '—'}</td>
       <td>${tx.notes || '—'}</td>
       <td style="color:#15803d;font-weight:900;">+ ${fmtMoney(tx.amount)}</td>
     </tr>
@@ -41920,9 +41933,7 @@ function computeShipmentDetailedCostingMetrics(shipmentKey, fixedMode = 'prorate
 
       const rawAmt = Math.max(0, Number(tx.amount || 0));
       const allocAmt = +(rawAmt * w).toFixed(2);
-      const rawTon = (tx.categoryKey === 'scrap_sale' || tx.categoryKey === 'firewood_sale')
-        ? resolveScrapTxWeightKgAndTon(tx).ton
-        : Math.max(0, Number(tx.quantityTon || 0));
+      const rawTon = resolveScrapTxWeightKgAndTon(tx).ton;
       const allocTon = +(rawTon * w).toFixed(3);
 
       if (tx.direction === 'in') {
