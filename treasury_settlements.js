@@ -1280,17 +1280,21 @@ function autoSyncClientPaymentToTreasuryAndPartnerCustody(finTx, clientObj, orde
 
   state.accountsTreasuryTransactions = Array.isArray(state.accountsTreasuryTransactions) ? state.accountsTreasuryTransactions : [];
   state.partnerCustodyTransactions = Array.isArray(state.partnerCustodyTransactions) ? state.partnerCustodyTransactions : [];
+  state.adminCustodyTransactions = Array.isArray(state.adminCustodyTransactions) ? state.adminCustodyTransactions : [];
 
-  // Duplicate guard across BOTH Treasury and Partner Custody: same linkedFinancialTxId OR same date + amount + client + order
+  // Duplicate guard across Treasury, Partner Custody, and Admin Custody: same linkedFinancialTxId OR same date + amount + client + order
   const matchesDupTx = (t) => t && (
     (finTx.id && t.linkedFinancialTxId === finTx.id) ||
     (t.linkedClientId === clientObj.id && t.date === dateStr && Number(t.amount) === amt && (!orderObj || t.linkedOrderId === orderObj.id))
   );
-  const alreadyLinked = state.accountsTreasuryTransactions.some(matchesDupTx) || state.partnerCustodyTransactions.some(matchesDupTx);
+  const alreadyLinked = state.accountsTreasuryTransactions.some(matchesDupTx)
+    || state.partnerCustodyTransactions.some(matchesDupTx)
+    || state.adminCustodyTransactions.some(matchesDupTx);
   if (alreadyLinked) return;
 
   const isAbdelmonem = method.includes('عبدالمنعم') || method.includes('عبد المنعم') || method === 'partner_abdelmonem';
   const isWahdan = method.includes('وهدان') || method === 'partner_wahdan';
+  const isAdminManager = method.includes('المدير الإداري') || method.includes('إسلام') || method.includes('اسلام') || method === 'admin_manager_vodafone';
   const isCashVault = method === 'نقدي بالخزينة';
 
   if (isCashVault) {
@@ -1341,6 +1345,28 @@ function autoSyncClientPaymentToTreasuryAndPartnerCustody(finTx, clientObj, orde
       isSettled: false,
       isPartnerApproved: false,
       createdBy: currentUser?.name || 'المحاسب',
+      createdAt: now,
+      updatedAt: now
+    });
+  } else if (isAdminManager) {
+    // v175: Client transfers / Vodafone Cash to Admin Manager (إسلام) go DIRECTLY to Admin Manager Custody ONLY!
+    // Does NOT enter Accounts Manager Treasury until explicitly transferred/handed over.
+    state.adminCustodyTransactions.unshift({
+      id: uid('admcust'),
+      date: dateStr,
+      direction: 'in',
+      categoryKey: 'custody_feed',
+      categoryLabel: '📱 تحويل / فودافون كاش من عميل (عهدة المدير الإداري — إسلام)',
+      receiptMethod: 'vodafone_cash',
+      amount: amt,
+      notes: `دفعة العميل ${clientObj.name}${orderTag} محولة لفودافون كاش المدير الإداري (إسلام)${finTx.description ? ' — ' + finTx.description : ''}`,
+      linkedFinancialTxId: finTx.id || '',
+      linkedClientId: clientObj.id,
+      linkedOrderId: orderObj?.id || finTx.orderId || '',
+      linkedOrderNumber: orderObj?.orderNumber || finTx.orderNumber || '',
+      isAutoLinkedClientPayment: true,
+      createdBy: currentUser?.name || 'المحاسب',
+      createdById: currentUser?.id || '',
       createdAt: now,
       updatedAt: now
     });

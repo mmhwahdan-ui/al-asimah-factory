@@ -17908,6 +17908,7 @@ function openClientPaymentModal(clientId) {
                 <option value="نقدي بالخزينة">💵 نقدي بالخزينة (يدخل تسوية مدير الحسابات تلقائياً)</option>
                 <option value="تحويل لم. عبدالمنعم">👤 تحويل / فودافون كاش — م. عبدالمنعم (يدخل عهدة م. عبدالمنعم تلقائياً)</option>
                 <option value="تحويل لم. محمد وهدان">👤 تحويل / فودافون كاش — م. محمد وهدان (يدخل عهدة م. وهدان تلقائياً)</option>
+                <option value="تحويل للمدير الإداري (إسلام) فودافون كاش">📱 تحويل / فودافون كاش — المدير الإداري (إسلام) (يدخل عهدة المدير الإداري تلقائياً)</option>
                 <option value="تحويل بنكي">🏦 تحويل بنكي لحساب الشركة</option>
                 <option value="شيك تحت التحصيل">📝 شيك تحت التحصيل (يُضاف للمدفوعات عند التحصيل)</option>
                 <option value="شيك بنكي محصل فوراً">✅ شيك بنكي محصل فوراً</option>
@@ -22728,7 +22729,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=174', window.location.href);
+  const urlObj = new URL('./print.html?v=175', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '170');
   if (landscape) urlObj.searchParams.set('l', '1');
