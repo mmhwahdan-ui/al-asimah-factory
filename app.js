@@ -3761,28 +3761,36 @@ async function saveState(logMessage = '', hiddenFromRoles = [], forceReplaceMode
       try {
         // Also sync directly with Firebase Cloud Database so Factory & Administration devices anywhere stay 100% in sync
         // CRITICAL SAFETY RULE: NEVER execute a blind PUT unless we successfully fetched & merged with live cloud first!
-        let canSafePutToCloud = Boolean(forceReplaceMode);
-        if (!forceReplaceMode) {
+        // v173: Resilient 3-attempt automatic retry with short backoff so momentary internet blips never drop Vehicle Dispatch Permits or saves!
+        for (let fbAttempt = 1; fbAttempt <= 3 && !synced; fbAttempt++) {
           try {
-            const curFbRes = await fetch(FIREBASE_CLOUD_URL, { cache: 'no-store' });
-            if (curFbRes.ok) {
-              const curFb = await curFbRes.json();
-              if (curFb && curFb.users) {
-                state = smartMergeClientState(curFb, state);
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+            let canSafePutToCloud = Boolean(forceReplaceMode);
+            if (!forceReplaceMode) {
+              const curFbRes = await fetch(FIREBASE_CLOUD_URL, { cache: 'no-store' });
+              if (curFbRes.ok) {
+                const curFb = await curFbRes.json();
+                if (curFb && curFb.users) {
+                  state = smartMergeClientState(curFb, state);
+                  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+                }
+                canSafePutToCloud = true;
               }
-              canSafePutToCloud = true;
+            }
+            if (canSafePutToCloud) {
+              const fbRes = await fetch(FIREBASE_CLOUD_URL, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(state)
+              });
+              if (fbRes.ok) {
+                synced = true;
+                break;
+              }
             }
           } catch (_) {}
-        }
-
-        if (canSafePutToCloud) {
-          const fbRes = await fetch(FIREBASE_CLOUD_URL, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(state)
-          });
-          if (fbRes.ok) synced = true;
+          if (!synced && fbAttempt < 3) {
+            await new Promise(resolve => setTimeout(resolve, fbAttempt * 700));
+          }
         }
       } catch (_) {}
     }
@@ -3796,6 +3804,7 @@ async function saveState(logMessage = '', hiddenFromRoles = [], forceReplaceMode
     updateUndoBaselineSnapshot(state);
     isOnline = synced;
     updateSyncIndicator();
+    return { synced };
   } finally {
     window._isSavingState = false;
   }
@@ -15775,7 +15784,7 @@ function openVehicleDispatchVoucherModal(orderId) {
                         <td><span class="badge badge-info">${fmtNum(prevLoaded, 0)} قطعة</span></td>
                         <td><strong style="color:${remBefore > 0 ? '#d97706' : '#16a34a'};">${fmtNum(remBefore, 0)} قطعة</strong></td>
                         <td style="background:rgba(22,163,74,0.06);">
-                          <input id="car-load-item-${idx}" type="number" min="0" max="${req}" step="1" class="form-control" value="${remBefore}" data-req="${req}" data-prev="${prevLoaded}" oninput="recalcCarPartialLoadLive()" style="font-weight:900;border:2px solid #16a34a;max-width:125px;text-align:center;" />
+                          <input id="car-load-item-${idx}" type="number" min="0" max="${remBefore}" step="1" class="form-control" value="${remBefore}" ${remBefore <= 0 ? 'readonly' : ''} data-req="${req}" data-prev="${prevLoaded}" oninput="recalcCarPartialLoadLive()" style="font-weight:900;border:2px solid ${remBefore > 0 ? '#16a34a' : '#cbd5e1'};max-width:125px;text-align:center;${remBefore <= 0 ? 'background:#f1f5f9;color:#64748b;' : ''}" />
                         </td>
                         <td>
                           <strong id="car-rem-after-${idx}" style="color:#64748b;">0 قطعة</strong>
@@ -15838,7 +15847,7 @@ function openVehicleDispatchVoucherModal(orderId) {
             </div>
             <div style="display:flex;gap:10px;">
               <button type="button" class="btn btn-outline" onclick="closeModal()">إلغاء</button>
-              <button type="submit" class="btn btn-danger" style="font-weight:900;">🚚 تأكيد تحميل السيارة وخصم المحمّل فقط من المخزن وطباعة الإذن</button>
+              <button id="btn-submit-vehicle-dispatch" type="submit" class="btn btn-danger" style="font-weight:900;">🚚 تأكيد تحميل السيارة وحفظ الإذن على السحابة ثم الطباعة</button>
             </div>
           </div>
         </form>
@@ -15893,11 +15902,42 @@ function updateCarPalletsValueLive() {
   }
 }
 
-function submitVehicleDispatchVoucher(e, orderId) {
+async function submitVehicleDispatchVoucher(e, orderId) {
   e.preventDefault();
+  if (window._isSubmittingVehicleDispatch) return;
   const ord = (state.productionOrders || []).find(o => o.id === orderId);
   if (!ord) return;
 
+  const preLoadSum = getOrderLoadingSummary(ord);
+  if (preLoadSum.totalRemainingSheets <= 0) {
+    alert('✅ تم تحميل كامل كميات هذه الطلبية مسبقاً ولا توجد كميات متبقية لتحميلها!');
+    return;
+  }
+
+  // Strict pre-validation BEFORE mutating any order/warehouse state: prevent loading more than remaining!
+  for (let idx = 0; idx < (ord.items || []).length; idx++) {
+    const it = ord.items[idx];
+    const inp = document.getElementById(`car-load-item-${idx}`);
+    const req = Math.max(0, Number(it.sheetsCount || 0));
+    const prevLoaded = Math.min(req, Math.max(0, Number(it.dispatchedSheetsCount || 0)));
+    const remBefore = Math.max(0, req - prevLoaded);
+    const loadedNow = inp ? Math.max(0, Number(inp.value || 0)) : remBefore;
+    if (loadedNow > remBefore) {
+      alert(`⛔ خطأ في الكمية المحمّلة للبند رقم (${idx + 1}):\nالكمية المدخلة (${fmtNum(loadedNow, 0)} قطعة) أكبر من الكمية المتبقية فعلياً للعميل (${fmtNum(remBefore, 0)} قطعة)!\nيرجى تعديل الكمية بحيث لا تتجاوز الباقي.`);
+      if (inp) inp.focus();
+      return;
+    }
+  }
+
+  const submitBtn = document.getElementById('btn-submit-vehicle-dispatch');
+  const originalBtnHtml = submitBtn ? submitBtn.innerHTML : '';
+  window._isSubmittingVehicleDispatch = true;
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.innerHTML = '⏳ جاري حفظ الإذن ومزامنته على السحابة...';
+  }
+
+  try {
   const dispatchDate = document.getElementById('car-date')?.value || todayStr();
   const carPlateNumber = (document.getElementById('car-plate')?.value || '').trim();
   const driverName = (document.getElementById('car-driver')?.value || '').trim();
@@ -15927,7 +15967,7 @@ function submitVehicleDispatchVoucher(e, orderId) {
     const req = Math.max(0, Number(it.sheetsCount || 0));
     const prevLoaded = Math.min(req, Math.max(0, Number(it.dispatchedSheetsCount || 0)));
     const remBefore = Math.max(0, req - prevLoaded);
-    const loadedNow = inp ? Math.max(0, Number(inp.value || 0)) : remBefore;
+    const loadedNow = inp ? Math.min(remBefore, Math.max(0, Number(inp.value || 0))) : remBefore;
     if (loadedNow > 0) {
       tripTotalLoadedSheets += loadedNow;
       it.dispatchedSheetsCount = prevLoaded + loadedNow;
@@ -16093,14 +16133,29 @@ function submitVehicleDispatchVoucher(e, orderId) {
   ord.updatedAt = now;
 
   const tripIdxToPrint = ord.carDispatches.length - 1;
-  closeModal();
-  window._isPrintingActive = true;
-  printVehicleDispatchVoucher(ord.id, null, tripIdxToPrint);
-  saveState(
+  // v173 CRITICAL FIX: ALWAYS save & sync to Firebase Cloud BEFORE entering print mode so the permit is guaranteed stored on cloud before printing/closing!
+  const saveRes = await saveState(
     updatedLoadSum.totalRemainingSheets > 0
       ? `🚚⏳ تم تحميل دفعة (نقلة ${tripNumber} = ${fmtNum(tripTotalLoadedSheets, 0)} قطعة) من الطلبية (${ord.orderNumber}) للعميل ${ord.clientName} على السيارة (${carPlateNumber}) وخصمها من المخزن — وتبقى للعميل باقي طلبية (${fmtNum(updatedLoadSum.totalRemainingSheets, 0)} قطعة)`
       : `🚚✅ تم تحميل كامل الكمية المتبقية (${fmtNum(tripTotalLoadedSheets, 0)} قطعة) من الطلبية (${ord.orderNumber}) للعميل ${ord.clientName} على السيارة (${carPlateNumber}) واكتمال صرف الطلبية بالكامل`
   );
+  closeModal();
+  window._isPrintingActive = true;
+  printVehicleDispatchVoucher(ord.id, null, tripIdxToPrint);
+  if (typeof showToast === 'function') {
+    if (saveRes && saveRes.synced) {
+      showToast(`☁️✅ تم حفظ إذن صرف السيارة (${carVoucherNo}) ورفعه للسحابة بنجاح`, 'success');
+    } else {
+      showToast(`📴⚠️ تم حفظ إذن السيارة (${carVoucherNo}) محلياً فقط (تأكد من الإنترنت لرفعه للسحابة)`, 'warning');
+    }
+  }
+  } finally {
+    window._isSubmittingVehicleDispatch = false;
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = originalBtnHtml;
+    }
+  }
 }
 
 // ============================================================================
@@ -22673,7 +22728,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=172', window.location.href);
+  const urlObj = new URL('./print.html?v=173', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '170');
   if (landscape) urlObj.searchParams.set('l', '1');
@@ -23088,16 +23143,22 @@ function printWarehouseVoucher(movId) {
   const m = (state.warehouseMovements || []).find(x => x.id === movId);
   if (!m) return;
 
-  // If this warehouse movement is a Vehicle Dispatch Voucher (CAR-...) or linked to a client order car dispatch, print the official Vehicle Dispatch Voucher!
+  // If this warehouse movement is a Vehicle Dispatch Voucher (CAR-...) or linked to a client order car dispatch, print the official Vehicle Dispatch Voucher for the EXACT trip!
   const vNum = String(m.voucherNumber || '').trim();
   const isCarMovement = vNum.startsWith('CAR-') || String(m.directionLabel || '').includes('سيارة') || String(m.warehouseLabel || '').includes('سيارة');
   const linkedOrder = (state.productionOrders || []).find(o => {
-    const carVo = o.carDispatchVoucher?.voucherNo || `CAR-${o.orderNumber}`;
-    return (vNum && (carVo === vNum || o.orderNumber === vNum)) || (isCarMovement && m.referenceCode && o.carDispatchVoucher?.carPlateNumber === m.referenceCode);
+    if (!o) return false;
+    if (m.orderId && o.id === m.orderId) return true;
+    if (m.orderNumber && o.orderNumber === m.orderNumber) return true;
+    const trips = Array.isArray(o.carDispatches) && o.carDispatches.length ? o.carDispatches : (o.carDispatchVoucher ? [o.carDispatchVoucher] : []);
+    if (vNum && (o.orderNumber === vNum || trips.some(d => d && (d.voucherNo === vNum || `CAR-${o.orderNumber}` === vNum)))) return true;
+    return Boolean(isCarMovement && m.referenceCode && trips.some(d => d && d.carPlateNumber === m.referenceCode));
   });
 
   if (linkedOrder) {
-    printVehicleDispatchVoucher(linkedOrder.id, m.id);
+    const trips = Array.isArray(linkedOrder.carDispatches) ? linkedOrder.carDispatches : [];
+    const exactTripIdx = vNum ? trips.findIndex(d => d && d.voucherNo === vNum) : -1;
+    printVehicleDispatchVoucher(linkedOrder.id, m.id, exactTripIdx >= 0 ? exactTripIdx : null);
     return;
   }
   if (isCarMovement) {
@@ -23684,20 +23745,33 @@ function printVehicleDispatchVoucher(orderId, movId = null, tripIndex = null) {
   let ord = (state.productionOrders || []).find(x => x.id === orderId || x.orderNumber === orderId);
   const mov = movId ? (state.warehouseMovements || []).find(x => x.id === movId) : null;
   if (!ord && mov) {
+    const mV = String(mov.voucherNumber || '').trim();
     ord = (state.productionOrders || []).find(o => {
-      const carVo = o.carDispatchVoucher?.voucherNo || `CAR-${o.orderNumber}`;
-      return carVo === mov.voucherNumber || o.orderNumber === mov.voucherNumber;
+      if (!o) return false;
+      if (mov.orderId && o.id === mov.orderId) return true;
+      if (mov.orderNumber && o.orderNumber === mov.orderNumber) return true;
+      const trips = Array.isArray(o.carDispatches) && o.carDispatches.length ? o.carDispatches : (o.carDispatchVoucher ? [o.carDispatchVoucher] : []);
+      return Boolean(mV && (o.orderNumber === mV || trips.some(d => d && (d.voucherNo === mV || `CAR-${o.orderNumber}` === mV))));
     });
   }
   if (!ord && !mov) return;
   const dispatchesArr = Array.isArray(ord?.carDispatches) && ord.carDispatches.length > 0 ? ord.carDispatches : null;
-  const car = (dispatchesArr && tripIndex !== null && dispatchesArr[tripIndex])
-    ? dispatchesArr[tripIndex]
+  let resolvedTripIdx = tripIndex;
+  if (resolvedTripIdx === null && mov && dispatchesArr) {
+    const mV = String(mov.voucherNumber || '').trim();
+    const foundIdx = dispatchesArr.findIndex(d => d && mV && d.voucherNo === mV);
+    if (foundIdx >= 0) resolvedTripIdx = foundIdx;
+  }
+  const car = (dispatchesArr && resolvedTripIdx !== null && dispatchesArr[resolvedTripIdx])
+    ? dispatchesArr[resolvedTripIdx]
     : (ord?.carDispatchVoucher || {});
   const printItems = (Array.isArray(car.loadedItems) && car.loadedItems.length > 0)
     ? car.loadedItems
     : (ord?.items || []);
-  const html = buildVehicleDispatchVoucherPrintHtml(ord, mov, tripIndex);
+  const remainingOrderSheetsForCompact = car.remainingOrderSheetsAfterTrip !== undefined
+    ? Number(car.remainingOrderSheetsAfterTrip || 0)
+    : (typeof getOrderLoadingSummary === 'function' ? getOrderLoadingSummary(ord).totalRemainingSheets : 0);
+  const html = buildVehicleDispatchVoucherPrintHtml(ord, mov, resolvedTripIdx);
   const titleLabel = car.carPlateNumber || ord?.orderNumber || mov?.voucherNumber || '';
   const compactCarJson = ord ? {
     t: 'car',
@@ -23714,7 +23788,11 @@ function printVehicleDispatchVoucher(orderId, movId = null, tripIndex = null) {
     dp: car.driverPhone || '',
     po: car.palletsDeliveredCount ?? 0,
     pi: car.palletsReceivedCount ?? 0,
-    nt: [car.notes, ord.notes].filter(Boolean).join(' — '),
+    nt: [
+      car.notes,
+      remainingOrderSheetsForCompact > 0 ? `تنبيه: تبقى للعميل باقي طلبية بعد هذه السيارة بإجمالي (${fmtNum(remainingOrderSheetsForCompact, 0)} قطعة)` : '',
+      ord.notes
+    ].filter(Boolean).join(' — '),
     ab: ord.accountantReleaseBy || '',
     wb: car.dispatchedBy || ord.warehousePrepApprovedBy || currentUser?.name || '',
     it: printItems.map(it => {
