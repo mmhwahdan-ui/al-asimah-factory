@@ -22729,7 +22729,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=175', window.location.href);
+  const urlObj = new URL('./print.html?v=176', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '170');
   if (landscape) urlObj.searchParams.set('l', '1');
@@ -36736,6 +36736,15 @@ function canManageWorkerRoster(user = currentUser) {
   return ['accountant', 'admin_manager'].includes(user.roleKey);
 }
 
+// صلاحية عرض وطباعة كشف مستحقات وتصفية العامل حتى تاريخ اليوم (التايم شيت الفعلي + السلف + القروض):
+// مخصصة للمحاسب + مدير الحسابات + الشركاء (عبد المنعم ووهدان) فقط
+function canViewWorkerEarlySettlementDetails(user = currentUser) {
+  if (!user || isWarehouseKeeperOnly(user)) return false;
+  if (user.roleKey === 'admin_manager' || user.id === 'u-5') return false;
+  if (isFullAdmin(user)) return true;
+  return ['accounts_manager', 'accounting_manager', 'accountant'].includes(user.roleKey);
+}
+
 // الحسابات السرية لمدير الحسابات والمحاسب والشركاء فقط — مخفية تماماً عن المدير الإداري!
 function canAccessAccountsManagerConfidentialWindow(user = currentUser) {
   if (!user || isWarehouseKeeperOnly(user)) return false;
@@ -38220,8 +38229,8 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                         <tr id="ts-batch-row-${w.id}" onclick="highlightActiveTimesheetWorkerRow('${w.id}')" onfocusin="highlightActiveTimesheetWorkerRow('${w.id}')">
                           <td style="border:1px solid #94a3b8;font-weight:900;padding:1px;background:#e2e8f0;color:#0f172a;cursor:pointer;">${idx + 1}</td>
                           <td style="border:1px solid #94a3b8;font-weight:900;color:#0369a1;padding:1px;font-size:0.72rem;background:#f1f5f9;cursor:pointer;">${w.code || '—'}</td>
-                          <td style="border:1px solid #94a3b8;font-weight:900;text-align:right;padding:1px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;background:${existingTs ? (stVal === 'absent' ? '#fee2e2' : '#dcfce7') : '#ffffff'};color:#0f172a;" title="اضغط لتظليل صف العامل باللون الأحمر أثناء التسجيل — ${w.name} (${w.jobTitle || ''} | اليومية: ${fmtNum(w.dailyRate || 0, 1)} ج | س إضافي: ${fmtNum(w.hourlyRate || w.hourlyOvertimeRate || 0, 1)} ج)">
-                            ${w.name}
+                          <td style="border:1px solid #94a3b8;font-weight:900;text-align:right;padding:1px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;background:${existingTs ? (stVal === 'absent' ? '#fee2e2' : '#dcfce7') : '#ffffff'};color:#0f172a;" ${canViewWorkerEarlySettlementDetails(currentUser) ? `onclick="event.stopPropagation();openWorkerEarlySettlementModal('${w.id}', '${_adminCustodySelectedMonth}')" title="اضغط لفتح كشف مستحقات وتصفية العامل (${w.name}) حتى تاريخ اليوم — اليومية: ${fmtNum(w.dailyRate || 0, 1)} ج | س إضافي: ${fmtNum(w.hourlyRate || w.hourlyOvertimeRate || 0, 1)} ج"` : `title="اضغط لتظليل صف العامل باللون الأحمر أثناء التسجيل — ${w.name} (${w.jobTitle || ''} | اليومية: ${fmtNum(w.dailyRate || 0, 1)} ج | س إضافي: ${fmtNum(w.hourlyRate || w.hourlyOvertimeRate || 0, 1)} ج)"`}>
+                            ${canViewWorkerEarlySettlementDetails(currentUser) ? `<span style="color:#047857;text-decoration:underline;">💰 ${w.name}</span>` : w.name}
                           </td>
                           ${TIMESHEET_DEPARTMENTS.map(d => {
                             const sh = shMap[d.key] || {};
@@ -38287,10 +38296,10 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
             </form>
           </div>
 
-          <!-- Collapsible Monthly Payroll Aggregation per Worker -->
-          <details style="background:var(--bg-card);border:1.5px solid var(--border-color);border-radius:10px;padding:6px 10px;">
-            <summary style="cursor:pointer;font-weight:900;color:var(--primary);font-size:0.88rem;display:flex;justify-content:space-between;align-items:center;">
-              <span>📋 عرض شيت تجميع رواتب ومستحقات العمالة عن شهر (${_adminCustodySelectedMonth}) — (اضغط للفتح أو الإغلاق)</span>
+          <!-- Collapsible Monthly Payroll & Early-Settlement To-Date Aggregation per Worker -->
+          <details ${canViewWorkerEarlySettlementDetails(currentUser) ? 'open' : ''} style="background:var(--bg-card);border:1.5px solid ${canViewWorkerEarlySettlementDetails(currentUser) ? '#059669' : 'var(--border-color)'};border-radius:10px;padding:6px 10px;">
+            <summary style="cursor:pointer;font-weight:900;color:${canViewWorkerEarlySettlementDetails(currentUser) ? '#047857' : 'var(--primary)'};font-size:0.88rem;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+              <span>${canViewWorkerEarlySettlementDetails(currentUser) ? `💰📋 مستحقات كل عامل الفعلية حتى اليوم (للتصفية) وتجميع رواتب شهر (${_adminCustodySelectedMonth}) — اضغط على اسم أي عامل لعرض وطباعة كشفه` : `📋 عرض شيت تجميع رواتب ومستحقات العمالة عن شهر (${_adminCustodySelectedMonth}) — (اضغط للفتح أو الإغلاق)`}</span>
               <button type="button" class="btn btn-sm btn-primary" style="font-weight:800;padding:3px 10px;" onclick="event.stopPropagation();printWorkersMonthlyPayrollSheetPdf('${_adminCustodySelectedMonth}')">
                 🖨️ طباعة كشف المرتبات الشهري PDF
               </button>
@@ -38303,31 +38312,44 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                     <th>اسم العامل</th>
                     <th>الوظيفة</th>
                     <th>إجمالي الراتب (30 يوم)</th>
-                    <th>أيام مسجلة</th>
+                    <th>أيام وساعات فعلية</th>
                     <th>الإضافي (ساعات وقيمة)</th>
                     <th>خصم نقص الساعات (&lt;8 س)</th>
-                    <th>خصم الغياب والجزاءات والسلف</th>
+                    <th>الغياب والجزاءات والسلف</th>
                     <th>التأمين</th>
-                    <th>المصروف من عهدة الإداري</th>
-                    <th>صافي المستحق للصرف</th>
+                    <th>المصروف من العهدة</th>
+                    ${canViewWorkerEarlySettlementDetails(currentUser) ? `<th style="background:#dcfce7;color:#065f46;">💰 المستحق الفعلي حتى اليوم (تصفية)</th>` : ''}
+                    <th>صافي الشهري (30 يوم)</th>
                   </tr>
                 </thead>
                 <tbody>
-                  ${m.workerSummaries.filter(w => w.active || w.daysWorked > 0 || w.totalOvertimeAmount > 0).map(w => `
+                  ${m.workerSummaries.filter(w => w.active || w.daysWorked > 0 || w.totalOvertimeAmount > 0).map(w => {
+                    const canEarlySettle = canViewWorkerEarlySettlementDetails(currentUser);
+                    return `
                     <tr>
                       <td><strong style="color:#0369a1;">${w.workerCode || '—'}</strong></td>
-                      <td><strong>${w.workerName}</strong></td>
+                      <td style="text-align:right;">
+                        ${canEarlySettle
+                          ? `<button type="button" onclick="openWorkerEarlySettlementModal('${w.workerId}', '${_adminCustodySelectedMonth}')" style="background:none;border:none;padding:0;cursor:pointer;font-weight:900;color:#0369a1;text-decoration:underline;font-family:inherit;font-size:inherit;text-align:right;" title="اضغط لعرض وطباعة كشف مستحقات وتصفية العامل حتى اليوم">${w.workerName}</button>`
+                          : `<strong>${w.workerName}</strong>`}
+                      </td>
                       <td>${w.jobTitle}</td>
                       <td><strong>${fmtMoney(w.totalSalary)}</strong> <small style="color:var(--text-muted);">(${fmtNum(w.dailyRate, 1)} ج/يوم)</small></td>
-                      <td><strong>${fmtNum(w.daysWorked, 0)} يوم</strong> ${w.absentDays > 0 ? `<span class="badge badge-danger">غياب/جزاء: ${w.absentDays}</span>` : ''}</td>
+                      <td><strong>${fmtNum(w.daysWorked, 0)} يوم</strong> <small style="color:#0369a1;">(${fmtNum(w.totalWorkedHours || 0, 1)} س)</small>${w.absentDays > 0 ? ` <span class="badge badge-danger">غياب/جزاء: ${w.absentDays}</span>` : ''}</td>
                       <td style="color:#0284c7;font-weight:900;">${w.totalOvertimeHours > 0 ? `${fmtNum(w.totalOvertimeHours, 1)} س = +${fmtMoney(w.totalOvertimeAmount)}` : '—'}</td>
                       <td style="color:#dc2626;font-weight:800;">${w.totalShortageDeduction > 0 ? `−${fmtMoney(w.totalShortageDeduction)} (${fmtNum(w.totalShortageHours, 1)} س)` : '—'}</td>
                       <td style="color:#dc2626;font-weight:800;">${(w.totalAbsencePenaltyDeduction + w.totalManualDeductions) > 0 ? `−${fmtMoney(w.totalAbsencePenaltyDeduction + w.totalManualDeductions)}` : '—'}</td>
                       <td>${w.insuranceAmount > 0 ? `−${fmtMoney(w.insuranceAmount)}` : '—'}</td>
                       <td style="color:#5b21b6;font-weight:800;">${w.paidFromAdminCustody > 0 ? `−${fmtMoney(w.paidFromAdminCustody)}` : '—'}</td>
+                      ${canEarlySettle ? `
+                        <td style="background:#f0fdf4;white-space:nowrap;">
+                          <strong style="color:#047857;font-size:0.95rem;">${fmtMoney(w.netPayableFromTimesheetOnly || 0)}</strong>
+                          <button type="button" class="btn btn-sm" style="background:#059669;color:#fff;padding:1px 6px;font-size:0.7rem;font-weight:900;margin-right:4px;" onclick="openWorkerEarlySettlementModal('${w.workerId}', '${_adminCustodySelectedMonth}')">👁️ كشف / طباعة</button>
+                        </td>
+                      ` : ''}
                       <td><strong style="color:#16a34a;font-size:0.95rem;">${fmtMoney(w.netPayableByAccounts)}</strong></td>
                     </tr>
-                  `).join('')}
+                  `;}).join('')}
                 </tbody>
               </table>
             </div>
@@ -40047,6 +40069,7 @@ function printWorkersMonthlyPayrollSheetPdf(monthStr = '') {
   _lastActiveReportGeneratorFn = () => printWorkersMonthlyPayrollSheetPdf(mStr);
   const m = computeAdminCustodyAndTimesheetMetrics(mStr);
   const activeOrWorked = m.workerSummaries.filter(w => w.active || w.daysWorked > 0 || w.totalOvertimeAmount > 0);
+  const showEarlyCol = canViewWorkerEarlySettlementDetails(currentUser);
 
   const rowsHtml = activeOrWorked.map((w, i) => `
     <tr>
@@ -40055,19 +40078,22 @@ function printWorkersMonthlyPayrollSheetPdf(monthStr = '') {
       <td style="text-align:right;font-weight:900;">${w.workerName}</td>
       <td>${w.jobTitle}</td>
       <td><strong>${fmtMoney(w.totalSalary)}</strong></td>
-      <td>${fmtNum(w.daysWorked, 0)} يوم ${w.absentDays > 0 ? `(غياب: ${w.absentDays})` : ''}</td>
+      <td>${fmtNum(w.daysWorked, 0)} يوم (${fmtNum(w.totalWorkedHours || 0, 1)} س)${w.absentDays > 0 ? ` — غياب: ${w.absentDays}` : ''}</td>
       <td>${w.totalOvertimeHours > 0 ? `${fmtNum(w.totalOvertimeHours, 1)} س (+${fmtMoney(w.totalOvertimeAmount)})` : '—'}</td>
       <td>${w.totalShortageDeduction > 0 ? `−${fmtMoney(w.totalShortageDeduction)}` : '—'}</td>
       <td>${(w.totalAbsencePenaltyDeduction + w.totalManualDeductions) > 0 ? `−${fmtMoney(w.totalAbsencePenaltyDeduction + w.totalManualDeductions)}` : '—'}</td>
       <td>${w.insuranceAmount > 0 ? `−${fmtMoney(w.insuranceAmount)}` : '—'}</td>
       <td>${w.paidFromAdminCustody > 0 ? `−${fmtMoney(w.paidFromAdminCustody)}` : '—'}</td>
+      ${showEarlyCol ? `<td style="font-weight:900;color:#047857;background:#f0fdf4;">${fmtMoney(w.netPayableFromTimesheetOnly || 0)}</td>` : ''}
       <td style="font-weight:900;color:#15803d;">${fmtMoney(w.netPayableByAccounts)}</td>
     </tr>
   `).join('');
 
+  const totalEarlyToDate = +activeOrWorked.reduce((s, w) => s + Number(w.netPayableFromTimesheetOnly || 0), 0).toFixed(2);
+
   triggerOfficialReportPdf(
-    `👷💵 كشف رواتب ومستحقات العمالة الشهري (محسوب على 30 يوماً و8 ساعات يومياً) — شهر (${mStr})`,
-    `عدد العمالة بالكشف: ${activeOrWorked.length} عامل | إجمالي الرواتب الأساسية: ${fmtMoney(m.activeWorkersRosterTotalMonthlySalaries)} | صافي المستحق للصرف: ${fmtMoney(m.activeWorkersNetPayableTotal)}`,
+    `👷💵 كشف رواتب ومستحقات العمالة الشهري والفعلية حتى اليوم — شهر (${mStr})`,
+    `عدد العمالة بالكشف: ${activeOrWorked.length} عامل | إجمالي الرواتب الأساسية: ${fmtMoney(m.activeWorkersRosterTotalMonthlySalaries)}${showEarlyCol ? ` | إجمالي المستحق الفعلي حتى اليوم (تصفية): ${fmtMoney(totalEarlyToDate)}` : ''} | صافي الشهري: ${fmtMoney(m.activeWorkersNetPayableTotal)}`,
     `
       <table class="pdf-report-table">
         <thead>
@@ -40077,19 +40103,533 @@ function printWorkersMonthlyPayrollSheetPdf(monthStr = '') {
             <th>الاسم</th>
             <th>الوظيفة</th>
             <th>إجمالي الراتب (30 يوم)</th>
-            <th>أيام الحضور</th>
+            <th>أيام وساعات فعلية</th>
             <th>الإضافي</th>
             <th>خصم نقص الساعات</th>
             <th>خصم الغياب والسلف</th>
             <th>التأمين</th>
             <th>مصروف من العهدة</th>
-            <th>صافي المستحق للصرف</th>
+            ${showEarlyCol ? `<th style="background:#dcfce7;color:#065f46;">المستحق الفعلي حتى اليوم</th>` : ''}
+            <th>صافي الشهري (30 يوم)</th>
           </tr>
         </thead>
         <tbody>${rowsHtml}</tbody>
       </table>
     `,
     true
+  );
+}
+
+// ============================================================================
+// WORKER EARLY-SETTLEMENT / TO-DATE ACTUAL ENTITLEMENTS STATEMENT (v176)
+// Visible strictly to Accountant + Accounts Manager + Partners (عبد المنعم / وهدان)
+// ============================================================================
+function computeWorkerEarlySettlementStatement(workerId, monthStr = '') {
+  ensureDefaultWorkersAndManagementRosterSeeded();
+  const mStr = (monthStr && monthStr !== 'all' && /^\d{4}-\d{2}$/.test(monthStr))
+    ? monthStr
+    : getCurrentYearMonthStr();
+  const workers = Array.isArray(state?.workerRoster) ? state.workerRoster : [];
+  const wObj = workers.find(w => w && (w.id === workerId || (w.code && String(w.code).toUpperCase() === String(workerId || '').toUpperCase())));
+
+  const m = computeAdminCustodyAndTimesheetMetrics(mStr);
+  const wSum = (m.workerSummaries || []).find(w => w && (w.workerId === workerId || (wObj && w.workerId === wObj.id) || (wObj?.code && w.workerCode && String(w.workerCode).toUpperCase() === String(wObj.code).toUpperCase())));
+
+  const workerName = wObj?.name || wSum?.workerName || 'عامل';
+  const workerCode = wObj?.code || wSum?.workerCode || '—';
+  const jobTitle = wObj?.jobTitle || wSum?.jobTitle || 'عامل إنتاج';
+  const phone = wObj?.phone || '';
+  const address = wObj?.address || '';
+  const workSystem = wObj?.workSystem || wSum?.workSystem || 'شهرى';
+  const totalSalary = Number(wObj?.totalSalary ?? wSum?.totalSalary ?? 0);
+  const dailyRate = Number(wObj?.dailyRate ?? wSum?.dailyRate ?? (totalSalary > 0 ? +(totalSalary / 30).toFixed(2) : 0));
+  const hourlyRate = Number(wObj?.hourlyRate ?? wObj?.hourlyOvertimeRate ?? wSum?.hourlyRate ?? (dailyRate > 0 ? +(dailyRate / 8).toFixed(2) : 0));
+
+  const normWorkerName = typeof normalizeArabicAiText === 'function' ? normalizeArabicAiText(workerName).trim().toLowerCase() : String(workerName).trim().toLowerCase();
+  const allTs = Array.isArray(state?.workerTimesheetEntries) ? state.workerTimesheetEntries : [];
+  const dayRows = allTs
+    .filter(ts => {
+      if (!ts || !ts.date || !String(ts.date).startsWith(mStr)) return false;
+      if (wObj && ts.workerId === wObj.id) return true;
+      if (ts.workerId === workerId) return true;
+      if (workerCode && workerCode !== '—' && ts.workerCode && String(ts.workerCode).toUpperCase() === String(workerCode).toUpperCase()) return true;
+      if (ts.workerName && normWorkerName) {
+        const tsNorm = typeof normalizeArabicAiText === 'function' ? normalizeArabicAiText(ts.workerName).trim().toLowerCase() : String(ts.workerName).trim().toLowerCase();
+        if (tsNorm === normWorkerName) return true;
+      }
+      return false;
+    })
+    .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))
+    .map(ts => {
+      const status = ts.attendanceStatus || 'present';
+      const isAbsent = status === 'absent';
+      const isLeave = status === 'paid_leave';
+      const workedHrs = isAbsent ? 0 : Number(ts.totalWorkedHours || (Number(ts.daysCount ?? 1) * 8) || 0);
+      const otHrs = Number(ts.overtimeHours || 0);
+      const shortHrs = Number(ts.shortageHours || 0);
+      const dayWage = Number(ts.dailyWageAmount || 0);
+      const otAmt = Number(ts.overtimeAmount || 0);
+      const bonusAmt = Number(ts.bonusAmount || 0);
+      const shortDed = Number(ts.shortageDeductionAmount || 0);
+      const absPenDed = Number(ts.absenceAndPenaltyDeductionAmount || 0);
+      const advanceDed = Number(ts.manualCashDeduction !== undefined ? ts.manualCashDeduction : (ts.deductionAmount && !shortDed && !absPenDed ? ts.deductionAmount : 0));
+      const paidCustody = ts.paidFromCustody ? Number(ts.paidCustodyAmount !== undefined ? ts.paidCustodyAmount : otAmt) : 0;
+      const netDay = +(dayWage + otAmt + bonusAmt - absPenDed - advanceDed - paidCustody).toFixed(2);
+      return {
+        id: ts.id || '',
+        date: ts.date,
+        dayName: typeof getArabicDayNameFromDate === 'function' ? getArabicDayNameFromDate(ts.date) : '',
+        isFriday: typeof isFridayDate === 'function' ? isFridayDate(ts.date) : false,
+        status,
+        statusLabel: isAbsent ? '❌ غياب' : isLeave ? '🏖️ إجازة مدفوعة' : '✅ حضور',
+        workedHrs: +workedHrs.toFixed(2),
+        otHrs: +otHrs.toFixed(2),
+        shortHrs: +shortHrs.toFixed(2),
+        penaltyDays: Number(ts.penaltyDays || 0),
+        dayWage: +dayWage.toFixed(2),
+        otAmt: +otAmt.toFixed(2),
+        bonusAmt: +bonusAmt.toFixed(2),
+        shortDed: +shortDed.toFixed(2),
+        absPenDed: +absPenDed.toFixed(2),
+        advanceDed: +advanceDed.toFixed(2),
+        paidCustody: +paidCustody.toFixed(2),
+        netDay,
+        notes: ts.notes || ''
+      };
+    });
+
+  let daysWorked = 0;
+  let absentDays = 0;
+  let paidLeaveDays = 0;
+  let totalWorkedHours = 0;
+  let totalOvertimeHours = 0;
+  let totalShortageHours = 0;
+  let earnedDailyWages = 0;
+  let totalOvertimeAmount = 0;
+  let totalBonus = 0;
+  let totalShortageDeduction = 0;
+  let totalAbsencePenaltyDeduction = 0;
+  let totalTimesheetAdvances = 0;
+  let paidFromAdminCustody = 0;
+
+  for (const r of dayRows) {
+    if (r.status === 'absent') {
+      absentDays += 1 + r.penaltyDays;
+    } else if (r.status === 'paid_leave') {
+      paidLeaveDays += 1;
+      daysWorked += 1;
+    } else {
+      daysWorked += 1;
+      if (r.penaltyDays > 0) absentDays += r.penaltyDays;
+    }
+    totalWorkedHours += r.workedHrs;
+    totalOvertimeHours += r.otHrs;
+    totalShortageHours += r.shortHrs;
+    earnedDailyWages += r.dayWage;
+    totalOvertimeAmount += r.otAmt;
+    totalBonus += r.bonusAmt;
+    totalShortageDeduction += r.shortDed;
+    totalAbsencePenaltyDeduction += r.absPenDed;
+    totalTimesheetAdvances += r.advanceDed;
+    paidFromAdminCustody += r.paidCustody;
+  }
+
+  const totalEntitlementsGross = +(earnedDailyWages + totalOvertimeAmount + totalBonus).toFixed(2);
+  const totalDeductionsToDate = +(totalAbsencePenaltyDeduction + totalTimesheetAdvances + paidFromAdminCustody).toFixed(2);
+  const netTimesheetEntitlementToDate = +Math.max(0, totalEntitlementsGross - totalDeductionsToDate).toFixed(2);
+
+  // Also check any active Worker Loans in Accounts Manager Treasury Follow-Up Ledger
+  const matchedLoans = [];
+  let remainingTreasuryLoans = 0;
+  try {
+    if (typeof computeTreasuryFollowUpLedgers === 'function') {
+      const fl = computeTreasuryFollowUpLedgers();
+      const firstTwoWords = normWorkerName.split(/\s+/).filter(Boolean).slice(0, 2).join(' ');
+      for (const ln of (fl?.workerLoans || [])) {
+        if (!ln || Number(ln.remainingAmount || 0) <= 0) continue;
+        const lnNorm = typeof normalizeArabicAiText === 'function' ? normalizeArabicAiText(ln.workerName || '').trim().toLowerCase() : String(ln.workerName || '').trim().toLowerCase();
+        if (!lnNorm) continue;
+        if (lnNorm === normWorkerName || (firstTwoWords.length >= 5 && (lnNorm.includes(firstTwoWords) || normWorkerName.includes(lnNorm)))) {
+          matchedLoans.push(ln);
+          remainingTreasuryLoans += Number(ln.remainingAmount || 0);
+        }
+      }
+    }
+  } catch (_) {}
+  remainingTreasuryLoans = +remainingTreasuryLoans.toFixed(2);
+  const netAfterTreasuryLoans = +(netTimesheetEntitlementToDate - remainingTreasuryLoans).toFixed(2);
+
+  const periodStart = `${mStr}-01`;
+  const periodEnd = mStr === getCurrentYearMonthStr()
+    ? todayStr()
+    : (dayRows.length > 0 ? dayRows[dayRows.length - 1].date : `${mStr}-30`);
+
+  return {
+    workerId: wObj?.id || workerId,
+    workerCode,
+    workerName,
+    jobTitle,
+    phone,
+    address,
+    workSystem,
+    totalSalary: +totalSalary.toFixed(2),
+    dailyRate: +dailyRate.toFixed(2),
+    hourlyRate: +hourlyRate.toFixed(2),
+    monthStr: mStr,
+    periodStart,
+    periodEnd,
+    dayRows,
+    daysWorked: +daysWorked.toFixed(2),
+    absentDays: +absentDays.toFixed(2),
+    paidLeaveDays: +paidLeaveDays.toFixed(2),
+    totalWorkedHours: +totalWorkedHours.toFixed(2),
+    totalOvertimeHours: +totalOvertimeHours.toFixed(2),
+    totalShortageHours: +totalShortageHours.toFixed(2),
+    earnedDailyWages: +earnedDailyWages.toFixed(2),
+    totalOvertimeAmount: +totalOvertimeAmount.toFixed(2),
+    totalBonus: +totalBonus.toFixed(2),
+    totalShortageDeduction: +totalShortageDeduction.toFixed(2),
+    totalAbsencePenaltyDeduction: +totalAbsencePenaltyDeduction.toFixed(2),
+    totalTimesheetAdvances: +totalTimesheetAdvances.toFixed(2),
+    paidFromAdminCustody: +paidFromAdminCustody.toFixed(2),
+    totalEntitlementsGross,
+    totalDeductionsToDate,
+    netTimesheetEntitlementToDate,
+    matchedLoans,
+    remainingTreasuryLoans,
+    netAfterTreasuryLoans
+  };
+}
+
+function closeWorkerEarlySettlementModal() {
+  const el = document.getElementById('worker-early-settlement-overlay');
+  if (el) el.remove();
+}
+
+function openWorkerEarlySettlementModal(workerId, monthStr = '') {
+  if (!canViewWorkerEarlySettlementDetails(currentUser)) {
+    alert('⛔ عفواً، كشف مستحقات وتصفية العامل متاح للمحاسب ومدير الحسابات والشركاء فقط.');
+    return;
+  }
+  const st = computeWorkerEarlySettlementStatement(workerId, monthStr);
+  closeWorkerEarlySettlementModal();
+
+  const safePhone = String(st.phone || '').replace(/'/g, '');
+  const safeName = String(st.workerName || '').replace(/'/g, '');
+
+  const overlay = document.createElement('div');
+  overlay.id = 'worker-early-settlement-overlay';
+  overlay.className = 'modal-backdrop';
+  overlay.style.zIndex = '10075';
+  overlay.onclick = (ev) => {
+    if (ev.target === overlay) closeWorkerEarlySettlementModal();
+  };
+
+  overlay.innerHTML = `
+    <div class="modal-box" style="max-width:980px;max-height:92vh;overflow-y:auto;">
+      <div class="card-header" style="border-bottom:2px solid #059669;padding-bottom:10px;margin-bottom:12px;">
+        <div>
+          <div class="card-title" style="color:#065f46;font-size:1.08rem;">
+            👷💰 كشف مستحقات وتصفية العامل حتى تاريخ اليوم: ${st.workerName} <span class="badge" style="background:#0284c7;color:#fff;font-size:0.78rem;">${st.workerCode}</span>
+          </div>
+          <small style="color:var(--text-muted);font-weight:800;">
+            الوظيفة: <strong>${st.jobTitle}</strong> | الراتب الشهري: <strong>${fmtMoney(st.totalSalary)}</strong> | اليومية: <strong>${fmtMoney(st.dailyRate)}</strong> | ساعة الإضافي: <strong>${fmtMoney(st.hourlyRate)}</strong>${st.phone ? ` | 📞 ${st.phone}` : ''}
+          </small>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          <input type="month" class="form-control" style="max-width:145px;padding:3px 6px;font-weight:900;border-color:#059669;" value="${st.monthStr}" onchange="openWorkerEarlySettlementModal('${st.workerId}', this.value)" />
+          <button type="button" class="btn btn-sm btn-outline" style="font-weight:900;" onclick="closeWorkerEarlySettlementModal()">✕ إغلاق</button>
+        </div>
+      </div>
+
+      <!-- Action Buttons: Print A4 Clearance PDF + WhatsApp Image + WhatsApp PDF -->
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;background:rgba(5,150,105,0.08);border:1.5px solid #059669;border-radius:10px;padding:9px 12px;margin-bottom:12px;">
+        <div style="font-weight:900;color:#065f46;font-size:0.86rem;">
+          📅 الفترة المحسوبة فعلياً: من <strong>${st.periodStart}</strong> حتى <strong>${st.periodEnd}</strong> (${st.dayRows.length} يوم مسجل بالتايم شيت)
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm btn-primary" style="background:#059669;border-color:#059669;font-weight:900;" onclick="printWorkerEarlySettlementPdf('${st.workerId}', '${st.monthStr}')">
+            🖨️ طباعة كشف ومخالصة العامل PDF
+          </button>
+          <button type="button" class="btn btn-sm" style="background:#0284c7;color:#fff;font-weight:900;" onclick="sendReportViaWhatsAppImage(() => printWorkerEarlySettlementPdf('${st.workerId}', '${st.monthStr}'), '${safePhone}', '${safeName}')">
+            🖼️ واتساب صورة
+          </button>
+          <button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;font-weight:900;" onclick="sendReportViaWhatsApp(() => printWorkerEarlySettlementPdf('${st.workerId}', '${st.monthStr}'), '${safePhone}', '${safeName}')">
+            📄 واتساب PDF
+          </button>
+        </div>
+      </div>
+
+      <!-- KPI Summary Cards -->
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:14px;">
+        <div style="background:var(--bg-elevated);padding:10px 12px;border-radius:10px;border-right:4px solid #0284c7;border:1px solid var(--border-color);">
+          <small style="color:var(--text-muted);font-weight:800;">⏱️ أيام وساعات العمل الفعلية</small>
+          <div style="font-weight:900;font-size:1.08rem;color:#0369a1;margin-top:3px;">${fmtNum(st.daysWorked, 0)} يوم | ${fmtNum(st.totalWorkedHours, 1)} ساعة</div>
+          <small style="color:var(--text-muted);font-weight:700;">
+            إضافي: ${fmtNum(st.totalOvertimeHours, 1)} س${st.totalShortageHours > 0 ? ` | نقص: ${fmtNum(st.totalShortageHours, 1)} س` : ''}${st.absentDays > 0 ? ` | غياب/جزاء: ${st.absentDays} ي` : ''}
+          </small>
+        </div>
+        <div style="background:var(--bg-elevated);padding:10px 12px;border-radius:10px;border-right:4px solid #16a34a;border:1px solid var(--border-color);">
+          <small style="color:var(--text-muted);font-weight:800;">📥 إجمالي المستحق الفعلي (+)</small>
+          <div style="font-weight:900;font-size:1.08rem;color:#15803d;margin-top:3px;">+ ${fmtMoney(st.totalEntitlementsGross)}</div>
+          <small style="color:var(--text-muted);font-weight:700;">أجر أيام: ${fmtMoney(st.earnedDailyWages)} | إضافي: ${fmtMoney(st.totalOvertimeAmount)}${st.totalBonus > 0 ? ` | حوافز: ${fmtMoney(st.totalBonus)}` : ''}</small>
+        </div>
+        <div style="background:var(--bg-elevated);padding:10px 12px;border-radius:10px;border-right:4px solid #dc2626;border:1px solid var(--border-color);">
+          <small style="color:var(--text-muted);font-weight:800;">📤 السلف والخصومات والجزاءات (−)</small>
+          <div style="font-weight:900;font-size:1.08rem;color:#b91c1c;margin-top:3px;">− ${fmtMoney(st.totalDeductionsToDate)}</div>
+          <small style="color:var(--text-muted);font-weight:700;">سلف التايم شيت: ${fmtMoney(st.totalTimesheetAdvances)} | غياب/جزاء: ${fmtMoney(st.totalAbsencePenaltyDeduction)}${st.paidFromAdminCustody > 0 ? ` | عهدة: ${fmtMoney(st.paidFromAdminCustody)}` : ''}</small>
+        </div>
+        <div style="background:linear-gradient(135deg,#ecfdf5,#d1fae5);padding:10px 12px;border-radius:10px;border:2px solid #059669;">
+          <small style="color:#065f46;font-weight:900;">💰 صافي المستحق الفعلي للتصفية الآن</small>
+          <div style="font-weight:900;font-size:1.22rem;color:#047857;margin-top:3px;">${fmtMoney(st.netTimesheetEntitlementToDate)}</div>
+          <small style="color:#065f46;font-weight:800;">${st.remainingTreasuryLoans > 0 ? `⚠️ عليه قرض خزينة متبقي: ${fmtMoney(st.remainingTreasuryLoans)}` : 'محسوب بدقة على أيام وساعات العمل الفعلية'}</small>
+        </div>
+      </div>
+
+      ${st.matchedLoans.length > 0 ? `
+        <div style="background:rgba(245,158,11,0.12);border:1.5px solid #d97706;border-radius:10px;padding:10px 12px;margin-bottom:12px;">
+          <div style="font-weight:900;color:#92400e;font-size:0.88rem;margin-bottom:4px;">
+            ⚠️ تنبيه هام قبل التصفية — يوجد قرض/سلفة مسجّلة على هذا العامل في خزينة مدير الحسابات:
+          </div>
+          <div style="font-size:0.82rem;color:#78350f;font-weight:800;">
+            ${st.matchedLoans.map(ln => `• قرض/سلفة (${ln.workerName}): إجمالي ${fmtMoney(ln.totalLoanAmount || 0)} | مسدد ${fmtMoney(ln.totalRepaidAmount || 0)} | <strong style="color:#b91c1c;">متبقي عليه: ${fmtMoney(ln.remainingAmount || 0)}</strong>`).join('<br/>')}
+          </div>
+          <div style="margin-top:6px;padding-top:6px;border-top:1px dashed #d97706;font-weight:900;color:${st.netAfterTreasuryLoans >= 0 ? '#065f46' : '#b91c1c'};">
+            ⚖️ الصافي النهائي بعد خصم متبقي القرض بالكامل: ${fmtMoney(Math.abs(st.netAfterTreasuryLoans))} (${st.netAfterTreasuryLoans >= 0 ? 'مستحق للعامل' : 'متبقي مديونية على العامل'})
+          </div>
+        </div>
+      ` : ''}
+
+      <!-- Day-by-Day Attendance & Wage Breakdown Table -->
+      <div style="font-weight:900;color:#0f172a;font-size:0.9rem;margin-bottom:6px;">
+        🗓️ البيان التفصيلي يوم بيوم عن شهر (${st.monthStr}):
+      </div>
+      <div class="table-responsive" style="max-height:360px;overflow-y:auto;">
+        <table style="font-size:0.8rem;">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>التاريخ</th>
+              <th>اليوم</th>
+              <th>الحالة</th>
+              <th>ساعات العمل</th>
+              <th>الإضافي / النقص</th>
+              <th>أجر اليوم (+)</th>
+              <th>قيمة الإضافي (+)</th>
+              <th>غياب / جزاء (−)</th>
+              <th>سلفة (−)</th>
+              <th>صافي اليوم</th>
+              <th>ملاحظات</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${st.dayRows.map((r, i) => `
+              <tr style="background:${r.status === 'absent' ? 'rgba(220,38,38,0.06)' : r.isFriday ? 'rgba(245,158,11,0.08)' : ''};">
+                <td>${i + 1}</td>
+                <td><strong>${r.date}</strong></td>
+                <td>${r.dayName}${r.isFriday ? ' ⭐' : ''}</td>
+                <td><strong>${r.statusLabel}</strong></td>
+                <td><strong>${fmtNum(r.workedHrs, 1)} س</strong></td>
+                <td>
+                  ${r.otHrs > 0 ? `<span style="color:#0284c7;font-weight:900;">+${fmtNum(r.otHrs, 1)} س إضافي</span>` : ''}
+                  ${r.shortHrs > 0 ? `<span style="color:#dc2626;font-weight:800;">−${fmtNum(r.shortHrs, 1)} س نقص</span>` : ''}
+                  ${r.otHrs <= 0 && r.shortHrs <= 0 ? '—' : ''}
+                </td>
+                <td style="color:#15803d;font-weight:800;">${r.dayWage > 0 ? fmtMoney(r.dayWage) : '—'}</td>
+                <td style="color:#0284c7;font-weight:800;">${r.otAmt > 0 ? `+ ${fmtMoney(r.otAmt)}` : '—'}</td>
+                <td style="color:#dc2626;font-weight:800;">${r.absPenDed > 0 ? `− ${fmtMoney(r.absPenDed)}` : '—'}</td>
+                <td style="color:#b45309;font-weight:900;">${r.advanceDed > 0 ? `− ${fmtMoney(r.advanceDed)}` : '—'}</td>
+                <td style="font-weight:900;color:${r.netDay >= 0 ? '#047857' : '#dc2626'};background:#f8fafc;">${fmtMoney(r.netDay)}</td>
+                <td><small>${r.notes || '—'}</small></td>
+              </tr>
+            `).join('') || `<tr><td colspan="12" style="text-align:center;padding:16px;color:var(--text-muted);font-weight:800;">لا توجد أيام تايم شيت مسجلة لهذا العامل خلال شهر (${st.monthStr}) حتى الآن.</td></tr>`}
+          </tbody>
+          ${st.dayRows.length > 0 ? `
+            <tfoot>
+              <tr style="background:#dcfce7;font-weight:900;">
+                <td colspan="4" style="text-align:center;">الإجمالي (${st.daysWorked} يوم حضور${st.absentDays > 0 ? ` / ${st.absentDays} غياب-جزاء` : ''})</td>
+                <td>${fmtNum(st.totalWorkedHours, 1)} س</td>
+                <td>${st.totalOvertimeHours > 0 ? `+${fmtNum(st.totalOvertimeHours, 1)} س` : '—'}</td>
+                <td style="color:#15803d;">${fmtMoney(st.earnedDailyWages)}</td>
+                <td style="color:#0284c7;">${fmtMoney(st.totalOvertimeAmount)}</td>
+                <td style="color:#dc2626;">${st.totalAbsencePenaltyDeduction > 0 ? `− ${fmtMoney(st.totalAbsencePenaltyDeduction)}` : '—'}</td>
+                <td style="color:#b45309;">${st.totalTimesheetAdvances > 0 ? `− ${fmtMoney(st.totalTimesheetAdvances)}` : '—'}</td>
+                <td style="color:#065f46;font-size:0.95rem;">${fmtMoney(st.netTimesheetEntitlementToDate)}</td>
+                <td>—</td>
+              </tr>
+            </tfoot>
+          ` : ''}
+        </table>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+}
+
+function printWorkerEarlySettlementPdf(workerId, monthStr = '') {
+  if (!canViewWorkerEarlySettlementDetails(currentUser)) {
+    alert('⛔ عفواً، طباعة كشف مستحقات وتصفية العامل متاحة للمحاسب ومدير الحسابات والشركاء فقط.');
+    return;
+  }
+  const st = computeWorkerEarlySettlementStatement(workerId, monthStr);
+  closeWorkerEarlySettlementModal();
+  _lastActiveReportGeneratorFn = () => printWorkerEarlySettlementPdf(st.workerId, st.monthStr);
+
+  const tafqeetRaw = typeof numberToArabicTafqeet === 'function' ? numberToArabicTafqeet(st.netTimesheetEntitlementToDate) : '';
+  const tafqeetLine = tafqeetRaw
+    ? (tafqeetRaw.startsWith('فقط') ? tafqeetRaw : `فقط ${tafqeetRaw} لا غير`)
+    : '';
+
+  const dayRowsHtml = st.dayRows.map((r, i) => `
+    <tr>
+      <td>${i + 1}</td>
+      <td><strong>${r.date}</strong></td>
+      <td>${r.dayName}${r.isFriday ? ' (جمعة)' : ''}</td>
+      <td>${r.statusLabel}</td>
+      <td><strong>${fmtNum(r.workedHrs, 1)} س</strong></td>
+      <td>${r.otHrs > 0 ? `+${fmtNum(r.otHrs, 1)} س` : r.shortHrs > 0 ? `−${fmtNum(r.shortHrs, 1)} س` : '—'}</td>
+      <td style="color:#15803d;font-weight:800;">${r.dayWage > 0 ? fmtMoney(r.dayWage) : '—'}</td>
+      <td style="color:#0369a1;font-weight:800;">${r.otAmt > 0 ? `+ ${fmtMoney(r.otAmt)}` : '—'}</td>
+      <td style="color:#b91c1c;">${r.absPenDed > 0 ? `− ${fmtMoney(r.absPenDed)}` : '—'}</td>
+      <td style="color:#b45309;font-weight:800;">${r.advanceDed > 0 ? `− ${fmtMoney(r.advanceDed)}` : '—'}</td>
+      <td style="font-weight:900;color:${r.netDay >= 0 ? '#065f46' : '#b91c1c'};">${fmtMoney(r.netDay)}</td>
+      <td style="text-align:right;">${r.notes || '—'}</td>
+    </tr>
+  `).join('');
+
+  triggerOfficialReportPdf(
+    `👷💰 كشف مستحقات ومخالصة عامل فعلية حتى تاريخ اليوم — ${st.workerName} (${st.workerCode})`,
+    `الفترة الفعلية: ${st.periodStart} ⬅ ${st.periodEnd} | أيام الحضور: ${fmtNum(st.daysWorked, 0)} يوم (${fmtNum(st.totalWorkedHours, 1)} س) | صافي المستحق للتصفية: ${fmtMoney(st.netTimesheetEntitlementToDate)}`,
+    `
+      <!-- Worker Identity & Rate Strip -->
+      <table class="pdf-report-table" style="margin-bottom:10px;">
+        <tbody>
+          <tr>
+            <th style="width:16%;">اسم العامل</th>
+            <td style="width:34%;font-weight:900;font-size:13px;">${st.workerName}</td>
+            <th style="width:16%;">كود العامل</th>
+            <td style="width:34%;font-weight:900;">${st.workerCode}</td>
+          </tr>
+          <tr>
+            <th>الوظيفة / المهنة</th>
+            <td>${st.jobTitle}</td>
+            <th>رقم التليفون</th>
+            <td>${st.phone || '—'}</td>
+          </tr>
+          <tr>
+            <th>الراتب الشهري (30 يوم)</th>
+            <td><strong>${fmtMoney(st.totalSalary)}</strong> (اليومية: ${fmtMoney(st.dailyRate)} | ساعة الإضافي: ${fmtMoney(st.hourlyRate)})</td>
+            <th>الفترة المحسوبة</th>
+            <td><strong>${st.periodStart}</strong> إلى <strong>${st.periodEnd}</strong></td>
+          </tr>
+        </tbody>
+      </table>
+
+      <!-- Financial Settlement Summary Box -->
+      <div style="border:2px solid #065f46;border-radius:8px;padding:8px 10px;margin-bottom:10px;background:#f0fdf4;">
+        <h3 style="margin:0 0 6px 0;color:#065f46;text-align:center;font-size:13px;border-bottom:1.5px solid #86efac;padding-bottom:4px;">
+          ⚖️ ملخص تصفية مستحقات العامل الفعلية (محسوبة على الأيام والساعات الفعلية فقط)
+        </h3>
+        <table class="pdf-report-table" style="margin-bottom:4px;">
+          <thead>
+            <tr>
+              <th>البند</th>
+              <th>القيمة (ج.م)</th>
+              <th>البيان التفصيلي</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>1️⃣ أجر أيام وساعات العمل الفعلية (+)</strong></td>
+              <td style="color:#15803d;font-weight:900;">+ ${fmtMoney(st.earnedDailyWages)}</td>
+              <td>${fmtNum(st.daysWorked, 0)} يوم حضور — إجمالي ${fmtNum(st.totalWorkedHours, 1)} ساعة عمل فعلية${st.totalShortageHours > 0 ? ` (بعد خصم نقص ${fmtNum(st.totalShortageHours, 1)} س)` : ''}</td>
+            </tr>
+            ${st.totalOvertimeAmount > 0 ? `
+              <tr>
+                <td><strong>2️⃣ قيمة ساعات العمل الإضافي (+)</strong></td>
+                <td style="color:#0369a1;font-weight:900;">+ ${fmtMoney(st.totalOvertimeAmount)}</td>
+                <td>${fmtNum(st.totalOvertimeHours, 1)} ساعة إضافي</td>
+              </tr>
+            ` : ''}
+            ${st.totalBonus > 0 ? `
+              <tr>
+                <td><strong>3️⃣ حوافز / مكافآت (+)</strong></td>
+                <td style="color:#15803d;font-weight:900;">+ ${fmtMoney(st.totalBonus)}</td>
+                <td>حوافز مسجلة بالتايم شيت</td>
+              </tr>
+            ` : ''}
+            ${st.totalTimesheetAdvances > 0 ? `
+              <tr>
+                <td><strong>➖ يخصم: إجمالي السلف المسجلة بالتايم شيت (−)</strong></td>
+                <td style="color:#b45309;font-weight:900;">− ${fmtMoney(st.totalTimesheetAdvances)}</td>
+                <td>سلف نقدية ومبالغ مسحوبة خلال الشهر</td>
+              </tr>
+            ` : ''}
+            ${st.totalAbsencePenaltyDeduction > 0 ? `
+              <tr>
+                <td><strong>➖ يخصم: الغياب والجزاءات (−)</strong></td>
+                <td style="color:#b91c1c;font-weight:900;">− ${fmtMoney(st.totalAbsencePenaltyDeduction)}</td>
+                <td>${fmtNum(st.absentDays, 1)} يوم غياب / جزاء</td>
+              </tr>
+            ` : ''}
+            ${st.paidFromAdminCustody > 0 ? `
+              <tr>
+                <td><strong>➖ يخصم: مبالغ صُرفت من عهدة المدير الإداري (−)</strong></td>
+                <td style="color:#5b21b6;font-weight:900;">− ${fmtMoney(st.paidFromAdminCustody)}</td>
+                <td>إضافي / مبالغ منصرفة مسبقاً من عهدة الإداري</td>
+              </tr>
+            ` : ''}
+            <tr style="background:#dcfce7;font-size:13.5px;">
+              <td><strong>💰 صافي المستحق الفعلي للعامل للتصفية حتى اليوم</strong></td>
+              <td style="color:#065f46;font-weight:900;font-size:14.5px;">${fmtMoney(st.netTimesheetEntitlementToDate)}</td>
+              <td style="font-weight:800;color:#065f46;">${tafqeetLine || '—'}</td>
+            </tr>
+            ${st.remainingTreasuryLoans > 0 ? `
+              <tr style="background:#fffbeb;">
+                <td><strong>⚠️ تنبيه قروض خزينة مدير الحسابات المتبقية على العامل</strong></td>
+                <td style="color:#b91c1c;font-weight:900;">− ${fmtMoney(st.remainingTreasuryLoans)}</td>
+                <td><strong>الصافي بعد خصم القرض بالكامل: ${fmtMoney(Math.abs(st.netAfterTreasuryLoans))} (${st.netAfterTreasuryLoans >= 0 ? 'مستحق للعامل' : 'متبقي على العامل'})</strong></td>
+              </tr>
+            ` : ''}
+          </tbody>
+        </table>
+      </div>
+
+      <h3 style="margin:8px 0 5px 0;font-size:12.5px;">🗓️ كشف الأيام والساعات والسلف التفصيلي (${st.dayRows.length} يوم):</h3>
+      <table class="pdf-report-table">
+        <thead>
+          <tr>
+            <th>م</th>
+            <th>التاريخ</th>
+            <th>اليوم</th>
+            <th>الحالة</th>
+            <th>الساعات</th>
+            <th>إضافي/نقص</th>
+            <th>أجر اليوم</th>
+            <th>الإضافي</th>
+            <th>غياب/جزاء</th>
+            <th>سلفة</th>
+            <th>صافي اليوم</th>
+            <th>ملاحظات</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${dayRowsHtml || `<tr><td colspan="12" style="text-align:center;">لا توجد أيام مسجلة بالتايم شيت في هذه الفترة</td></tr>`}
+        </tbody>
+      </table>
+
+      <div style="margin-top:10px;padding:7px 10px;border:1px solid #94a3b8;border-radius:6px;background:#f8fafc;font-size:11px;font-weight:800;text-align:right;">
+        أقر أنا الموقع أدناه (<strong>${st.workerName}</strong>) بأنني راجعت كشف أيامي وساعاتي وسلفي الموضحة أعلاه واستلمت كامل مستحقاتي المالية حتى تاريخ <strong>${st.periodEnd}</strong>، وتعتبر هذه مخالصة نهائية عن الفترة المذكورة.
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:16px;text-align:center;font-weight:900;font-size:11.5px;page-break-inside:avoid;break-inside:avoid;">
+        <div style="border-top:1.5px solid #0f172a;padding-top:6px;">توقيع العامل بالاستلام والمخالصة<br/><span style="font-weight:700;font-size:10.5px;">${st.workerName}</span></div>
+        <div style="border-top:1.5px solid #0f172a;padding-top:6px;">مراجعة المحاسب / مدير الحسابات</div>
+        <div style="border-top:1.5px solid #0f172a;padding-top:6px;">اعتماد الشركاء (عبد المنعم / وهدان)</div>
+      </div>
+    `,
+    false
   );
 }
 
@@ -40989,35 +41529,48 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
                       <tr>
                         <th>#</th>
                         <th>الكود</th>
-                        <th>اسم العامل</th>
+                        <th>اسم العامل (اضغط للتصفية)</th>
                         <th>المهنة</th>
                         <th>الراتب الشهري (30 يوم)</th>
-                        <th>أيام الحضور</th>
+                        <th>أيام وساعات فعلية</th>
                         <th>الإضافي (&gt;8 س أو جمعة)</th>
                         <th>خصم نقص الساعات (&lt;8 س)</th>
-                        <th>خصم الغياب والجزاءات والسلف</th>
+                        <th>الغياب والجزاءات والسلف</th>
                         <th>التأمين</th>
-                        <th>مصروف من عهدة الإداري</th>
-                        <th>صافي المرتب المستحق للصرف</th>
+                        <th>مصروف من العهدة</th>
+                        ${canViewWorkerEarlySettlementDetails(currentUser) ? `<th style="background:#dcfce7;color:#065f46;">💰 المستحق الفعلي حتى اليوم (تصفية)</th>` : ''}
+                        <th>صافي الشهري (30 يوم)</th>
                       </tr>
                     </thead>
                     <tbody>
-                      ${am.workerSummaries.filter(w => w.active || w.daysWorked > 0 || w.totalOvertimeAmount > 0).map((w, idx) => `
+                      ${am.workerSummaries.filter(w => w.active || w.daysWorked > 0 || w.totalOvertimeAmount > 0).map((w, idx) => {
+                        const canEarlySettle = canViewWorkerEarlySettlementDetails(currentUser);
+                        return `
                         <tr>
                           <td>${idx + 1}</td>
                           <td><strong style="color:#0369a1;">${w.workerCode || '—'}</strong></td>
-                          <td><strong>${w.workerName}</strong></td>
+                          <td style="text-align:right;">
+                            ${canEarlySettle
+                              ? `<button type="button" onclick="openWorkerEarlySettlementModal('${w.workerId}', '${_acctExpSelectedMonth}')" style="background:none;border:none;padding:0;cursor:pointer;font-weight:900;color:#0369a1;text-decoration:underline;font-family:inherit;font-size:inherit;text-align:right;" title="اضغط لعرض وطباعة كشف مستحقات وتصفية العامل حتى اليوم">${w.workerName}</button>`
+                              : `<strong>${w.workerName}</strong>`}
+                          </td>
                           <td>${w.jobTitle}</td>
                           <td><strong>${fmtMoney(w.totalSalary)}</strong> <small style="color:var(--text-muted);">(${fmtNum(w.dailyRate, 1)} ج/ي)</small></td>
-                          <td><strong>${fmtNum(w.daysWorked, 0)} يوم</strong> ${w.absentDays > 0 ? `<span class="badge badge-danger">غياب: ${w.absentDays}</span>` : ''}</td>
+                          <td><strong>${fmtNum(w.daysWorked, 0)} يوم</strong> <small style="color:#0369a1;">(${fmtNum(w.totalWorkedHours || 0, 1)} س)</small>${w.absentDays > 0 ? ` <span class="badge badge-danger">غياب: ${w.absentDays}</span>` : ''}</td>
                           <td style="color:#0284c7;font-weight:900;">${w.totalOvertimeHours > 0 ? `${fmtNum(w.totalOvertimeHours, 1)} س (+${fmtMoney(w.totalOvertimeAmount)})` : '—'}</td>
                           <td style="color:#dc2626;font-weight:800;">${w.totalShortageDeduction > 0 ? `−${fmtMoney(w.totalShortageDeduction)} (${fmtNum(w.totalShortageHours, 1)} س)` : '—'}</td>
                           <td style="color:#dc2626;font-weight:800;">${(w.totalAbsencePenaltyDeduction + w.totalManualDeductions) > 0 ? `−${fmtMoney(w.totalAbsencePenaltyDeduction + w.totalManualDeductions)}` : '—'}</td>
                           <td>${w.insuranceAmount > 0 ? `−${fmtMoney(w.insuranceAmount)}` : '—'}</td>
                           <td style="color:#5b21b6;font-weight:800;">${w.paidFromAdminCustody > 0 ? `−${fmtMoney(w.paidFromAdminCustody)}` : '—'}</td>
+                          ${canEarlySettle ? `
+                            <td style="background:#f0fdf4;white-space:nowrap;">
+                              <strong style="color:#047857;font-size:0.95rem;">${fmtMoney(w.netPayableFromTimesheetOnly || 0)}</strong>
+                              <button type="button" class="btn btn-sm" style="background:#059669;color:#fff;padding:1px 6px;font-size:0.7rem;font-weight:900;margin-right:4px;" onclick="openWorkerEarlySettlementModal('${w.workerId}', '${_acctExpSelectedMonth}')">👁️ كشف</button>
+                            </td>
+                          ` : ''}
                           <td><strong style="color:#16a34a;font-size:0.95rem;">${fmtMoney(w.netPayableByAccounts)}</strong></td>
                         </tr>
-                      `).join('')}
+                      `;}).join('')}
                     </tbody>
                   </table>
                 </div>
