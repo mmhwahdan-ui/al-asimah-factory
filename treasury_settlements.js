@@ -1281,13 +1281,12 @@ function autoSyncClientPaymentToTreasuryAndPartnerCustody(finTx, clientObj, orde
   state.accountsTreasuryTransactions = Array.isArray(state.accountsTreasuryTransactions) ? state.accountsTreasuryTransactions : [];
   state.partnerCustodyTransactions = Array.isArray(state.partnerCustodyTransactions) ? state.partnerCustodyTransactions : [];
 
-  // Duplicate guard: same linkedFinancialTxId OR same date + amount + client + order
-  const alreadyLinked = state.accountsTreasuryTransactions.some(t =>
-    t && (
-      (finTx.id && t.linkedFinancialTxId === finTx.id) ||
-      (t.linkedClientId === clientObj.id && t.date === dateStr && Number(t.amount) === amt && (!orderObj || t.linkedOrderId === orderObj.id))
-    )
+  // Duplicate guard across BOTH Treasury and Partner Custody: same linkedFinancialTxId OR same date + amount + client + order
+  const matchesDupTx = (t) => t && (
+    (finTx.id && t.linkedFinancialTxId === finTx.id) ||
+    (t.linkedClientId === clientObj.id && t.date === dateStr && Number(t.amount) === amt && (!orderObj || t.linkedOrderId === orderObj.id))
   );
+  const alreadyLinked = state.accountsTreasuryTransactions.some(matchesDupTx) || state.partnerCustodyTransactions.some(matchesDupTx);
   if (alreadyLinked) return;
 
   const isAbdelmonem = method.includes('عبدالمنعم') || method.includes('عبد المنعم') || method === 'partner_abdelmonem';
@@ -1316,62 +1315,12 @@ function autoSyncClientPaymentToTreasuryAndPartnerCustody(finTx, clientObj, orde
       updatedAt: now
     });
   } else if (isAbdelmonem || isWahdan) {
+    // v174: Client transfers to a Partner go DIRECTLY to that Partner's Custody Ledger ONLY!
+    // No pass-through rows are created in Accounts Manager Treasury — money enters Accounts Manager Treasury ONLY when the Partner actually transfers/delivers it there.
     const pKey = isAbdelmonem ? 'abdelmonem' : 'wahdan';
     const pName = getPartnerProfileByKey(pKey).name;
-    const inId = uid('attx');
-    const outId = uid('attx');
     const pcId = uid('pcust');
 
-    // Paired pass-through rows in Accounts Manager Treasury (voucher: بدون — net cash effect = 0, full audit trail!)
-    state.accountsTreasuryTransactions.push({
-      id: inId,
-      date: dateStr,
-      direction: 'in',
-      amount: amt,
-      voucherNo: 'بدون',
-      analysisKey: 'custody',
-      analysisLabel: 'عهد',
-      partnerKey: pKey,
-      partnerName: pName,
-      description: `استلام - دفعة العميل ${clientObj.name}${orderTag} محولة لحساب ${pName}`,
-      linkedFinancialTxId: finTx.id || '',
-      linkedClientId: clientObj.id,
-      linkedOrderId: orderObj?.id || finTx.orderId || '',
-      linkedOrderNumber: orderObj?.orderNumber || finTx.orderNumber || '',
-      linkedPartnerCustodyTxId: pcId,
-      isAutoLinkedClientPayment: true,
-      isSettled: false,
-      isPartnerApproved: false,
-      createdBy: currentUser?.name || 'المحاسب',
-      createdAt: now,
-      updatedAt: now
-    });
-
-    state.accountsTreasuryTransactions.push({
-      id: outId,
-      date: dateStr,
-      direction: 'out',
-      amount: amt,
-      voucherNo: 'بدون',
-      analysisKey: 'clients',
-      analysisLabel: 'عملاء',
-      partnerKey: pKey,
-      partnerName: pName,
-      description: `صرف - عهدة ${pName} (دفعة العميل ${clientObj.name}${orderTag} محولة لحسابه)`,
-      linkedFinancialTxId: finTx.id || '',
-      linkedClientId: clientObj.id,
-      linkedOrderId: orderObj?.id || finTx.orderId || '',
-      linkedOrderNumber: orderObj?.orderNumber || finTx.orderNumber || '',
-      linkedPartnerCustodyTxId: pcId,
-      isAutoLinkedClientPayment: true,
-      isSettled: false,
-      isPartnerApproved: false,
-      createdBy: currentUser?.name || 'المحاسب',
-      createdAt: now,
-      updatedAt: now
-    });
-
-    // Add directly to the Partner's Custody Ledger!
     state.partnerCustodyTransactions.push({
       id: pcId,
       partnerKey: pKey,
@@ -1387,7 +1336,7 @@ function autoSyncClientPaymentToTreasuryAndPartnerCustody(finTx, clientObj, orde
       linkedClientId: clientObj.id,
       linkedOrderId: orderObj?.id || finTx.orderId || '',
       linkedOrderNumber: orderObj?.orderNumber || finTx.orderNumber || '',
-      linkedAccountsTreasuryTxId: outId,
+      linkedAccountsTreasuryTxId: '',
       isAutoLinkedClientPayment: true,
       isSettled: false,
       isPartnerApproved: false,
