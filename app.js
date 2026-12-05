@@ -4292,10 +4292,10 @@ function getFactoryLogoSrc() {
 function getPrintTopLeftLogoHtml(metaHtml = '') {
   const logoSrc = getFactoryLogoSrc();
   return `
-    <div style="display:flex;align-items:center;gap:12px;direction:rtl;text-align:right;">
-      ${metaHtml ? `<div style="text-align:right;direction:rtl;font-size:12px;line-height:1.6;">${metaHtml}</div>` : ''}
-      <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;border:1.5px solid #0f172a;border-radius:8px;padding:4px 8px;background:#ffffff;min-width:64px;">
-        <img src="${logoSrc}" alt="لوجو الشركة" style="height:64px;max-width:140px;object-fit:contain;display:block;" />
+    <div style="display:flex;align-items:center;gap:8px;direction:rtl;text-align:right;flex-shrink:0;">
+      ${metaHtml ? `<div style="text-align:right;direction:rtl;font-size:10.5px;line-height:1.45;white-space:nowrap;">${metaHtml}</div>` : ''}
+      <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;border:1.5px solid #0f172a;border-radius:8px;padding:3px 6px;background:#ffffff;min-width:54px;flex-shrink:0;">
+        <img src="${logoSrc}" alt="لوجو الشركة" style="height:52px;max-width:105px;object-fit:contain;display:block;" />
       </div>
     </div>
   `;
@@ -21447,6 +21447,24 @@ async function captureReportElementToCenteredCanvas(contentEl, isLandscape = fal
       window.scrollTo(0, 0);
     }
 
+    // v177: Prevent RTL negative-left overflow clipping on any wide table!
+    // If any child table naturally exceeds targetA4PxNum, expand cloneEl & stageOuter to fit it cleanly before capture.
+    const maxChildW = Math.max(
+      targetA4PxNum,
+      cloneEl.scrollWidth || 0,
+      ...Array.from(cloneEl.querySelectorAll('table')).map(tb => tb.scrollWidth || tb.offsetWidth || 0)
+    );
+    if (maxChildW > targetA4PxNum + 2) {
+      const safeW = Math.ceil(maxChildW + 24);
+      const safeStageW = safeW + sideBufferPx * 2;
+      cloneEl.style.setProperty('width', `${safeW}px`, 'important');
+      cloneEl.style.setProperty('min-width', `${safeW}px`, 'important');
+      cloneEl.style.setProperty('max-width', `${safeW}px`, 'important');
+      stageOuter.style.setProperty('width', `${safeStageW}px`, 'important');
+      stageOuter.style.setProperty('min-width', `${safeStageW}px`, 'important');
+      stageOuter.style.setProperty('max-width', `${safeStageW}px`, 'important');
+    }
+
     const imgs = Array.from(stageOuter.querySelectorAll('img'));
     if (imgs.length > 0) {
       await Promise.race([
@@ -22729,7 +22747,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=176', window.location.href);
+  const urlObj = new URL('./print.html?v=177', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '170');
   if (landscape) urlObj.searchParams.set('l', '1');
@@ -22871,9 +22889,10 @@ function openUniversalPrintDocument(docHtml, docTitle = 'طباعة مستند �
         display: flex;
         justify-content: space-between;
         align-items: center;
+        gap: 14px;
         border-bottom: 2px solid #0f172a;
-        padding-bottom: 4px;
-        margin-bottom: 5px;
+        padding-bottom: 5px;
+        margin-bottom: 6px;
       }
       .pdf-report-wrap h2, .pdf-report-wrap h3, .pdf-report-wrap h4 {
         margin: 7px 0 4px 0 !important;
@@ -23651,10 +23670,10 @@ function buildVehicleDispatchVoucherPrintHtml(ord, movFallback = null, tripIndex
 
   return `
     <div class="vehicle-dispatch-voucher-box" style="border:3px solid #000;padding:24px;font-family:'Cairo',sans-serif;direction:rtl;background:#fff;color:#000;">
-      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #000;padding-bottom:12px;margin-bottom:16px;">
-        <div>
-          <h1 style="margin:0;font-size:22px;color:#000;">${factoryName}</h1>
-          <h2 style="margin:6px 0 0;font-size:17px;color:#000;">🚚 إذن صرف وتحميل سيارة بالبضاعة (معتمد للخروج من البوابة)</h2>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:14px;border-bottom:3px solid #000;padding-bottom:12px;margin-bottom:16px;">
+        <div style="flex:1;min-width:0;text-align:right;padding-left:8px;">
+          <h1 style="margin:0;font-size:21px;color:#000;">${factoryName}</h1>
+          <h2 style="margin:6px 0 0;font-size:16px;color:#000;">🚚 إذن صرف وتحميل سيارة بالبضاعة (معتمد للخروج من البوابة)</h2>
         </div>
         ${getPrintTopLeftLogoHtml(`
           <div style="border:2px solid #000;padding:5px 10px;border-radius:8px;background:#fff;color:#000;">
@@ -24028,13 +24047,13 @@ function triggerOfficialReportPdf(title, subtitle, bodyHtml, landscape = false) 
   const docHtml = `
     <div class="pdf-report-wrap">
       <div class="pdf-report-header">
-        <div>
-          <h1 style="margin:0;font-size:17px;font-weight:900;">🏭 ${factoryName}</h1>
-          <div style="font-size:13px;font-weight:800;color:#0f766e;margin-top:2px;">${title}</div>
-          ${subtitle ? `<div style="font-size:11px;color:#475569;margin-top:1px;">${subtitle}</div>` : ''}
+        <div style="flex:1;min-width:0;text-align:right;padding-left:8px;">
+          <h1 style="margin:0;font-size:16px;font-weight:900;line-height:1.3;">🏭 ${factoryName}</h1>
+          <div style="font-size:12px;font-weight:800;color:#0f766e;margin-top:2px;line-height:1.35;">${title}</div>
+          ${subtitle ? `<div style="font-size:10px;color:#475569;margin-top:2px;line-height:1.35;">${subtitle}</div>` : ''}
         </div>
         ${getPrintTopLeftLogoHtml(`
-          <div style="font-size:11px;border:1px solid #0f172a;padding:5px 10px;border-radius:6px;background:#f8fafc;">
+          <div style="font-size:10px;border:1px solid #0f172a;padding:4px 8px;border-radius:6px;background:#f8fafc;">
             <div><strong>تاريخ الطباعة:</strong> ${todayStr()}</div>
             <div><strong>التوقيت:</strong> ${fmtTime(new Date(), true)}</div>
             <div><strong>المستخدم:</strong> ${userLabel}</div>
@@ -40476,16 +40495,19 @@ function printWorkerEarlySettlementPdf(workerId, monthStr = '') {
   closeWorkerEarlySettlementModal();
   _lastActiveReportGeneratorFn = () => printWorkerEarlySettlementPdf(st.workerId, st.monthStr);
 
-  const tafqeetRaw = typeof numberToArabicTafqeet === 'function' ? numberToArabicTafqeet(st.netTimesheetEntitlementToDate) : '';
-  const tafqeetLine = tafqeetRaw
-    ? (tafqeetRaw.startsWith('فقط') ? tafqeetRaw : `فقط ${tafqeetRaw} لا غير`)
-    : '';
+  const tafqeetRaw = typeof numberToArabicTafqeet === 'function' ? String(numberToArabicTafqeet(st.netTimesheetEntitlementToDate) || '') : '';
+  const tafqeetBase = tafqeetRaw
+    .trim()
+    .replace(/^فقط\s+/, '')
+    .replace(/\s*فقط\s*لا\s*غير\s*$/, '')
+    .replace(/\s*لا\s*غير\s*$/, '')
+    .trim();
+  const tafqeetLine = tafqeetBase ? `فقط ${tafqeetBase} لا غير` : '';
 
   const dayRowsHtml = st.dayRows.map((r, i) => `
     <tr>
       <td>${i + 1}</td>
-      <td><strong>${r.date}</strong></td>
-      <td>${r.dayName}${r.isFriday ? ' (جمعة)' : ''}</td>
+      <td style="white-space:nowrap;"><strong>${r.date}</strong><br/><span style="font-size:8.5px;color:#475569;">${r.dayName}</span></td>
       <td>${r.statusLabel}</td>
       <td><strong>${fmtNum(r.workedHrs, 1)} س</strong></td>
       <td>${r.otHrs > 0 ? `+${fmtNum(r.otHrs, 1)} س` : r.shortHrs > 0 ? `−${fmtNum(r.shortHrs, 1)} س` : '—'}</td>
@@ -40493,8 +40515,8 @@ function printWorkerEarlySettlementPdf(workerId, monthStr = '') {
       <td style="color:#0369a1;font-weight:800;">${r.otAmt > 0 ? `+ ${fmtMoney(r.otAmt)}` : '—'}</td>
       <td style="color:#b91c1c;">${r.absPenDed > 0 ? `− ${fmtMoney(r.absPenDed)}` : '—'}</td>
       <td style="color:#b45309;font-weight:800;">${r.advanceDed > 0 ? `− ${fmtMoney(r.advanceDed)}` : '—'}</td>
-      <td style="font-weight:900;color:${r.netDay >= 0 ? '#065f46' : '#b91c1c'};">${fmtMoney(r.netDay)}</td>
-      <td style="text-align:right;">${r.notes || '—'}</td>
+      <td style="font-weight:900;color:${r.netDay >= 0 ? '#065f46' : '#b91c1c'};background:#f8fafc;">${fmtMoney(r.netDay)}</td>
+      <td style="text-align:right;font-size:8.5px;">${r.notes || '—'}</td>
     </tr>
   `).join('');
 
@@ -40502,12 +40524,12 @@ function printWorkerEarlySettlementPdf(workerId, monthStr = '') {
     `👷💰 كشف مستحقات ومخالصة عامل فعلية حتى تاريخ اليوم — ${st.workerName} (${st.workerCode})`,
     `الفترة الفعلية: ${st.periodStart} ⬅ ${st.periodEnd} | أيام الحضور: ${fmtNum(st.daysWorked, 0)} يوم (${fmtNum(st.totalWorkedHours, 1)} س) | صافي المستحق للتصفية: ${fmtMoney(st.netTimesheetEntitlementToDate)}`,
     `
-      <!-- Worker Identity & Rate Strip -->
-      <table class="pdf-report-table" style="margin-bottom:10px;">
+      <!-- Worker Identity & Rate Strip (Fixed 100% Width — Zero Left-Edge Overflow) -->
+      <table class="pdf-report-table" style="width:100%;table-layout:fixed;margin-bottom:8px;font-size:10px;">
         <tbody>
           <tr>
             <th style="width:16%;">اسم العامل</th>
-            <td style="width:34%;font-weight:900;font-size:13px;">${st.workerName}</td>
+            <td style="width:34%;font-weight:900;font-size:11.5px;">${st.workerName}</td>
             <th style="width:16%;">كود العامل</th>
             <td style="width:34%;font-weight:900;">${st.workerCode}</td>
           </tr>
@@ -40519,7 +40541,7 @@ function printWorkerEarlySettlementPdf(workerId, monthStr = '') {
           </tr>
           <tr>
             <th>الراتب الشهري (30 يوم)</th>
-            <td><strong>${fmtMoney(st.totalSalary)}</strong> (اليومية: ${fmtMoney(st.dailyRate)} | ساعة الإضافي: ${fmtMoney(st.hourlyRate)})</td>
+            <td><strong>${fmtMoney(st.totalSalary)}</strong> <span style="font-size:9px;">(اليومية: ${fmtMoney(st.dailyRate)} | الإضافي: ${fmtMoney(st.hourlyRate)}/س)</span></td>
             <th>الفترة المحسوبة</th>
             <td><strong>${st.periodStart}</strong> إلى <strong>${st.periodEnd}</strong></td>
           </tr>
@@ -40527,106 +40549,109 @@ function printWorkerEarlySettlementPdf(workerId, monthStr = '') {
       </table>
 
       <!-- Financial Settlement Summary Box -->
-      <div style="border:2px solid #065f46;border-radius:8px;padding:8px 10px;margin-bottom:10px;background:#f0fdf4;">
-        <h3 style="margin:0 0 6px 0;color:#065f46;text-align:center;font-size:13px;border-bottom:1.5px solid #86efac;padding-bottom:4px;">
+      <div style="border:2px solid #065f46;border-radius:8px;padding:6px 8px;margin-bottom:8px;background:#f0fdf4;box-sizing:border-box;width:100%;">
+        <h3 style="margin:0 0 5px 0;color:#065f46;text-align:center;font-size:12px;border-bottom:1.5px solid #86efac;padding-bottom:4px;">
           ⚖️ ملخص تصفية مستحقات العامل الفعلية (محسوبة على الأيام والساعات الفعلية فقط)
         </h3>
-        <table class="pdf-report-table" style="margin-bottom:4px;">
+        <table class="pdf-report-table" style="width:100%;table-layout:fixed;margin-bottom:2px;font-size:10px;">
           <thead>
             <tr>
-              <th>البند</th>
-              <th>القيمة (ج.م)</th>
-              <th>البيان التفصيلي</th>
+              <th style="width:34%;">البند</th>
+              <th style="width:18%;">القيمة (ج.م)</th>
+              <th style="width:48%;">البيان التفصيلي</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td><strong>1️⃣ أجر أيام وساعات العمل الفعلية (+)</strong></td>
+              <td style="text-align:right;"><strong>1️⃣ أجر أيام وساعات العمل الفعلية (+)</strong></td>
               <td style="color:#15803d;font-weight:900;">+ ${fmtMoney(st.earnedDailyWages)}</td>
-              <td>${fmtNum(st.daysWorked, 0)} يوم حضور — إجمالي ${fmtNum(st.totalWorkedHours, 1)} ساعة عمل فعلية${st.totalShortageHours > 0 ? ` (بعد خصم نقص ${fmtNum(st.totalShortageHours, 1)} س)` : ''}</td>
+              <td style="text-align:right;">${fmtNum(st.daysWorked, 0)} يوم حضور — إجمالي ${fmtNum(st.totalWorkedHours, 1)} ساعة عمل فعلية${st.totalShortageHours > 0 ? ` (بعد خصم نقص ${fmtNum(st.totalShortageHours, 1)} س)` : ''}</td>
             </tr>
             ${st.totalOvertimeAmount > 0 ? `
               <tr>
-                <td><strong>2️⃣ قيمة ساعات العمل الإضافي (+)</strong></td>
+                <td style="text-align:right;"><strong>2️⃣ قيمة ساعات العمل الإضافي (+)</strong></td>
                 <td style="color:#0369a1;font-weight:900;">+ ${fmtMoney(st.totalOvertimeAmount)}</td>
-                <td>${fmtNum(st.totalOvertimeHours, 1)} ساعة إضافي</td>
+                <td style="text-align:right;">${fmtNum(st.totalOvertimeHours, 1)} ساعة إضافي</td>
               </tr>
             ` : ''}
             ${st.totalBonus > 0 ? `
               <tr>
-                <td><strong>3️⃣ حوافز / مكافآت (+)</strong></td>
+                <td style="text-align:right;"><strong>3️⃣ حوافز / مكافآت (+)</strong></td>
                 <td style="color:#15803d;font-weight:900;">+ ${fmtMoney(st.totalBonus)}</td>
-                <td>حوافز مسجلة بالتايم شيت</td>
+                <td style="text-align:right;">حوافز مسجلة بالتايم شيت</td>
               </tr>
             ` : ''}
             ${st.totalTimesheetAdvances > 0 ? `
               <tr>
-                <td><strong>➖ يخصم: إجمالي السلف المسجلة بالتايم شيت (−)</strong></td>
+                <td style="text-align:right;"><strong>➖ يخصم: إجمالي السلف بالتايم شيت (−)</strong></td>
                 <td style="color:#b45309;font-weight:900;">− ${fmtMoney(st.totalTimesheetAdvances)}</td>
-                <td>سلف نقدية ومبالغ مسحوبة خلال الشهر</td>
+                <td style="text-align:right;">سلف نقدية ومبالغ مسحوبة خلال الشهر</td>
               </tr>
             ` : ''}
             ${st.totalAbsencePenaltyDeduction > 0 ? `
               <tr>
-                <td><strong>➖ يخصم: الغياب والجزاءات (−)</strong></td>
+                <td style="text-align:right;"><strong>➖ يخصم: الغياب والجزاءات (−)</strong></td>
                 <td style="color:#b91c1c;font-weight:900;">− ${fmtMoney(st.totalAbsencePenaltyDeduction)}</td>
-                <td>${fmtNum(st.absentDays, 1)} يوم غياب / جزاء</td>
+                <td style="text-align:right;">${fmtNum(st.absentDays, 1)} يوم غياب / جزاء</td>
               </tr>
             ` : ''}
             ${st.paidFromAdminCustody > 0 ? `
               <tr>
-                <td><strong>➖ يخصم: مبالغ صُرفت من عهدة المدير الإداري (−)</strong></td>
+                <td style="text-align:right;"><strong>➖ يخصم: منصرف من عهدة الإداري (−)</strong></td>
                 <td style="color:#5b21b6;font-weight:900;">− ${fmtMoney(st.paidFromAdminCustody)}</td>
-                <td>إضافي / مبالغ منصرفة مسبقاً من عهدة الإداري</td>
+                <td style="text-align:right;">إضافي / مبالغ منصرفة مسبقاً من عهدة الإداري</td>
               </tr>
             ` : ''}
-            <tr style="background:#dcfce7;font-size:13.5px;">
-              <td><strong>💰 صافي المستحق الفعلي للعامل للتصفية حتى اليوم</strong></td>
-              <td style="color:#065f46;font-weight:900;font-size:14.5px;">${fmtMoney(st.netTimesheetEntitlementToDate)}</td>
-              <td style="font-weight:800;color:#065f46;">${tafqeetLine || '—'}</td>
+            <tr style="background:#dcfce7;">
+              <td style="text-align:right;"><strong>💰 صافي المستحق الفعلي للتصفية حتى اليوم</strong></td>
+              <td style="color:#065f46;font-weight:900;font-size:12.5px;">${fmtMoney(st.netTimesheetEntitlementToDate)}</td>
+              <td style="font-weight:800;color:#065f46;text-align:right;font-size:10px;">${tafqeetLine || '—'}</td>
             </tr>
             ${st.remainingTreasuryLoans > 0 ? `
               <tr style="background:#fffbeb;">
-                <td><strong>⚠️ تنبيه قروض خزينة مدير الحسابات المتبقية على العامل</strong></td>
+                <td style="text-align:right;"><strong>⚠️ قروض خزينة مدير الحسابات المتبقية</strong></td>
                 <td style="color:#b91c1c;font-weight:900;">− ${fmtMoney(st.remainingTreasuryLoans)}</td>
-                <td><strong>الصافي بعد خصم القرض بالكامل: ${fmtMoney(Math.abs(st.netAfterTreasuryLoans))} (${st.netAfterTreasuryLoans >= 0 ? 'مستحق للعامل' : 'متبقي على العامل'})</strong></td>
+                <td style="text-align:right;"><strong>الصافي بعد خصم القرض بالكامل: ${fmtMoney(Math.abs(st.netAfterTreasuryLoans))} (${st.netAfterTreasuryLoans >= 0 ? 'مستحق للعامل' : 'متبقي على العامل'})</strong></td>
               </tr>
             ` : ''}
           </tbody>
         </table>
       </div>
 
-      <h3 style="margin:8px 0 5px 0;font-size:12.5px;">🗓️ كشف الأيام والساعات والسلف التفصيلي (${st.dayRows.length} يوم):</h3>
-      <table class="pdf-report-table">
+      <style>
+        .worker-settle-compact-tbl { width: 100% !important; table-layout: fixed !important; border-collapse: collapse !important; }
+        .worker-settle-compact-tbl th, .worker-settle-compact-tbl td { padding: 2.5px 2px !important; font-size: 8.8px !important; line-height: 1.25 !important; }
+      </style>
+      <h3 style="margin:6px 0 4px 0;font-size:11.5px;">🗓️ كشف الأيام والساعات والسلف التفصيلي (${st.dayRows.length} يوم):</h3>
+      <table class="pdf-report-table worker-settle-compact-tbl">
         <thead>
           <tr>
-            <th>م</th>
-            <th>التاريخ</th>
-            <th>اليوم</th>
-            <th>الحالة</th>
-            <th>الساعات</th>
-            <th>إضافي/نقص</th>
-            <th>أجر اليوم</th>
-            <th>الإضافي</th>
-            <th>غياب/جزاء</th>
-            <th>سلفة</th>
-            <th>صافي اليوم</th>
-            <th>ملاحظات</th>
+            <th style="width:4%;">م</th>
+            <th style="width:14%;">التاريخ / اليوم</th>
+            <th style="width:10%;">الحالة</th>
+            <th style="width:8%;">الساعات</th>
+            <th style="width:9%;">إضافي/نقص</th>
+            <th style="width:10%;">أجر اليوم</th>
+            <th style="width:9%;">الإضافي</th>
+            <th style="width:9%;">غياب/جزاء</th>
+            <th style="width:8%;">سلفة</th>
+            <th style="width:10%;">صافي اليوم</th>
+            <th style="width:9%;">ملاحظات</th>
           </tr>
         </thead>
         <tbody>
-          ${dayRowsHtml || `<tr><td colspan="12" style="text-align:center;">لا توجد أيام مسجلة بالتايم شيت في هذه الفترة</td></tr>`}
+          ${dayRowsHtml || `<tr><td colspan="11" style="text-align:center;">لا توجد أيام مسجلة بالتايم شيت في هذه الفترة</td></tr>`}
         </tbody>
       </table>
 
-      <div style="margin-top:10px;padding:7px 10px;border:1px solid #94a3b8;border-radius:6px;background:#f8fafc;font-size:11px;font-weight:800;text-align:right;">
+      <div style="margin-top:8px;padding:6px 9px;border:1px solid #94a3b8;border-radius:6px;background:#f8fafc;font-size:10px;font-weight:800;text-align:right;box-sizing:border-box;width:100%;">
         أقر أنا الموقع أدناه (<strong>${st.workerName}</strong>) بأنني راجعت كشف أيامي وساعاتي وسلفي الموضحة أعلاه واستلمت كامل مستحقاتي المالية حتى تاريخ <strong>${st.periodEnd}</strong>، وتعتبر هذه مخالصة نهائية عن الفترة المذكورة.
       </div>
 
-      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:16px;text-align:center;font-weight:900;font-size:11.5px;page-break-inside:avoid;break-inside:avoid;">
-        <div style="border-top:1.5px solid #0f172a;padding-top:6px;">توقيع العامل بالاستلام والمخالصة<br/><span style="font-weight:700;font-size:10.5px;">${st.workerName}</span></div>
-        <div style="border-top:1.5px solid #0f172a;padding-top:6px;">مراجعة المحاسب / مدير الحسابات</div>
-        <div style="border-top:1.5px solid #0f172a;padding-top:6px;">اعتماد الشركاء (عبد المنعم / وهدان)</div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:14px;text-align:center;font-weight:900;font-size:10.5px;page-break-inside:avoid;break-inside:avoid;">
+        <div style="border-top:1.5px solid #0f172a;padding-top:5px;">توقيع العامل بالاستلام والمخالصة<br/><span style="font-weight:700;font-size:9.5px;">${st.workerName}</span></div>
+        <div style="border-top:1.5px solid #0f172a;padding-top:5px;">مراجعة المحاسب / مدير الحسابات</div>
+        <div style="border-top:1.5px solid #0f172a;padding-top:5px;">اعتماد الشركاء (عبد المنعم / وهدان)</div>
       </div>
     `,
     false
