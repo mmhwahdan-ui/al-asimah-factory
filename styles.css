@@ -2552,7 +2552,7 @@ html[data-vision-mode="ultra"] .stat-value {
 
   body.mobile-matrix-landscape-lock {
     overflow: hidden !important;
-    touch-action: none;
+    overscroll-behavior: none !important;
   }
 
   .mobile-matrix-landscape-shell {
@@ -2561,16 +2561,21 @@ html[data-vision-mode="ultra"] .stat-value {
     left: 0 !important;
     width: 100vh !important;
     width: 100dvh !important;
+    min-width: 100dvh !important;
+    max-width: none !important;
     height: 100vw !important;
+    min-height: 100vw !important;
+    max-height: none !important;
     transform: rotate(90deg) translateY(-100%) !important;
     transform-origin: top left !important;
     z-index: 980 !important;
-    background: var(--bg-body) !important;
+    background: var(--bg-main, #f1f5f9) !important;
     overflow-y: auto !important;
-    overflow-x: hidden !important;
+    overflow-x: auto !important;
+    overscroll-behavior: contain !important;
     -webkit-overflow-scrolling: touch !important;
     touch-action: pan-x pan-y !important;
-    padding: 6px max(12px, env(safe-area-inset-bottom)) 24px max(12px, env(safe-area-inset-top)) !important;
+    padding: 6px max(12px, env(safe-area-inset-bottom)) 28px max(12px, env(safe-area-inset-top)) !important;
     margin: 0 !important;
     border: none !important;
     border-radius: 0 !important;
@@ -2590,8 +2595,8 @@ html[data-vision-mode="ultra"] .stat-value {
     z-index: 35;
     background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
     color: #ffffff;
-    padding: 5px 8px;
-    margin: -6px -12px 8px -12px;
+    padding: 6px 10px;
+    margin: -6px -12px 6px -12px;
     border-bottom: 2px solid #f59e0b;
     box-shadow: 0 3px 10px rgba(15, 23, 42, 0.25);
     overflow-x: auto;
@@ -2599,7 +2604,7 @@ html[data-vision-mode="ultra"] .stat-value {
   }
 
   .mobile-matrix-landscape-toolbar-title {
-    font-size: 0.78rem;
+    font-size: 0.76rem;
     font-weight: 900;
     color: #fbbf24;
     white-space: nowrap;
@@ -2653,26 +2658,40 @@ html[data-vision-mode="ultra"] .stat-value {
   }
 
   .mobile-matrix-landscape-shell .mobile-landscape-filters {
-    padding: 5px 8px !important;
-    margin-bottom: 8px !important;
+    padding: 4px 8px !important;
+    margin-bottom: 6px !important;
+    gap: 6px !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+  }
+
+  .mobile-matrix-landscape-shell .mobile-landscape-filters > div {
+    flex-wrap: nowrap !important;
     gap: 6px !important;
   }
 
   .mobile-matrix-landscape-shell .mobile-landscape-filters label {
     font-size: 0.72rem !important;
+    white-space: nowrap !important;
   }
 
   .mobile-matrix-landscape-shell .mobile-landscape-filters select {
-    min-width: 130px !important;
-    max-width: 210px !important;
-    padding: 3px 6px !important;
+    min-width: 140px !important;
+    max-width: 220px !important;
+    padding: 2px 6px !important;
     font-size: 0.74rem !important;
     height: 28px !important;
   }
 
   /* Fit all 8 columns cleanly across landscape phone width (~720-900px) */
+  .mobile-matrix-landscape-shell .matrix-wrapper {
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow-x: auto !important;
+  }
+
   .mobile-matrix-landscape-shell .matrix-table {
-    min-width: 700px !important;
+    min-width: 680px !important;
     width: 100% !important;
     table-layout: fixed !important;
     font-size: 0.74rem !important;
@@ -2685,9 +2704,9 @@ html[data-vision-mode="ultra"] .stat-value {
 
   .mobile-matrix-landscape-shell .matrix-corner-th,
   .mobile-matrix-landscape-shell .matrix-thickness-td {
-    width: 96px !important;
-    min-width: 96px !important;
-    max-width: 96px !important;
+    width: 94px !important;
+    min-width: 94px !important;
+    max-width: 94px !important;
   }
 
   .mobile-matrix-landscape-shell .cell-main-qty {

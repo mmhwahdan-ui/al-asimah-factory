@@ -8385,17 +8385,17 @@ function renderFinishedVeneerWarehouse() {
 
     <div id="veneer-matrix-main-card" class="card ${isMobileAutoLandscape ? 'mobile-matrix-landscape-shell' : ''}" style="padding:14px 16px;">
       ${veneerViewMode === 'matrix' ? `
-        <!-- v179: Mobile-Only Sticky Fullscreen Landscape Toolbar (Invisible on Desktop & Portrait) -->
+        <!-- v180: Mobile-Only Sticky Fullscreen Landscape Toolbar (Exit button ALWAYS first on right!) -->
         <div class="mobile-matrix-landscape-toolbar">
-          <div class="mobile-matrix-landscape-toolbar-title">
-            🪵 المنتج التام والأسعار (وضع أفقي)
-          </div>
           <div class="mobile-matrix-landscape-toolbar-actions">
+            <button type="button" class="btn-land btn-land-exit" onclick="exitMobileMatrixLandscapeMode()">📱↩️ خروج للرأسي</button>
             <button type="button" class="btn-land" onclick="scrollMobileMatrixLandscapeTo('veneer-qty-matrix-anchor')">⬆️ الكميات</button>
             ${canSeeVeneerSalePrices() ? `<button type="button" class="btn-land btn-land-prices" onclick="scrollMobileMatrixLandscapeTo('veneer-price-matrix-anchor')">⬇️ الأسعار</button>` : ''}
             ${canEditWh ? `<button type="button" class="btn-land btn-land-add" onclick="openMultiProductionEntryModal()">📥 +إنتاج</button>` : ''}
             <button type="button" class="btn-land btn-land-print" onclick="openVeneerMatrixPrintWindowModal()">🖨️ طباعة / واتس</button>
-            <button type="button" class="btn-land btn-land-exit" onclick="exitMobileMatrixLandscapeMode()">📱↩️ خروج للرأسي</button>
+          </div>
+          <div class="mobile-matrix-landscape-toolbar-title">
+            🪵 المنتج التام والأسعار
           </div>
         </div>
       ` : ''}
@@ -8458,9 +8458,9 @@ function renderFinishedVeneerWarehouse() {
           <button type="button" class="btn btn-sm mobile-only-landscape-btn" style="padding:3px 9px;font-size:0.72rem;" onclick="enterMobileMatrixLandscapeMode()">📱🔄 فتح أفقي كامل</button>
         </div>
         <!-- TABLE 1: 2D WAREHOUSE STOCK MATRIX (THICKNESS [QAS/SADA] x GRADE) -->
-        <div id="veneer-qty-matrix-anchor" style="margin-bottom:8px;font-weight:800;font-size:0.9rem;color:var(--primary);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <div id="veneer-qty-matrix-anchor" style="margin-bottom:6px;font-weight:800;font-size:0.86rem;color:var(--primary);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
           <span>1️⃣ جدول أرصدة كميات القشرة بالقطعة (الفرخ) — يدعم المقاس المعتمد (125×250 سم) والمقاسات الخاصة</span>
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <div class="mobile-landscape-hide" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             ${renderReportMetricsToggleBarHtml(false)}
           </div>
         </div>
@@ -23171,7 +23171,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=179', window.location.href);
+  const urlObj = new URL('./print.html?v=180', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '170');
   if (landscape) urlObj.searchParams.set('l', '1');
