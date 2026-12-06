@@ -1,23 +1,20 @@
-const CACHE_NAME = 'al-asimah-factory-v177';
+const CACHE_NAME = 'al-asimah-factory-v178';
 const META_CACHE_NAME = 'al-asimah-sw-meta-v1';
 const FIREBASE_DEFAULT_URL = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean.json';
 
 const ASSETS = [
   './',
   './index.html',
-  './print.html?v=177',
-  './styles.css?v=177',
-  './treasury_settlements.js?v=177',
-  './quotations.js?v=177',
-  './master_backup_pdf.js?v=177',
-  './app.js?v=177',
+  './print.html?v=178',
+  './styles.css?v=178',
+  './treasury_settlements.js?v=178',
+  './quotations.js?v=178',
+  './master_backup_pdf.js?v=178',
+  './app.js?v=178',
   './manifest.webmanifest',
   './icons/logo.svg',
   './icons/icon-192.png',
-  './icons/icon-512.png',
-  'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js',
-  'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
-  'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js'
+  './icons/icon-512.png'
 ];
 
 self.addEventListener('install', (event) => {
@@ -62,22 +59,51 @@ self.addEventListener('fetch', (event) => {
   }
   if (event.request.method !== 'GET') return;
 
+  // v178 Fast Startup: Versioned immutable assets (?v=...) & icons & CDN PDF libs use Cache-First (instant ~10ms load!)
+  const isImmutableAsset = /[?&]v=\d+/.test(reqUrl) || reqUrl.includes('/icons/') || reqUrl.includes('cdnjs.cloudflare.com');
+  if (isImmutableAsset) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then(async (cache) => {
+        const hit = await cache.match(event.request, { ignoreSearch: false });
+        if (hit) return hit;
+        try {
+          const res = await fetch(event.request);
+          if (res && res.ok) {
+            cache.put(event.request, res.clone()).catch(() => {});
+          }
+          return res;
+        } catch (err) {
+          const fallback = await caches.match(event.request, { ignoreSearch: true });
+          if (fallback) return fallback;
+          throw err;
+        }
+      })
+    );
+    return;
+  }
+
+  // HTML Navigation (index.html): Network-First with fast 2.5s timeout so slow mobile networks never stall!
   event.respondWith(
-    fetch(event.request, { cache: 'no-store' })
-      .then((res) => {
+    (async () => {
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => { try { controller.abort(); } catch (_) {} }, 2500) : null;
+      try {
+        const res = await fetch(event.request, { cache: 'no-cache', signal: controller ? controller.signal : undefined });
+        if (timer) clearTimeout(timer);
         if (res && res.ok) {
           const clone = res.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone)).catch(() => {});
+          return res;
         }
-        return res;
-      })
-      .catch(async () => {
-        const cached = await caches.match(event.request, { ignoreSearch: false });
-        if (cached) return cached;
-        const cachedIgnoreSearch = await caches.match(event.request, { ignoreSearch: true });
-        if (cachedIgnoreSearch) return cachedIgnoreSearch;
-        return caches.match('./index.html');
-      })
+      } catch (_) {
+        if (timer) clearTimeout(timer);
+      }
+      const cached = await caches.match(event.request, { ignoreSearch: false });
+      if (cached) return cached;
+      const cachedIgnoreSearch = await caches.match(event.request, { ignoreSearch: true });
+      if (cachedIgnoreSearch) return cachedIgnoreSearch;
+      return caches.match('./index.html');
+    })()
   );
 });
 

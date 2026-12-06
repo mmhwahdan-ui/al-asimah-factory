@@ -2746,77 +2746,137 @@ async function fetchRemoteState() {
   throw new Error('Offline');
 }
 
+function applyRolePermissionGuardsToUsers(usersList) {
+  if (!Array.isArray(usersList)) return;
+  // Ensure CEO and Projects Manager always have full permissions, and Warehouse Keeper never sees financial accounting
+  for (const u of usersList) {
+    if (!u) continue;
+    if (u.roleKey === 'ceo' || u.roleKey === 'projects_manager') {
+      u.permissions = {
+        dashboard: true,
+        warehouses: true,
+        warehouseIssueReceive: true,
+        production: true,
+        approvals: true,
+        approveFinancial: true,
+        approveExecutive: true,
+        approveWarehouse: true,
+        salesAccounting: true,
+        clientsSuppliers: true,
+        editFinancialRecords: true,
+        reports: true,
+        settingsUsers: true
+      };
+    } else if (u.roleKey === 'warehouse_keeper') {
+      u.permissions = u.permissions || {};
+      if (u.permissions.production === undefined) u.permissions.production = true;
+      if (u.permissions.approvals === undefined) u.permissions.approvals = true;
+      u.permissions.salesAccounting = false;
+      u.permissions.approveFinancial = false;
+      u.permissions.editFinancialRecords = false;
+    } else if (['accountant', 'accounts_manager', 'accounting_manager', 'admin_manager'].includes(u.roleKey)) {
+      u.permissions = u.permissions || {};
+      if (u.permissions.production === undefined) u.permissions.production = true;
+      if (u.permissions.approvals === undefined) u.permissions.approvals = true;
+    }
+  }
+}
+
+function setInitialCloudSyncPillVisible(visible) {
+  try {
+    const existing = document.getElementById('asimah-bg-sync-pill');
+    if (!visible) {
+      if (existing) existing.remove();
+      return;
+    }
+    if (existing || !document.body) return;
+    const pill = document.createElement('div');
+    pill.id = 'asimah-bg-sync-pill';
+    pill.style.cssText = 'position:fixed;bottom:14px;left:14px;z-index:9990;background:rgba(15,23,42,0.88);color:#fff;padding:6px 12px;border-radius:999px;font-size:0.78rem;font-weight:800;box-shadow:0 4px 12px rgba(0,0,0,0.2);pointer-events:none;direction:rtl;';
+    pill.textContent = '☁️ جاري تحديث أحدث البيانات من السحابة...';
+    document.body.appendChild(pill);
+  } catch (_) {}
+}
+
+function scheduleIdlePdfLibsWarmup() {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    const warm = () => {
+      try { if (typeof ensureHtml2CanvasLoaded === 'function') ensureHtml2CanvasLoaded(); } catch (_) {}
+      try { if (typeof ensureJsPdfLoadedGlobal === 'function') ensureJsPdfLoadedGlobal(); } catch (_) {}
+    };
+    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+      setTimeout(() => window.requestIdleCallback(warm, { timeout: 3000 }), 4000);
+    } else {
+      setTimeout(warm, 4500);
+    }
+  } catch (_) {}
+}
+
 async function loadData() {
   window._initialDataLoadCompleted = false;
   refreshServerUrls();
   const cached = localStorage.getItem(STORAGE_KEY);
+  let hasValidCache = false;
   if (cached) {
     try {
-      state = normalizeState(JSON.parse(cached));
+      const parsedCache = JSON.parse(cached);
+      if (parsedCache && Array.isArray(parsedCache.users) && parsedCache.users.length > 0) {
+        state = normalizeState(parsedCache);
+        hasValidCache = true;
+      }
     } catch (_) {}
   }
   const hadPreExistingCachedChats = Array.isArray(state?.chatMessages) && state.chatMessages.length > 0;
   const cachedChatIdsSet = new Set((state?.chatMessages || []).map(c => c && c.id).filter(Boolean));
   const savedUserIdEarly = localStorage.getItem(SESSION_USER_KEY);
-  if (savedUserIdEarly && state?.users) {
-    currentUser = state.users.find(u => u.id === savedUserIdEarly) || null;
-    if (currentUser && hadPreExistingCachedChats) {
-      markChatMessagesSeen(state.chatMessages, true);
+
+  // v178 Instant Boot: If local cache exists, render the full UI IMMEDIATELY (<100ms) instead of showing a blank screen waiting for Firebase!
+  if (hasValidCache) {
+    applyRolePermissionGuardsToUsers(state.users);
+    if (savedUserIdEarly) {
+      currentUser = state.users.find(u => u.id === savedUserIdEarly) || null;
+      if (currentUser) {
+        if (isQuickAccessPilotUser(currentUser) && getQuickAccessAutoHomeEnabled(currentUser)) {
+          activeTab = 'quick_home';
+        }
+        if (hadPreExistingCachedChats) {
+          markChatMessagesSeen(state.chatMessages, true);
+        }
+      }
     }
+    updateUndoBaselineSnapshot(state);
+    render();
+    setInitialCloudSyncPillVisible(true);
   }
 
+  let didCloudMerge = false;
   try {
     const remote = await fetchRemoteState();
     if (remote && remote.users) {
       state = state && state.users ? smartMergeClientState(state, remote) : normalizeState(remote);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       isOnline = true;
+      didCloudMerge = true;
     }
   } catch (_) {
     isOnline = false;
   }
 
-  state = normalizeState(state);
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  setInitialCloudSyncPillVisible(false);
+
+  if (!hasValidCache || didCloudMerge) {
+    state = normalizeState(state);
+    applyRolePermissionGuardsToUsers(state.users);
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (_) {}
+  }
 
   if (state && state.users) {
-    // Ensure CEO and Projects Manager always have full permissions, and Warehouse Keeper never sees financial accounting
-    for (const u of state.users) {
-      if (u.roleKey === 'ceo' || u.roleKey === 'projects_manager') {
-        u.permissions = {
-          dashboard: true,
-          warehouses: true,
-          warehouseIssueReceive: true,
-          production: true,
-          approvals: true,
-          approveFinancial: true,
-          approveExecutive: true,
-          approveWarehouse: true,
-          salesAccounting: true,
-          clientsSuppliers: true,
-          editFinancialRecords: true,
-          reports: true,
-          settingsUsers: true
-        };
-      } else if (u.roleKey === 'warehouse_keeper') {
-        u.permissions = u.permissions || {};
-        if (u.permissions.production === undefined) u.permissions.production = true;
-        if (u.permissions.approvals === undefined) u.permissions.approvals = true;
-        u.permissions.salesAccounting = false;
-        u.permissions.approveFinancial = false;
-        u.permissions.editFinancialRecords = false;
-      } else if (['accountant', 'accounts_manager', 'accounting_manager', 'admin_manager'].includes(u.roleKey)) {
-        u.permissions = u.permissions || {};
-        if (u.permissions.production === undefined) u.permissions.production = true;
-        if (u.permissions.approvals === undefined) u.permissions.approvals = true;
-      }
-    }
     const savedUserId = localStorage.getItem(SESSION_USER_KEY);
     if (savedUserId) {
       currentUser = state.users.find(u => u.id === savedUserId) || null;
     }
     if (currentUser) {
-      if (isQuickAccessPilotUser(currentUser) && getQuickAccessAutoHomeEnabled(currentUser)) {
+      if (!hasValidCache && isQuickAccessPilotUser(currentUser) && getQuickAccessAutoHomeEnabled(currentUser)) {
         activeTab = 'quick_home';
       }
       const lastChatSeenTs = getLastChatSeenTimestampMs(currentUser.id);
@@ -2870,10 +2930,15 @@ async function loadData() {
   }
   window._initialDataLoadCompleted = true;
   updateUndoBaselineSnapshot(state);
-  render();
+  if (!hasValidCache || (didCloudMerge && isSafeToAutoRenderFromPoll())) {
+    render();
+  } else {
+    updateSyncIndicator();
+  }
   if (isOnline && getPendingOfflineQueue().length > 0) {
     flushPendingOfflineQueueToCloud();
   }
+  scheduleIdlePdfLibsWarmup();
 }
 
 if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
@@ -21376,10 +21441,239 @@ function centerAndFrameReportCanvas(rawCanvas, padPx = 32) {
     outCtx.fillStyle = '#ffffff';
     outCtx.fillRect(0, 0, outCanvas.width, outCanvas.height);
     outCtx.drawImage(rawCanvas, minX, minY, cropW, cropH, pad, pad, cropW, cropH);
+    outCanvas._cropMeta = { minX, minY, cropW, cropH, pad };
     return outCanvas;
   } catch (_) {
+    if (rawCanvas) rawCanvas._cropMeta = { minX: 0, minY: 0, cropW: rawCanvas.width || 0, cropH: rawCanvas.height || 0, pad: 0 };
     return rawCanvas;
   }
+}
+
+// v178: Global Smart Multi-Page Table Header Repeater!
+// Measures exact row positions inside the A4 capture clone, splits any overflowing table cleanly between rows,
+// clones its <thead> (with locked column widths!) onto Page 2, 3, ..., and returns exact break Y coordinates.
+function injectSmartMultiPageTableHeaderBreaks(cloneEl, stageOuter, isLandscape = false) {
+  if (!cloneEl || !stageOuter) return [];
+  try {
+    if (cloneEl.querySelector('[data-single-page-statement="1"]')) return [];
+    const pageW = isLandscape ? 297 : 210;
+    const pageH = isLandscape ? 210 : 297;
+    const availW = pageW - 9;
+    const availH = pageH - 9;
+    const cloneRect = cloneEl.getBoundingClientRect();
+    const cloneW = Math.max(cloneRect.width || 0, cloneEl.offsetWidth || 0, isLandscape ? 1060 : 760);
+    const pageMaxCssH = Math.floor(cloneW * (availH / availW));
+    const totalCloneH = Math.max(cloneRect.height || 0, cloneEl.scrollHeight || 0);
+    if (totalCloneH <= pageMaxCssH * 1.03) return [];
+
+    // Lock column widths on simple tables BEFORE splitting so Page 2's repeated header aligns pixel-for-pixel with Page 1!
+    const initialTables = Array.from(cloneEl.querySelectorAll('table'));
+    for (const tbl of initialTables) {
+      if (!tbl.tHead || !tbl.tBodies || !tbl.tBodies.length || tbl.tBodies[0].rows.length < 2) continue;
+      if (tbl.tHead.rows.length === 1 && !tbl.querySelector('colgroup')) {
+        const hdrCells = Array.from(tbl.tHead.rows[0].cells);
+        const hasColSpan = hdrCells.some(c => (c.colSpan || 1) > 1);
+        if (!hasColSpan && hdrCells.length > 0) {
+          const tblW = tbl.getBoundingClientRect().width || cloneW;
+          const cg = document.createElement('colgroup');
+          for (const hc of hdrCells) {
+            const col = document.createElement('col');
+            const wPx = hc.getBoundingClientRect().width;
+            if (wPx > 0 && tblW > 0) {
+              col.style.width = `${((wPx / tblW) * 100).toFixed(2)}%`;
+            }
+            cg.appendChild(col);
+          }
+          tbl.insertBefore(cg, tbl.firstChild);
+          tbl.style.tableLayout = 'fixed';
+          tbl.style.width = '100%';
+        }
+      }
+    }
+
+    let curPageStartTop = cloneEl.getBoundingClientRect().top;
+    let safetySplits = 0;
+    const MAX_SPLITS = 35;
+
+    // Walk tables in document order; each split appends a continuation table immediately after the break marker
+    for (const origTbl of initialTables) {
+      if (!origTbl.isConnected || !origTbl.tHead || !origTbl.tBodies || !origTbl.tBodies.length) continue;
+      let curTbl = origTbl;
+      while (curTbl && safetySplits < MAX_SPLITS) {
+        const tbody = curTbl.tBodies[0];
+        if (!tbody || tbody.rows.length <= 1) break;
+        const rows = Array.from(tbody.rows);
+        let splitAtIdx = -1;
+
+        for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+          const rRect = rows[rIdx].getBoundingClientRect();
+          if ((rRect.bottom - curPageStartTop) > (pageMaxCssH - 6)) {
+            if (rIdx > 0) {
+              splitAtIdx = rIdx;
+            } else {
+              // Even row 0 overflows current page (table started near bottom of previous page) -> move whole table to next page!
+              const tblRect = curTbl.getBoundingClientRect();
+              if ((tblRect.top - curPageStartTop) > 120) {
+                const preBreak = document.createElement('div');
+                preBreak.className = '__asimah_smart_page_break__';
+                preBreak.style.cssText = 'display:block;height:14px;width:100%;background:#ffffff;border:none;margin:0;padding:0;';
+                curTbl.parentNode.insertBefore(preBreak, curTbl);
+                curPageStartTop = curTbl.getBoundingClientRect().top;
+                safetySplits++;
+                // Re-scan this same table from row 0 now that it starts at top of new page!
+                splitAtIdx = -2;
+              }
+            }
+            break;
+          }
+        }
+
+        if (splitAtIdx === -2) continue;
+        if (splitAtIdx <= 0) break;
+
+        // Create clean page-break separator + continuation table with cloned colgroup & cloned thead!
+        const breakDiv = document.createElement('div');
+        breakDiv.className = '__asimah_smart_page_break__';
+        breakDiv.style.cssText = 'display:block;height:14px;width:100%;background:#ffffff;border:none;margin:0;padding:0;';
+
+        const nextTbl = document.createElement('table');
+        nextTbl.className = curTbl.className;
+        if (curTbl.getAttribute('style')) nextTbl.setAttribute('style', curTbl.getAttribute('style'));
+        nextTbl.style.marginTop = '0px';
+
+        const origCg = curTbl.querySelector(':scope > colgroup');
+        if (origCg) nextTbl.appendChild(origCg.cloneNode(true));
+        nextTbl.appendChild(curTbl.tHead.cloneNode(true));
+
+        const nextTbody = document.createElement('tbody');
+        for (let m = splitAtIdx; m < rows.length; m++) {
+          nextTbody.appendChild(rows[m]);
+        }
+        nextTbl.appendChild(nextTbody);
+
+        if (curTbl.tFoot) {
+          nextTbl.appendChild(curTbl.tFoot);
+        }
+
+        curTbl.parentNode.insertBefore(breakDiv, curTbl.nextSibling);
+        curTbl.parentNode.insertBefore(nextTbl, breakDiv.nextSibling);
+
+        curPageStartTop = nextTbl.getBoundingClientRect().top;
+        curTbl = nextTbl;
+        safetySplits++;
+      }
+    }
+
+    // Protect trailing footer / signature blocks from splitting mid-box across pages
+    const protectSelectors = '.pdf-report-footer, [style*="break-inside:avoid"], [style*="page-break-inside:avoid"]';
+    const protectEls = Array.from(cloneEl.querySelectorAll(protectSelectors));
+    for (const pel of protectEls) {
+      if (!pel || !pel.parentNode || safetySplits >= MAX_SPLITS) continue;
+      if (pel.closest('table')) continue;
+      const pRect = pel.getBoundingClientRect();
+      if (pRect.height > 0 && pRect.height < pageMaxCssH * 0.45 && (pRect.bottom - curPageStartTop) > (pageMaxCssH - 6) && (pRect.top - curPageStartTop) > 100) {
+        const bDiv = document.createElement('div');
+        bDiv.className = '__asimah_smart_page_break__';
+        bDiv.style.cssText = 'display:block;height:14px;width:100%;background:#ffffff;border:none;margin:0;padding:0;';
+        pel.parentNode.insertBefore(bDiv, pel);
+        curPageStartTop = pel.getBoundingClientRect().top;
+        safetySplits++;
+      }
+    }
+
+    // Collect exact midpoint CSS Y of every smart page break (and any explicit .html2pdf__page-break) relative to stageOuter
+    const stageTop = stageOuter.getBoundingClientRect().top;
+    const markers = Array.from(cloneEl.querySelectorAll('.__asimah_smart_page_break__, .html2pdf__page-break'));
+    const breakCssYs = [];
+    for (const mk of markers) {
+      const r = mk.getBoundingClientRect();
+      const midY = ((r.top + r.bottom) / 2) - stageTop;
+      if (midY > 20 && (breakCssYs.length === 0 || (midY - breakCssYs[breakCssYs.length - 1]) > 80)) {
+        breakCssYs.push(midY);
+      }
+    }
+    return breakCssYs;
+  } catch (_) {
+    return [];
+  }
+}
+
+// Unified page-range slicer honoring exact repeated-header break points (and falling back safely to white-row scan)
+function computeSmartCanvasPageRanges(centeredCanvas, contentEl = null, isLandscape = false, marginMm = 4.5) {
+  if (!centeredCanvas || !centeredCanvas.width || !centeredCanvas.height) return [];
+  const pageW = isLandscape ? 297 : 210;
+  const pageH = isLandscape ? 210 : 297;
+  const availW = pageW - marginMm * 2;
+  const availH = pageH - marginMm * 2;
+  const imgW = centeredCanvas.width;
+  const imgH = centeredCanvas.height;
+  const pageMaxSourceH = Math.max(100, Math.floor(imgW * (availH / availW)));
+
+  const isSinglePageStmt = Boolean(contentEl && contentEl.querySelector && contentEl.querySelector('[data-single-page-statement="1"]'));
+  const exactBreaks = Array.isArray(centeredCanvas._exactBreakYs)
+    ? centeredCanvas._exactBreakYs.filter(y => y > 40 && y < imgH - 40).sort((a, b) => a - b)
+    : [];
+
+  if (exactBreaks.length === 0 && (isSinglePageStmt || imgH <= pageMaxSourceH * 1.12)) {
+    return [{ startY: 0, endY: imgH, isSinglePage: true }];
+  }
+
+  const ctx = centeredCanvas.getContext('2d');
+  const sliceRangeWithWhiteScan = (segStart, segEnd) => {
+    const out = [];
+    let curY = segStart;
+    let safety = 0;
+    while (curY < segEnd - 8 && safety < 50) {
+      safety++;
+      let sliceH = Math.min(pageMaxSourceH, segEnd - curY);
+      if (curY + sliceH < segEnd && ctx) {
+        try {
+          const searchRange = Math.min(80, Math.floor(sliceH * 0.15));
+          const scanStart = Math.max(curY + 40, curY + sliceH - searchRange);
+          const scanLen = Math.max(1, (curY + sliceH) - scanStart);
+          const strip = ctx.getImageData(0, scanStart, imgW, scanLen).data;
+          for (let r = scanLen - 1; r >= 0; r--) {
+            let rowIsCleanWhite = true;
+            const rOff = r * imgW * 4;
+            for (let x = 40; x < imgW - 40; x += 4) {
+              const i = rOff + x * 4;
+              if (strip[i] < 245 || strip[i + 1] < 245 || strip[i + 2] < 245) {
+                rowIsCleanWhite = false;
+                break;
+              }
+            }
+            if (rowIsCleanWhite) {
+              const candH = (scanStart + r) - curY;
+              if (candH >= 60) sliceH = candH;
+              break;
+            }
+          }
+        } catch (_) {}
+      }
+      sliceH = Math.max(20, Math.min(segEnd - curY, sliceH));
+      out.push({ startY: curY, endY: curY + sliceH, isSinglePage: false });
+      curY += sliceH;
+    }
+    return out;
+  };
+
+  if (exactBreaks.length > 0) {
+    const boundaries = [0, ...exactBreaks, imgH];
+    const ranges = [];
+    for (let i = 0; i < boundaries.length - 1; i++) {
+      const sY = boundaries[i];
+      const eY = boundaries[i + 1];
+      if ((eY - sY) < 20) continue;
+      if ((eY - sY) <= pageMaxSourceH * 1.06) {
+        ranges.push({ startY: sY, endY: eY, isSinglePage: false });
+      } else {
+        ranges.push(...sliceRangeWithWhiteScan(sY, eY));
+      }
+    }
+    if (ranges.length > 0) return ranges;
+  }
+
+  return sliceRangeWithWhiteScan(0, imgH);
 }
 
 async function captureReportElementToCenteredCanvas(contentEl, isLandscape = false) {
@@ -21432,6 +21726,7 @@ async function captureReportElementToCenteredCanvas(contentEl, isLandscape = fal
   stageOuter.appendChild(cloneEl);
 
   let rawCanvas = null;
+  let capturedSmartBreakCssYs = [];
   try {
     if (document.documentElement) {
       document.documentElement.setAttribute('dir', 'ltr');
@@ -21472,6 +21767,9 @@ async function captureReportElementToCenteredCanvas(contentEl, isLandscape = fal
         new Promise(r => setTimeout(r, 250))
       ]);
     }
+
+    // v178: Split overflowing multi-page tables & repeat <thead> cleanly at top of Page 2, 3, ...
+    capturedSmartBreakCssYs = injectSmartMultiPageTableHeaderBreaks(cloneEl, stageOuter, isLandscape);
 
     const stageW = Math.max(outerStageWidth, stageOuter.scrollWidth || stageOuter.offsetWidth || outerStageWidth);
     const stageH = Math.max(200, stageOuter.scrollHeight || stageOuter.offsetHeight || 600);
@@ -21530,7 +21828,36 @@ async function captureReportElementToCenteredCanvas(contentEl, isLandscape = fal
   }
 
   if (!rawCanvas || !rawCanvas.width || !rawCanvas.height) return null;
-  return centerAndFrameReportCanvas(rawCanvas, 32);
+  const centered = centerAndFrameReportCanvas(rawCanvas, 32);
+  if (centered && capturedSmartBreakCssYs.length > 0) {
+    const cm = centered._cropMeta || { minY: 0, pad: 0 };
+    centered._exactBreakYs = capturedSmartBreakCssYs
+      .map(cssY => Math.round(cssY * 2 - cm.minY + cm.pad))
+      .filter(y => y > 40 && y < centered.height - 40);
+  }
+  return centered;
+}
+
+async function ensureJsPdfLoadedGlobal() {
+  if ((window.jspdf && typeof window.jspdf.jsPDF === 'function') || typeof window.jsPDF === 'function') {
+    return (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
+  }
+  return new Promise((resolve) => {
+    const existing = document.querySelector('script[src*="jspdf.umd.min.js"]');
+    if (existing) {
+      existing.addEventListener('load', () => resolve((window.jspdf && window.jspdf.jsPDF) || window.jsPDF || null), { once: true });
+      existing.addEventListener('error', () => resolve(null), { once: true });
+      setTimeout(() => resolve((window.jspdf && window.jspdf.jsPDF) || window.jsPDF || null), 4000);
+      return;
+    }
+    const s = document.createElement('script');
+    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+    s.async = true;
+    s.onload = () => resolve((window.jspdf && window.jspdf.jsPDF) || window.jsPDF || null);
+    s.onerror = () => resolve(null);
+    document.head.appendChild(s);
+    setTimeout(() => resolve((window.jspdf && window.jspdf.jsPDF) || window.jsPDF || null), 6000);
+  });
 }
 
 async function buildCenteredJsPdfFromElement(contentEl, isLandscape = false, safeName = 'Report.pdf') {
@@ -21539,7 +21866,7 @@ async function buildCenteredJsPdfFromElement(contentEl, isLandscape = false, saf
 
   const orientation = isLandscape ? 'landscape' : 'portrait';
   let pdfObj = null;
-  const JsPdfCtor = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
+  const JsPdfCtor = await ensureJsPdfLoadedGlobal();
   if (typeof JsPdfCtor === 'function') {
     pdfObj = new JsPdfCtor({ unit: 'mm', format: 'a4', orientation, compress: true });
   } else if (typeof window.html2pdf === 'function') {
@@ -21566,14 +21893,11 @@ async function buildCenteredJsPdfFromElement(contentEl, isLandscape = false, saf
   const marginMm = 4.5;
   const availW = pageW - marginMm * 2;
   const availH = pageH - marginMm * 2;
-
-  const isSinglePageStmt = Boolean(contentEl.querySelector('[data-single-page-statement="1"]'));
-  const explicitBreaksCount = contentEl.querySelectorAll('.html2pdf__page-break').length;
   const imgW = centeredCanvas.width;
   const imgH = centeredCanvas.height;
-  const pageMaxSourceH = Math.floor(imgW * (availH / availW));
 
-  if (isSinglePageStmt || (explicitBreaksCount === 0 && imgH <= pageMaxSourceH * 1.15)) {
+  const pageRanges = computeSmartCanvasPageRanges(centeredCanvas, contentEl, isLandscape, marginMm);
+  if (pageRanges.length === 1 && pageRanges[0].isSinglePage) {
     const imgRatio = imgW / imgH;
     let drawW = availW;
     let drawH = drawW / imgRatio;
@@ -21582,36 +21906,13 @@ async function buildCenteredJsPdfFromElement(contentEl, isLandscape = false, saf
       drawW = drawH * imgRatio;
     }
     const offsetX = +((pageW - drawW) / 2).toFixed(2);
-    const offsetY = +((pageH - drawH) / 2).toFixed(2);
+    const offsetY = marginMm;
     const imgDataUrl = centeredCanvas.toDataURL('image/jpeg', 0.92);
     pdfObj.addImage(imgDataUrl, 'JPEG', offsetX, offsetY, drawW, drawH, undefined, 'FAST');
   } else {
-    let curY = 0;
-    let pageIdx = 0;
-    const ctx = centeredCanvas.getContext('2d');
-    while (curY < imgH - 8) {
-      let sliceH = Math.min(pageMaxSourceH, imgH - curY);
-      if (curY + sliceH < imgH && ctx) {
-        const searchRange = Math.min(80, Math.floor(sliceH * 0.15));
-        const scanStart = Math.max(curY + 40, curY + sliceH - searchRange);
-        const strip = ctx.getImageData(0, scanStart, imgW, curY + sliceH - scanStart).data;
-        const rowsCount = curY + sliceH - scanStart;
-        for (let r = rowsCount - 1; r >= 0; r--) {
-          let rowIsCleanWhite = true;
-          const rOff = r * imgW * 4;
-          for (let x = 40; x < imgW - 40; x += 4) {
-            const i = rOff + x * 4;
-            if (strip[i] < 245 || strip[i + 1] < 245 || strip[i + 2] < 245) {
-              rowIsCleanWhite = false;
-              break;
-            }
-          }
-          if (rowIsCleanWhite) {
-            sliceH = (scanStart + r) - curY;
-            break;
-          }
-        }
-      }
+    for (let pageIdx = 0; pageIdx < pageRanges.length; pageIdx++) {
+      const { startY, endY } = pageRanges[pageIdx];
+      const sliceH = Math.max(20, endY - startY);
       const sliceCanvas = document.createElement('canvas');
       sliceCanvas.width = imgW;
       sliceCanvas.height = sliceH;
@@ -21619,16 +21920,18 @@ async function buildCenteredJsPdfFromElement(contentEl, isLandscape = false, saf
       if (sCtx) {
         sCtx.fillStyle = '#ffffff';
         sCtx.fillRect(0, 0, imgW, sliceH);
-        sCtx.drawImage(centeredCanvas, 0, curY, imgW, sliceH, 0, 0, imgW, sliceH);
+        sCtx.drawImage(centeredCanvas, 0, startY, imgW, sliceH, 0, 0, imgW, sliceH);
       }
       if (pageIdx > 0) pdfObj.addPage();
-      const drawW = availW;
-      const drawH = +(drawW * (sliceH / imgW)).toFixed(2);
+      let drawW = availW;
+      let drawH = +(drawW * (sliceH / imgW)).toFixed(2);
+      if (drawH > availH) {
+        drawH = availH;
+        drawW = +(drawH * (imgW / sliceH)).toFixed(2);
+      }
       const offsetX = +((pageW - drawW) / 2).toFixed(2);
       const offsetY = marginMm;
       pdfObj.addImage(sliceCanvas.toDataURL('image/jpeg', 0.92), 'JPEG', offsetX, offsetY, drawW, drawH, undefined, 'FAST');
-      curY += sliceH;
-      pageIdx++;
     }
   }
 
@@ -22457,12 +22760,8 @@ function sliceCanvasToRasterPrintPageUrls(centeredCanvas, contentEl, isLandscape
   const marginMm = 4;
   const availW = pageW - marginMm * 2;
   const availH = pageH - marginMm * 2;
-
-  const isSinglePageStmt = Boolean(contentEl && contentEl.querySelector('[data-single-page-statement="1"]'));
-  const explicitBreaksCount = contentEl ? contentEl.querySelectorAll('.html2pdf__page-break').length : 0;
   const imgW = centeredCanvas.width;
   const imgH = centeredCanvas.height;
-  const pageMaxSourceH = Math.floor(imgW * (availH / availW));
 
   const makePageEntry = (src, wPx, hPx) => {
     let drawW = availW;
@@ -22474,36 +22773,14 @@ function sliceCanvasToRasterPrintPageUrls(centeredCanvas, contentEl, isLandscape
     return { src, drawW, drawH };
   };
 
-  if (isSinglePageStmt || (explicitBreaksCount === 0 && imgH <= pageMaxSourceH * 1.15)) {
+  const pageRanges = computeSmartCanvasPageRanges(centeredCanvas, contentEl, isLandscape, marginMm);
+  if (pageRanges.length === 1 && pageRanges[0].isSinglePage) {
     return [makePageEntry(centeredCanvas.toDataURL('image/png'), imgW, imgH)];
   }
 
   const pages = [];
-  let curY = 0;
-  const ctx = centeredCanvas.getContext('2d');
-  while (curY < imgH - 8) {
-    let sliceH = Math.min(pageMaxSourceH, imgH - curY);
-    if (curY + sliceH < imgH && ctx) {
-      const searchRange = Math.min(80, Math.floor(sliceH * 0.15));
-      const scanStart = Math.max(curY + 40, curY + sliceH - searchRange);
-      const strip = ctx.getImageData(0, scanStart, imgW, curY + sliceH - scanStart).data;
-      const rowsCount = curY + sliceH - scanStart;
-      for (let r = rowsCount - 1; r >= 0; r--) {
-        let rowIsCleanWhite = true;
-        const rOff = r * imgW * 4;
-        for (let x = 40; x < imgW - 40; x += 4) {
-          const i = rOff + x * 4;
-          if (strip[i] < 245 || strip[i + 1] < 245 || strip[i + 2] < 245) {
-            rowIsCleanWhite = false;
-            break;
-          }
-        }
-        if (rowIsCleanWhite) {
-          sliceH = (scanStart + r) - curY;
-          break;
-        }
-      }
-    }
+  for (const { startY, endY } of pageRanges) {
+    const sliceH = Math.max(20, endY - startY);
     const sliceCanvas = document.createElement('canvas');
     sliceCanvas.width = imgW;
     sliceCanvas.height = sliceH;
@@ -22511,10 +22788,9 @@ function sliceCanvasToRasterPrintPageUrls(centeredCanvas, contentEl, isLandscape
     if (sCtx) {
       sCtx.fillStyle = '#ffffff';
       sCtx.fillRect(0, 0, imgW, sliceH);
-      sCtx.drawImage(centeredCanvas, 0, curY, imgW, sliceH, 0, 0, imgW, sliceH);
+      sCtx.drawImage(centeredCanvas, 0, startY, imgW, sliceH, 0, 0, imgW, sliceH);
     }
     pages.push(makePageEntry(sliceCanvas.toDataURL('image/png'), imgW, sliceH));
-    curY += sliceH;
   }
   return pages;
 }
@@ -22747,7 +23023,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=177', window.location.href);
+  const urlObj = new URL('./print.html?v=178', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '170');
   if (landscape) urlObj.searchParams.set('l', '1');

@@ -967,51 +967,17 @@ async function generateAndDownloadMasterBackupPdf(btnEl = null) {
 
       const imgW = canvas.width;
       const imgH = canvas.height;
-      const pageMaxSourceH = Math.max(100, Math.floor(imgW * (availH / availW)));
+      const pageRanges = typeof computeSmartCanvasPageRanges === 'function'
+        ? computeSmartCanvasPageRanges(canvas, null, false, marginMm)
+        : [{ startY: 0, endY: imgH, isSinglePage: true }];
 
-      if (imgH <= pageMaxSourceH * 1.08) {
+      for (const { startY, endY, isSinglePage } of pageRanges) {
         if (totalPdfPagesAdded > 0) pdfObj.addPage();
-        let drawW = availW;
-        let drawH = +(drawW * (imgH / imgW)).toFixed(2);
-        if (drawH > availH) {
-          drawH = availH;
-          drawW = +(drawH * (imgW / imgH)).toFixed(2);
-        }
-        const offsetX = +((pageW - drawW) / 2).toFixed(2);
-        pdfObj.addImage(canvas.toDataURL('image/jpeg', 0.88), 'JPEG', offsetX, marginMm, drawW, drawH, undefined, 'FAST');
-        totalPdfPagesAdded++;
-      } else {
-        let curY = 0;
-        const c2d = canvas.getContext('2d');
-        let safetyLoops = 0;
-        while (curY < imgH - 8 && safetyLoops < 40) {
-          safetyLoops++;
-          let sliceH = Math.min(pageMaxSourceH, imgH - curY);
-          if (curY + sliceH < imgH && c2d) {
-            try {
-              const searchRange = Math.min(80, Math.floor(sliceH * 0.15));
-              const scanStart = Math.max(curY + 40, curY + sliceH - searchRange);
-              const scanLen = Math.max(1, (curY + sliceH) - scanStart);
-              const strip = c2d.getImageData(0, scanStart, imgW, scanLen).data;
-              for (let r = scanLen - 1; r >= 0; r--) {
-                let isWhite = true;
-                const rOff = r * imgW * 4;
-                for (let x = 32; x < imgW - 32; x += 4) {
-                  const i = rOff + x * 4;
-                  if (strip[i] < 245 || strip[i + 1] < 245 || strip[i + 2] < 245) {
-                    isWhite = false;
-                    break;
-                  }
-                }
-                if (isWhite) {
-                  const candidateH = (scanStart + r) - curY;
-                  if (candidateH >= 60) sliceH = candidateH;
-                  break;
-                }
-              }
-            } catch (_) {}
-          }
-          sliceH = Math.max(20, Math.min(imgH - curY, sliceH));
+        const sliceH = Math.max(20, endY - startY);
+        let srcUrl = '';
+        if (isSinglePage && startY === 0 && endY === imgH) {
+          srcUrl = canvas.toDataURL('image/jpeg', 0.88);
+        } else {
           const sliceCanvas = document.createElement('canvas');
           sliceCanvas.width = imgW;
           sliceCanvas.height = sliceH;
@@ -1019,15 +985,19 @@ async function generateAndDownloadMasterBackupPdf(btnEl = null) {
           if (sCtx) {
             sCtx.fillStyle = '#ffffff';
             sCtx.fillRect(0, 0, imgW, sliceH);
-            sCtx.drawImage(canvas, 0, curY, imgW, sliceH, 0, 0, imgW, sliceH);
+            sCtx.drawImage(canvas, 0, startY, imgW, sliceH, 0, 0, imgW, sliceH);
           }
-          if (totalPdfPagesAdded > 0) pdfObj.addPage();
-          const drawW = availW;
-          const drawH = Math.min(availH, +(drawW * (sliceH / imgW)).toFixed(2));
-          pdfObj.addImage(sliceCanvas.toDataURL('image/jpeg', 0.88), 'JPEG', marginMm, marginMm, drawW, drawH, undefined, 'FAST');
-          totalPdfPagesAdded++;
-          curY += sliceH;
+          srcUrl = sliceCanvas.toDataURL('image/jpeg', 0.88);
         }
+        let drawW = availW;
+        let drawH = +(drawW * (sliceH / imgW)).toFixed(2);
+        if (drawH > availH) {
+          drawH = availH;
+          drawW = +(drawH * (imgW / sliceH)).toFixed(2);
+        }
+        const offsetX = +((pageW - drawW) / 2).toFixed(2);
+        pdfObj.addImage(srcUrl, 'JPEG', offsetX, marginMm, drawW, drawH, undefined, 'FAST');
+        totalPdfPagesAdded++;
       }
     }
 

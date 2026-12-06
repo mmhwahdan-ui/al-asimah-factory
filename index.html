@@ -12,17 +12,16 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="مصنع العاصمة" />
+  <link rel="preconnect" href="https://elite-grand-8a6c3-default-rtdb.firebaseio.com" crossorigin />
+  <link rel="dns-prefetch" href="https://cdnjs.cloudflare.com" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="./icons/logo.svg" />
   <link rel="apple-touch-icon" sizes="192x192" href="./icons/icon-192.png" />
-  <link rel="stylesheet" href="./styles.css?v=177" />
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" defer></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js" defer></script>
+  <link rel="stylesheet" href="./styles.css?v=178" />
   <script>
     (function() {
-      var TARGET_VER = 'v177';
+      var TARGET_VER = 'v178';
       var rawState = localStorage.getItem('al_asimah_factory_v1_state') || '';
       if (rawState.indexOf('\uFFFD') !== -1 || rawState.indexOf('lcnt-mwkktok3-fwvs') !== -1 || rawState.indexOf('2026-11-17T19:36:39.295Z') !== -1 || rawState.indexOf('2026-11-17T19:41:06.134Z') !== -1) {
         localStorage.removeItem('al_asimah_factory_v1_state');
@@ -54,14 +53,19 @@
   </script>
 </head>
 <body>
-  <div id="app"></div>
+  <div id="app">
+    <div style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;font-family:Tahoma,Arial,sans-serif;background:#f8fafc;color:#0f172a;direction:rtl;">
+      <div style="font-size:2rem;">🏭</div>
+      <strong style="font-size:1.05rem;color:#b45309;">جاري فتح نظام مصنع العاصمة...</strong>
+    </div>
+  </div>
   <div id="modal-root"></div>
   <div id="print-area"></div>
 
-  <script src="./treasury_settlements.js?v=177"></script>
-  <script src="./quotations.js?v=177"></script>
-  <script src="./master_backup_pdf.js?v=177"></script>
-  <script src="./app.js?v=177"></script>
+  <script src="./treasury_settlements.js?v=178"></script>
+  <script src="./quotations.js?v=178"></script>
+  <script src="./master_backup_pdf.js?v=178"></script>
+  <script src="./app.js?v=178"></script>
   <script>
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('message', (e) => {
@@ -70,7 +74,7 @@
         }
       });
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=177').then(reg => {
+        navigator.serviceWorker.register('./sw.js?v=178').then(reg => {
           reg.update();
         }).catch(() => {});
       });
