@@ -16730,6 +16730,17 @@ function submitEditLoadedVehicleDispatchModal(e, orderId, tripIndex = 0) {
   const syncStmt = Boolean(document.getElementById('edit-car-sync-order-stmt')?.checked);
   const now = getMonotonicIso(ord.updatedAt);
 
+  // 0) PRE-VALIDATE new loaded total BEFORE mutating/restoring any warehouse pallets or movements!
+  let preCheckNewTripLoaded = 0;
+  (ord.items || []).forEach((it, idx) => {
+    const inp = document.getElementById(`edit-car-loaded-${idx}`);
+    preCheckNewTripLoaded += Math.max(0, Number(inp?.value || 0));
+  });
+  if (preCheckNewTripLoaded <= 0) {
+    alert('⚠️ يجب أن تكون الكمية المحمّلة على السيارة أكبر من صفر لصنف واحد على الأقل (أو يمكنك حذف الطلبية/إرجاعها لمرحلة التجهيز).');
+    return;
+  }
+
   // 1) RESTORE old stock that was deducted by this specific vehicle trip back to the warehouse!
   if (!ord.skipWarehouseDeduction) {
     const oldLoadedItems = Array.isArray(oldTripObj.loadedItems) && oldTripObj.loadedItems.length > 0
@@ -17232,10 +17243,15 @@ function submitAdjustRawMaterialStock(e, rmId, dir) {
   if (!item) return;
   const qty = Number(document.getElementById('rm-adj-qty')?.value || 0);
   if (isNaN(qty) || qty <= 0) return;
+  const availQty = Number(item.quantity || 0);
+  if (dir === 'out' && qty > availQty) {
+    alert(`⛔ لا يمكن صرف كمية (${fmtNum(qty, 3)} ${item.unit}) أكبر من الرصيد المتاح حالياً في مخزن الخامات (${fmtNum(availQty, 3)} ${item.unit})!`);
+    return;
+  }
   const opDate = document.getElementById('rm-adj-date')?.value || todayStr();
 
   const now = new Date().toISOString();
-  item.quantity = dir === 'in' ? +(Number(item.quantity) + qty).toFixed(3) : Math.max(0, +(Number(item.quantity) - qty).toFixed(3));
+  item.quantity = dir === 'in' ? +(availQty + qty).toFixed(3) : Math.max(0, +(availQty - qty).toFixed(3));
   item.updatedAt = now;
 
   state.warehouseMovements.unshift({
@@ -17455,9 +17471,31 @@ function submitDispatchScrapItem(e, scId) {
   const item = state.scrapItems.find(s => s.id === scId);
   if (!item) return;
   const qty = Number(document.getElementById('sc-disp-qty')?.value || 0);
-  if (qty <= 0) return;
-  item.quantity = Math.max(0, +(Number(item.quantity) - qty).toFixed(3));
-  item.updatedAt = new Date().toISOString();
+  if (isNaN(qty) || qty <= 0) return;
+  const availQty = Number(item.quantity || 0);
+  if (qty > availQty) {
+    alert(`⛔ لا يمكن صرف كمية (${fmtNum(qty, 3)} ${item.unit}) أكبر من الرصيد المتاح حالياً في مخزن الهالك (${fmtNum(availQty, 3)} ${item.unit})!`);
+    return;
+  }
+  const now = new Date().toISOString();
+  item.quantity = Math.max(0, +(availQty - qty).toFixed(3));
+  item.updatedAt = now;
+  state.warehouseMovements = state.warehouseMovements || [];
+  state.warehouseMovements.unshift({
+    id: uid('mov'),
+    voucherNumber: `ISS-SCR-${Date.now().toString().slice(-4)}`,
+    date: todayStr(),
+    warehouseType: 'scrap_warehouse',
+    warehouseLabel: 'مخزن الهالك والقصاقيص',
+    direction: 'out',
+    directionLabel: 'إذن صرف / بيع هالك',
+    itemSummary: item.name,
+    referenceCode: item.code || item.id,
+    quantitySummary: `${qty} ${item.unit}`,
+    performedBy: currentUser?.name || 'المخزن',
+    approvedBy: currentUser?.name || 'المخزن',
+    updatedAt: now
+  });
   closeModal();
   saveState(`صرف/بيع ${qty} ${item.unit} من ${item.name}`);
 }
@@ -17575,9 +17613,31 @@ function submitAdjustSparePartStock(e, spId, dir) {
   const sp = state.spareParts.find(x => x.id === spId);
   if (!sp) return;
   const qty = Number(document.getElementById('sp-adj-qty')?.value || 0);
-  if (qty <= 0) return;
-  sp.quantity = dir === 'in' ? Number(sp.quantity) + qty : Math.max(0, Number(sp.quantity) - qty);
-  sp.updatedAt = new Date().toISOString();
+  if (isNaN(qty) || qty <= 0) return;
+  const availQty = Number(sp.quantity || 0);
+  if (dir === 'out' && qty > availQty) {
+    alert(`⛔ لا يمكن صرف عدد (${fmtNum(qty, 0)} قطعة) أكبر من الرصيد المتاح حالياً في مخزن قطع الغيار (${fmtNum(availQty, 0)} قطعة)!`);
+    return;
+  }
+  const now = new Date().toISOString();
+  sp.quantity = dir === 'in' ? availQty + qty : Math.max(0, availQty - qty);
+  sp.updatedAt = now;
+  state.warehouseMovements = state.warehouseMovements || [];
+  state.warehouseMovements.unshift({
+    id: uid('mov'),
+    voucherNumber: `${dir === 'in' ? 'RCV' : 'ISS'}-SP-${Date.now().toString().slice(-4)}`,
+    date: todayStr(),
+    warehouseType: 'spare_parts',
+    warehouseLabel: 'مخزن قطع الغيار والمهمات',
+    direction: dir,
+    directionLabel: dir === 'in' ? 'توريد قطع غيار' : 'صرف قطع غيار للصيانة',
+    itemSummary: `${sp.name}${sp.machineName ? ' (' + sp.machineName + ')' : ''}`,
+    referenceCode: sp.code || sp.id,
+    quantitySummary: `${qty} ${sp.unit || 'قطعة'}`,
+    performedBy: currentUser?.name || 'المخزن',
+    approvedBy: currentUser?.name || 'المخزن',
+    updatedAt: now
+  });
   closeModal();
   saveState(`${dir === 'in' ? 'توريد' : 'صرف صيانة'} عدد ${qty} من ${sp.name}`);
 }
@@ -20274,8 +20334,8 @@ function renderMatrixCellModalUI(selectedWoodId, defaultSheets = 400) {
                   </select>
                 </div>
                 <div class="form-group">
-                  <label>عدد القطع الصافية السليمة بعد التشغيل</label>
-                  <input id="rework-good-sheets" type="number" min="0" class="form-control" value="${Math.floor((ctx.currentSheets || defaultSheets) * 0.9)}" oninput="updateMatrixCellModalPreview()" />
+                  <label>عدد القطع الصافية السليمة بعد التشغيل (بحد أقصى الكمية المسحوبة)</label>
+                  <input id="rework-good-sheets" type="number" min="0" max="${defaultSheets}" class="form-control" value="${Math.floor(defaultSheets * 0.9)}" oninput="this.dataset.manualEdit='1'; updateMatrixCellModalPreview()" />
                 </div>
               </div>
               <small style="display:block;margin-top:6px;color:var(--text-muted);">
@@ -20358,6 +20418,32 @@ function updateMatrixCellModalPreview(updateM3Box = true) {
   else if (ctx.op === 'out' || ctx.op === 'rework') afterSheets = Math.max(0, ctx.currentSheets - sheets);
   else if (ctx.op === 'set') afterSheets = sheets;
 
+  // v182: Keep rework good-output input strictly synced & bounded (<= sheets withdrawn!)
+  let reworkGoodPreviewHtml = '';
+  if (ctx.op === 'rework') {
+    const rwInput = document.getElementById('rework-good-sheets');
+    if (rwInput) {
+      rwInput.max = String(Math.max(0, sheets));
+      const isEditingGood = typeof document !== 'undefined' && document.activeElement === rwInput;
+      if (!isEditingGood && rwInput.dataset.manualEdit !== '1') {
+        rwInput.value = String(Math.max(0, Math.floor(sheets * 0.9)));
+      } else if (!isEditingGood && Number(rwInput.value || 0) > sheets) {
+        rwInput.value = String(Math.max(0, sheets));
+      }
+      const gVal = Number(rwInput.value || 0);
+      const scrapCnt = Math.max(0, sheets - gVal);
+      const isOver = gVal > sheets || gVal < 0;
+      reworkGoodPreviewHtml = `
+        <div class="calc-preview-item" style="${isOver ? 'border:1.5px solid var(--danger);background:rgba(220,38,38,0.08);' : ''}">
+          <span>♻️ ناتج إعادة التشغيل (سليم / هالك)</span>
+          <strong style="color:${isOver ? 'var(--danger)' : 'var(--success)'};">
+            ${isOver ? `⛔ خطأ: الناتج السليم (${fmtNum(gVal, 0)}) أكبر من المسحوب (${fmtNum(sheets, 0)})!` : `سليم: ${fmtNum(gVal, 0)} قطعة | هالك: ${fmtNum(scrapCnt, 0)} قطعة`}
+          </strong>
+        </div>
+      `;
+    }
+  }
+
   const afterM = calculateVeneerMetrics(len, wid, thkMm, afterSheets);
   const totalOperationMoney = +(sheets * unitPrice).toFixed(2);
   const afterStockMoney = +(afterSheets * unitPrice).toFixed(2);
@@ -20379,6 +20465,7 @@ function updateMatrixCellModalPreview(updateM3Box = true) {
         <span>${ctx.op === 'sales_return' ? 'رصيد الخلية بعد موافقة الإدارة/المحاسب' : 'رصيد الخلية بعد العملية'}</span>
         <strong style="color:var(--accent);">${fmtNum(afterSheets, 0)} قطعة (${fmtNum(afterM.totalVolumeM3, 4)} م³)</strong>
       </div>
+      ${reworkGoodPreviewHtml}
       ${canSeeFinancialPrices() ? `
       <div class="calc-preview-item">
         <span>قيمة الرصيد المتبقي بالخلية</span>
@@ -20389,14 +20476,63 @@ function updateMatrixCellModalPreview(updateM3Box = true) {
   }
 }
 
+function resolveCanonicalThicknessObj(thkId, fallbackMm = null, fallbackDir = null) {
+  const cleanId = String(thkId || '').trim().replace(/_dot_/g, '.');
+  const list = state?.catalog?.thicknesses || [];
+  let found = list.find(t => t && (t.id === cleanId || String(t.id || '').replace(/_dot_/g, '.') === cleanId));
+  if (!found && cleanId) {
+    const m = cleanId.match(/^th-([0-9]+(?:\.[0-9]+)?)-(qas|sada)$/i);
+    if (m) {
+      const mmVal = Number(m[1]);
+      const dirVal = m[2].toLowerCase();
+      found = list.find(t => t && Number(t.mm) === mmVal && (t.direction || 'qas') === dirVal);
+      if (!found) {
+        return { id: cleanId, mm: mmVal, direction: dirVal, directionLabel: dirVal === 'sada' ? 'اتجاه سدا' : 'اتجاه قص' };
+      }
+    }
+  }
+  if (found) return found;
+  const mm = Number(fallbackMm || activeCellContext?.thkMm || 1.5);
+  const dir = fallbackDir || activeCellContext?.direction || 'qas';
+  return {
+    id: cleanId || `th-${mm}-${dir}`,
+    mm,
+    direction: dir,
+    directionLabel: dir === 'sada' ? 'اتجاه سدا' : 'اتجاه قص'
+  };
+}
+
+function parseWarehouseMovementCellKey(mov) {
+  if (!mov) return { thkId: '', gradeId: '' };
+  let thkId = String(mov.thicknessId || '').trim().replace(/_dot_/g, '.');
+  let gradeId = String(mov.gradeId || '').trim().replace(/_dot_/g, '.');
+  if ((!thkId || !gradeId) && mov.cellKey) {
+    const parts = String(mov.cellKey).split('__');
+    if (!thkId && parts[0]) thkId = parts[0].trim().replace(/_dot_/g, '.');
+    if (!gradeId && parts[1]) gradeId = parts[1].trim().replace(/_dot_/g, '.');
+  }
+  if (thkId) {
+    const tObj = resolveCanonicalThicknessObj(thkId, mov.thicknessMm, mov.thkDirection);
+    if (tObj && tObj.id) thkId = tObj.id;
+  }
+  if (gradeId && Array.isArray(state?.catalog?.grades)) {
+    const gObj = state.catalog.grades.find(g => g && (g.id === gradeId || String(g.id || '').replace(/_dot_/g, '.') === gradeId || g.code === gradeId || g.name === gradeId));
+    if (gObj && gObj.id) gradeId = gObj.id;
+  }
+  return { thkId, gradeId };
+}
+
 function deductSheetsFromCellPallets(thkId, gradeId, woodId, sheetsToDeduct, unitPrice = 0, targetLenCm = 0, targetWidCm = 0, allowNegative = false, negativeNote = '') {
   let remaining = Number(sheetsToDeduct);
-  const thkObj = state.catalog.thicknesses.find(t => t.id === thkId) || { id: thkId, mm: activeCellContext?.thkMm || 1.5, direction: activeCellContext?.direction || 'qas' };
+  if (isNaN(remaining) || remaining <= 0) return;
+  const thkObj = resolveCanonicalThicknessObj(thkId);
+  const cleanThkId = thkObj.id;
+  const cleanGradeId = String(gradeId || '').trim().replace(/_dot_/g, '.');
   const candidates = (state.pallets || []).filter(p =>
     p.status === 'in_stock' &&
     Number(p.sheetsCount || 0) > 0 &&
     matchPalletToThicknessRow(p, thkObj) &&
-    matchPalletToGrade(p, gradeId)
+    matchPalletToGrade(p, cleanGradeId)
   );
 
   // Prefer pallets matching requested dimension (if custom dimension specified) and wood type
@@ -20514,18 +20650,15 @@ function deductSheetsFromCellPallets(thkId, gradeId, woodId, sheetsToDeduct, uni
 
 function addSheetsToCellPallets(thkId, gradeId, woodId, sheetsToAdd, notes = '', opDate = todayStr(), unitPrice = 0, lengthCm = 250, widthCm = 125) {
   let remainingToAdd = Number(sheetsToAdd || 0);
-  if (remainingToAdd <= 0) return;
+  if (isNaN(remainingToAdd) || remainingToAdd <= 0) return;
   const len = Number(lengthCm || 250);
   const wid = Number(widthCm || 125);
-  const thkObj = state.catalog.thicknesses.find(t => t.id === thkId) || {
-    id: thkId,
-    mm: activeCellContext?.thkMm || 1.5,
-    direction: activeCellContext?.direction || 'qas',
-    directionLabel: activeCellContext?.directionLabel || 'اتجاه قص'
-  };
+  const thkObj = resolveCanonicalThicknessObj(thkId);
+  const cleanThkId = thkObj.id;
+  const cleanGradeId = String(gradeId || '').trim().replace(/_dot_/g, '.');
   const woodObj = state.catalog.woodTypes.find(w => w.id === woodId) || state.catalog.woodTypes[0] || { id: 'wt-general', name: 'قشرة خشبية' };
-  const gradeObj = state.catalog.grades.find(g => g.id === gradeId || g.code === gradeId || g.name === gradeId) || state.catalog.grades[0] || { id: gradeId, code: 'A', name: 'عام', defaultPricePerM3: 20000 };
-  const effectiveUnitPrice = unitPrice > 0 ? unitPrice : getCellUnitPrice(thkId, gradeId);
+  const gradeObj = state.catalog.grades.find(g => g.id === cleanGradeId || g.code === cleanGradeId || g.name === cleanGradeId) || state.catalog.grades[0] || { id: cleanGradeId, code: 'A', name: 'عام', defaultPricePerM3: 20000 };
+  const effectiveUnitPrice = unitPrice > 0 ? unitPrice : getCellUnitPrice(cleanThkId, gradeObj.id, thkObj.mm, thkObj.direction);
 
   if (!isStandardVeneerDimension(len, wid)) {
     ensureCustomDimensionInCatalog(len, wid, notes);
@@ -20825,6 +20958,10 @@ function submitMatrixCellOperation(e) {
     const targetThkObj = state.catalog.thicknesses.find(t => t.id === targetThkId) || { id: targetThkId, mm: ctx.thkMm, direction: ctx.direction };
     const targetGradeId = document.getElementById('rework-target-grade').value || ctx.gradeId;
     const goodSheets = Number(document.getElementById('rework-good-sheets').value || 0);
+    if (isNaN(goodSheets) || goodSheets < 0 || goodSheets > sheets) {
+      alert(`⛔ خطأ في ناتج إعادة التشغيل!\nعدد القطع الصافية السليمة (${fmtNum(goodSheets, 0)} قطعة) لا يمكن أن يكون بالسالب أو أكبر من الكمية المسحوبة لإعادة التشغيل (${fmtNum(sheets, 0)} قطعة).\nيرجى مراجعة الرقم قبل التأكيد.`);
+      return;
+    }
     const targetGradeObj = state.catalog.grades.find(g => g.id === targetGradeId) || state.catalog.grades[0] || { id: targetGradeId, code: 'A', name: 'عام' };
 
     // 1. Deduct from source cell
@@ -20854,6 +20991,14 @@ function submitMatrixCellOperation(e) {
       directionLabel: 'خروج لإعادة التشغيل',
       movementCategory: 'rework',
       cellKey,
+      thicknessId: ctx.thkId,
+      thicknessMm: ctx.thkMm,
+      thkDirection: ctx.direction,
+      gradeId: ctx.gradeId,
+      reworkTargetThkId: targetThkObj.id,
+      reworkTargetGradeId: targetGradeObj.id,
+      reworkGoodSheets: goodSheets,
+      reworkScrapM3: scrapMetrics.totalVolumeM3,
       lengthCm: len,
       widthCm: wid,
       sheetsCount: sheets,
@@ -20868,7 +21013,7 @@ function submitMatrixCellOperation(e) {
     });
 
     closeModal();
-    saveState(`♻️ خروج كميات لإعادة التشغيل (${sheets} قطعة — مقاس ${dimLabel}) بتاريخ ${opDate} من خلية (${ctx.thkMm} مم ${ctx.directionLabel} × ${ctx.gradeName})`);
+    saveState(`♻️ خروج كميات لإعادة التشغيل (${sheets} قطعة ⬅ ناتج سليم ${goodSheets} قطعة — مقاس ${dimLabel}) بتاريخ ${opDate} من خلية (${ctx.thkMm} مم ${ctx.directionLabel} × ${ctx.gradeName})`);
     return;
   }
 
@@ -23253,7 +23398,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=181', window.location.href);
+  const urlObj = new URL('./print.html?v=182', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '170');
   if (landscape) urlObj.searchParams.set('l', '1');
@@ -25733,11 +25878,11 @@ function submitEditWarehouseMovementModal(e, movId) {
   mov.voucherNumber = (document.getElementById('emov-vno')?.value || mov.voucherNumber).trim();
   mov.itemSummary = (document.getElementById('emov-summary')?.value || mov.itemSummary).trim();
 
-  if (mov.warehouseType === 'finished_veneers' && mov.cellKey) {
+  if (mov.warehouseType === 'finished_veneers' && (mov.cellKey || (mov.thicknessId && mov.gradeId))) {
     const oldSheets = Number(mov.sheetsCount || 0);
     const newSheets = Math.max(1, Number(document.getElementById('emov-sheets')?.value || oldSheets));
     const newPrice = Math.max(0, Number(document.getElementById('emov-price')?.value || mov.unitSheetPrice || 0));
-    const [thkId, gradeId] = mov.cellKey.split('__');
+    const { thkId, gradeId } = parseWarehouseMovementCellKey(mov);
     const diff = newSheets - oldSheets;
 
     if (diff !== 0 && thkId && gradeId) {
@@ -25784,18 +25929,24 @@ function deleteWarehouseMovementWithRestore(movId) {
 
   if (!confirm(`⚠️ هل أنت متأكد من حذف البيان / الحركة المخزنية (${mov.voucherNumber})؟\n🔄 سيقوم النظام بعكس أثرها وإرجاع الرصيد إلى المخزن والحسابات المرتبطة تلقائياً!`)) return;
 
-  // If this movement is a CAR- order dispatch movement, ask or restore the order stock & linked financial invoice
-  if (mov.voucherNumber && mov.voucherNumber.startsWith('CAR-')) {
-    const ordNum = mov.voucherNumber.replace(/^CAR-/, '');
-    const linkedOrd = (state.productionOrders || []).find(o => o.orderNumber === ordNum || o.carDispatchVoucher?.voucherNo === mov.voucherNumber);
+  // If this movement is a CAR- order dispatch movement (including multi-trip CAR-ORD-...-2), restore the linked order cleanly
+  if (mov.orderId || (mov.voucherNumber && mov.voucherNumber.startsWith('CAR-'))) {
+    const baseOrdMatch = String(mov.voucherNumber || '').match(/^CAR-(ORD-\d+-\d+)/);
+    const ordNum = mov.orderNumber || (baseOrdMatch ? baseOrdMatch[1] : String(mov.voucherNumber || '').replace(/^CAR-/, ''));
+    const linkedOrd = (state.productionOrders || []).find(o =>
+      (mov.orderId && o.id === mov.orderId) ||
+      (ordNum && o.orderNumber === ordNum) ||
+      o.carDispatchVoucher?.voucherNo === mov.voucherNumber ||
+      (Array.isArray(o.carDispatches) && o.carDispatches.some(d => d && d.voucherNo === mov.voucherNumber))
+    );
     if (linkedOrd) {
       deleteOrderWithStockRestore(linkedOrd.id, true);
       return;
     }
   }
 
-  if (mov.warehouseType === 'finished_veneers' && mov.cellKey) {
-    const [thkId, gradeId] = mov.cellKey.split('__');
+  if (mov.warehouseType === 'finished_veneers' && (mov.cellKey || (mov.thicknessId && mov.gradeId))) {
+    const { thkId, gradeId } = parseWarehouseMovementCellKey(mov);
     const sh = Number(mov.sheetsCount || 0);
     const movLen = Number(mov.lengthCm || 250);
     const movWid = Number(mov.widthCm || 125);
@@ -25803,6 +25954,16 @@ function deleteWarehouseMovementWithRestore(movId) {
       if (mov.direction === 'out') {
         // Movement was an exit -> return sheets back to warehouse!
         addSheetsToCellPallets(thkId, gradeId, 'wt-general', sh, `إرجاع رصيد لحذف حركة خروج ${mov.voucherNumber}`, todayStr(), Number(mov.unitSheetPrice || 0), movLen, movWid);
+        // If this was a rework movement, also reverse the good output added to target cell & scrap volume!
+        if (mov.movementCategory === 'rework') {
+          if (Number(mov.reworkGoodSheets || 0) > 0 && mov.reworkTargetThkId && mov.reworkTargetGradeId) {
+            deductSheetsFromCellPallets(mov.reworkTargetThkId, mov.reworkTargetGradeId, 'wt-general', Number(mov.reworkGoodSheets), Number(mov.unitSheetPrice || 0), movLen, movWid, true, `عكس ناتج إعادة تشغيل محذوفة ${mov.voucherNumber}`);
+          }
+          if (Number(mov.reworkScrapM3 || 0) > 0 && state.scrapItems?.length > 0) {
+            state.scrapItems[0].quantity = Math.max(0, +(Number(state.scrapItems[0].quantity || 0) - Number(mov.reworkScrapM3)).toFixed(3));
+            state.scrapItems[0].updatedAt = new Date().toISOString();
+          }
+        }
       } else {
         // Movement was an entry -> deduct those sheets from warehouse!
         deductSheetsFromCellPallets(thkId, gradeId, 'wt-general', sh, Number(mov.unitSheetPrice || 0), movLen, movWid, true);
@@ -27679,8 +27840,8 @@ function deleteFinancialTxRecord(txId) {
     const outVoucher = tx.voucherNo.replace(/^INV-/, '');
     const outMovs = (state.warehouseMovements || []).filter(m => m.voucherNumber === outVoucher);
     outMovs.forEach(mov => {
-      if (mov.warehouseType === 'finished_veneers' && mov.cellKey) {
-        const [thkId, gradeId] = mov.cellKey.split('__');
+      if (mov.warehouseType === 'finished_veneers' && (mov.cellKey || (mov.thicknessId && mov.gradeId))) {
+        const { thkId, gradeId } = parseWarehouseMovementCellKey(mov);
         const sh = Number(mov.sheetsCount || 0);
         if (sh > 0 && thkId && gradeId) {
           addSheetsToCellPallets(thkId, gradeId, 'wt-general', sh, `إرجاع رصيد لحذف فاتورة مبيعات ${tx.voucherNo}`, todayStr(), Number(mov.unitSheetPrice || 0), Number(mov.lengthCm || 250), Number(mov.widthCm || 125));
