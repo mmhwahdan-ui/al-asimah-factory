@@ -24,6 +24,109 @@ let veneerFilterThickness = 'all';
 let veneerFilterStatus = 'in_stock';
 let veneerViewMode = 'matrix'; // 'matrix' | 'pallets'
 let matrixCompactMode = true; // default to smaller/compact size for veneer quantities & prices tables
+let mobileMatrixLandscapeDismissed = false; // v179: mobile-only auto-landscape for Finished Veneer & Prices tables
+let _lastMobilePortraitMatrixState = null;
+
+function isMobilePortraitForMatrixLandscape() {
+  if (typeof window === 'undefined') return false;
+  const w = Number(window.innerWidth || 0);
+  const h = Number(window.innerHeight || 0);
+  if (w <= 0 || h <= 0) return false;
+  return w <= 820 && h > w;
+}
+
+function isMobileMatrixLandscapeAutoActive() {
+  if (typeof window !== 'undefined' && window._isPrintingActive) return false;
+  if (typeof document !== 'undefined' && document.body && document.body.classList && document.body.classList.contains('is-printing-mode')) {
+    return false;
+  }
+  return (
+    activeTab === 'warehouses' &&
+    activeWarehouseSubTab === 'finished' &&
+    veneerViewMode === 'matrix' &&
+    isMobilePortraitForMatrixLandscape() &&
+    !mobileMatrixLandscapeDismissed
+  );
+}
+
+function syncMobileMatrixLandscapeBodyLock() {
+  try {
+    if (typeof document === 'undefined' || !document.body || !document.body.classList) return;
+    const active = Boolean(currentUser) && isMobileMatrixLandscapeAutoActive();
+    document.body.classList.toggle('mobile-matrix-landscape-lock', active);
+  } catch (_) {}
+}
+
+function exitMobileMatrixLandscapeMode() {
+  mobileMatrixLandscapeDismissed = true;
+  window._savedMobileLandscapeScrollTop = 0;
+  try {
+    if (typeof screen !== 'undefined' && screen.orientation && typeof screen.orientation.unlock === 'function') {
+      screen.orientation.unlock();
+    }
+  } catch (_) {}
+  syncMobileMatrixLandscapeBodyLock();
+  render();
+}
+
+function enterMobileMatrixLandscapeMode() {
+  mobileMatrixLandscapeDismissed = false;
+  window._savedMobileLandscapeScrollTop = 0;
+  syncMobileMatrixLandscapeBodyLock();
+  render();
+}
+
+function scrollMobileMatrixLandscapeTo(anchorId) {
+  try {
+    const shell = document.querySelector('.mobile-matrix-landscape-shell');
+    const target = anchorId ? document.getElementById(anchorId) : null;
+    if (shell && target) {
+      const topPos = Math.max(0, target.offsetTop - 48);
+      if (typeof shell.scrollTo === 'function') {
+        shell.scrollTo({ top: topPos, behavior: 'smooth' });
+      } else {
+        shell.scrollTop = topPos;
+      }
+      window._savedMobileLandscapeScrollTop = topPos;
+    } else if (target && typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  } catch (_) {}
+}
+
+function initMobileMatrixOrientationWatcher() {
+  if (typeof window === 'undefined' || window._mobileMatrixOrientationWatcherBound) return;
+  window._mobileMatrixOrientationWatcherBound = true;
+  let debounceTimer = null;
+  const handleOrientationChange = () => {
+    if (debounceTimer) clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      try {
+        // Avoid flickering when mobile soft keyboard resizes viewport while typing inside an input
+        const ae = typeof document !== 'undefined' ? document.activeElement : null;
+        if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT')) {
+          return;
+        }
+        const nowPortrait = isMobilePortraitForMatrixLandscape();
+        if (_lastMobilePortraitMatrixState !== null && _lastMobilePortraitMatrixState === nowPortrait) {
+          return;
+        }
+        _lastMobilePortraitMatrixState = nowPortrait;
+        if (currentUser && activeTab === 'warehouses' && activeWarehouseSubTab === 'finished' && veneerViewMode === 'matrix') {
+          syncMobileMatrixLandscapeBodyLock();
+          render();
+        } else {
+          syncMobileMatrixLandscapeBodyLock();
+        }
+      } catch (_) {}
+    }, 120);
+  };
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('orientationchange', handleOrientationChange);
+    window.addEventListener('resize', handleOrientationChange);
+  }
+}
+initMobileMatrixOrientationWatcher();
 
 // Monotonic timestamp generator so clock skew between devices never causes a stock deduction to be overwritten by an older remote state
 function getMonotonicIso(prevIso = '') {
@@ -4328,6 +4431,10 @@ function closeMobileSidebar() {
 
 // Navigation
 function setTab(tabName) {
+  if (activeTab !== tabName || tabName !== 'warehouses') {
+    mobileMatrixLandscapeDismissed = false;
+    window._savedMobileLandscapeScrollTop = 0;
+  }
   activeTab = tabName;
   closeMobileSidebar();
   render();
@@ -4910,16 +5017,22 @@ function render() {
   state = normalizeState(state);
 
   if (!currentUser) {
+    syncMobileMatrixLandscapeBodyLock();
     appEl.innerHTML = renderLoginScreen();
     return;
   }
 
-  // Preserve active input focus, cursor position, and scroll positions (sidebar & window) across re-renders
+  // Preserve active input focus, cursor position, and scroll positions (sidebar, mobile landscape shell & window) across re-renders
   const prevSidebarNav = document.querySelector('.sidebar-nav');
   if (prevSidebarNav) {
     window._savedSidebarScrollTop = prevSidebarNav.scrollTop;
   }
+  const prevMobileLandscapeShell = document.querySelector('.mobile-matrix-landscape-shell');
+  if (prevMobileLandscapeShell) {
+    window._savedMobileLandscapeScrollTop = prevMobileLandscapeShell.scrollTop;
+  }
   const savedSidebarScroll = Number(window._savedSidebarScrollTop || 0);
+  const savedMobileLandscapeScroll = Number(window._savedMobileLandscapeScrollTop || 0);
   const savedWindowScrollY = typeof window !== 'undefined' ? (window.scrollY || window.pageYOffset || 0) : 0;
 
   const activeEl = document.activeElement;
@@ -5194,10 +5307,17 @@ function render() {
   `;
   renderLiveBannerDOM();
   initFloatingDockDragEvents();
+  syncMobileMatrixLandscapeBodyLock();
+  _lastMobilePortraitMatrixState = isMobilePortraitForMatrixLandscape();
 
   const newSidebarNav = document.querySelector('.sidebar-nav');
   if (newSidebarNav && savedSidebarScroll > 0) {
     newSidebarNav.scrollTop = savedSidebarScroll;
+  }
+
+  const newMobileLandscapeShell = document.querySelector('.mobile-matrix-landscape-shell');
+  if (newMobileLandscapeShell && savedMobileLandscapeScroll > 0) {
+    newMobileLandscapeShell.scrollTop = savedMobileLandscapeScroll;
   }
 
   if (focusedId) {
@@ -7941,22 +8061,22 @@ function updateQuickCalcPreview(syncSheetPriceInput = true, syncPalletValInput =
 function renderWarehouses() {
   return `
     <div class="tabs-bar">
-      <button class="tab-btn ${activeWarehouseSubTab === 'finished' ? 'active' : ''}" onclick="activeWarehouseSubTab='finished'; render();">
+      <button class="tab-btn ${activeWarehouseSubTab === 'finished' ? 'active' : ''}" onclick="activeWarehouseSubTab='finished'; mobileMatrixLandscapeDismissed=false; window._savedMobileLandscapeScrollTop=0; render();">
         1️⃣ مخزن المنتج التام (القشرة 250×125)
       </button>
-      <button class="tab-btn ${activeWarehouseSubTab === 'production_log' ? 'active' : ''}" style="${activeWarehouseSubTab === 'production_log' ? '' : 'border-color:var(--primary);color:var(--primary);font-weight:800;'}" onclick="activeWarehouseSubTab='production_log'; render();">
+      <button class="tab-btn ${activeWarehouseSubTab === 'production_log' ? 'active' : ''}" style="${activeWarehouseSubTab === 'production_log' ? '' : 'border-color:var(--primary);color:var(--primary);font-weight:800;'}" onclick="activeWarehouseSubTab='production_log'; mobileMatrixLandscapeDismissed=false; render();">
         📊 جدول الإنتاج (يومي / أسبوعي / شهري)
       </button>
-      <button class="tab-btn ${activeWarehouseSubTab === 'raw' ? 'active' : ''}" onclick="activeWarehouseSubTab='raw'; render();">
+      <button class="tab-btn ${activeWarehouseSubTab === 'raw' ? 'active' : ''}" onclick="activeWarehouseSubTab='raw'; mobileMatrixLandscapeDismissed=false; render();">
         2️⃣ مخزن الخامات (الجذوع والمستلزمات)
       </button>
-      <button class="tab-btn ${activeWarehouseSubTab === 'scrap' ? 'active' : ''}" onclick="activeWarehouseSubTab='scrap'; render();">
+      <button class="tab-btn ${activeWarehouseSubTab === 'scrap' ? 'active' : ''}" onclick="activeWarehouseSubTab='scrap'; mobileMatrixLandscapeDismissed=false; render();">
         3️⃣ مخزن الهالك والدرجة الثانية والقصاقيص
       </button>
-      <button class="tab-btn ${activeWarehouseSubTab === 'spare' ? 'active' : ''}" onclick="activeWarehouseSubTab='spare'; render();">
+      <button class="tab-btn ${activeWarehouseSubTab === 'spare' ? 'active' : ''}" onclick="activeWarehouseSubTab='spare'; mobileMatrixLandscapeDismissed=false; render();">
         4️⃣ مخزن قطع الغيار والمهمات
       </button>
-      <button class="tab-btn ${activeWarehouseSubTab === 'movements' ? 'active' : ''}" onclick="activeWarehouseSubTab='movements'; render();">
+      <button class="tab-btn ${activeWarehouseSubTab === 'movements' ? 'active' : ''}" onclick="activeWarehouseSubTab='movements'; mobileMatrixLandscapeDismissed=false; render();">
         📋 سجل حركات المخازن والأذون
       </button>
     </div>
@@ -8213,6 +8333,7 @@ function renderFinishedVeneerWarehouse() {
   const tableClass = matrixCompactMode ? 'matrix-table' : 'matrix-table matrix-normal';
   const canEditWh = canEditWarehouseAndCatalog(currentUser);
   const canEditPrices = canEditWarehousePrices(currentUser);
+  const isMobileAutoLandscape = isMobileMatrixLandscapeAutoActive();
 
   return `
     ${negativeCellsList.length > 0 ? `
@@ -8262,8 +8383,24 @@ function renderFinishedVeneerWarehouse() {
 
     ${renderSalesReturnsSection()}
 
-    <div class="card" style="padding:14px 16px;">
-      <div class="card-header" style="margin-bottom:10px;">
+    <div id="veneer-matrix-main-card" class="card ${isMobileAutoLandscape ? 'mobile-matrix-landscape-shell' : ''}" style="padding:14px 16px;">
+      ${veneerViewMode === 'matrix' ? `
+        <!-- v179: Mobile-Only Sticky Fullscreen Landscape Toolbar (Invisible on Desktop & Portrait) -->
+        <div class="mobile-matrix-landscape-toolbar">
+          <div class="mobile-matrix-landscape-toolbar-title">
+            🪵 المنتج التام والأسعار (وضع أفقي)
+          </div>
+          <div class="mobile-matrix-landscape-toolbar-actions">
+            <button type="button" class="btn-land" onclick="scrollMobileMatrixLandscapeTo('veneer-qty-matrix-anchor')">⬆️ الكميات</button>
+            ${canSeeVeneerSalePrices() ? `<button type="button" class="btn-land btn-land-prices" onclick="scrollMobileMatrixLandscapeTo('veneer-price-matrix-anchor')">⬇️ الأسعار</button>` : ''}
+            ${canEditWh ? `<button type="button" class="btn-land btn-land-add" onclick="openMultiProductionEntryModal()">📥 +إنتاج</button>` : ''}
+            <button type="button" class="btn-land btn-land-print" onclick="openVeneerMatrixPrintWindowModal()">🖨️ طباعة / واتس</button>
+            <button type="button" class="btn-land btn-land-exit" onclick="exitMobileMatrixLandscapeMode()">📱↩️ خروج للرأسي</button>
+          </div>
+        </div>
+      ` : ''}
+
+      <div class="card-header mobile-landscape-hide" style="margin-bottom:10px;">
         <div>
           <div class="card-title" style="font-size:1rem;">🪵 جدول مصفوفة مخزن القشرة الخشبية (التخانة [قص / سدا] × الجودة) — مقاس 250×125 سم</div>
           <small style="color:var(--text-muted);font-size:0.76rem;">
@@ -8271,13 +8408,18 @@ function renderFinishedVeneerWarehouse() {
           </small>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          ${veneerViewMode === 'matrix' ? `
+            <button type="button" class="btn btn-sm mobile-only-landscape-btn" onclick="enterMobileMatrixLandscapeMode()" title="فتح جدول المنتج التام وجدول الأسعار بالوضع الأفقي الكامل">
+              📱🔄 عرض أفقي كامل
+            </button>
+          ` : ''}
           <button class="btn btn-sm btn-outline" onclick="matrixCompactMode=!matrixCompactMode; render();" title="تبديل حجم الجداول">
             ${matrixCompactMode ? '🔍 الحجم: مصغر ✓' : '🔍 الحجم: عادي'}
           </button>
           <button class="btn btn-sm btn-primary" style="font-weight:900;" onclick="openVeneerMatrixPrintWindowModal()">
             📤 طباعة ومشاركة واتساب (الكميات / الأسعار) ▾
           </button>
-          <button class="btn btn-sm ${veneerViewMode === 'matrix' ? 'btn-primary' : 'btn-outline'}" onclick="veneerViewMode='matrix'; render();">
+          <button class="btn btn-sm ${veneerViewMode === 'matrix' ? 'btn-primary' : 'btn-outline'}" onclick="veneerViewMode='matrix'; mobileMatrixLandscapeDismissed=false; render();">
             📊 الجداول
           </button>
           <button class="btn btn-sm ${veneerViewMode === 'pallets' ? 'btn-primary' : 'btn-outline'}" onclick="veneerViewMode='pallets'; render();">
@@ -8287,7 +8429,7 @@ function renderFinishedVeneerWarehouse() {
       </div>
 
       <!-- Top Bar: Wood Filter + Dimension Filter -->
-      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px;background:var(--bg-elevated);padding:8px 12px;border-radius:10px;">
+      <div class="mobile-landscape-filters" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px;background:var(--bg-elevated);padding:8px 12px;border-radius:10px;">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <label style="font-weight:700;font-size:0.8rem;">نوع الخشب:</label>
           <select class="form-control" style="min-width:175px;padding:4px 10px;font-size:0.82rem;" onchange="veneerFilterWood=this.value; render();">
@@ -8304,13 +8446,19 @@ function renderFinishedVeneerWarehouse() {
           </select>
         </div>
 
-        ${!canEditWh ? `<span class="badge badge-info">👁️ وضع الاطلاع والطباعة وإرسال الواتساب</span>` : ''}
+        ${!canEditWh ? `<span class="badge badge-info mobile-landscape-hide">👁️ وضع الاطلاع والطباعة وإرسال الواتساب</span>` : ''}
       </div>
 
       ${veneerViewMode === 'matrix' ? `
-        ${renderFastAndSlowMovingVeneerCardHtml()}
+        <div class="mobile-landscape-hide">
+          ${renderFastAndSlowMovingVeneerCardHtml()}
+        </div>
+        <div class="mobile-matrix-portrait-hint">
+          <span>📱 <strong>الوضع الرأسي:</strong> اسحب الجدول يميناً ويساراً (عمود التخانة ثابت بدون تداخل)</span>
+          <button type="button" class="btn btn-sm mobile-only-landscape-btn" style="padding:3px 9px;font-size:0.72rem;" onclick="enterMobileMatrixLandscapeMode()">📱🔄 فتح أفقي كامل</button>
+        </div>
         <!-- TABLE 1: 2D WAREHOUSE STOCK MATRIX (THICKNESS [QAS/SADA] x GRADE) -->
-        <div style="margin-bottom:8px;font-weight:800;font-size:0.9rem;color:var(--primary);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <div id="veneer-qty-matrix-anchor" style="margin-bottom:8px;font-weight:800;font-size:0.9rem;color:var(--primary);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
           <span>1️⃣ جدول أرصدة كميات القشرة بالقطعة (الفرخ) — يدعم المقاس المعتمد (125×250 سم) والمقاسات الخاصة</span>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             ${renderReportMetricsToggleBarHtml(false)}
@@ -8500,7 +8648,7 @@ function renderFinishedVeneerWarehouse() {
 
         <!-- TABLE 2: AUTOMATIC MIRROR TABLE FOR SINGLE PIECE PRICE & LIVE STOCK/SALES VALUATION -->
         ${canSeeVeneerSalePrices() ? `
-        <div style="margin-bottom:6px;font-weight:800;font-size:0.9rem;color:var(--accent);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+        <div id="veneer-price-matrix-anchor" style="margin-bottom:6px;font-weight:800;font-size:0.9rem;color:var(--accent);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
           <span>${canSeeFinancialPrices() ? '2️⃣ جدول الأسعار: تسعير القطعة الواحدة (الفرخ) وقيمة الأرصدة والمبيعات اللحظية' : '2️⃣ جدول أسعار بيع القشرة التامة (سعر القطعة / الفرخ بالجنيه — للعرض فقط)'}</span>
         </div>
         <div class="matrix-wrapper">
@@ -23023,7 +23171,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=178', window.location.href);
+  const urlObj = new URL('./print.html?v=179', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '170');
   if (landscape) urlObj.searchParams.set('l', '1');

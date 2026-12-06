@@ -897,7 +897,7 @@ tr:hover td {
   align-items: center;
   justify-content: center;
   padding: 10px;
-  z-index: 1000;
+  z-index: 1500;
 }
 
 .modal-box {
@@ -2455,4 +2455,256 @@ html[data-vision-mode="ultra"] .stat-value {
   #browser-fullscreen-toggle-btn {
     display: none !important;
   }
+}
+
+/* ============================================================================
+   v179: MOBILE-ONLY AUTO-LANDSCAPE SHELL FOR FINISHED VENEER & PRICES MATRICES
+   + CLEAN NON-OVERLAPPING PORTRAIT MOBILE MATRIX LAYOUT (ZERO DESKTOP IMPACT)
+   ============================================================================ */
+.mobile-only-landscape-btn {
+  display: none;
+}
+
+.mobile-matrix-landscape-toolbar {
+  display: none;
+}
+
+@media screen and (max-width: 820px) {
+  /* Clean non-overlapping Portrait Mobile Matrix Layout */
+  .matrix-wrapper {
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
+    position: relative;
+  }
+  .matrix-table {
+    width: 100%;
+    min-width: 780px !important;
+    table-layout: fixed !important;
+    font-size: 0.78rem !important;
+  }
+  .matrix-table th,
+  .matrix-table td {
+    padding: 5px 4px !important;
+    word-break: break-word;
+  }
+  .matrix-corner-th,
+  .matrix-thickness-td {
+    width: 104px !important;
+    min-width: 104px !important;
+    max-width: 104px !important;
+    position: sticky;
+    right: 0;
+    z-index: 12;
+    box-shadow: -3px 0 8px rgba(15, 23, 42, 0.14);
+  }
+  .matrix-thickness-td {
+    z-index: 10;
+  }
+  .cell-main-qty {
+    font-size: 0.96rem !important;
+    white-space: nowrap !important;
+    line-height: 1.25 !important;
+  }
+  .cell-action-hint {
+    margin-top: 4px !important;
+    gap: 3px !important;
+  }
+  .cell-mini-btn {
+    font-size: 0.64rem !important;
+    padding: 2px 5px !important;
+    min-height: 22px !important;
+    white-space: nowrap !important;
+  }
+}
+
+.mobile-matrix-portrait-hint {
+  display: none;
+}
+
+@media screen and (max-width: 820px) and (orientation: portrait) {
+  .mobile-only-landscape-btn {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    background: linear-gradient(135deg, #0f766e 0%, #0369a1 100%) !important;
+    color: #ffffff !important;
+    border: 1.5px solid #38bdf8 !important;
+    font-weight: 900 !important;
+    box-shadow: 0 3px 10px rgba(3, 105, 161, 0.25);
+  }
+
+  .mobile-matrix-portrait-hint {
+    display: flex !important;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 10px;
+    padding: 7px 10px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, rgba(15, 118, 110, 0.1), rgba(2, 132, 199, 0.1));
+    border: 1.5px solid rgba(2, 132, 199, 0.35);
+    font-size: 0.76rem;
+    color: var(--text-main);
+  }
+
+  body.mobile-matrix-landscape-lock {
+    overflow: hidden !important;
+    touch-action: none;
+  }
+
+  .mobile-matrix-landscape-shell {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100vh !important;
+    width: 100dvh !important;
+    height: 100vw !important;
+    transform: rotate(90deg) translateY(-100%) !important;
+    transform-origin: top left !important;
+    z-index: 980 !important;
+    background: var(--bg-body) !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    -webkit-overflow-scrolling: touch !important;
+    touch-action: pan-x pan-y !important;
+    padding: 6px max(12px, env(safe-area-inset-bottom)) 24px max(12px, env(safe-area-inset-top)) !important;
+    margin: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    box-sizing: border-box !important;
+    direction: rtl !important;
+  }
+
+  .mobile-matrix-landscape-shell .mobile-matrix-landscape-toolbar {
+    display: flex !important;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: nowrap;
+    gap: 6px;
+    position: sticky;
+    top: 0;
+    z-index: 35;
+    background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+    color: #ffffff;
+    padding: 5px 8px;
+    margin: -6px -12px 8px -12px;
+    border-bottom: 2px solid #f59e0b;
+    box-shadow: 0 3px 10px rgba(15, 23, 42, 0.25);
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .mobile-matrix-landscape-toolbar-title {
+    font-size: 0.78rem;
+    font-weight: 900;
+    color: #fbbf24;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .mobile-matrix-landscape-toolbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+
+  .mobile-matrix-landscape-toolbar-actions .btn-land {
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 0.72rem;
+    font-weight: 900;
+    white-space: nowrap;
+    cursor: pointer;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+    line-height: 1.25;
+  }
+
+  .mobile-matrix-landscape-toolbar-actions .btn-land-prices {
+    background: #0f766e;
+    border-color: #2dd4bf;
+  }
+
+  .mobile-matrix-landscape-toolbar-actions .btn-land-print {
+    background: #0284c7;
+    border-color: #7dd3fc;
+  }
+
+  .mobile-matrix-landscape-toolbar-actions .btn-land-add {
+    background: #d97706;
+    border-color: #fde68a;
+  }
+
+  .mobile-matrix-landscape-toolbar-actions .btn-land-exit {
+    background: #dc2626;
+    border-color: #fca5a5;
+  }
+
+  /* Hide verbose header & portrait hint inside rotated fullscreen mode to maximize table rows */
+  .mobile-matrix-landscape-shell .mobile-landscape-hide,
+  .mobile-matrix-landscape-shell .mobile-matrix-portrait-hint {
+    display: none !important;
+  }
+
+  .mobile-matrix-landscape-shell .mobile-landscape-filters {
+    padding: 5px 8px !important;
+    margin-bottom: 8px !important;
+    gap: 6px !important;
+  }
+
+  .mobile-matrix-landscape-shell .mobile-landscape-filters label {
+    font-size: 0.72rem !important;
+  }
+
+  .mobile-matrix-landscape-shell .mobile-landscape-filters select {
+    min-width: 130px !important;
+    max-width: 210px !important;
+    padding: 3px 6px !important;
+    font-size: 0.74rem !important;
+    height: 28px !important;
+  }
+
+  /* Fit all 8 columns cleanly across landscape phone width (~720-900px) */
+  .mobile-matrix-landscape-shell .matrix-table {
+    min-width: 700px !important;
+    width: 100% !important;
+    table-layout: fixed !important;
+    font-size: 0.74rem !important;
+  }
+
+  .mobile-matrix-landscape-shell .matrix-table th,
+  .mobile-matrix-landscape-shell .matrix-table td {
+    padding: 4px 3px !important;
+  }
+
+  .mobile-matrix-landscape-shell .matrix-corner-th,
+  .mobile-matrix-landscape-shell .matrix-thickness-td {
+    width: 96px !important;
+    min-width: 96px !important;
+    max-width: 96px !important;
+  }
+
+  .mobile-matrix-landscape-shell .cell-main-qty {
+    font-size: 0.92rem !important;
+  }
+
+  .mobile-matrix-landscape-shell .cell-mini-btn {
+    font-size: 0.6rem !important;
+    padding: 1px 4px !important;
+    min-height: 20px !important;
+  }
+}
+
+/* Never keep rotated shell active during print mode */
+body.is-printing-mode .mobile-matrix-landscape-shell {
+  position: static !important;
+  transform: none !important;
+  width: auto !important;
+  height: auto !important;
 }
