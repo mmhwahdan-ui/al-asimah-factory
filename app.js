@@ -57,6 +57,73 @@ function syncMobileMatrixLandscapeBodyLock() {
   } catch (_) {}
 }
 
+function applyMobileLandscapeStageDimensions() {
+  try {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
+    const portal = document.getElementById('mobile-landscape-portal');
+    const stage = portal ? portal.querySelector('.mobile-matrix-landscape-shell') : null;
+    if (!portal || !stage || !portal.classList.contains('active')) return;
+    const pr = typeof portal.getBoundingClientRect === 'function' ? portal.getBoundingClientRect() : null;
+    const vv = window.visualViewport || null;
+    const screenW = Math.round((pr && pr.width > 0 ? pr.width : 0) || (vv && vv.width > 0 ? vv.width : 0) || window.innerWidth || 390);
+    const screenH = Math.round((pr && pr.height > 0 ? pr.height : 0) || (vv && vv.height > 0 ? vv.height : 0) || window.innerHeight || 844);
+    if (screenW <= 0 || screenH <= 0) return;
+    stage.style.width = screenH + 'px';
+    stage.style.minWidth = screenH + 'px';
+    stage.style.maxWidth = screenH + 'px';
+    stage.style.height = screenW + 'px';
+    stage.style.minHeight = screenW + 'px';
+    stage.style.maxHeight = screenW + 'px';
+    stage.style.transformOrigin = '0 0';
+    stage.style.transform = `translateX(${screenW}px) rotate(90deg)`;
+  } catch (_) {}
+}
+
+function syncMobileLandscapePortal() {
+  try {
+    if (typeof document === 'undefined' || !document.body) return;
+    let portal = document.getElementById('mobile-landscape-portal');
+    const active = Boolean(currentUser) && isMobileMatrixLandscapeAutoActive();
+    syncMobileMatrixLandscapeBodyLock();
+    if (!active) {
+      if (portal) {
+        portal.classList.remove('active');
+        portal.style.display = 'none';
+        portal.innerHTML = '';
+      }
+      return;
+    }
+    if (!portal && typeof document.createElement === 'function' && typeof document.body.insertBefore === 'function') {
+      portal = document.createElement('div');
+      portal.id = 'mobile-landscape-portal';
+      const modalRoot = document.getElementById('modal-root');
+      document.body.insertBefore(portal, modalRoot || null);
+    }
+    if (!portal) return;
+    const cardEl = document.getElementById('veneer-matrix-main-card');
+    portal.innerHTML = '';
+    if (cardEl && typeof portal.appendChild === 'function') {
+      if (cardEl.classList) {
+        cardEl.classList.remove('card');
+        cardEl.classList.add('mobile-matrix-landscape-shell');
+      }
+      portal.appendChild(cardEl);
+    }
+    portal.style.display = 'block';
+    portal.classList.add('active');
+    applyMobileLandscapeStageDimensions();
+  } catch (_) {}
+}
+
+function switchWarehouseSubTabFromLandscape(subTab) {
+  if (!subTab || subTab === 'finished') return;
+  activeWarehouseSubTab = subTab;
+  mobileMatrixLandscapeDismissed = false;
+  window._savedMobileLandscapeScrollTop = 0;
+  syncMobileLandscapePortal();
+  render();
+}
+
 function exitMobileMatrixLandscapeMode() {
   mobileMatrixLandscapeDismissed = true;
   window._savedMobileLandscapeScrollTop = 0;
@@ -65,23 +132,23 @@ function exitMobileMatrixLandscapeMode() {
       screen.orientation.unlock();
     }
   } catch (_) {}
-  syncMobileMatrixLandscapeBodyLock();
+  syncMobileLandscapePortal();
   render();
 }
 
 function enterMobileMatrixLandscapeMode() {
   mobileMatrixLandscapeDismissed = false;
   window._savedMobileLandscapeScrollTop = 0;
-  syncMobileMatrixLandscapeBodyLock();
   render();
 }
 
 function scrollMobileMatrixLandscapeTo(anchorId) {
   try {
-    const shell = document.querySelector('.mobile-matrix-landscape-shell');
+    const portal = document.getElementById('mobile-landscape-portal');
+    const shell = (portal && portal.querySelector('.mobile-matrix-landscape-shell')) || document.querySelector('.mobile-matrix-landscape-shell');
     const target = anchorId ? document.getElementById(anchorId) : null;
     if (shell && target) {
-      const topPos = Math.max(0, target.offsetTop - 48);
+      const topPos = Math.max(0, target.offsetTop - 44);
       if (typeof shell.scrollTo === 'function') {
         shell.scrollTo({ top: topPos, behavior: 'smooth' });
       } else {
@@ -109,14 +176,14 @@ function initMobileMatrixOrientationWatcher() {
         }
         const nowPortrait = isMobilePortraitForMatrixLandscape();
         if (_lastMobilePortraitMatrixState !== null && _lastMobilePortraitMatrixState === nowPortrait) {
+          applyMobileLandscapeStageDimensions();
           return;
         }
         _lastMobilePortraitMatrixState = nowPortrait;
         if (currentUser && activeTab === 'warehouses' && activeWarehouseSubTab === 'finished' && veneerViewMode === 'matrix') {
-          syncMobileMatrixLandscapeBodyLock();
           render();
         } else {
-          syncMobileMatrixLandscapeBodyLock();
+          syncMobileLandscapePortal();
         }
       } catch (_) {}
     }, 120);
@@ -124,6 +191,13 @@ function initMobileMatrixOrientationWatcher() {
   if (typeof window.addEventListener === 'function') {
     window.addEventListener('orientationchange', handleOrientationChange);
     window.addEventListener('resize', handleOrientationChange);
+  }
+  if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
+    window.visualViewport.addEventListener('resize', () => {
+      const ae = typeof document !== 'undefined' ? document.activeElement : null;
+      if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT')) return;
+      applyMobileLandscapeStageDimensions();
+    });
   }
 }
 initMobileMatrixOrientationWatcher();
@@ -5017,7 +5091,7 @@ function render() {
   state = normalizeState(state);
 
   if (!currentUser) {
-    syncMobileMatrixLandscapeBodyLock();
+    syncMobileLandscapePortal();
     appEl.innerHTML = renderLoginScreen();
     return;
   }
@@ -5307,7 +5381,7 @@ function render() {
   `;
   renderLiveBannerDOM();
   initFloatingDockDragEvents();
-  syncMobileMatrixLandscapeBodyLock();
+  syncMobileLandscapePortal();
   _lastMobilePortraitMatrixState = isMobilePortraitForMatrixLandscape();
 
   const newSidebarNav = document.querySelector('.sidebar-nav');
@@ -8385,7 +8459,7 @@ function renderFinishedVeneerWarehouse() {
 
     <div id="veneer-matrix-main-card" class="card ${isMobileAutoLandscape ? 'mobile-matrix-landscape-shell' : ''}" style="padding:14px 16px;">
       ${veneerViewMode === 'matrix' ? `
-        <!-- v180: Mobile-Only Sticky Fullscreen Landscape Toolbar (Exit button ALWAYS first on right!) -->
+        <!-- v181: Mobile-Only Sticky Fullscreen Landscape Toolbar (100% full width + quick warehouse switcher!) -->
         <div class="mobile-matrix-landscape-toolbar">
           <div class="mobile-matrix-landscape-toolbar-actions">
             <button type="button" class="btn-land btn-land-exit" onclick="exitMobileMatrixLandscapeMode()">📱↩️ خروج للرأسي</button>
@@ -8393,6 +8467,14 @@ function renderFinishedVeneerWarehouse() {
             ${canSeeVeneerSalePrices() ? `<button type="button" class="btn-land btn-land-prices" onclick="scrollMobileMatrixLandscapeTo('veneer-price-matrix-anchor')">⬇️ الأسعار</button>` : ''}
             ${canEditWh ? `<button type="button" class="btn-land btn-land-add" onclick="openMultiProductionEntryModal()">📥 +إنتاج</button>` : ''}
             <button type="button" class="btn-land btn-land-print" onclick="openVeneerMatrixPrintWindowModal()">🖨️ طباعة / واتس</button>
+            <select class="land-wh-select" onchange="switchWarehouseSubTabFromLandscape(this.value)" title="الانتقال إلى باقي المخازن (وضع رأسي)">
+              <option value="finished" selected>📦 باقي المخازن ▾</option>
+              <option value="production_log">📊 جدول الإنتاج</option>
+              <option value="raw">2️⃣ مخزن الخامات</option>
+              <option value="scrap">3️⃣ مخزن الهالك</option>
+              <option value="spare">4️⃣ قطع الغيار</option>
+              <option value="movements">📋 سجل الحركات</option>
+            </select>
           </div>
           <div class="mobile-matrix-landscape-toolbar-title">
             🪵 المنتج التام والأسعار
@@ -23171,7 +23253,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=180', window.location.href);
+  const urlObj = new URL('./print.html?v=181', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '170');
   if (landscape) urlObj.searchParams.set('l', '1');
