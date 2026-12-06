@@ -62,6 +62,8 @@ const PARTNER_CUSTODY_OUT_TYPES = [
   { key: 'to_admin_manager', label: '💼 تحويل عهدة إلى المدير الإداري (يدخل دفتر الإداري تلقائياً)', hitsBreakEven: false },
   { key: 'to_accounts_manager', label: '🏦 رد / تحويل عهدة إلى خزينة مدير الحسابات (يدخل تسوية الخزينة تلقائياً)', hitsBreakEven: false },
   { key: 'to_company_bank', label: '🏛️ تحويل من العهدة إلى الحساب البنكي للشركة (لا يدخل عهدة مدير الحسابات)', hitsBreakEven: false },
+  { key: 'to_other_partner', label: '🤝 تحويل من عهدة الشريك إلى عهدة الشريك الثاني (يُخصم من عهدته ويدخل عهدة الشريك الثاني)', hitsBreakEven: false },
+  { key: 'bank_to_other_partner', label: '🏛️➡️🤝 تحويل من حساب بنك الشركة إلى عهدة الشريك الثاني (يُخصم من البنك المختار ويدخل عهدة الشريك الثاني)', hitsBreakEven: false },
   { key: 'to_partners_current', label: '🤝 تحويل من العهدة إلى جاري الشركاء (يدخل جاري الشريك تلقائياً)', hitsBreakEven: false },
   { key: 'other_out', label: '📋 تسوية / مصروف خاص آخر', hitsBreakEven: false }
 ];
@@ -1110,12 +1112,16 @@ function computeIndependentFollowUpLedgers() {
   }
   for (const pc of allPartnerTxs) {
     const isDepositToBank = pc.txType === 'to_company_bank';
-    const isCheckWithdrawal = pc.direction === 'in' && pc.receiptMethod === 'bank_check';
-    if (!isDepositToBank && !isCheckWithdrawal) continue;
+    const isBankTransferOut = pc.direction === 'in' && (pc.receiptMethod === 'bank_transfer' || pc.txType === 'bank_transfer_in');
+    const isCheckWithdrawal = pc.direction === 'in' && (pc.receiptMethod === 'bank_check' || pc.txType === 'bank_check_in');
+    const isBankWithdrawal = isBankTransferOut || isCheckWithdrawal;
+    if (!isDepositToBank && !isBankWithdrawal) continue;
     const matchedAcc = pc.bankAccountId ? getCompanyBankAccountById(pc.bankAccountId) : null;
     bankRows.push({
       date: pc.date,
-      source: isDepositToBank ? `تحويل من عهدة ${pc.partnerName}` : `شيك عهدة لـ ${pc.partnerName}`,
+      source: isDepositToBank
+        ? `تحويل من عهدة ${pc.partnerName}`
+        : (isBankTransferOut ? `تحويل بنكي لعهدة ${pc.partnerName}` : `شيك عهدة لـ ${pc.partnerName}`),
       recipient: pc.partnerName || 'شريك',
       bankAccountId: matchedAcc ? matchedAcc.id : (pc.bankAccountId || ''),
       bankName: matchedAcc ? matchedAcc.bankName : (pc.bankName || 'الحساب البنكي للشركة'),
@@ -1124,7 +1130,7 @@ function computeIndependentFollowUpLedgers() {
       voucherNo: pc.voucherNo || 'بدون',
       description: pc.description,
       depositAmt: isDepositToBank ? Number(pc.amount || 0) : 0,
-      withdrawAmt: isCheckWithdrawal ? Number(pc.amount || 0) : 0
+      withdrawAmt: isBankWithdrawal ? Number(pc.amount || 0) : 0
     });
   }
   for (const adm of (Array.isArray(state?.adminCustodyTransactions) ? state.adminCustodyTransactions : [])) {
@@ -2097,19 +2103,44 @@ function onPartnerCustodyOutTypeChanged() {
   const inMethod = document.getElementById('pc-in-method')?.value || 'cash';
   const outTypeBox = document.getElementById('pc-out-type-box');
   const inMethodBox = document.getElementById('pc-in-method-box');
+  const inTargetPartnerBox = document.getElementById('pc-in-target-partner-box');
   const expSubBox = document.getElementById('pc-exp-sub-box');
   const bankBox = document.getElementById('pc-bank-box');
   const bankLbl = document.getElementById('pc-bank-box-label');
+  const otherPartnerNote = document.getElementById('pc-other-partner-note');
+
+  const isBankIn = dir === 'in' && (inMethod === 'bank_check' || inMethod === 'bank_transfer');
+  const isBankToOther = dir === 'out' && outType === 'bank_to_other_partner';
+  const isCustodyToOther = dir === 'out' && outType === 'to_other_partner';
 
   if (outTypeBox) outTypeBox.style.display = dir === 'out' ? 'block' : 'none';
   if (inMethodBox) inMethodBox.style.display = dir === 'in' ? 'block' : 'none';
+  if (inTargetPartnerBox) inTargetPartnerBox.style.display = isBankIn ? 'block' : 'none';
   if (expSubBox) expSubBox.style.display = (dir === 'out' && outType === 'expense_out') ? 'block' : 'none';
-  const showBank = (dir === 'out' && outType === 'to_company_bank') || (dir === 'in' && inMethod === 'bank_check');
+  const showBank = (dir === 'out' && (outType === 'to_company_bank' || isBankToOther)) || isBankIn;
   if (bankBox) bankBox.style.display = showBank ? 'block' : 'none';
   if (bankLbl) {
-    bankLbl.textContent = dir === 'in'
-      ? '🏦 الحساب البنكي المسحوب منه شيك العهدة + رقم الشيك:'
-      : '🏛️ الحساب البنكي للشركة المحوّل إليه + رقم التحويل/الشيك (لا يدخل عهدة مدير الحسابات):';
+    if (dir === 'in' && inMethod === 'bank_transfer') {
+      bankLbl.textContent = '🏛️ من أي بنك / حساب بنكي للشركة؟ (سيُخصم المبلغ من رصيد البنك إلى عهدة الشريك):';
+    } else if (dir === 'in' && inMethod === 'bank_check') {
+      bankLbl.textContent = '🏦 الحساب البنكي المسحوب منه شيك العهدة (سيُخصم من رصيد البنك) + رقم الشيك:';
+    } else if (isBankToOther) {
+      bankLbl.textContent = '🏛️ من أي بنك / حساب بنكي للشركة؟ (سيُخصم من البنك ويُضاف لعهدة الشريك الثاني):';
+    } else {
+      bankLbl.textContent = '🏛️ الحساب البنكي للشركة المحوّل إليه + رقم التحويل/الشيك (لا يدخل عهدة مدير الحسابات):';
+    }
+  }
+  if (otherPartnerNote) {
+    if (isCustodyToOther) {
+      otherPartnerNote.style.display = 'block';
+      otherPartnerNote.textContent = '🤝 سيتم خصم المبلغ (منصرف −) من عهدة الشريك صاحب التسوية وإضافته تلقائياً (وارد +) في تسوية عهدة الشريك الثاني — بدون خصم من بنك الشركة.';
+    } else if (isBankToOther) {
+      otherPartnerNote.style.display = 'block';
+      otherPartnerNote.textContent = '🏛️➡️🤝 سيتم خصم المبلغ تلقائياً من رصيد البنك المختار وإضافته مباشرة (وارد +) في تسوية عهدة الشريك الثاني — بدون خصمه من عهدة الشريك الحالي.';
+    } else {
+      otherPartnerNote.style.display = 'none';
+      otherPartnerNote.textContent = '';
+    }
   }
 }
 
@@ -2293,11 +2324,21 @@ function submitPartnerCustodyTxForm(e, partnerKey) {
 
   const inMethod = direction === 'in' ? (document.getElementById('pc-in-method')?.value || 'cash') : 'cash';
   const isBankCheckIn = direction === 'in' && inMethod === 'bank_check';
-  const outType = direction === 'in' ? (isBankCheckIn ? 'bank_check_in' : 'manual_in') : (document.getElementById('pc-out-type')?.value || 'expense_out');
+  const isBankTransferIn = direction === 'in' && inMethod === 'bank_transfer';
+  const isBankFundedIn = isBankCheckIn || isBankTransferIn;
+  const outType = direction === 'in'
+    ? (isBankTransferIn ? 'bank_transfer_in' : (isBankCheckIn ? 'bank_check_in' : 'manual_in'))
+    : (document.getElementById('pc-out-type')?.value || 'expense_out');
+  const otherProfile = profile.key === 'abdelmonem' ? OFFICIAL_PARTNERS_MAP.wahdan : OFFICIAL_PARTNERS_MAP.abdelmonem;
+  const isBankToOtherPartner = direction === 'out' && outType === 'bank_to_other_partner';
+  const isCustodyToOtherPartner = direction === 'out' && outType === 'to_other_partner';
+
   const outMeta = PARTNER_CUSTODY_OUT_TYPES.find(x => x.key === outType);
   const txTypeLabel = direction === 'in'
-    ? (isBankCheckIn ? '📝 استلام عهدة بشيك من البنك' : '💵 وارد إضافي لعهدة الشريك')
-    : (outMeta ? outMeta.label : 'تسوية عهدة');
+    ? (isBankTransferIn ? '🏛️ تحويل من حساب بنك الشركة لعهدة الشريك' : (isBankCheckIn ? '📝 استلام عهدة بشيك من البنك' : '💵 وارد إضافي لعهدة الشريك'))
+    : (isCustodyToOtherPartner
+      ? `🤝 تحويل من عهدة ${profile.name} إلى عهدة ${otherProfile.name}`
+      : (outMeta ? outMeta.label : 'تسوية عهدة'));
   const expenseSubCategoryKey = (direction === 'out' && outType === 'expense_out')
     ? (document.getElementById('pc-exp-subcat')?.value || 'telecom_internet')
     : '';
@@ -2305,13 +2346,19 @@ function submitPartnerCustodyTxForm(e, partnerKey) {
   let bankName = '';
   let bankAccountNumber = '';
   let checkNumber = '';
-  if ((direction === 'out' && outType === 'to_company_bank') || isBankCheckIn) {
+  const needsBankSelection = (direction === 'out' && (outType === 'to_company_bank' || isBankToOtherPartner)) || isBankFundedIn;
+  if (needsBankSelection) {
     const selAccId = (document.getElementById('pc-bank-account-id')?.value || '').trim();
     const accObj = (selAccId && selAccId !== '__manual__') ? getCompanyBankAccountById(selAccId) : null;
     bankAccountId = accObj ? accObj.id : '';
-    bankName = accObj ? accObj.bankName : ((document.getElementById('pc-bank-name')?.value || 'الحساب البنكي للشركة').trim() || 'الحساب البنكي للشركة');
+    bankName = accObj ? accObj.bankName : ((document.getElementById('pc-bank-name')?.value || '').trim());
     bankAccountNumber = accObj ? accObj.accountNumber : '';
     checkNumber = (document.getElementById('pc-check-no')?.value || '').trim();
+    if (!bankAccountId && !bankName) {
+      alert('⚠️ يرجى اختيار الحساب البنكي (من أي بنك) قبل الحفظ ليتم الخصم/الإضافة من رصيد البنك بدقة.');
+      return;
+    }
+    if (!bankName) bankName = 'الحساب البنكي للشركة';
   }
 
   const now = getMonotonicIso();
@@ -2319,6 +2366,97 @@ function submitPartnerCustodyTxForm(e, partnerKey) {
   let linkedAdminCustodyTxId = '';
   let linkedAccountsTreasuryTxId = '';
   let linkedAccountsExpenseId = '';
+  let linkedPeerPartnerCustodyTxId = '';
+  let linkedPeerPartnerKey = '';
+
+  // Special Case 1: Bank -> Other Partner from Outgoing menu (deducts from chosen Company Bank & credits Other Partner's custody directly!)
+  if (isBankToOtherPartner) {
+    state.treasuryBalances = state.treasuryBalances || { cashVault: 0, bankAccount: 0, checksUnderCollection: 0 };
+    state.treasuryBalances.bankAccount = +Math.max(0, Number(state.treasuryBalances.bankAccount || 0) - amount).toFixed(2);
+    state.partnerCustodyTransactions = state.partnerCustodyTransactions || [];
+    state.partnerCustodyTransactions.push({
+      id: pcId,
+      partnerKey: otherProfile.key,
+      partnerName: otherProfile.name,
+      date,
+      direction: 'in',
+      txType: 'bank_transfer_in',
+      txTypeLabel: '🏛️ تحويل من حساب بنك الشركة لعهدة الشريك',
+      receiptMethod: 'bank_transfer',
+      expenseSubCategoryKey: '',
+      bankAccountId,
+      bankName,
+      bankAccountNumber,
+      checkNumber,
+      amount,
+      voucherNo,
+      description,
+      initiatedFromPartnerKey: profile.key,
+      settlementId: '',
+      settlementCode: '',
+      isSettled: false,
+      isPartnerApproved: false,
+      createdBy: currentUser?.name || 'المحاسب',
+      createdAt: now,
+      updatedAt: now
+    });
+    recalculatePartnerCustodySettlementChain(otherProfile.key);
+    saveState(`🏛️➡️🤝 تحويل من حساب البنك (${bankName}) إلى عهدة ${otherProfile.name}: ${fmtMoney(amount)} — ${description}`);
+    showToast(`✅ تم خصم ${fmtMoney(amount)} من (${bankName}) وإضافتها إلى عهدة ${otherProfile.name}`, 'success');
+    refreshActivePartnerCustodyView();
+    return;
+  }
+
+  // Special Case 2: Incoming Bank Transfer / Bank Check -> can target either current partner OR the other partner!
+  if (isBankFundedIn) {
+    const chosenTargetKey = (document.getElementById('pc-in-target-partner')?.value || profile.key).trim();
+    const targetProfile = getPartnerProfileByKey(chosenTargetKey || profile.key);
+    const samePartnerAsOpen = targetProfile.key === profile.key;
+    const effectiveSettlement = samePartnerAsOpen ? targetSettlement : null;
+
+    state.treasuryBalances = state.treasuryBalances || { cashVault: 0, bankAccount: 0, checksUnderCollection: 0 };
+    state.treasuryBalances.bankAccount = +Math.max(0, Number(state.treasuryBalances.bankAccount || 0) - amount).toFixed(2);
+    state.partnerCustodyTransactions = state.partnerCustodyTransactions || [];
+    state.partnerCustodyTransactions.push({
+      id: pcId,
+      partnerKey: targetProfile.key,
+      partnerName: targetProfile.name,
+      date,
+      direction: 'in',
+      txType: outType,
+      txTypeLabel,
+      receiptMethod: isBankTransferIn ? 'bank_transfer' : 'bank_check',
+      expenseSubCategoryKey: '',
+      bankAccountId,
+      bankName,
+      bankAccountNumber,
+      checkNumber,
+      amount,
+      voucherNo,
+      description,
+      settlementId: effectiveSettlement ? effectiveSettlement.id : '',
+      settlementCode: effectiveSettlement ? effectiveSettlement.code : '',
+      isSettled: Boolean(effectiveSettlement),
+      isPartnerApproved: false,
+      createdBy: currentUser?.name || 'المحاسب',
+      createdAt: now,
+      updatedAt: now
+    });
+
+    if (effectiveSettlement) {
+      recalculatePartnerCustodySettlementChain(targetProfile.key);
+      _partnerCustodySettlementFilter = effectiveSettlement.id;
+    } else if (samePartnerAsOpen) {
+      _partnerCustodySettlementFilter = 'unsettled';
+    } else {
+      recalculatePartnerCustodySettlementChain(targetProfile.key);
+    }
+
+    saveState(`🏛️👤 ${txTypeLabel} (${targetProfile.name}) من (${bankName}): ${fmtMoney(amount)} — ${description}`);
+    showToast(`✅ تم خصم ${fmtMoney(amount)} من (${bankName}) وإضافتها إلى عهدة ${targetProfile.name}`, 'success');
+    refreshActivePartnerCustodyView();
+    return;
+  }
 
   if (direction === 'out') {
     if (outType === 'to_admin_manager') {
@@ -2360,6 +2498,38 @@ function submitPartnerCustodyTxForm(e, partnerKey) {
         createdAt: now,
         updatedAt: now
       });
+    } else if (outType === 'to_other_partner') {
+      // Deduct from current partner custody & add incoming custody to the OTHER partner!
+      linkedPeerPartnerCustodyTxId = uid('pcust');
+      linkedPeerPartnerKey = otherProfile.key;
+      state.partnerCustodyTransactions = state.partnerCustodyTransactions || [];
+      state.partnerCustodyTransactions.push({
+        id: linkedPeerPartnerCustodyTxId,
+        partnerKey: otherProfile.key,
+        partnerName: otherProfile.name,
+        date,
+        direction: 'in',
+        txType: 'from_other_partner',
+        txTypeLabel: `🤝 تحويل عهدة وارد من ${profile.name}`,
+        receiptMethod: 'partner_transfer',
+        expenseSubCategoryKey: '',
+        bankAccountId: '',
+        bankName: '',
+        bankAccountNumber: '',
+        checkNumber: '',
+        amount,
+        voucherNo,
+        description: `تحويل عهدة وارد من ${profile.name} — ${description}`,
+        linkedPeerPartnerCustodyTxId: pcId,
+        linkedPeerPartnerKey: profile.key,
+        settlementId: '',
+        settlementCode: '',
+        isSettled: false,
+        isPartnerApproved: false,
+        createdBy: currentUser?.name || 'المحاسب',
+        createdAt: now,
+        updatedAt: now
+      });
     } else if (outType === 'to_partners_current') {
       // Deduct from partner custody & post withdrawal in Partners Current Account!
       linkedAccountsExpenseId = uid('acctexp');
@@ -2385,11 +2555,6 @@ function submitPartnerCustodyTxForm(e, partnerKey) {
     }
   }
 
-  if (isBankCheckIn) {
-    state.treasuryBalances = state.treasuryBalances || { cashVault: 0, bankAccount: 0, checksUnderCollection: 0 };
-    state.treasuryBalances.bankAccount = +Math.max(0, Number(state.treasuryBalances.bankAccount || 0) - amount).toFixed(2);
-  }
-
   state.partnerCustodyTransactions = state.partnerCustodyTransactions || [];
   state.partnerCustodyTransactions.push({
     id: pcId,
@@ -2399,7 +2564,7 @@ function submitPartnerCustodyTxForm(e, partnerKey) {
     direction,
     txType: outType,
     txTypeLabel,
-    receiptMethod: isBankCheckIn ? 'bank_check' : 'cash',
+    receiptMethod: 'cash',
     expenseSubCategoryKey,
     bankAccountId,
     bankName,
@@ -2411,6 +2576,8 @@ function submitPartnerCustodyTxForm(e, partnerKey) {
     linkedAdminCustodyTxId,
     linkedAccountsTreasuryTxId,
     linkedAccountsExpenseId,
+    linkedPeerPartnerCustodyTxId,
+    linkedPeerPartnerKey,
     settlementId: targetSettlement ? targetSettlement.id : '',
     settlementCode: targetSettlement ? targetSettlement.code : '',
     isSettled: Boolean(targetSettlement),
@@ -2419,6 +2586,10 @@ function submitPartnerCustodyTxForm(e, partnerKey) {
     createdAt: now,
     updatedAt: now
   });
+
+  if (linkedPeerPartnerKey) {
+    recalculatePartnerCustodySettlementChain(linkedPeerPartnerKey);
+  }
 
   if (targetSettlement) {
     recalculatePartnerCustodySettlementChain(profile.key);
@@ -2875,9 +3046,20 @@ function deletePartnerCustodyTx(txId) {
     state.deletedIds.push(tx.linkedAccountsExpenseId);
     state.accountsManagerExpenses = (state.accountsManagerExpenses || []).filter(a => a && a.id !== tx.linkedAccountsExpenseId);
   }
+  if (tx.linkedPeerPartnerCustodyTxId) {
+    const peerTx = (state.partnerCustodyTransactions || []).find(t => t && t.id === tx.linkedPeerPartnerCustodyTxId);
+    state.deletedIds.push(tx.linkedPeerPartnerCustodyTxId);
+    state.partnerCustodyTransactions = (state.partnerCustodyTransactions || []).filter(t => t && t.id !== tx.linkedPeerPartnerCustodyTxId);
+    const peerKey = tx.linkedPeerPartnerKey || peerTx?.partnerKey || '';
+    if (peerKey) recalculatePartnerCustodySettlementChain(peerKey);
+  }
   if (tx.txType === 'to_company_bank') {
     state.treasuryBalances = state.treasuryBalances || { cashVault: 0, bankAccount: 0, checksUnderCollection: 0 };
     state.treasuryBalances.bankAccount = +Math.max(0, Number(state.treasuryBalances.bankAccount || 0) - Number(tx.amount || 0)).toFixed(2);
+  }
+  if (tx.direction === 'in' && (tx.receiptMethod === 'bank_check' || tx.receiptMethod === 'bank_transfer' || tx.txType === 'bank_check_in' || tx.txType === 'bank_transfer_in')) {
+    state.treasuryBalances = state.treasuryBalances || { cashVault: 0, bankAccount: 0, checksUnderCollection: 0 };
+    state.treasuryBalances.bankAccount = +(Number(state.treasuryBalances.bankAccount || 0) + Number(tx.amount || 0)).toFixed(2);
   }
 
   recalculatePartnerCustodySettlementChain(tx.partnerKey);
@@ -3605,8 +3787,18 @@ function renderPartnerCustodyTabHtml() {
             <div id="pc-out-type-box" class="form-group" style="margin:0;grid-column:span 2;">
               <label style="font-weight:800;font-size:0.76rem;color:#5b21b6;">📂 نوع التسوية / التحويل</label>
               <select id="pc-out-type" class="form-control" style="font-weight:900;border-color:#7c3aed;" onchange="onPartnerCustodyOutTypeChanged()">
-                ${PARTNER_CUSTODY_OUT_TYPES.map(t => `<option value="${t.key}">${t.label}</option>`).join('')}
+                ${PARTNER_CUSTODY_OUT_TYPES.map(t => {
+                  const otherP = m.profile.key === 'abdelmonem' ? OFFICIAL_PARTNERS_MAP.wahdan : OFFICIAL_PARTNERS_MAP.abdelmonem;
+                  let lbl = t.label;
+                  if (t.key === 'to_other_partner') {
+                    lbl = `🤝 تحويل من عهدة ${m.profile.name} إلى عهدة ${otherP.name} (يُخصم من عهدة ${m.profile.title} ويدخل عهدة ${otherP.title})`;
+                  } else if (t.key === 'bank_to_other_partner') {
+                    lbl = `🏛️➡️🤝 تحويل من حساب بنك الشركة إلى عهدة ${otherP.name} (يُخصم من البنك ويدخل عهدة ${otherP.title})`;
+                  }
+                  return `<option value="${t.key}">${lbl}</option>`;
+                }).join('')}
               </select>
+              <small id="pc-other-partner-note" style="display:none;margin-top:4px;padding:5px 8px;border-radius:7px;background:rgba(2,132,199,0.09);border:1px solid #38bdf8;color:#0369a1;font-weight:800;line-height:1.45;"></small>
             </div>
             <div id="pc-exp-sub-box" class="form-group" style="margin:0;grid-column:span 2;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
@@ -3624,10 +3816,23 @@ function renderPartnerCustodyTabHtml() {
               </select>
             </div>
             <div id="pc-in-method-box" class="form-group" style="margin:0;grid-column:span 2;display:none;">
-              <label style="font-weight:800;font-size:0.76rem;color:#0f766e;">💳 طريقة استلام العهدة:</label>
+              <label style="font-weight:800;font-size:0.76rem;color:#0f766e;">💳 مصدر / طريقة استلام العهدة:</label>
               <select id="pc-in-method" class="form-control" style="font-weight:900;border-color:#0f766e;" onchange="onPartnerCustodyOutTypeChanged()">
-                <option value="cash">💵 نقدي / تحويل عادي</option>
-                <option value="bank_check">📝 شيك مسحوب من حساب بنكي للشركة</option>
+                <option value="cash">💵 نقدي / تحويل عادي (لا يخصم من بنك الشركة)</option>
+                <option value="bank_transfer">🏛️ تحويل من حساب بنكي للشركة (يُخصم من رصيد البنك تلقائياً)</option>
+                <option value="bank_check">📝 شيك مسحوب من حساب بنكي للشركة (يُخصم من رصيد البنك تلقائياً)</option>
+              </select>
+            </div>
+            <div id="pc-in-target-partner-box" class="form-group" style="margin:0;grid-column:span 2;display:none;">
+              <label style="font-weight:800;font-size:0.76rem;color:#0369a1;">👤 إلى عهدة أي شريك (المستلم):</label>
+              <select id="pc-in-target-partner" class="form-control" style="font-weight:900;border-color:#0284c7;">
+                ${(() => {
+                  const otherP = m.profile.key === 'abdelmonem' ? OFFICIAL_PARTNERS_MAP.wahdan : OFFICIAL_PARTNERS_MAP.abdelmonem;
+                  return `
+                    <option value="${m.profile.key}" selected>👤 ${m.profile.name} (صاحب التسوية المفتوحة حالياً)</option>
+                    <option value="${otherP.key}">🤝 ${otherP.name} (الشريك الثاني — يُضاف في عهدته مباشرة)</option>
+                  `;
+                })()}
               </select>
             </div>
             <div id="pc-bank-box" class="form-group" style="margin:0;grid-column:span 2;display:none;">
