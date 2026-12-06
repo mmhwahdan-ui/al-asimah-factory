@@ -2761,3 +2761,37 @@ body.is-printing-mode #mobile-landscape-portal {
     display: none !important;
   }
 }
+
+/* v184: Prevent long Arabic <select> options from overflowing CSS grid cells in Partner Custody & Settlement forms */
+.pc-entry-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+.pc-entry-grid > .form-group,
+.pc-entry-grid > div {
+  min-width: 0 !important;
+  max-width: 100% !important;
+}
+.pc-entry-grid .form-control,
+.pc-entry-grid select,
+.pc-entry-grid input {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  box-sizing: border-box !important;
+}
+.pc-entry-grid select {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media screen and (max-width: 680px) {
+  .pc-entry-grid {
+    grid-template-columns: 1fr !important;
+  }
+  .pc-entry-grid > .form-group,
+  .pc-entry-grid > div {
+    grid-column: span 1 !important;
+  }
+}
