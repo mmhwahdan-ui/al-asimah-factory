@@ -3892,6 +3892,9 @@ function restoreDeferredPartnerCustodyTx(txId) {
 // UI RENDERER 1: ACCOUNTS MANAGER CASH TREASURY SETTLEMENT TAB
 // ============================================================================
 function renderAccountsTreasurySettlementTabHtml() {
+  if (!_acctTreasurySettlementFilter || _acctTreasurySettlementFilter === 'all') {
+    _acctTreasurySettlementFilter = 'unsettled';
+  }
   const m = computeAccountsTreasurySettlementMetrics(_acctTreasurySettlementFilter);
   const canEdit = canEditAccountsTreasurySettlement(currentUser);
   const isPartner = canApproveSettlementAsPartner(currentUser);
@@ -3980,9 +3983,6 @@ function renderAccountsTreasurySettlementTabHtml() {
               ${st.isPartnerApproved ? '👑🔒 معتمدة' : st.isUnlockedForEdit ? '🔓 مفتوحة للتعديل' : '⏳🔒 بانتظار الاعتماد'} — ${st.code}: ${st.title} (${st.fromDate} ⬅ ${st.toDate} | ${st.txCount || 0} حركة)
             </option>
           `).join('')}
-          <option value="all" ${_acctTreasurySettlementFilter === 'all' ? 'selected' : ''}>
-            📚 عرض كل الحركات معاً (شامل كل الفترات)
-          </option>
         </select>
         ${_acctTreasurySettlementFilter !== 'unsettled' ? `
           <button type="button" class="btn btn-sm btn-outline" style="font-weight:800;border-color:#0f766e;color:#0f766e;" onclick="_acctTreasurySettlementFilter='unsettled';openAccountsManagerBreakEvenWindowModal('treasury_settlement')">
@@ -4342,11 +4342,12 @@ function renderAccountsTreasurySettlementTabHtml() {
 }
 
 function printAccountsTreasurySettlementPdf(scopeFilter = 'unsettled') {
-  const m = computeAccountsTreasurySettlementMetrics(scopeFilter);
-  _lastActiveReportGeneratorFn = () => printAccountsTreasurySettlementPdf(scopeFilter);
+  const safeScope = (!scopeFilter || scopeFilter === 'all') ? 'unsettled' : scopeFilter;
+  const m = computeAccountsTreasurySettlementMetrics(safeScope);
+  _lastActiveReportGeneratorFn = () => printAccountsTreasurySettlementPdf(safeScope);
   const titleText = m.selectedSettlement
-    ? m.selectedSettlement.title
-    : (scopeFilter === 'all' ? 'كشف حركة الخزنة الشامل — مدير الحسابات' : 'تسوية حركة الخزنة الجارية — مدير الحسابات');
+    ? `${m.selectedSettlement.title} (${m.selectedSettlement.code} — ${m.selectedSettlement.fromDate} ⬅ ${m.selectedSettlement.toDate})`
+    : 'تسوية حركة الخزنة الجارية المفتوحة — مدير الحسابات';
 
   const rowsHtml = m.rows.map(r => `
     <tr>
@@ -4428,6 +4429,9 @@ function printAccountsTreasurySettlementPdf(scopeFilter = 'unsettled') {
 // UI RENDERER 2: PARTNER CUSTODY SETTLEMENTS (م. عبدالمنعم & م. محمد وهدان)
 // ============================================================================
 function renderPartnerCustodyTabHtml() {
+  if (!_partnerCustodySettlementFilter || _partnerCustodySettlementFilter === 'all') {
+    _partnerCustodySettlementFilter = 'unsettled';
+  }
   const abM = computePartnerCustodyMetrics('abdelmonem', 'unsettled');
   const whM = computePartnerCustodyMetrics('wahdan', 'unsettled');
   const m = computePartnerCustodyMetrics(_partnerCustodySelectedKey, _partnerCustodySettlementFilter);
@@ -4551,9 +4555,6 @@ function renderPartnerCustodyTabHtml() {
               ${st.isPartnerApproved ? '👑🔒 معتمدة' : st.isUnlockedForEdit ? '🔓 مفتوحة للتعديل' : '⏳🔒 بانتظار الاعتماد'} — ${st.code}: ${st.title} (${st.fromDate} ⬅ ${st.toDate} | ${st.txCount || 0} حركة)
             </option>
           `).join('')}
-          <option value="all" ${_partnerCustodySettlementFilter === 'all' ? 'selected' : ''}>
-            📚 عرض كل الفترات معاً
-          </option>
         </select>
         ${_partnerCustodySettlementFilter !== 'unsettled' ? `
           <button type="button" class="btn btn-sm btn-outline" style="font-weight:800;border-color:#7c3aed;color:#5b21b6;" onclick="_partnerCustodySettlementFilter='unsettled';refreshActivePartnerCustodyView()">
@@ -4892,11 +4893,12 @@ function openPartnerCustodyStandaloneModal(partnerKey = '', scopeFilter = '') {
 }
 
 function printPartnerCustodySettlementPdf(partnerKey = 'abdelmonem', scopeFilter = 'unsettled') {
-  const m = computePartnerCustodyMetrics(partnerKey, scopeFilter);
-  _lastActiveReportGeneratorFn = () => printPartnerCustodySettlementPdf(partnerKey, scopeFilter);
+  const safeScope = (!scopeFilter || scopeFilter === 'all') ? 'unsettled' : scopeFilter;
+  const m = computePartnerCustodyMetrics(partnerKey, safeScope);
+  _lastActiveReportGeneratorFn = () => printPartnerCustodySettlementPdf(partnerKey, safeScope);
   const titleText = m.selectedSettlement
-    ? `${m.selectedSettlement.title} (${m.selectedSettlement.code})`
-    : `كشف تسوية عهدة ${m.profile.title}`;
+    ? `${m.selectedSettlement.title} (${m.selectedSettlement.code} — ${m.selectedSettlement.fromDate} ⬅ ${m.selectedSettlement.toDate})`
+    : `كشف تسوية عهدة ${m.profile.title} (المفتوحة)`;
 
   const rowsHtml = m.rows.map(r => `
     <tr>
