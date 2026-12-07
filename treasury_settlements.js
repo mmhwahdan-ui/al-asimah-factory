@@ -895,11 +895,15 @@ function computeAccountsTreasurySettlementMetrics(scopeFilter = 'unsettled') {
   let selectedSettlement = null;
   let scopedTxs = [];
 
+  const deferredNextTxs = sortTreasuryTxsChronological(
+    allTxs.filter(t => !t.settlementId && !t.isSettled && t.deferredToNextSettlement === true)
+  );
+
   if (scopeFilter === 'unsettled') {
     openingBalance = latestClosed
       ? Number(latestClosed.closingBalance || 0)
       : Number(state?.factoryInfo?.accountsTreasuryInitialOpeningBalance || 0);
-    scopedTxs = allTxs.filter(t => !t.settlementId && !t.isSettled);
+    scopedTxs = allTxs.filter(t => !t.settlementId && !t.isSettled && !t.deferredToNextSettlement);
   } else if (scopeFilter === 'all') {
     openingBalance = allSettlements.length > 0
       ? Number(allSettlements[0].openingBalance || 0)
@@ -949,7 +953,7 @@ function computeAccountsTreasurySettlementMetrics(scopeFilter = 'unsettled') {
   });
 
   const analysisBreakdown = Array.from(analysisMap.values()).filter(a => a.count > 0);
-  const openTxsCount = allTxs.filter(t => !t.settlementId && !t.isSettled).length;
+  const openTxsCount = allTxs.filter(t => !t.settlementId && !t.isSettled && !t.deferredToNextSettlement).length;
 
   return {
     scopeFilter,
@@ -961,6 +965,7 @@ function computeAccountsTreasurySettlementMetrics(scopeFilter = 'unsettled') {
     totalDisbursements,
     closingBalance: runBal,
     rows: rowsWithRunning,
+    deferredNextTxs,
     analysisBreakdown,
     openTxsCount
   };
@@ -1009,9 +1014,13 @@ function computePartnerCustodyMetrics(partnerKey = 'abdelmonem', scopeFilter = '
   let selectedSettlement = null;
   let scopedTxs = [];
 
+  const deferredNextTxs = sortTreasuryTxsChronological(
+    allTxs.filter(t => !t.settlementId && !t.isSettled && t.deferredToNextSettlement === true)
+  );
+
   if (scopeFilter === 'unsettled') {
     openingBalance = latestClosed ? Number(latestClosed.closingBalance || 0) : initialOpening;
-    scopedTxs = allTxs.filter(t => !t.settlementId && !t.isSettled);
+    scopedTxs = allTxs.filter(t => !t.settlementId && !t.isSettled && !t.deferredToNextSettlement);
   } else if (scopeFilter === 'all') {
     openingBalance = allSettlements.length > 0 ? Number(allSettlements[0].openingBalance || 0) : initialOpening;
     scopedTxs = allTxs;
@@ -1057,7 +1066,7 @@ function computePartnerCustodyMetrics(partnerKey = 'abdelmonem', scopeFilter = '
 
   // Live current balance across all open txs for header badge
   const liveOpenStart = latestClosed ? Number(latestClosed.closingBalance || 0) : initialOpening;
-  const liveOpenTxs = allTxs.filter(t => !t.settlementId && !t.isSettled);
+  const liveOpenTxs = allTxs.filter(t => !t.settlementId && !t.isSettled && !t.deferredToNextSettlement);
   const liveBalance = +(liveOpenStart
     + liveOpenTxs.filter(t => t.direction === 'in').reduce((s, t) => s + Number(t.amount || 0), 0)
     - liveOpenTxs.filter(t => t.direction === 'out').reduce((s, t) => s + Number(t.amount || 0), 0)).toFixed(2);
@@ -1076,7 +1085,8 @@ function computePartnerCustodyMetrics(partnerKey = 'abdelmonem', scopeFilter = '
     liveBalance,
     openTxsCount: liveOpenTxs.length,
     outTypeTotals,
-    rows
+    rows,
+    deferredNextTxs
   };
 }
 
@@ -1890,10 +1900,16 @@ function closeAccountsTreasurySettlementNow() {
 
   const openIds = new Set(m.rows.map(r => r.id));
   for (const tx of (state.accountsTreasuryTransactions || [])) {
-    if (tx && openIds.has(tx.id)) {
+    if (!tx) continue;
+    if (openIds.has(tx.id)) {
       tx.settlementId = setId;
       tx.settlementCode = setCode;
       tx.isSettled = true;
+      tx.deferredToNextSettlement = false;
+      tx.updatedAt = now;
+    } else if (!tx.settlementId && !tx.isSettled && tx.deferredToNextSettlement === true) {
+      // Promote staged entries automatically into the brand-new open settlement!
+      tx.deferredToNextSettlement = false;
       tx.updatedAt = now;
     }
   }
@@ -2722,10 +2738,16 @@ function closePartnerCustodySettlementNow(partnerKey) {
 
   const openIds = new Set(m.rows.map(r => r.id));
   for (const tx of (state.partnerCustodyTransactions || [])) {
-    if (tx && openIds.has(tx.id)) {
+    if (!tx || tx.partnerKey !== profile.key) continue;
+    if (openIds.has(tx.id)) {
       tx.settlementId = setId;
       tx.settlementCode = setCode;
       tx.isSettled = true;
+      tx.deferredToNextSettlement = false;
+      tx.updatedAt = now;
+    } else if (!tx.settlementId && !tx.isSettled && tx.deferredToNextSettlement === true) {
+      // Promote staged entries automatically into the brand-new open settlement!
+      tx.deferredToNextSettlement = false;
       tx.updatedAt = now;
     }
   }
@@ -3598,6 +3620,275 @@ function refreshActivePartnerCustodyView() {
 }
 
 // ============================================================================
+// v191: UNIVERSAL PAST SETTLEMENTS ARCHIVE VIEWER & MOVE-TO-NEXT-SETTLEMENT
+// Works across Admin Custody, Accounts Manager Treasury, and Partner Custody!
+// ============================================================================
+function openPastSettlementsArchiveModal(ledgerType = 'accounts_treasury', partnerKey = '') {
+  const isPartner = canApproveSettlementAsPartner(currentUser);
+  let title = '📚 سجل التسويات القديمة';
+  let accentColor = '#0f766e';
+  let rows = [];
+
+  if (ledgerType === 'admin_custody') {
+    title = '📚 التسويات القديمة — عهدة المدير الإداري';
+    accentColor = '#d97706';
+    const list = [...(Array.isArray(state?.adminCustodySettlements) ? state.adminCustodySettlements : [])]
+      .filter(Boolean)
+      .sort((a, b) => String(b.toDate || b.closedDate || b.closedAt || '').localeCompare(String(a.toDate || a.closedDate || a.closedAt || '')));
+    rows = list.map(st => ({
+      id: st.id,
+      code: st.code || 'STL',
+      title: st.title || st.code || 'تسوية عهدة',
+      fromDate: st.fromDate || st.closedDate || '—',
+      toDate: st.toDate || st.closedDate || '—',
+      txCount: Number(st.txCount || 0),
+      openingBalance: Number(st.carryoverInflowsEgp || 0) - Number(st.carryoverDeficitOutflowsEgp || 0),
+      totalIn: Number(st.totalInflowsEgp || 0),
+      totalOut: Number(st.totalExpensesEgp || 0),
+      closingBalance: Number(st.netBalanceEgp || 0),
+      isApproved: Boolean(st.isPartnerApproved),
+      approvedBy: st.approvedBy || '',
+      openJs: `closeSettlementSubModal(); openAdminCustodyAndTimesheetWindowModal('settlement', '', '${st.id}');`,
+      pdfJs: `closeSettlementSubModal(); printAdminCustodySettlementVoucherPdf('all', '${st.id}');`,
+      approveJs: `closeSettlementSubModal(); approveAdminCustodySettlementByPartner('${st.id}');`
+    }));
+  } else if (ledgerType === 'partner_custody') {
+    const prof = getPartnerProfileByKey(partnerKey || _partnerCustodySelectedKey || 'abdelmonem');
+    title = `📚 التسويات القديمة — عهدة ${prof.name}`;
+    accentColor = '#7c3aed';
+    const list = [...(Array.isArray(state?.partnerCustodySettlements) ? state.partnerCustodySettlements : [])]
+      .filter(s => s && s.partnerKey === prof.key)
+      .sort((a, b) => String(b.toDate || b.closedAt || '').localeCompare(String(a.toDate || a.closedAt || '')));
+    rows = list.map(st => ({
+      id: st.id,
+      code: st.code || 'PC',
+      title: st.title || st.code || 'تسوية عهدة شريك',
+      fromDate: st.fromDate || '—',
+      toDate: st.toDate || '—',
+      txCount: Number(st.txCount || 0),
+      openingBalance: Number(st.openingBalance || 0),
+      totalIn: Number(st.totalIn || 0),
+      totalOut: Number(st.totalOut || 0),
+      closingBalance: Number(st.closingBalance || 0),
+      isApproved: Boolean(st.isPartnerApproved),
+      approvedBy: st.approvedBy || '',
+      openJs: `closeSettlementSubModal(); _partnerCustodySelectedKey='${prof.key}'; _partnerCustodySettlementFilter='${st.id}'; refreshActivePartnerCustodyView();`,
+      pdfJs: `closeSettlementSubModal(); printPartnerCustodySettlementPdf('${prof.key}', '${st.id}');`,
+      approveJs: `closeSettlementSubModal(); approvePartnerCustodySettlementByPartner('${st.id}');`
+    }));
+  } else {
+    title = '📚 التسويات القديمة — خزينة مدير الحسابات';
+    accentColor = '#0f766e';
+    const list = [...(Array.isArray(state?.accountsTreasurySettlements) ? state.accountsTreasurySettlements : [])]
+      .filter(Boolean)
+      .sort((a, b) => String(b.toDate || b.closedAt || '').localeCompare(String(a.toDate || a.closedAt || '')));
+    rows = list.map(st => ({
+      id: st.id,
+      code: st.code || 'AT-SET',
+      title: st.title || st.code || 'تسوية خزينة',
+      fromDate: st.fromDate || '—',
+      toDate: st.toDate || '—',
+      txCount: Number(st.txCount || 0),
+      openingBalance: Number(st.openingBalance || 0),
+      totalIn: Number(st.totalReceipts || 0),
+      totalOut: Number(st.totalDisbursements || 0),
+      closingBalance: Number(st.closingBalance || 0),
+      isApproved: Boolean(st.isPartnerApproved),
+      approvedBy: st.approvedBy || '',
+      openJs: `closeSettlementSubModal(); _acctTreasurySettlementFilter='${st.id}'; openAccountsManagerBreakEvenWindowModal('treasury_settlement');`,
+      pdfJs: `closeSettlementSubModal(); printAccountsTreasurySettlementPdf('${st.id}');`,
+      approveJs: `closeSettlementSubModal(); approveAccountsTreasurySettlementByPartner('${st.id}');`
+    }));
+  }
+
+  const html = `
+    <div style="border-bottom:2px solid ${accentColor};padding-bottom:10px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+      <div>
+        <div style="font-weight:900;font-size:1.05rem;color:${accentColor};">${title} (${rows.length} تسوية)</div>
+        <small style="color:var(--text-muted);font-weight:700;">يعرض رقم كل تسوية والفترة (من تاريخ ⬅ إلى تاريخ) والعهدة المرحّلة والرصيد الختامي مع إمكانية الفتح أو الطباعة مباشرةً</small>
+      </div>
+      <button type="button" class="btn btn-sm btn-outline" style="font-weight:900;" onclick="closeSettlementSubModal()">✕ إغلاق</button>
+    </div>
+    ${rows.length === 0 ? `
+      <div style="text-align:center;padding:24px;color:var(--text-muted);font-weight:800;">
+        لا توجد تسويات قديمة مقفلة في هذا السجل حتى الآن.
+      </div>
+    ` : `
+      <div class="table-responsive" style="max-height:62vh;overflow-y:auto;">
+        <table style="font-size:0.82rem;">
+          <thead>
+            <tr>
+              <th>رقم التسوية</th>
+              <th>من تاريخ ⬅ إلى تاريخ</th>
+              <th>الحركات</th>
+              <th>العهدة المرحّلة</th>
+              <th>الوارد (+)</th>
+              <th>المنصرف (−)</th>
+              <th>الصافي المرحّل</th>
+              <th>الحالة</th>
+              <th>إجراءات</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.map(r => `
+              <tr>
+                <td><strong style="color:${accentColor};">${r.isApproved ? '👑🔒' : '🔒⏳'} ${r.code}</strong></td>
+                <td style="white-space:nowrap;">
+                  <strong>📅 ${r.fromDate} ⬅ ${r.toDate}</strong><br/>
+                  <small style="color:var(--text-muted);">${r.title}</small>
+                </td>
+                <td><strong>${r.txCount}</strong></td>
+                <td style="font-weight:800;color:#0369a1;">${fmtMoney(r.openingBalance)}</td>
+                <td style="color:#16a34a;font-weight:800;">${fmtMoney(r.totalIn)}</td>
+                <td style="color:#dc2626;font-weight:800;">${fmtMoney(r.totalOut)}</td>
+                <td style="font-weight:900;color:#047857;">${fmtMoney(r.closingBalance)}</td>
+                <td>${r.isApproved ? `<span class="badge badge-success">👑 معتمدة${r.approvedBy ? ` (${r.approvedBy})` : ''}</span>` : `<span class="badge" style="background:#f59e0b;color:#fff;font-weight:900;">⏳ بانتظار الاعتماد</span>`}</td>
+                <td style="white-space:nowrap;">
+                  <button type="button" class="btn btn-sm btn-primary" style="padding:3px 8px;background:${accentColor};border-color:${accentColor};font-weight:900;" onclick="${r.openJs}">👁️ فتح</button>
+                  <button type="button" class="btn btn-sm btn-outline" style="padding:3px 7px;font-weight:800;" onclick="${r.pdfJs}">🖨️ PDF</button>
+                  ${isPartner && !r.isApproved ? `<button type="button" class="btn btn-sm btn-success" style="padding:3px 7px;font-weight:900;" onclick="${r.approveJs}">👑✅ اعتماد</button>` : ''}
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `}
+  `;
+  showSettlementSubModal(html, 980);
+}
+
+function moveAccountsTreasuryTxToNextSettlement(txId) {
+  const tx = (state?.accountsTreasuryTransactions || []).find(t => t && t.id === txId);
+  if (!tx) return;
+  const isPartner = canApproveSettlementAsPartner(currentUser);
+  const canEdit = canEditAccountsTreasurySettlement(currentUser);
+  const parentSet = tx.settlementId ? (state?.accountsTreasurySettlements || []).find(s => s && s.id === tx.settlementId) : null;
+  if (parentSet?.isPartnerApproved && !isPartner) {
+    alert('⛔ هذه التسوية معتمدة من الشركاء — لا يجوز نقل بنود منها إلا بواسطة أحد الشريكين بعد فك الاعتماد.');
+    return;
+  }
+  if (!isPartner && !canEdit) return;
+
+  const now = getMonotonicIso();
+  if (!tx.settlementId && !tx.isSettled) {
+    if (!confirm(`⏭️ نقل هذا البيان إلى العهدة/التسوية التالية؟\n\n• البيان: ${tx.description}\n• المبلغ: ${fmtMoney(tx.amount)}\n\nسيُستبعد من تقفيل التسوية الحالية وسيدخل تلقائياً في التسوية الجديدة فور التقفيل.`)) return;
+    tx.deferredToNextSettlement = true;
+    tx.updatedAt = now;
+    saveState(`⏭️ نقل بيان خزينة مدير الحسابات (${tx.description} — ${fmtMoney(tx.amount)}) إلى العهدة/التسوية التالية`);
+    if (typeof showToast === 'function') showToast('⏭️ تم نقل البيان للعهدة التالية بنجاح', 'success');
+    openAccountsManagerBreakEvenWindowModal('treasury_settlement');
+    return;
+  }
+
+  const orderedSets = [...(state.accountsTreasurySettlements || [])]
+    .filter(Boolean)
+    .sort((a, b) => String(a.fromDate || a.closedAt || '').localeCompare(String(b.fromDate || b.closedAt || '')));
+  const curIdx = orderedSets.findIndex(s => s.id === tx.settlementId);
+  const nextSet = curIdx >= 0 && curIdx + 1 < orderedSets.length ? orderedSets[curIdx + 1] : null;
+  if (nextSet && nextSet.isPartnerApproved && !isPartner) {
+    alert(`⛔ التسوية التالية (${nextSet.code}) معتمدة من الشركاء ولا يمكن النقل إليها إلا بواسطة الشريك.`);
+    return;
+  }
+  const targetLabel = nextSet ? `${nextSet.code} (${nextSet.fromDate} ⬅ ${nextSet.toDate})` : 'التسوية المفتوحة الحالية (العهدة التالية)';
+  if (!confirm(`⏭️ نقل هذا البيان من (${parentSet?.code || 'التسوية المقفلة'}) إلى (${targetLabel})؟\n\n• البيان: ${tx.description}\n• المبلغ: ${fmtMoney(tx.amount)}\n\nسيتم إعادة حساب الأرصدة المرحّلة تلقائياً بدقة 100%.`)) return;
+
+  if (nextSet) {
+    tx.settlementId = nextSet.id;
+    tx.settlementCode = nextSet.code;
+    tx.isSettled = true;
+    tx.isPartnerApproved = Boolean(nextSet.isPartnerApproved);
+  } else {
+    tx.settlementId = '';
+    tx.settlementCode = '';
+    tx.isSettled = false;
+    tx.isPartnerApproved = false;
+  }
+  tx.deferredToNextSettlement = false;
+  tx.updatedAt = now;
+
+  recalculateAccountsTreasurySettlementChain();
+  saveState(`⏭️ نقل بيان خزينة مدير الحسابات (${tx.description} — ${fmtMoney(tx.amount)}) من (${parentSet?.code || 'مقفلة'}) إلى (${targetLabel}) وإعادة حساب الأرصدة المرحّلة`);
+  if (typeof showToast === 'function') showToast(`⏭️ تم نقل البيان إلى (${targetLabel}) وتحديث الرصيد المرحّل`, 'success');
+  openAccountsManagerBreakEvenWindowModal('treasury_settlement');
+}
+
+function restoreDeferredAccountsTreasuryTx(txId) {
+  const tx = (state?.accountsTreasuryTransactions || []).find(t => t && t.id === txId);
+  if (!tx) return;
+  if (!canEditAccountsTreasurySettlement(currentUser) && !canApproveSettlementAsPartner(currentUser)) return;
+  tx.deferredToNextSettlement = false;
+  tx.updatedAt = getMonotonicIso();
+  saveState(`↩️ إرجاع البيان (${tx.description} — ${fmtMoney(tx.amount)}) إلى تسوية خزينة مدير الحسابات الحالية`);
+  if (typeof showToast === 'function') showToast('↩️ تم إرجاع البيان للتسوية الحالية', 'success');
+  openAccountsManagerBreakEvenWindowModal('treasury_settlement');
+}
+
+function movePartnerCustodyTxToNextSettlement(txId) {
+  const tx = (state?.partnerCustodyTransactions || []).find(t => t && t.id === txId);
+  if (!tx) return;
+  if (!canCurrentUserModifyPartnerCustodyTx(tx)) {
+    alert('⛔ لا يجوز نقل بند داخل تسوية معتمدة من الشركاء — يرجى فك الاعتماد أولاً بصلاحية أحد الشريكين.');
+    return;
+  }
+  const isPartner = canApproveSettlementAsPartner(currentUser);
+  const now = getMonotonicIso();
+
+  if (!tx.settlementId && !tx.isSettled) {
+    if (!confirm(`⏭️ نقل هذا البيان إلى عهدة/تسوية الشريك التالية؟\n\n• البيان: ${tx.description}\n• المبلغ: ${fmtMoney(tx.amount)}\n\nسيُستبعد من تقفيل التسوية الحالية وسيدخل تلقائياً في التسوية الجديدة فور التقفيل.`)) return;
+    tx.deferredToNextSettlement = true;
+    tx.updatedAt = now;
+    saveState(`⏭️ نقل بيان عهدة ${tx.partnerName || ''} (${tx.description} — ${fmtMoney(tx.amount)}) إلى العهدة/التسوية التالية`);
+    if (typeof showToast === 'function') showToast('⏭️ تم نقل البيان للعهدة التالية بنجاح', 'success');
+    refreshActivePartnerCustodyView();
+    return;
+  }
+
+  const orderedSets = (state.partnerCustodySettlements || [])
+    .filter(s => s && s.partnerKey === tx.partnerKey)
+    .sort((a, b) => String(a.fromDate || a.closedAt || '').localeCompare(String(b.fromDate || b.closedAt || '')));
+  const curIdx = orderedSets.findIndex(s => s.id === tx.settlementId);
+  const parentSet = curIdx >= 0 ? orderedSets[curIdx] : null;
+  const nextSet = curIdx >= 0 && curIdx + 1 < orderedSets.length ? orderedSets[curIdx + 1] : null;
+  if (nextSet && nextSet.isPartnerApproved && !isPartner) {
+    alert(`⛔ التسوية التالية (${nextSet.code}) معتمدة من الشركاء.`);
+    return;
+  }
+  const targetLabel = nextSet ? `${nextSet.code} (${nextSet.fromDate} ⬅ ${nextSet.toDate})` : 'التسوية المفتوحة الحالية (العهدة التالية)';
+  if (!confirm(`⏭️ نقل هذا البيان من (${parentSet?.code || 'التسوية المقفلة'}) إلى (${targetLabel})؟\n\n• البيان: ${tx.description}\n• المبلغ: ${fmtMoney(tx.amount)}\n\nسيتم إعادة حساب العهدة المرحّلة تلقائياً بدقة 100%.`)) return;
+
+  if (nextSet) {
+    tx.settlementId = nextSet.id;
+    tx.settlementCode = nextSet.code;
+    tx.isSettled = true;
+    tx.isPartnerApproved = Boolean(nextSet.isPartnerApproved);
+  } else {
+    tx.settlementId = '';
+    tx.settlementCode = '';
+    tx.isSettled = false;
+    tx.isPartnerApproved = false;
+  }
+  tx.deferredToNextSettlement = false;
+  tx.updatedAt = now;
+
+  recalculatePartnerCustodySettlementChain(tx.partnerKey);
+  saveState(`⏭️ نقل بيان عهدة ${tx.partnerName || ''} (${tx.description} — ${fmtMoney(tx.amount)}) من (${parentSet?.code || 'مقفلة'}) إلى (${targetLabel}) وإعادة حساب الأرصدة المرحّلة`);
+  if (typeof showToast === 'function') showToast(`⏭️ تم نقل البيان إلى (${targetLabel}) وتحديث العهدة المرحّلة`, 'success');
+  refreshActivePartnerCustodyView();
+}
+
+function restoreDeferredPartnerCustodyTx(txId) {
+  const tx = (state?.partnerCustodyTransactions || []).find(t => t && t.id === txId);
+  if (!tx) return;
+  if (!canEditOpenPartnerCustody(currentUser) && !canApproveSettlementAsPartner(currentUser)) return;
+  tx.deferredToNextSettlement = false;
+  tx.updatedAt = getMonotonicIso();
+  saveState(`↩️ إرجاع بيان عهدة ${tx.partnerName || ''} (${tx.description} — ${fmtMoney(tx.amount)}) إلى التسوية الحالية`);
+  if (typeof showToast === 'function') showToast('↩️ تم إرجاع البيان للتسوية الحالية', 'success');
+  refreshActivePartnerCustodyView();
+}
+
+// ============================================================================
 // UI RENDERER 1: ACCOUNTS MANAGER CASH TREASURY SETTLEMENT TAB
 // ============================================================================
 function renderAccountsTreasurySettlementTabHtml() {
@@ -3632,6 +3923,9 @@ function renderAccountsTreasurySettlementTabHtml() {
           </small>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <button type="button" class="btn btn-sm" style="background:#0369a1;color:#fff;font-weight:900;" onclick="openPastSettlementsArchiveModal('accounts_treasury')">
+            📚 اطلاع على تسويات قديمة (${m.allSettlements.length})
+          </button>
           ${canEdit ? `
             <button type="button" class="btn btn-sm btn-success" style="background:#059669;border-color:#059669;font-weight:900;" onclick="openStartNewTreasurySettlementModal()">
               ➕ بدء تسوية جديدة
@@ -3910,8 +4204,13 @@ function renderAccountsTreasurySettlementTabHtml() {
                   <td><span class="badge" style="background:#e2e8f0;color:#0f172a;font-weight:900;">${r.voucherNo || 'بدون'}</span></td>
                   <td><span class="badge" style="background:${aMeta.color};color:#fff;font-weight:800;">${aMeta.label}</span></td>
                   ${(canEdit || isPartner) ? `
-                    <td>
-                      ${canDelRow ? `<button type="button" class="btn btn-sm btn-danger" style="padding:2px 6px;" onclick="deleteAccountsTreasuryTx('${r.id}')" title="حذف السطر">🗑️</button>` : `<span style="font-size:0.7rem;color:var(--text-muted);">🔒 معتمد</span>`}
+                    <td style="white-space:nowrap;">
+                      ${canDelRow ? `
+                        <div style="display:inline-flex;gap:4px;align-items:center;">
+                          <button type="button" class="btn btn-sm btn-outline" style="padding:2px 6px;border-color:#d97706;color:#b45309;font-weight:900;" onclick="moveAccountsTreasuryTxToNextSettlement('${r.id}')" title="نقل هذا البيان إلى العهدة/التسوية التالية">⏭️</button>
+                          <button type="button" class="btn btn-sm btn-danger" style="padding:2px 6px;" onclick="deleteAccountsTreasuryTx('${r.id}')" title="حذف السطر">🗑️</button>
+                        </div>
+                      ` : `<span style="font-size:0.7rem;color:var(--text-muted);">🔒 معتمد</span>`}
                     </td>
                   ` : ''}
                 </tr>
@@ -3929,6 +4228,30 @@ function renderAccountsTreasurySettlementTabHtml() {
           </tfoot>
         </table>
       </div>
+
+      ${_acctTreasurySettlementFilter === 'unsettled' && (m.deferredNextTxs || []).length > 0 ? `
+        <div style="margin-top:10px;background:rgba(245,158,11,0.1);border:1.5px dashed #d97706;border-radius:10px;padding:10px 12px;">
+          <div style="font-weight:900;color:#92400e;font-size:0.86rem;margin-bottom:6px;">
+            ⏭️ بنود منقولة/مؤجّلة للعهدة التالية (${m.deferredNextTxs.length} بند) — لن تدخل في تقفيل التسوية الحالية وستنتقل تلقائياً للعهدة الجديدة فور التقفيل:
+          </div>
+          <div class="table-responsive">
+            <table style="font-size:0.78rem;">
+              <thead><tr><th>التاريخ</th><th>البيان</th><th>الاتجاه</th><th>المبلغ</th>${(canEdit || isPartner) ? '<th>إجراء</th>' : ''}</tr></thead>
+              <tbody>
+                ${m.deferredNextTxs.map(d => `
+                  <tr>
+                    <td><strong>${d.date || '—'}</strong></td>
+                    <td><strong>${d.description}</strong></td>
+                    <td><span class="badge ${d.direction === 'in' ? 'badge-success' : 'badge-danger'}">${d.direction === 'in' ? 'استلام (+)' : 'صرف (−)'}</span></td>
+                    <td style="font-weight:900;">${fmtMoney(d.amount)}</td>
+                    ${(canEdit || isPartner) ? `<td><button type="button" class="btn btn-sm btn-outline" style="padding:2px 7px;border-color:#0f766e;color:#0f766e;font-weight:800;" onclick="restoreDeferredAccountsTreasuryTx('${d.id}')">↩️ إرجاع للعهدة الحالية</button></td>` : ''}
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ` : ''}
 
       <!-- 9-Category Analysis Summary -->
       ${m.analysisBreakdown.length > 0 ? `
@@ -4171,6 +4494,9 @@ function renderPartnerCustodyTabHtml() {
           </small>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm" style="background:#0369a1;color:#fff;font-weight:900;" onclick="openPastSettlementsArchiveModal('partner_custody', '${m.profile.key}')">
+            📚 اطلاع على تسويات قديمة (${m.allSettlements.length})
+          </button>
           ${canSetPartnerCustodyOpening(m.profile.key, currentUser) ? `
             <button type="button" class="btn btn-sm" style="background:#5b21b6;color:#fff;font-weight:900;" onclick="openPartnerSetCustodyOpeningModal('${m.profile.key}', false)">
               🏁 ضبط العهدة الافتتاحية
@@ -4417,6 +4743,7 @@ function renderPartnerCustodyTabHtml() {
                     <td style="white-space:nowrap;">
                       ${canModifyRow ? `
                         <div style="display:inline-flex;gap:4px;align-items:center;">
+                          <button type="button" class="btn btn-sm btn-outline" style="padding:2px 6px;border-color:#d97706;color:#b45309;font-weight:900;" title="نقل هذا البيان إلى العهدة/التسوية التالية" onclick="movePartnerCustodyTxToNextSettlement('${r.id}')">⏭️</button>
                           <button type="button" class="btn btn-sm btn-outline" style="padding:2px 6px;border-color:#0284c7;color:#0369a1;font-weight:900;" title="تعديل البند بالكامل (التاريخ / الاتجاه / البنك / المبلغ / البيان)" onclick="openEditPartnerCustodyTxModal('${r.id}')">✏️</button>
                           <button type="button" class="btn btn-sm btn-danger" style="padding:2px 6px;" title="حذف البند وعكس أثره" onclick="deletePartnerCustodyTx('${r.id}')">🗑️</button>
                         </div>
@@ -4438,6 +4765,30 @@ function renderPartnerCustodyTabHtml() {
           </tfoot>
         </table>
       </div>
+
+      ${_partnerCustodySettlementFilter === 'unsettled' && (m.deferredNextTxs || []).length > 0 ? `
+        <div style="margin-top:10px;background:rgba(245,158,11,0.1);border:1.5px dashed #d97706;border-radius:10px;padding:10px 12px;">
+          <div style="font-weight:900;color:#92400e;font-size:0.86rem;margin-bottom:6px;">
+            ⏭️ بنود منقولة/مؤجّلة لعهدة ${m.profile.name} التالية (${m.deferredNextTxs.length} بند) — لن تدخل في تقفيل التسوية الحالية وستدخل تلقائياً في التسوية الجديدة فور التقفيل:
+          </div>
+          <div class="table-responsive">
+            <table style="font-size:0.78rem;">
+              <thead><tr><th>التاريخ</th><th>البيان</th><th>الاتجاه</th><th>المبلغ</th>${(canEdit || isPartner) ? '<th>إجراء</th>' : ''}</tr></thead>
+              <tbody>
+                ${m.deferredNextTxs.map(d => `
+                  <tr>
+                    <td><strong>${d.date || '—'}</strong></td>
+                    <td><strong>${d.description}</strong></td>
+                    <td><span class="badge ${d.direction === 'in' ? 'badge-info' : 'badge-warning'}">${d.direction === 'in' ? 'وارد (+)' : 'منصرف (−)'}</span></td>
+                    <td style="font-weight:900;">${fmtMoney(d.amount)}</td>
+                    ${(canEdit || isPartner) ? `<td><button type="button" class="btn btn-sm btn-outline" style="padding:2px 7px;border-color:#7c3aed;color:#5b21b6;font-weight:800;" onclick="restoreDeferredPartnerCustodyTx('${d.id}')">↩️ إرجاع للعهدة الحالية</button></td>` : ''}
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ` : ''}
 
       <!-- Organized Archive Table for Partner Custody Closed Settlements -->
       ${m.allSettlements.length > 0 ? `
