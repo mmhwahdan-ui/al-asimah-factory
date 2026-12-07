@@ -23539,7 +23539,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=188', window.location.href);
+  const urlObj = new URL('./print.html?v=189', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '170');
   if (landscape) urlObj.searchParams.set('l', '1');
@@ -39276,8 +39276,9 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                       <td style="color:#5b21b6;font-weight:800;">${w.paidFromAdminCustody > 0 ? `−${fmtMoney(w.paidFromAdminCustody)}` : '—'}</td>
                       ${canEarlySettle ? `
                         <td style="background:#f0fdf4;white-space:nowrap;">
-                          <strong style="color:#047857;font-size:0.95rem;">${fmtMoney(w.earlySettlementNetPayable ?? w.netPayableFromTimesheetOnly ?? 0)}</strong>
-                          <button type="button" class="btn btn-sm" style="background:#059669;color:#fff;padding:1px 6px;font-size:0.7rem;font-weight:900;margin-right:4px;" onclick="openWorkerEarlySettlementModal('${w.workerId}', '${_adminCustodySelectedMonth}')">👁️ كشف / طباعة</button>
+                          <strong style="color:#047857;font-size:0.95rem;">${fmtMoney(w.netPayableFromTimesheetOnly || 0)}</strong>
+                          <button type="button" class="btn btn-sm" style="background:#059669;color:#fff;padding:1px 6px;font-size:0.7rem;font-weight:900;margin-right:4px;" onclick="openWorkerEarlySettlementModal('${w.workerId}', '${_adminCustodySelectedMonth}', false)">👁️ كشف</button>
+                          <button type="button" class="btn btn-sm" style="background:#d97706;color:#fff;padding:1px 6px;font-size:0.7rem;font-weight:900;margin-right:2px;" onclick="openWorkerEarlySettlementModal('${w.workerId}', '${_adminCustodySelectedMonth}', true)" title="فتح حساب تصفية العامل مع إلغاء أيام الإجازات المدفوعة والجمع واحتساب الإضافي فقط">⚖️ تصفية</button>
                         </td>
                       ` : ''}
                       <td><strong style="color:#16a34a;font-size:0.95rem;">${fmtMoney(w.netPayableByAccounts)}</strong></td>
@@ -41017,12 +41018,12 @@ function printWorkersMonthlyPayrollSheetPdf(monthStr = '') {
       <td>${(w.totalAbsencePenaltyDeduction + w.totalManualDeductions) > 0 ? `−${fmtMoney(w.totalAbsencePenaltyDeduction + w.totalManualDeductions)}` : '—'}</td>
       <td>${w.insuranceAmount > 0 ? `−${fmtMoney(w.insuranceAmount)}` : '—'}</td>
       <td>${w.paidFromAdminCustody > 0 ? `−${fmtMoney(w.paidFromAdminCustody)}` : '—'}</td>
-      ${showEarlyCol ? `<td style="font-weight:900;color:#047857;background:#f0fdf4;">${fmtMoney(w.earlySettlementNetPayable ?? w.netPayableFromTimesheetOnly ?? 0)}</td>` : ''}
+      ${showEarlyCol ? `<td style="font-weight:900;color:#047857;background:#f0fdf4;">${fmtMoney(w.netPayableFromTimesheetOnly || 0)}</td>` : ''}
       <td style="font-weight:900;color:#15803d;">${fmtMoney(w.netPayableByAccounts)}</td>
     </tr>
   `).join('');
 
-  const totalEarlyToDate = +activeOrWorked.reduce((s, w) => s + Number(w.earlySettlementNetPayable ?? w.netPayableFromTimesheetOnly ?? 0), 0).toFixed(2);
+  const totalEarlyToDate = +activeOrWorked.reduce((s, w) => s + Number(w.netPayableFromTimesheetOnly || 0), 0).toFixed(2);
 
   triggerOfficialReportPdf(
     `👷💵 كشف رواتب ومستحقات العمالة الشهري والفعلية حتى اليوم — شهر (${mStr})`,
@@ -41054,16 +41055,72 @@ function printWorkersMonthlyPayrollSheetPdf(monthStr = '') {
 }
 
 // ============================================================================
-// WORKER EARLY-SETTLEMENT / TO-DATE ACTUAL ENTITLEMENTS STATEMENT (v176)
+// WORKER EARLY-SETTLEMENT / TO-DATE ACTUAL ENTITLEMENTS STATEMENT (v176 / v189)
 // Visible strictly to Accountant + Accounts Manager + Partners (عبد المنعم / وهدان)
+// Default: paid holidays & Fridays ARE included. Clicking "⚖️ تصفية" enables
+// settlement mode (cancels paid holidays & Fridays, keeping overtime only),
+// with full per-day add/cancel controls for every holiday & Friday!
 // ============================================================================
-function computeWorkerEarlySettlementStatement(workerId, monthStr = '') {
+let _workerSettlementUiState = {};
+
+function getWorkerSettlementUiStateKey(workerId, monthStr = '') {
+  const mStr = (monthStr && monthStr !== 'all' && /^\d{4}-\d{2}$/.test(monthStr))
+    ? monthStr
+    : getCurrentYearMonthStr();
+  return `${String(workerId || '')}__${mStr}`;
+}
+
+function getWorkerSettlementUiConfig(workerId, monthStr = '') {
+  const key = getWorkerSettlementUiStateKey(workerId, monthStr);
+  if (!_workerSettlementUiState[key]) {
+    _workerSettlementUiState[key] = { isSettlementMode: false, dayOverrides: {} };
+  }
+  return _workerSettlementUiState[key];
+}
+
+function toggleWorkerSettlementMode(workerId, monthStr, enableSettlementMode) {
+  const key = getWorkerSettlementUiStateKey(workerId, monthStr);
+  _workerSettlementUiState[key] = {
+    isSettlementMode: Boolean(enableSettlementMode),
+    dayOverrides: {}
+  };
+  openWorkerEarlySettlementModal(workerId, monthStr);
+}
+
+function toggleWorkerSettlementDayPaidOff(workerId, monthStr, dateStr, action) {
+  const cfg = getWorkerSettlementUiConfig(workerId, monthStr);
+  cfg.dayOverrides = cfg.dayOverrides || {};
+  if (action === 'include' || action === 'exclude') {
+    cfg.dayOverrides[String(dateStr || '')] = action;
+  } else {
+    delete cfg.dayOverrides[String(dateStr || '')];
+  }
+  openWorkerEarlySettlementModal(workerId, monthStr);
+}
+
+function setAllWorkerSettlementHolidays(workerId, monthStr, includeAll) {
+  const key = getWorkerSettlementUiStateKey(workerId, monthStr);
+  _workerSettlementUiState[key] = {
+    isSettlementMode: !includeAll,
+    dayOverrides: {}
+  };
+  openWorkerEarlySettlementModal(workerId, monthStr);
+}
+
+function computeWorkerEarlySettlementStatement(workerId, monthStr = '', opts = null) {
   ensureDefaultWorkersAndManagementRosterSeeded();
   const mStr = (monthStr && monthStr !== 'all' && /^\d{4}-\d{2}$/.test(monthStr))
     ? monthStr
     : getCurrentYearMonthStr();
   const workers = Array.isArray(state?.workerRoster) ? state.workerRoster : [];
   const wObj = workers.find(w => w && (w.id === workerId || (w.code && String(w.code).toUpperCase() === String(workerId || '').toUpperCase())));
+  const resolvedWorkerId = wObj?.id || workerId;
+
+  const uiCfg = opts && typeof opts === 'object'
+    ? { isSettlementMode: Boolean(opts.isSettlementMode), dayOverrides: opts.dayOverrides || {} }
+    : getWorkerSettlementUiConfig(resolvedWorkerId, mStr);
+  const isSettlementMode = Boolean(uiCfg.isSettlementMode);
+  const dayOverrides = uiCfg.dayOverrides || {};
 
   const m = computeAdminCustodyAndTimesheetMetrics(mStr);
   const wSum = (m.workerSummaries || []).find(w => w && (w.workerId === workerId || (wObj && w.workerId === wObj.id) || (wObj?.code && w.workerCode && String(w.workerCode).toUpperCase() === String(wObj.code).toUpperCase())));
@@ -41098,44 +41155,57 @@ function computeWorkerEarlySettlementStatement(workerId, monthStr = '') {
       const isAbsent = status === 'absent';
       const isLeave = status === 'paid_leave';
       const isFriday = typeof isFridayDate === 'function' ? isFridayDate(ts.date) : false;
-      // v187: Early-Settlement Rule — cancel base daily wages on paid_leave & Fridays; keep overtime ONLY if worked!
-      const isPaidOffDay = !isAbsent && (isLeave || isFriday);
+      // v189: Paid holidays & Fridays are INCLUDED by default; excluded ONLY when Settlement Mode is active or manually excluded per day!
+      const isPaidOffCandidate = !isAbsent && (isLeave || isFriday);
+      const overrideVal = dayOverrides[String(ts.date || '')];
+      const isPaidOffExcluded = isPaidOffCandidate && (
+        overrideVal === 'exclude' ? true :
+        overrideVal === 'include' ? false :
+        isSettlementMode
+      );
+
       const rawOtHrs = Number(ts.overtimeHours || 0);
       const rawOtAmt = Number(ts.overtimeAmount || 0);
       const rawDayWage = Number(ts.dailyWageAmount || 0);
-      const otHrs = isPaidOffDay
+      const otHrs = isPaidOffCandidate
         ? (rawOtHrs > 0 ? rawOtHrs : (isLeave && Number(ts.totalWorkedHours || 0) > 0 ? Number(ts.totalWorkedHours) : 0))
         : rawOtHrs;
-      const otAmt = isPaidOffDay
+      const otAmt = isPaidOffCandidate
         ? (rawOtAmt > 0 ? rawOtAmt : (otHrs > 0 ? +(otHrs * hourlyRate).toFixed(2) : 0))
         : rawOtAmt;
-      const excludedDayWage = isPaidOffDay ? rawDayWage : 0;
-      const dayWage = isPaidOffDay ? 0 : rawDayWage;
+      const excludedDayWage = isPaidOffExcluded ? rawDayWage : 0;
+      const dayWage = isPaidOffExcluded ? 0 : rawDayWage;
       const workedHrs = isAbsent
         ? 0
-        : isPaidOffDay
+        : isPaidOffExcluded
           ? otHrs
           : Number(ts.totalWorkedHours || (Number(ts.daysCount ?? 1) * 8) || 0);
-      const shortHrs = isPaidOffDay ? 0 : Number(ts.shortageHours || 0);
+      const shortHrs = isPaidOffExcluded ? 0 : Number(ts.shortageHours || 0);
       const bonusAmt = Number(ts.bonusAmount || 0);
-      const shortDed = isPaidOffDay ? 0 : Number(ts.shortageDeductionAmount || 0);
+      const shortDed = isPaidOffExcluded ? 0 : Number(ts.shortageDeductionAmount || 0);
       const absPenDed = Number(ts.absenceAndPenaltyDeductionAmount || 0);
       const advanceDed = Number(ts.manualCashDeduction !== undefined ? ts.manualCashDeduction : (ts.deductionAmount && !shortDed && !absPenDed ? ts.deductionAmount : 0));
       const paidCustody = ts.paidFromCustody ? Number(ts.paidCustodyAmount !== undefined ? ts.paidCustodyAmount : otAmt) : 0;
       const netDay = +(dayWage + otAmt + bonusAmt - absPenDed - advanceDed - paidCustody).toFixed(2);
       const statusLabel = isAbsent
         ? '❌ غياب'
-        : isPaidOffDay
+        : isPaidOffExcluded
           ? (otHrs > 0
             ? (isFriday ? '⭐ جمعة (إضافي فقط)' : '🏖️ إجازة (إضافي فقط)')
             : (isFriday ? '🚫 جمعة (ملغاة بالتصفية)' : '🚫 إجازة (ملغاة بالتصفية)'))
-          : '✅ حضور';
+          : isLeave
+            ? '🏖️ إجازة مدفوعة'
+            : isFriday
+              ? (otHrs > 0 ? '⭐ جمعة (مدفوعة + إضافي)' : '⭐ جمعة (إجازة مدفوعة)')
+              : '✅ حضور';
       return {
         id: ts.id || '',
         date: ts.date,
         dayName: typeof getArabicDayNameFromDate === 'function' ? getArabicDayNameFromDate(ts.date) : '',
         isFriday,
-        isPaidOffDay,
+        isPaidOffCandidate,
+        isPaidOffDay: isPaidOffExcluded,
+        rawDayWage: +rawDayWage.toFixed(2),
         excludedDayWage: +excludedDayWage.toFixed(2),
         status,
         statusLabel,
@@ -41158,6 +41228,8 @@ function computeWorkerEarlySettlementStatement(workerId, monthStr = '') {
   let daysWorked = 0;
   let absentDays = 0;
   let paidLeaveDays = 0;
+  let totalPaidOffCandidates = 0;
+  let includedPaidOffDays = 0;
   let excludedPaidOffDays = 0;
   let excludedPaidOffOvertimeDays = 0;
   let excludedPaidOffWages = 0;
@@ -41173,6 +41245,7 @@ function computeWorkerEarlySettlementStatement(workerId, monthStr = '') {
   let paidFromAdminCustody = 0;
 
   for (const r of dayRows) {
+    if (r.isPaidOffCandidate) totalPaidOffCandidates += 1;
     if (r.status === 'absent') {
       absentDays += 1 + r.penaltyDays;
     } else if (r.isPaidOffDay) {
@@ -41182,6 +41255,8 @@ function computeWorkerEarlySettlementStatement(workerId, monthStr = '') {
       if (r.otHrs > 0 || r.otAmt > 0) excludedPaidOffOvertimeDays += 1;
       if (r.penaltyDays > 0) absentDays += r.penaltyDays;
     } else {
+      if (r.status === 'paid_leave') paidLeaveDays += 1;
+      if (r.isPaidOffCandidate) includedPaidOffDays += 1;
       daysWorked += 1;
       if (r.penaltyDays > 0) absentDays += r.penaltyDays;
     }
@@ -41245,6 +41320,9 @@ function computeWorkerEarlySettlementStatement(workerId, monthStr = '') {
     daysWorked: +daysWorked.toFixed(2),
     absentDays: +absentDays.toFixed(2),
     paidLeaveDays: +paidLeaveDays.toFixed(2),
+    isSettlementMode,
+    totalPaidOffCandidates,
+    includedPaidOffDays,
     excludedPaidOffDays: +excludedPaidOffDays.toFixed(2),
     excludedPaidOffOvertimeDays: +excludedPaidOffOvertimeDays.toFixed(2),
     excludedPaidOffWages: +excludedPaidOffWages.toFixed(2),
@@ -41272,16 +41350,29 @@ function closeWorkerEarlySettlementModal() {
   if (el) el.remove();
 }
 
-function openWorkerEarlySettlementModal(workerId, monthStr = '') {
+function openWorkerEarlySettlementModal(workerId, monthStr = '', forceSettlementMode = null) {
   if (!canViewWorkerEarlySettlementDetails(currentUser)) {
     alert('⛔ عفواً، كشف مستحقات وتصفية العامل متاح للمحاسب ومدير الحسابات والشركاء فقط.');
     return;
   }
-  const st = computeWorkerEarlySettlementStatement(workerId, monthStr);
+  const mStr = (monthStr && monthStr !== 'all' && /^\d{4}-\d{2}$/.test(monthStr))
+    ? monthStr
+    : getCurrentYearMonthStr();
+  if (typeof forceSettlementMode === 'boolean') {
+    const resolvedW = (state?.workerRoster || []).find(w => w && (w.id === workerId || (w.code && String(w.code).toUpperCase() === String(workerId || '').toUpperCase())));
+    const key = getWorkerSettlementUiStateKey(resolvedW?.id || workerId, mStr);
+    _workerSettlementUiState[key] = {
+      isSettlementMode: forceSettlementMode,
+      dayOverrides: {}
+    };
+  }
+  const st = computeWorkerEarlySettlementStatement(workerId, mStr);
   closeWorkerEarlySettlementModal();
 
   const safePhone = String(st.phone || '').replace(/'/g, '');
   const safeName = String(st.workerName || '').replace(/'/g, '');
+  const anyExcluded = st.excludedPaidOffDays > 0;
+  const isSettleActive = st.isSettlementMode || anyExcluded;
 
   const overlay = document.createElement('div');
   overlay.id = 'worker-early-settlement-overlay';
@@ -41292,11 +41383,11 @@ function openWorkerEarlySettlementModal(workerId, monthStr = '') {
   };
 
   overlay.innerHTML = `
-    <div class="modal-box" style="max-width:980px;max-height:92vh;overflow-y:auto;">
-      <div class="card-header" style="border-bottom:2px solid #059669;padding-bottom:10px;margin-bottom:12px;">
+    <div class="modal-box" style="max-width:1020px;max-height:92vh;overflow-y:auto;">
+      <div class="card-header" style="border-bottom:2px solid ${isSettleActive ? '#d97706' : '#059669'};padding-bottom:10px;margin-bottom:12px;">
         <div>
-          <div class="card-title" style="color:#065f46;font-size:1.08rem;">
-            👷💰 كشف مستحقات وتصفية العامل حتى تاريخ اليوم: ${st.workerName} <span class="badge" style="background:#0284c7;color:#fff;font-size:0.78rem;">${st.workerCode}</span>
+          <div class="card-title" style="color:${isSettleActive ? '#92400e' : '#065f46'};font-size:1.08rem;">
+            ${isSettleActive ? '⚖️💰 حساب تصفية ومخالصة العامل:' : '👷💰 كشف مستحقات العامل حتى تاريخ اليوم:'} ${st.workerName} <span class="badge" style="background:#0284c7;color:#fff;font-size:0.78rem;">${st.workerCode}</span>
           </div>
           <small style="color:var(--text-muted);font-weight:800;">
             الوظيفة: <strong>${st.jobTitle}</strong> | الراتب الشهري: <strong>${fmtMoney(st.totalSalary)}</strong> | اليومية: <strong>${fmtMoney(st.dailyRate)}</strong> | ساعة الإضافي: <strong>${fmtMoney(st.hourlyRate)}</strong>${st.phone ? ` | 📞 ${st.phone}` : ''}
@@ -41308,17 +41399,51 @@ function openWorkerEarlySettlementModal(workerId, monthStr = '') {
         </div>
       </div>
 
+      <!-- Explicit Settlement Mode Toggle & Holiday Control Bar -->
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;background:${isSettleActive ? 'rgba(217,119,6,0.12)' : 'rgba(2,132,199,0.08)'};border:2px solid ${isSettleActive ? '#d97706' : '#0284c7'};border-radius:10px;padding:10px 14px;margin-bottom:10px;">
+        <div style="flex:1;min-width:240px;">
+          <div style="font-weight:900;font-size:0.9rem;color:${isSettleActive ? '#92400e' : '#0369a1'};">
+            ${st.isSettlementMode
+              ? '⚖️ وضع تصفية العامل مُفعّل (تُلغى أيام الإجازات المدفوعة والجمع — ويُحسب الإضافي فقط إن وُجد)'
+              : anyExcluded
+                ? '⚖️ تعديل مخصص لأيام الإجازات (بعض الإجازات ملغاة يدوياً من الجدول أدناه)'
+                : '📋 الوضع العادي: أيام الإجازات المدفوعة والجمع محتسبة بالكامل'}
+          </div>
+          <small style="color:var(--text-main);font-weight:700;">
+            ${st.totalPaidOffCandidates > 0
+              ? `إجمالي أيام الإجازات والجمع بالشهر: <strong>${st.totalPaidOffCandidates}</strong> يوم (محتسب: <strong style="color:#15803d;">${st.includedPaidOffDays}</strong> | ملغي بالتصفية: <strong style="color:#b45309;">${st.excludedPaidOffDays}</strong>${st.excludedPaidOffWages > 0 ? ` بقيمة ${fmtMoney(st.excludedPaidOffWages)}` : ''}) — ويمكنك إضافة أو إلغاء أي يوم إجازة فردياً من الجدول أدناه.`
+              : 'لا توجد أيام جمع أو إجازات مدفوعة مسجلة لهذا العامل خلال هذا الشهر.'}
+          </small>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          ${!st.isSettlementMode ? `
+            <button type="button" class="btn btn-sm" style="background:#d97706;color:#fff;font-weight:900;padding:6px 12px;" onclick="toggleWorkerSettlementMode('${st.workerId}', '${st.monthStr}', true)">
+              ⚖️ تصفية العامل (إلغاء الإجازات والجمع)
+            </button>
+          ` : `
+            <button type="button" class="btn btn-sm" style="background:#059669;color:#fff;font-weight:900;padding:6px 12px;" onclick="toggleWorkerSettlementMode('${st.workerId}', '${st.monthStr}', false)">
+              ↩️ إلغاء التصفية (احتساب كل الإجازات)
+            </button>
+          `}
+          ${st.totalPaidOffCandidates > 0 && st.excludedPaidOffDays > 0 && st.includedPaidOffDays > 0 ? `
+            <button type="button" class="btn btn-sm btn-outline" style="font-weight:900;color:#15803d;border-color:#15803d;" onclick="setAllWorkerSettlementHolidays('${st.workerId}', '${st.monthStr}', true)">
+              ✅ إضافة كل الإجازات
+            </button>
+            <button type="button" class="btn btn-sm btn-outline" style="font-weight:900;color:#b45309;border-color:#b45309;" onclick="setAllWorkerSettlementHolidays('${st.workerId}', '${st.monthStr}', false)">
+              🚫 إلغاء كل الإجازات
+            </button>
+          ` : ''}
+        </div>
+      </div>
+
       <!-- Action Buttons: Print A4 Clearance PDF + WhatsApp Image + WhatsApp PDF -->
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;background:rgba(5,150,105,0.08);border:1.5px solid #059669;border-radius:10px;padding:9px 12px;margin-bottom:10px;">
         <div style="font-weight:900;color:#065f46;font-size:0.86rem;">
           📅 الفترة المحسوبة فعلياً: من <strong>${st.periodStart}</strong> حتى <strong>${st.periodEnd}</strong> (${st.dayRows.length} يوم مسجل بالتايم شيت)
-          <div style="font-size:0.76rem;color:#92400e;margin-top:3px;">
-            ⚖️ قاعدة التصفية: تُلغى أيام الإجازات المدفوعة والجمع تلقائياً (وفي حال وجود عمل خلالها يُحسب الإضافي فقط)${st.excludedPaidOffDays > 0 ? ` — تم إلغاء أجر (${st.excludedPaidOffDays}) يوم إجازة/جمعة بقيمة (${fmtMoney(st.excludedPaidOffWages)})` : ''}.
-          </div>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           <button type="button" class="btn btn-sm btn-primary" style="background:#059669;border-color:#059669;font-weight:900;" onclick="printWorkerEarlySettlementPdf('${st.workerId}', '${st.monthStr}')">
-            🖨️ طباعة كشف ومخالصة العامل PDF
+            🖨️ ${isSettleActive ? 'طباعة كشف ومخالصة التصفية PDF' : 'طباعة كشف مستحقات العامل PDF'}
           </button>
           <button type="button" class="btn btn-sm" style="background:#0284c7;color:#fff;font-weight:900;" onclick="sendReportViaWhatsAppImage(() => printWorkerEarlySettlementPdf('${st.workerId}', '${st.monthStr}'), '${safePhone}', '${safeName}')">
             🖼️ واتساب صورة
@@ -41397,7 +41522,14 @@ function openWorkerEarlySettlementModal(workerId, monthStr = '') {
                 <td>${i + 1}</td>
                 <td><strong>${r.date}</strong></td>
                 <td>${r.dayName}${r.isFriday ? ' ⭐' : ''}</td>
-                <td><strong>${r.statusLabel}</strong></td>
+                <td>
+                  <strong>${r.statusLabel}</strong>
+                  ${r.isPaidOffCandidate ? (
+                    r.isPaidOffDay
+                      ? `<div style="margin-top:3px;"><button type="button" class="btn btn-sm" style="background:#16a34a;color:#fff;padding:1px 6px;font-size:0.68rem;font-weight:900;" onclick="toggleWorkerSettlementDayPaidOff('${st.workerId}', '${st.monthStr}', '${r.date}', 'include')">➕ إضافة الإجازة</button></div>`
+                      : `<div style="margin-top:3px;"><button type="button" class="btn btn-sm" style="background:#d97706;color:#fff;padding:1px 6px;font-size:0.68rem;font-weight:900;" onclick="toggleWorkerSettlementDayPaidOff('${st.workerId}', '${st.monthStr}', '${r.date}', 'exclude')">🚫 إلغاء اليوم</button></div>`
+                  ) : ''}
+                </td>
                 <td><strong>${fmtNum(r.workedHrs, 1)} س</strong></td>
                 <td>
                   ${r.otHrs > 0 ? `<span style="color:#0284c7;font-weight:900;">+${fmtNum(r.otHrs, 1)} س إضافي</span>` : ''}
@@ -41501,7 +41633,9 @@ function printWorkerEarlySettlementPdf(workerId, monthStr = '') {
       <!-- Financial Settlement Summary Box -->
       <div style="border:2px solid #065f46;border-radius:8px;padding:6px 8px;margin-bottom:8px;background:#f0fdf4;box-sizing:border-box;width:100%;">
         <h3 style="margin:0 0 5px 0;color:#065f46;text-align:center;font-size:12px;border-bottom:1.5px solid #86efac;padding-bottom:4px;">
-          ⚖️ ملخص تصفية مستحقات العامل الفعلية (تُلغى أيام الإجازات والجمع ويُحسب الإضافي فقط إن وُجد)
+          ${st.isSettlementMode || st.excludedPaidOffDays > 0
+            ? '⚖️ ملخص تصفية مستحقات العامل (مع إلغاء أيام الإجازات/الجمع واحتساب الإضافي فقط إن وُجد)'
+            : '📋 ملخص مستحقات العامل الفعلية حتى تاريخ اليوم (شامل أيام الإجازات المدفوعة والجمع)'}
         </h3>
         <table class="pdf-report-table" style="width:100%;table-layout:fixed;margin-bottom:2px;font-size:10px;">
           <thead>
@@ -42539,8 +42673,9 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
                           <td style="color:#5b21b6;font-weight:800;">${w.paidFromAdminCustody > 0 ? `−${fmtMoney(w.paidFromAdminCustody)}` : '—'}</td>
                           ${canEarlySettle ? `
                             <td style="background:#f0fdf4;white-space:nowrap;">
-                              <strong style="color:#047857;font-size:0.95rem;">${fmtMoney(w.earlySettlementNetPayable ?? w.netPayableFromTimesheetOnly ?? 0)}</strong>
-                              <button type="button" class="btn btn-sm" style="background:#059669;color:#fff;padding:1px 6px;font-size:0.7rem;font-weight:900;margin-right:4px;" onclick="openWorkerEarlySettlementModal('${w.workerId}', '${_acctExpSelectedMonth}')">👁️ كشف</button>
+                              <strong style="color:#047857;font-size:0.95rem;">${fmtMoney(w.netPayableFromTimesheetOnly || 0)}</strong>
+                              <button type="button" class="btn btn-sm" style="background:#059669;color:#fff;padding:1px 6px;font-size:0.7rem;font-weight:900;margin-right:4px;" onclick="openWorkerEarlySettlementModal('${w.workerId}', '${_acctExpSelectedMonth}', false)">👁️ كشف</button>
+                              <button type="button" class="btn btn-sm" style="background:#d97706;color:#fff;padding:1px 6px;font-size:0.7rem;font-weight:900;margin-right:2px;" onclick="openWorkerEarlySettlementModal('${w.workerId}', '${_acctExpSelectedMonth}', true)" title="فتح حساب تصفية العامل مع إلغاء أيام الإجازات المدفوعة والجمع واحتساب الإضافي فقط">⚖️ تصفية</button>
                             </td>
                           ` : ''}
                           <td><strong style="color:#16a34a;font-size:0.95rem;">${fmtMoney(w.netPayableByAccounts)}</strong></td>
