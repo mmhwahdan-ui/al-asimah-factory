@@ -1858,13 +1858,20 @@ function submitAccountsTreasuryTxForm(e) {
   openAccountsManagerBreakEvenWindowModal('treasury_settlement');
 }
 
-function closeAccountsTreasurySettlementNow() {
+async function closeAccountsTreasurySettlementNow() {
   if (!canEditAccountsTreasurySettlement(currentUser)) return;
-  const m = computeAccountsTreasurySettlementMetrics('unsettled');
-  if (m.rows.length === 0) {
-    alert('⚠️ لا توجد حركات مفتوحة في التسوية الحالية لتقفيلها.');
-    return;
-  }
+  if (window._isClosingTreasurySettlement) return;
+  window._isClosingTreasurySettlement = true;
+  try {
+    if (typeof syncLatestSettlementsFromCloudBeforeClose === 'function') {
+      await syncLatestSettlementsFromCloudBeforeClose();
+    }
+    const m = computeAccountsTreasurySettlementMetrics('unsettled');
+    if (m.rows.length === 0) {
+      alert('ℹ️ لا توجد حركات مفتوحة لتقفيلها (قد تكون التسوية قد قُفلت بالفعل من جهاز آخر — تم تحديث الشاشة).');
+      openAccountsManagerBreakEvenWindowModal('treasury_settlement');
+      return;
+    }
   const activeMeta = state?.factoryInfo?.activeOpenTreasurySettlementMeta || null;
   const fromDate = activeMeta?.fromDate || m.rows[0].date || todayStr();
   const toDate = activeMeta?.toDate || m.rows[m.rows.length - 1].date || todayStr();
@@ -1917,10 +1924,13 @@ function closeAccountsTreasurySettlementNow() {
     state.factoryInfo.activeOpenTreasurySettlementMeta = null;
   }
 
-  saveState(`🔒 تقفيل تسوية خزينة مدير الحسابات (${setCode}: ${customTitle.trim() || titleDefault}) — الرصيد المرحّل للتسوية الجديدة: ${fmtMoney(m.closingBalance)}`);
+  await saveState(`🔒 تقفيل تسوية خزينة مدير الحسابات (${setCode}: ${customTitle.trim() || titleDefault}) — الرصيد المرحّل للتسوية الجديدة: ${fmtMoney(m.closingBalance)}`);
   showToast(`✅ تم تقفيل التسوية (${setCode}) وترحيل الرصيد ${fmtMoney(m.closingBalance)} للتسوية الجديدة — بانتظار اعتماد أحد الشريكين`, 'success');
   _acctTreasurySettlementFilter = setId;
   openAccountsManagerBreakEvenWindowModal('treasury_settlement');
+  } finally {
+    window._isClosingTreasurySettlement = false;
+  }
 }
 
 function approveAccountsTreasurySettlementByPartner(settlementId) {
@@ -2755,14 +2765,21 @@ function submitPartnerCustodyTxForm(e, partnerKey) {
   refreshActivePartnerCustodyView();
 }
 
-function closePartnerCustodySettlementNow(partnerKey) {
+async function closePartnerCustodySettlementNow(partnerKey) {
   if (!canEditOpenPartnerCustody(currentUser)) return;
-  const profile = getPartnerProfileByKey(partnerKey);
-  const m = computePartnerCustodyMetrics(profile.key, 'unsettled');
-  if (m.rows.length === 0) {
-    alert(`⚠️ لا توجد حركات مفتوحة في عهدة ${profile.name} لتقفيلها.`);
-    return;
-  }
+  if (window._isClosingPartnerSettlement) return;
+  window._isClosingPartnerSettlement = true;
+  try {
+    if (typeof syncLatestSettlementsFromCloudBeforeClose === 'function') {
+      await syncLatestSettlementsFromCloudBeforeClose();
+    }
+    const profile = getPartnerProfileByKey(partnerKey);
+    const m = computePartnerCustodyMetrics(profile.key, 'unsettled');
+    if (m.rows.length === 0) {
+      alert(`ℹ️ لا توجد حركات مفتوحة في عهدة ${profile.name} لتقفيلها (قد تكون التسوية قد قُفلت بالفعل من جهاز آخر).`);
+      refreshActivePartnerCustodyView();
+      return;
+    }
   const activeMeta = state?.factoryInfo?.activeOpenPartnerCustodyMeta?.[profile.key] || null;
   const fromDate = activeMeta?.fromDate || m.rows[0].date || todayStr();
   const toDate = activeMeta?.toDate || m.rows[m.rows.length - 1].date || todayStr();
@@ -2817,10 +2834,13 @@ function closePartnerCustodySettlementNow(partnerKey) {
     state.factoryInfo.activeOpenPartnerCustodyMeta[profile.key] = null;
   }
 
-  saveState(`🔒 تقفيل تسوية عهدة ${profile.name} (${setCode}) بواسطة ${currentUser?.name} — المتبقي المرحّل: ${fmtMoney(m.closingBalance)} (بانتظار اعتماد أحد الشريكين)`);
+  await saveState(`🔒 تقفيل تسوية عهدة ${profile.name} (${setCode}) بواسطة ${currentUser?.name} — المتبقي المرحّل: ${fmtMoney(m.closingBalance)} (بانتظار اعتماد أحد الشريكين)`);
   showToast(`✅ تم تقفيل تسوية عهدة ${profile.name} (${setCode}) — جاهزة للطباعة والاعتماد من أحد الشريكين`, 'success');
   _partnerCustodySettlementFilter = setId;
   refreshActivePartnerCustodyView();
+  } finally {
+    window._isClosingPartnerSettlement = false;
+  }
 }
 
 function approvePartnerCustodySettlementByPartner(settlementId) {

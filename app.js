@@ -2636,6 +2636,31 @@ function normalizeState(s) {
     s.undispatchedStockRestoredV96Done = true;
   }
 
+  // v194 Permanent Guard: Prune any 0-tx ghost duplicate settlement shells (e.g. if two devices clicked Close at the exact same second)
+  const pruneEmptyDupSettlements = (setsKey, txsKey) => {
+    if (!Array.isArray(s[setsKey]) || s[setsKey].length < 2) return;
+    const txsArr = Array.isArray(s[txsKey]) ? s[txsKey] : [];
+    const byCodeNonEmpty = new Set();
+    const txCountBySetId = new Map();
+    for (const t of txsArr) {
+      if (t && t.settlementId) txCountBySetId.set(t.settlementId, (txCountBySetId.get(t.settlementId) || 0) + 1);
+    }
+    for (const st of s[setsKey]) {
+      if (!st) continue;
+      const realCnt = txCountBySetId.get(st.id) || 0;
+      if (realCnt > 0 || Number(st.txCount || 0) > 0) byCodeNonEmpty.add(`${st.partnerKey || ''}__${st.code || ''}`);
+    }
+    s[setsKey] = s[setsKey].filter(st => {
+      if (!st) return false;
+      const realCnt = txCountBySetId.get(st.id) || 0;
+      const isGhostEmpty = realCnt === 0 && Number(st.txCount || 0) === 0 && byCodeNonEmpty.has(`${st.partnerKey || ''}__${st.code || ''}`);
+      return !isGhostEmpty;
+    });
+  };
+  pruneEmptyDupSettlements('adminCustodySettlements', 'adminCustodyTransactions');
+  pruneEmptyDupSettlements('accountsTreasurySettlements', 'accountsTreasuryTransactions');
+  pruneEmptyDupSettlements('partnerCustodySettlements', 'partnerCustodyTransactions');
+
   // v188 Permanent Order Completion Self-Healing Guard:
   // If a production order already has a carDispatchVoucher / carDispatches covering 100% of ordered sheets
   // (remaining === 0) yet got stuck at ready_for_car_dispatch / in_progress, auto-heal to completed immediately
@@ -23654,7 +23679,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=193', window.location.href);
+  const urlObj = new URL('./print.html?v=194', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '170');
   if (landscape) urlObj.searchParams.set('l', '1');
@@ -40132,14 +40157,29 @@ function submitAdminOpeningCustodyCarryoverForm(e) {
   openAdminCustodyAndTimesheetWindowModal('custody', date.slice(0, 7));
 }
 
+async function syncLatestSettlementsFromCloudBeforeClose() {
+  try {
+    if (typeof fetchRemoteState !== 'function' || typeof smartMergeClientState !== 'function') return;
+    const remote = await fetchRemoteState();
+    if (remote && typeof remote === 'object') {
+      state = smartMergeClientState(state, remote);
+    }
+  } catch (_) {}
+}
+
 async function closeCurrentAdminCustodySettlementAndStartNew() {
   if (!canEditAdminCustodyRecords(currentUser)) return;
   if (window._isClosingAdminSettlement) return;
-  const unsettledM = computeAdminCustodyAndTimesheetMetrics('all', 'unsettled');
-  if (unsettledM.unsettledTxs.length === 0) {
-    alert('⚠️ لا توجد حركات جديدة مفتوحة في التسوية الحالية لتقفيلها!');
-    return;
-  }
+  window._isClosingAdminSettlement = true;
+  try {
+    await syncLatestSettlementsFromCloudBeforeClose();
+    const unsettledM = computeAdminCustodyAndTimesheetMetrics('all', 'unsettled');
+    const nonCarryUnsettled = unsettledM.unsettledTxs.filter(t => t && !(t.isCarryover || t.categoryKey === 'settlement_carryover' || t.categoryKey === 'settlement_deficit_carryover' || t.carriedFromSettlementId));
+    if (unsettledM.unsettledTxs.length === 0 || nonCarryUnsettled.length === 0) {
+      alert('ℹ️ لا توجد حركات جديدة مفتوحة لتقفيلها (قد تكون التسوية قد قُفلت بالفعل قبل لحظات من جهاز آخر — تم تحديث الشاشة).');
+      openAdminCustodyAndTimesheetWindowModal('settlement', '', 'unsettled');
+      return;
+    }
 
   const totalIn = +(unsettledM.unsettledScrapSalesEgp + unsettledM.unsettledCustodyFeeds).toFixed(2);
   const totalOut = unsettledM.unsettledExpenses;
@@ -40254,20 +40294,18 @@ async function closeCurrentAdminCustodySettlementAndStartNew() {
     updatedAt: now
   };
 
-  window._isClosingAdminSettlement = true;
-  try {
-    state.adminCustodySettlements.unshift(newSettlementRecord);
-    // v190: Open directly on the newly closed settlement so the user sees it locked & ready for Partner approval
-    _adminCustodySettlementFilter = settlementId;
-    const saveRes = await saveState(`🔒🔄 تقفيل محضر تسوية عهدة المدير الإداري (${settlementCode}) وترحيل فرق العهدة (${fmtMoney(netBal)}) أوتوماتيك إلى التسوية التالية`);
-    if (typeof showToast === 'function') {
-      if (saveRes && saveRes.synced) {
-        showToast(`☁️✅ تم تقفيل التسوية (${settlementCode}) ورفعها للسحابة — بانتظار اعتماد أحد الشريكين (عبد المنعم / وهدان)`, 'success');
-      } else {
-        showToast(`⚠️ تم تقفيل التسوية (${settlementCode}) محلياً — تأكد من الإنترنت لرفعها للسحابة`, 'warning');
-      }
+  state.adminCustodySettlements.unshift(newSettlementRecord);
+  // v190: Open directly on the newly closed settlement so the user sees it locked & ready for Partner approval
+  _adminCustodySettlementFilter = settlementId;
+  const saveRes = await saveState(`🔒🔄 تقفيل محضر تسوية عهدة المدير الإداري (${settlementCode}) وترحيل فرق العهدة (${fmtMoney(netBal)}) أوتوماتيك إلى التسوية التالية`);
+  if (typeof showToast === 'function') {
+    if (saveRes && saveRes.synced) {
+      showToast(`☁️✅ تم تقفيل التسوية (${settlementCode}) ورفعها للسحابة — بانتظار اعتماد أحد الشريكين (عبد المنعم / وهدان)`, 'success');
+    } else {
+      showToast(`⚠️ تم تقفيل التسوية (${settlementCode}) محلياً — تأكد من الإنترنت لرفعها للسحابة`, 'warning');
     }
-    openAdminCustodyAndTimesheetWindowModal('settlement', '', settlementId);
+  }
+  openAdminCustodyAndTimesheetWindowModal('settlement', '', settlementId);
   } finally {
     window._isClosingAdminSettlement = false;
   }
