@@ -1934,7 +1934,9 @@ function approveAccountsTreasurySettlementByPartner(settlementId) {
 
   const now = getMonotonicIso();
   st.isPartnerApproved = true;
+  st.isRejectedForFix = false;
   st.isUnlockedForEdit = false;
+  st.rejectionNote = '';
   st.approvedBy = currentUser?.name || 'الشركاء';
   st.approvedAt = now;
   st.updatedAt = now;
@@ -1948,6 +1950,66 @@ function approveAccountsTreasurySettlementByPartner(settlementId) {
 
   saveState(`👑✅ اعتماد تسوية خزينة مدير الحسابات (${st.code}) نهائياً بواسطة ${currentUser?.name}`);
   showToast(`✅ تم اعتماد التسوية (${st.code}) نهائياً وقفل التعديل عليها`, 'success');
+  openAccountsManagerBreakEvenWindowModal('treasury_settlement');
+}
+
+function rejectAccountsTreasurySettlementByPartner(settlementId) {
+  if (!canApproveSettlementAsPartner(currentUser)) {
+    alert('⛔ عدم اعتماد التسويات متاح لأحد الشريكين (م. عبدالمنعم أو م. محمد وهدان) فقط.');
+    return;
+  }
+  const st = (state?.accountsTreasurySettlements || []).find(s => s && s.id === settlementId);
+  if (!st) return;
+  const note = prompt(
+    `❌ عدم اعتماد تسوية خزينة مدير الحسابات (${st.code} — ${st.title}) وإرجاعها للمستخدم لتصحيح الأخطاء:\n\nاكتب سبب عدم الاعتماد / الأخطاء المطلوب تصحيحها:`,
+    st.rejectionNote || ''
+  );
+  if (note === null) return;
+  const cleanNote = note.trim() || 'يوجد أخطاء بالتسوية — يرجى المراجعة والتصحيح ثم إعادة الإرسال للاعتماد';
+
+  const now = getMonotonicIso();
+  st.isPartnerApproved = false;
+  st.isRejectedForFix = true;
+  st.isUnlockedForEdit = true;
+  st.rejectionNote = cleanNote;
+  st.rejectedBy = currentUser?.name || 'الشركاء';
+  st.rejectedAt = now;
+  st.unlockedBy = currentUser?.name || 'الشركاء';
+  st.unlockedAt = now;
+  st.approvedBy = '';
+  st.approvedAt = '';
+  st.updatedAt = now;
+
+  for (const tx of (state.accountsTreasuryTransactions || [])) {
+    if (tx && tx.settlementId === st.id) {
+      tx.isPartnerApproved = false;
+      tx.updatedAt = now;
+    }
+  }
+
+  saveState(`❌ عدم اعتماد تسوية خزينة مدير الحسابات (${st.code}) بواسطة ${st.rejectedBy} وإرجاعها للتصحيح — السبب: ${cleanNote}`);
+  showToast(`❌ تم عدم اعتماد (${st.code}) وفتحها للمستخدم لتصحيح الأخطاء`, 'warning');
+  _acctTreasurySettlementFilter = st.id;
+  openAccountsManagerBreakEvenWindowModal('treasury_settlement');
+}
+
+function resubmitAccountsTreasurySettlementForApproval(settlementId) {
+  if (!canEditAccountsTreasurySettlement(currentUser) && !canApproveSettlementAsPartner(currentUser)) return;
+  const st = (state?.accountsTreasurySettlements || []).find(s => s && s.id === settlementId);
+  if (!st || st.isPartnerApproved) return;
+  if (!confirm(`🔄 إعادة إرسال تسوية الخزينة (${st.code}) لاعتماد أحد الشريكين بعد التصحيح؟`)) return;
+
+  const now = getMonotonicIso();
+  st.isRejectedForFix = false;
+  st.isUnlockedForEdit = false;
+  st.resubmittedBy = currentUser?.name || 'مدير الحسابات';
+  st.resubmittedAt = now;
+  st.updatedAt = now;
+  recalculateAccountsTreasurySettlementChain();
+
+  saveState(`🔄 إعادة إرسال تسوية خزينة مدير الحسابات (${st.code}) لاعتماد الشركاء بعد التصحيح بواسطة ${st.resubmittedBy}`);
+  showToast(`✅ تم إرسال التسوية (${st.code}) مجدداً في إشعارات الشركاء للاعتماد`, 'success');
+  _acctTreasurySettlementFilter = st.id;
   openAccountsManagerBreakEvenWindowModal('treasury_settlement');
 }
 
@@ -2772,7 +2834,9 @@ function approvePartnerCustodySettlementByPartner(settlementId) {
 
   const now = getMonotonicIso();
   st.isPartnerApproved = true;
+  st.isRejectedForFix = false;
   st.isUnlockedForEdit = false;
+  st.rejectionNote = '';
   st.approvedBy = currentUser?.name || 'الشركاء';
   st.approvedAt = now;
   st.updatedAt = now;
@@ -2786,6 +2850,68 @@ function approvePartnerCustodySettlementByPartner(settlementId) {
 
   saveState(`👑✅ اعتماد تسوية عهدة ${st.partnerName} (${st.code}) نهائياً بواسطة ${currentUser?.name}`);
   showToast(`✅ تم اعتماد التسوية (${st.code}) نهائياً — مُغلقة تماماً ضد التعديل`, 'success');
+  refreshActivePartnerCustodyView();
+}
+
+function rejectPartnerCustodySettlementByPartner(settlementId) {
+  if (!canApproveSettlementAsPartner(currentUser)) {
+    alert('⛔ عدم اعتماد تسويات عهد الشركاء متاح لأحد الشريكين (م. عبدالمنعم أو م. محمد وهدان) فقط.');
+    return;
+  }
+  const st = (state?.partnerCustodySettlements || []).find(s => s && s.id === settlementId);
+  if (!st) return;
+  const note = prompt(
+    `❌ عدم اعتماد تسوية عهدة ${st.partnerName} (${st.code}) وإرجاعها لتصحيح الأخطاء:\n\nاكتب سبب عدم الاعتماد / الأخطاء المطلوب تصحيحها:`,
+    st.rejectionNote || ''
+  );
+  if (note === null) return;
+  const cleanNote = note.trim() || 'يوجد أخطاء بالتسوية — يرجى المراجعة والتصحيح ثم إعادة الإرسال للاعتماد';
+
+  const now = getMonotonicIso();
+  st.isPartnerApproved = false;
+  st.isRejectedForFix = true;
+  st.isUnlockedForEdit = true;
+  st.rejectionNote = cleanNote;
+  st.rejectedBy = currentUser?.name || 'الشركاء';
+  st.rejectedAt = now;
+  st.unlockedBy = currentUser?.name || 'الشركاء';
+  st.unlockedAt = now;
+  st.approvedBy = '';
+  st.approvedAt = '';
+  st.updatedAt = now;
+
+  for (const tx of (state.partnerCustodyTransactions || [])) {
+    if (tx && tx.settlementId === st.id) {
+      tx.isPartnerApproved = false;
+      tx.updatedAt = now;
+    }
+  }
+
+  saveState(`❌ عدم اعتماد تسوية عهدة ${st.partnerName} (${st.code}) بواسطة ${st.rejectedBy} وإرجاعها للتصحيح — السبب: ${cleanNote}`);
+  showToast(`❌ تم عدم اعتماد (${st.code}) وفتحها للمستخدم لتصحيح الأخطاء`, 'warning');
+  _partnerCustodySelectedKey = st.partnerKey || _partnerCustodySelectedKey;
+  _partnerCustodySettlementFilter = st.id;
+  refreshActivePartnerCustodyView();
+}
+
+function resubmitPartnerCustodySettlementForApproval(settlementId) {
+  if (!canEditOpenPartnerCustody(currentUser) && !canApproveSettlementAsPartner(currentUser)) return;
+  const st = (state?.partnerCustodySettlements || []).find(s => s && s.id === settlementId);
+  if (!st || st.isPartnerApproved) return;
+  if (!confirm(`🔄 إعادة إرسال تسوية عهدة ${st.partnerName} (${st.code}) لاعتماد أحد الشريكين بعد التصحيح؟`)) return;
+
+  const now = getMonotonicIso();
+  st.isRejectedForFix = false;
+  st.isUnlockedForEdit = false;
+  st.resubmittedBy = currentUser?.name || 'المحاسب';
+  st.resubmittedAt = now;
+  st.updatedAt = now;
+  recalculatePartnerCustodySettlementChain(st.partnerKey);
+
+  saveState(`🔄 إعادة إرسال تسوية عهدة ${st.partnerName} (${st.code}) لاعتماد الشركاء بعد التصحيح بواسطة ${st.resubmittedBy}`);
+  showToast(`✅ تم إرسال التسوية (${st.code}) مجدداً في إشعارات الشركاء للاعتماد`, 'success');
+  _partnerCustodySelectedKey = st.partnerKey || _partnerCustodySelectedKey;
+  _partnerCustodySettlementFilter = st.id;
   refreshActivePartnerCustodyView();
 }
 
@@ -3948,6 +4074,14 @@ function renderAccountsTreasurySettlementTabHtml() {
             <button type="button" class="btn btn-sm btn-success" style="font-weight:900;" onclick="approveAccountsTreasurySettlementByPartner('${m.selectedSettlement.id}')">
               👑✅ ${isUnlockedClosed ? 'إعادة اعتماد وقفل التسوية' : 'اعتماد التسوية نهائياً (منع التعديل)'}
             </button>
+            <button type="button" class="btn btn-sm btn-danger" style="font-weight:900;" onclick="rejectAccountsTreasurySettlementByPartner('${m.selectedSettlement.id}')">
+              ❌ عدم الاعتماد (إرجاع للتصحيح)
+            </button>
+          ` : ''}
+          ${isViewingClosed && !isApprovedClosed && (m.selectedSettlement?.isRejectedForFix || isUnlockedClosed) && canEdit ? `
+            <button type="button" class="btn btn-sm btn-primary" style="background:#0284c7;border-color:#0284c7;font-weight:900;" onclick="resubmitAccountsTreasurySettlementForApproval('${m.selectedSettlement.id}')">
+              🔄 إعادة إرسال للاعتماد
+            </button>
           ` : ''}
           ${isViewingClosed && isPartner && !isUnlockedClosed ? `
             <button type="button" class="btn btn-sm" style="background:#d97706;color:#fff;font-weight:900;" onclick="openReopenTreasurySettlementModal('${m.selectedSettlement.id}')">
@@ -3996,16 +4130,21 @@ function renderAccountsTreasurySettlementTabHtml() {
         ` : ''}
       </div>
 
-      ${isUnlockedClosed ? `
-        <div style="background:rgba(217,119,6,0.12);border:2px solid #d97706;border-radius:10px;padding:9px 12px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-          <div style="font-weight:900;color:#92400e;font-size:0.86rem;">
-            🔓 هذه التسوية (${m.selectedSettlement.code}) مفتوحة للتعديل المؤقت بواسطة ${m.selectedSettlement.unlockedBy || 'الشركاء'} — أي إضافة أو حذف سيُعيد حساب الأرصدة المرحّلة لكل التسويات التالية تلقائياً!
+      ${isUnlockedClosed || m.selectedSettlement?.isRejectedForFix ? `
+        <div style="background:${m.selectedSettlement?.isRejectedForFix ? 'rgba(220,38,38,0.12)' : 'rgba(217,119,6,0.12)'};border:2px solid ${m.selectedSettlement?.isRejectedForFix ? '#dc2626' : '#d97706'};border-radius:10px;padding:9px 12px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <div style="font-weight:900;color:${m.selectedSettlement?.isRejectedForFix ? '#991b1b' : '#92400e'};font-size:0.86rem;">
+            ${m.selectedSettlement?.isRejectedForFix
+              ? `❌ لم يتم اعتماد التسوية (${m.selectedSettlement.code}) بواسطة (${m.selectedSettlement.rejectedBy || 'أحد الشريكين'}) — السبب: «${m.selectedSettlement.rejectionNote || 'يوجد أخطاء للتصحيح'}» — يمكنك التعديل/الحذف الآن ثم الضغط على «🔄 إعادة إرسال للاعتماد».`
+              : `🔓 هذه التسوية (${m.selectedSettlement.code}) مفتوحة للتعديل المؤقت بواسطة ${m.selectedSettlement.unlockedBy || 'الشركاء'} — أي إضافة أو حذف سيُعيد حساب الأرصدة المرحّلة لكل التسويات التالية تلقائياً!`}
           </div>
-          ${isPartner ? `
-            <button type="button" class="btn btn-sm btn-success" style="font-weight:900;" onclick="approveAccountsTreasurySettlementByPartner('${m.selectedSettlement.id}')">
-              👑✅ إعادة اعتماد وقفل التسوية الآن
-            </button>
-          ` : ''}
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            ${canEdit ? `<button type="button" class="btn btn-sm btn-primary" style="background:#0284c7;border-color:#0284c7;font-weight:900;" onclick="resubmitAccountsTreasurySettlementForApproval('${m.selectedSettlement.id}')">🔄 إعادة إرسال للاعتماد</button>` : ''}
+            ${isPartner ? `
+              <button type="button" class="btn btn-sm btn-success" style="font-weight:900;" onclick="approveAccountsTreasurySettlementByPartner('${m.selectedSettlement.id}')">
+                👑✅ إعادة اعتماد وقفل التسوية الآن
+              </button>
+            ` : ''}
+          </div>
         </div>
       ` : ''}
 
@@ -4520,6 +4659,14 @@ function renderPartnerCustodyTabHtml() {
             <button type="button" class="btn btn-sm btn-success" style="font-weight:900;" onclick="approvePartnerCustodySettlementByPartner('${m.selectedSettlement.id}')">
               👑✅ ${isUnlockedClosed ? 'إعادة اعتماد وقفل التسوية' : 'اعتماد التسوية نهائياً (قفل التعديل)'}
             </button>
+            <button type="button" class="btn btn-sm btn-danger" style="font-weight:900;" onclick="rejectPartnerCustodySettlementByPartner('${m.selectedSettlement.id}')">
+              ❌ عدم الاعتماد (إرجاع للتصحيح)
+            </button>
+          ` : ''}
+          ${isViewingClosed && !isApprovedClosed && (m.selectedSettlement?.isRejectedForFix || isUnlockedClosed) && canEdit ? `
+            <button type="button" class="btn btn-sm btn-primary" style="background:#0284c7;border-color:#0284c7;font-weight:900;" onclick="resubmitPartnerCustodySettlementForApproval('${m.selectedSettlement.id}')">
+              🔄 إعادة إرسال للاعتماد
+            </button>
           ` : ''}
           ${isViewingClosed && isPartner && !isUnlockedClosed ? `
             <button type="button" class="btn btn-sm" style="background:#d97706;color:#fff;font-weight:900;" onclick="openReopenPartnerCustodySettlementModal('${m.selectedSettlement.id}')">
@@ -4568,16 +4715,21 @@ function renderPartnerCustodyTabHtml() {
         ` : ''}
       </div>
 
-      ${isUnlockedClosed ? `
-        <div style="background:rgba(217,119,6,0.12);border:2px solid #d97706;border-radius:10px;padding:9px 12px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-          <div style="font-weight:900;color:#92400e;font-size:0.86rem;">
-            🔓 تسوية عهدة ${m.profile.name} (${m.selectedSettlement.code}) مفتوحة للتعديل المؤقت بواسطة ${m.selectedSettlement.unlockedBy || 'الشركاء'}!
+      ${isUnlockedClosed || m.selectedSettlement?.isRejectedForFix ? `
+        <div style="background:${m.selectedSettlement?.isRejectedForFix ? 'rgba(220,38,38,0.12)' : 'rgba(217,119,6,0.12)'};border:2px solid ${m.selectedSettlement?.isRejectedForFix ? '#dc2626' : '#d97706'};border-radius:10px;padding:9px 12px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <div style="font-weight:900;color:${m.selectedSettlement?.isRejectedForFix ? '#991b1b' : '#92400e'};font-size:0.86rem;">
+            ${m.selectedSettlement?.isRejectedForFix
+              ? `❌ لم يتم اعتماد تسوية عهدة ${m.profile.name} (${m.selectedSettlement.code}) بواسطة (${m.selectedSettlement.rejectedBy || 'أحد الشريكين'}) — السبب: «${m.selectedSettlement.rejectionNote || 'يوجد أخطاء للتصحيح'}» — يمكنك التعديل/الحذف الآن ثم الضغط على «🔄 إعادة إرسال للاعتماد».`
+              : `🔓 تسوية عهدة ${m.profile.name} (${m.selectedSettlement.code}) مفتوحة للتعديل المؤقت بواسطة ${m.selectedSettlement.unlockedBy || 'الشركاء'}!`}
           </div>
-          ${isPartner ? `
-            <button type="button" class="btn btn-sm btn-success" style="font-weight:900;" onclick="approvePartnerCustodySettlementByPartner('${m.selectedSettlement.id}')">
-              👑✅ إعادة اعتماد وقفل التسوية الآن
-            </button>
-          ` : ''}
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            ${canEdit ? `<button type="button" class="btn btn-sm btn-primary" style="background:#0284c7;border-color:#0284c7;font-weight:900;" onclick="resubmitPartnerCustodySettlementForApproval('${m.selectedSettlement.id}')">🔄 إعادة إرسال للاعتماد</button>` : ''}
+            ${isPartner ? `
+              <button type="button" class="btn btn-sm btn-success" style="font-weight:900;" onclick="approvePartnerCustodySettlementByPartner('${m.selectedSettlement.id}')">
+                👑✅ إعادة اعتماد وقفل التسوية الآن
+              </button>
+            ` : ''}
+          </div>
         </div>
       ` : ''}
 
