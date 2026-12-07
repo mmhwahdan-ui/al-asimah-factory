@@ -1279,6 +1279,16 @@ function autoSyncClientPaymentToTreasuryAndPartnerCustody(finTx, clientObj, orde
   if (!finTx || !clientObj) return;
   const amt = +Math.max(0, Number(finTx.paidAmount || finTx.totalAmount || 0)).toFixed(2);
   if (amt <= 0) return;
+
+  // Hard separation rule: Scrap / waste / firewood sales belong EXCLUSIVELY to Admin Manager Custody,
+  // and supplier disbursements never route as finished-product client inflows into Accounts Manager Treasury.
+  const txTypeStr = String(finTx.type || '').toLowerCase();
+  const txDescStr = String(finTx.description || '');
+  const isScrapOrWasteSale = txTypeStr.includes('scrap') || txTypeStr.includes('waste') || txTypeStr.includes('firewood') ||
+    txDescStr.includes('هوالك') || txDescStr.includes('قصاقيص');
+  const isSupplierTx = txTypeStr.includes('supplier') || txTypeStr.includes('purchase') || clientObj.type === 'supplier';
+  if (isScrapOrWasteSale || isSupplierTx) return;
+
   const method = String(finTx.paymentMethod || '').trim();
   const dateStr = String(finTx.date || todayStr()).slice(0, 10);
   const orderTag = orderObj?.orderNumber ? ` — طلبية (${orderObj.orderNumber})` : (finTx.orderNumber ? ` — طلبية (${finTx.orderNumber})` : '');
@@ -1288,10 +1298,11 @@ function autoSyncClientPaymentToTreasuryAndPartnerCustody(finTx, clientObj, orde
   state.partnerCustodyTransactions = Array.isArray(state.partnerCustodyTransactions) ? state.partnerCustodyTransactions : [];
   state.adminCustodyTransactions = Array.isArray(state.adminCustodyTransactions) ? state.adminCustodyTransactions : [];
 
-  // Duplicate guard across Treasury, Partner Custody, and Admin Custody: same linkedFinancialTxId OR same date + amount + client + order
+  // Duplicate guard across Treasury, Partner Custody, and Admin Custody:
+  // Primary: exact linkedFinancialTxId match. Legacy fallback: only against unlinked rows with same client+date+amount+order.
   const matchesDupTx = (t) => t && (
     (finTx.id && t.linkedFinancialTxId === finTx.id) ||
-    (t.linkedClientId === clientObj.id && t.date === dateStr && Number(t.amount) === amt && (!orderObj || t.linkedOrderId === orderObj.id))
+    (!t.linkedFinancialTxId && Boolean(clientObj.id) && t.linkedClientId === clientObj.id && t.date === dateStr && Number(t.amount) === amt && (!orderObj || t.linkedOrderId === orderObj.id))
   );
   const alreadyLinked = state.accountsTreasuryTransactions.some(matchesDupTx)
     || state.partnerCustodyTransactions.some(matchesDupTx)
@@ -1301,20 +1312,26 @@ function autoSyncClientPaymentToTreasuryAndPartnerCustody(finTx, clientObj, orde
   const isAbdelmonem = method.includes('عبدالمنعم') || method.includes('عبد المنعم') || method === 'partner_abdelmonem';
   const isWahdan = method.includes('وهدان') || method === 'partner_wahdan';
   const isAdminManager = method.includes('المدير الإداري') || method.includes('إسلام') || method.includes('اسلام') || method === 'admin_manager_vodafone';
-  const isCashVault = method === 'نقدي بالخزينة';
+  const isDeferredOrUnpaidCheck = method.includes('آجل') || (method.includes('شيك') && !method.includes('نقدي'));
+  const isBankTransferMethod = method.includes('تحويل بنكي') || Boolean(finTx.bankAccountId);
+  const isCashVault = !isAbdelmonem && !isWahdan && !isAdminManager && !isDeferredOrUnpaidCheck && !isBankTransferMethod &&
+    (method === 'نقدي بالخزينة' || method.includes('نقدي') || method.includes('خزينة'));
+  const isRefundOut = finTx.type === 'pallet_deposit_refund';
 
   if (isCashVault) {
     state.accountsTreasuryTransactions.push({
       id: uid('attx'),
       date: dateStr,
-      direction: 'in',
+      direction: isRefundOut ? 'out' : 'in',
       amount: amt,
       voucherNo: getNextAccountsTreasuryVoucherNo(),
       analysisKey: 'clients',
       analysisLabel: 'عملاء',
-      description: `استلام - دفعة العميل ${clientObj.name}${orderTag} (نقدي بالخزينة)${finTx.description ? ' — ' + finTx.description : ''}`,
+      description: isRefundOut
+        ? `صرف - رد تأمين بالتات للعميل ${clientObj.name} (نقدي من الخزينة)${finTx.description ? ' — ' + finTx.description : ''}`
+        : `استلام - دفعة العميل ${clientObj.name}${orderTag} (نقدي بالخزينة)${finTx.description ? ' — ' + finTx.description : ''}`,
       linkedFinancialTxId: finTx.id || '',
-      linkedClientId: clientObj.id,
+      linkedClientId: clientObj.id || '',
       linkedOrderId: orderObj?.id || finTx.orderId || '',
       linkedOrderNumber: orderObj?.orderNumber || finTx.orderNumber || '',
       isAutoLinkedClientPayment: true,
@@ -1336,14 +1353,16 @@ function autoSyncClientPaymentToTreasuryAndPartnerCustody(finTx, clientObj, orde
       partnerKey: pKey,
       partnerName: pName,
       date: dateStr,
-      direction: 'in',
-      txType: 'client_transfer_in',
-      txTypeLabel: '👤 تحويل عميل لحساب الشريك',
+      direction: isRefundOut ? 'out' : 'in',
+      txType: isRefundOut ? 'other_settlement' : 'client_transfer_in',
+      txTypeLabel: isRefundOut ? '🛡️ رد تأمين بالتات للعميل من عهدة الشريك' : '👤 تحويل عميل لحساب الشريك',
       amount: amt,
       voucherNo: 'بدون',
-      description: `دفعة العميل ${clientObj.name}${orderTag} محولة لحساب ${pName}${finTx.description ? ' — ' + finTx.description : ''}`,
+      description: isRefundOut
+        ? `رد تأمين بالتات للعميل ${clientObj.name} من عهدة ${pName}${finTx.description ? ' — ' + finTx.description : ''}`
+        : `دفعة العميل ${clientObj.name}${orderTag} محولة لحساب ${pName}${finTx.description ? ' — ' + finTx.description : ''}`,
       linkedFinancialTxId: finTx.id || '',
-      linkedClientId: clientObj.id,
+      linkedClientId: clientObj.id || '',
       linkedOrderId: orderObj?.id || finTx.orderId || '',
       linkedOrderNumber: orderObj?.orderNumber || finTx.orderNumber || '',
       linkedAccountsTreasuryTxId: '',
@@ -1360,14 +1379,18 @@ function autoSyncClientPaymentToTreasuryAndPartnerCustody(finTx, clientObj, orde
     state.adminCustodyTransactions.unshift({
       id: uid('admcust'),
       date: dateStr,
-      direction: 'in',
-      categoryKey: 'custody_feed',
-      categoryLabel: '📱 تحويل / فودافون كاش من عميل (عهدة المدير الإداري — إسلام)',
+      direction: isRefundOut ? 'out' : 'in',
+      categoryKey: isRefundOut ? 'other' : 'custody_feed',
+      categoryLabel: isRefundOut
+        ? '🛡️ رد تأمين بالتات للعميل من عهدة المدير الإداري (إسلام)'
+        : '📱 تحويل / فودافون كاش من عميل (عهدة المدير الإداري — إسلام)',
       receiptMethod: 'vodafone_cash',
       amount: amt,
-      notes: `دفعة العميل ${clientObj.name}${orderTag} محولة لفودافون كاش المدير الإداري (إسلام)${finTx.description ? ' — ' + finTx.description : ''}`,
+      notes: isRefundOut
+        ? `رد تأمين بالتات للعميل ${clientObj.name} من عهدة المدير الإداري (إسلام)${finTx.description ? ' — ' + finTx.description : ''}`
+        : `دفعة العميل ${clientObj.name}${orderTag} محولة لفودافون كاش المدير الإداري (إسلام)${finTx.description ? ' — ' + finTx.description : ''}`,
       linkedFinancialTxId: finTx.id || '',
-      linkedClientId: clientObj.id,
+      linkedClientId: clientObj.id || '',
       linkedOrderId: orderObj?.id || finTx.orderId || '',
       linkedOrderNumber: orderObj?.orderNumber || finTx.orderNumber || '',
       isAutoLinkedClientPayment: true,
@@ -1377,6 +1400,58 @@ function autoSyncClientPaymentToTreasuryAndPartnerCustody(finTx, clientObj, orde
       updatedAt: now
     });
   }
+}
+
+function removeLinkedAutoSyncTransactionsForFinTx(finTxId) {
+  if (!finTxId || !state) return false;
+  state.deletedIds = Array.isArray(state.deletedIds) ? state.deletedIds : [];
+  let touchedTreas = false;
+  let skippedLocked = false;
+  const touchedPartners = new Set();
+
+  if (Array.isArray(state.accountsTreasuryTransactions)) {
+    const beforeLen = state.accountsTreasuryTransactions.length;
+    state.accountsTreasuryTransactions = state.accountsTreasuryTransactions.filter(t => {
+      if (!(t && t.linkedFinancialTxId === finTxId)) return true;
+      if (t.isSettled || t.isPartnerApproved) {
+        skippedLocked = true;
+        return true;
+      }
+      state.deletedIds.push(t.id);
+      return false;
+    });
+    if (state.accountsTreasuryTransactions.length !== beforeLen) touchedTreas = true;
+  }
+  if (Array.isArray(state.partnerCustodyTransactions)) {
+    state.partnerCustodyTransactions = state.partnerCustodyTransactions.filter(t => {
+      if (!(t && t.linkedFinancialTxId === finTxId)) return true;
+      if (t.isSettled || t.isPartnerApproved) {
+        skippedLocked = true;
+        return true;
+      }
+      state.deletedIds.push(t.id);
+      if (t.partnerKey) touchedPartners.add(t.partnerKey);
+      return false;
+    });
+  }
+  if (Array.isArray(state.adminCustodyTransactions)) {
+    state.adminCustodyTransactions = state.adminCustodyTransactions.filter(t => {
+      if (!(t && t.linkedFinancialTxId === finTxId)) return true;
+      if (t.isSettled || t.isPartnerApproved) {
+        skippedLocked = true;
+        return true;
+      }
+      state.deletedIds.push(t.id);
+      return false;
+    });
+  }
+  if (touchedTreas && typeof recalculateAccountsTreasurySettlementChain === 'function') {
+    recalculateAccountsTreasurySettlementChain();
+  }
+  for (const pk of touchedPartners) {
+    if (typeof recalculatePartnerCustodySettlementChain === 'function') recalculatePartnerCustodySettlementChain(pk);
+  }
+  return !skippedLocked;
 }
 
 // ============================================================================

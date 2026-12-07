@@ -14237,12 +14237,20 @@ function submitNewClientOrderPrep(e, andPrintPdf = false, explicitExitMode = '')
         state.treasuryBalances.bankAccount = Number(state.treasuryBalances.bankAccount || 0) + paidNow;
       } else if (payMethod.includes('شيك')) {
         state.treasuryBalances.checksUnderCollection = Number(state.treasuryBalances.checksUnderCollection || 0) + paidNow;
-      } else {
+      } else if (!payMethod.includes('آجل') && !payMethod.includes('عبدالمنعم') && !payMethod.includes('عبد المنعم') && !payMethod.includes('وهدان') && !payMethod.includes('إسلام') && !payMethod.includes('اسلام')) {
         state.treasuryBalances.cashVault = Number(state.treasuryBalances.cashVault || 0) + paidNow;
       }
     }
+    if (paidNow > 0 && !newOrder.isOldExecutedOrder && typeof autoSyncClientPaymentToTreasuryAndPartnerCustody === 'function') {
+      const linkedInvTx = (state.financialTransactions || []).find(tx => tx && tx.orderId === newOrder.id);
+      if (linkedInvTx) autoSyncClientPaymentToTreasuryAndPartnerCustody(linkedInvTx, clientObj, newOrder);
+    }
   } else if (paidNow > 0) {
     syncOrderLinkedFinancialInvoice(newOrder, newOrder.orderNumber, now);
+    if (!newOrder.isOldExecutedOrder && typeof autoSyncClientPaymentToTreasuryAndPartnerCustody === 'function') {
+      const linkedInvTx = (state.financialTransactions || []).find(tx => tx && tx.orderId === newOrder.id);
+      if (linkedInvTx) autoSyncClientPaymentToTreasuryAndPartnerCustody(linkedInvTx, clientObj, newOrder);
+    }
   }
 
   // Link & recalculate the client's orders chain sequentially after the Opening Balance
@@ -15805,18 +15813,21 @@ function openAccountantReleaseModal(orderId) {
         <form onsubmit="submitAccountantRelease(event, '${ord.id}')">
           <div class="form-grid">
             <div class="form-group">
-              <label>تاريخ اعتماد إذن الصرف والفاتورة</label>
-              <input id="rel-date" type="date" class="form-control" value="${ord.date || todayStr()}" required />
+              <label>تاريخ التحصيل واعتماد إذن الصرف</label>
+              <input id="rel-date" type="date" class="form-control" value="${todayStr()}" required />
             </div>
             <div class="form-group">
               <label>المبلغ المدفوع / المسدد من العميل الآن (ج.م)</label>
               <input id="rel-paid" type="number" step="0.5" min="0" class="form-control" value="${ord.netTotalAmount || 0}" oninput="updateAccountantReleasePreview(${ord.netTotalAmount || 0}, ${clientMetrics.netDebt || 0})" required style="font-weight:800;border-color:var(--success);" />
             </div>
             <div class="form-group">
-              <label>طريقة الدفع / التسوية</label>
+              <label>طريقة الدفع / حساب الاستلام</label>
               <select id="rel-method" class="form-control" onchange="const b=document.getElementById('rel-bank-account-box');if(b)b.style.display=(this.value==='تحويل بنكي')?'block':'none';">
-                <option value="نقدي بالخزينة">💵 نقدي بالخزينة</option>
+                <option value="نقدي بالخزينة">💵 نقدي بالخزينة (يدخل عهدة خزينة مدير الحسابات تلقائياً)</option>
                 <option value="تحويل بنكي">🏦 تحويل بنكي</option>
+                <option value="تحويل لم. عبدالمنعم">👤 تحويل / تسليم لم. عبدالمنعم (يدخل عهدة م. عبدالمنعم)</option>
+                <option value="تحويل لم. محمد وهدان">👤 تحويل / تسليم لم. محمد وهدان (يدخل عهدة م. وهدان)</option>
+                <option value="تحويل فودافون كاش — المدير الإداري (إسلام)">📱 تحويل / فودافون كاش — المدير الإداري (إسلام)</option>
                 <option value="شيك بنكي">📝 شيك بنكي تحت التحصيل</option>
                 <option value="آجل على حساب مديونية العميل">📒 آجل على حساب مديونية العميل</option>
               </select>
@@ -15921,10 +15932,11 @@ function submitAccountantRelease(e, orderId) {
     : paymentMethod;
 
   // Record the official sales invoice in client's financial transactions
-  state.financialTransactions.unshift({
+  const newRelFinTx = {
     id: uid('fin'),
     voucherNo: `INV-${ord.orderNumber}`,
     orderId: ord.id,
+    orderNumber: ord.orderNumber,
     date: relDate,
     type: 'sales_invoice',
     typeLabel: 'فاتورة مبيعات طلبية قشرة',
@@ -15942,15 +15954,22 @@ function submitAccountantRelease(e, orderId) {
     createdBy: currentUser.name,
     approvedBy: currentUser.name,
     updatedAt: now
-  });
+  };
+  state.financialTransactions.unshift(newRelFinTx);
 
   if (paidAmount > 0) {
+    const isPartnerOrAdminRel = paymentMethod.includes('عبدالمنعم') || paymentMethod.includes('عبد المنعم') || paymentMethod.includes('وهدان') || paymentMethod.includes('إسلام') || paymentMethod.includes('اسلام');
     if (paymentMethod.includes('بنك')) {
       state.treasuryBalances.bankAccount = Number(state.treasuryBalances.bankAccount || 0) + paidAmount;
     } else if (paymentMethod.includes('شيك')) {
       state.treasuryBalances.checksUnderCollection = Number(state.treasuryBalances.checksUnderCollection || 0) + paidAmount;
-    } else {
+    } else if (!paymentMethod.includes('آجل') && !isPartnerOrAdminRel) {
       state.treasuryBalances.cashVault = Number(state.treasuryBalances.cashVault || 0) + paidAmount;
+    }
+    // v185: Auto-sync cash receipts into Accounts Manager Treasury Settlement (and partner/admin transfers into their respective custody!)
+    if (typeof autoSyncClientPaymentToTreasuryAndPartnerCustody === 'function') {
+      const clientObjRel = (state.partners || []).find(p => p && (p.id === ord.clientId || p.name === ord.clientName)) || { id: ord.clientId || '', name: ord.clientName || 'عميل' };
+      autoSyncClientPaymentToTreasuryAndPartnerCustody(newRelFinTx, clientObjRel, ord);
     }
   }
 
@@ -18464,6 +18483,9 @@ function submitClientPayment(e, clientId) {
       } else if (method.includes('نقدي')) {
         state.treasuryBalances.cashVault = Number(state.treasuryBalances.cashVault || 0) - amount;
       }
+      if (typeof autoSyncClientPaymentToTreasuryAndPartnerCustody === 'function') {
+        autoSyncClientPaymentToTreasuryAndPartnerCustody(newFinTx, pt, linkedOrderObj);
+      }
     } else if (finalType === 'client_payment' || finalType === 'pallet_deposit_payment') {
       if (method.includes('بنك') || method.includes('شيك')) {
         state.treasuryBalances.bankAccount = Number(state.treasuryBalances.bankAccount || 0) + amount;
@@ -18555,8 +18577,11 @@ function openPalletDepositAccountModal(preselectedClientId = '', defaultOpType =
             <div class="form-group">
               <label>طريقة الدفع / الخزينة</label>
               <select id="pdep-method" class="form-control" onchange="const b=document.getElementById('pdep-bank-account-box');if(b)b.style.display=(this.value==='تحويل بنكي'||this.value==='شيك بنكي محصل فوراً')?'block':'none';">
-                <option value="نقدي بالخزينة">💵 نقدي بالخزينة</option>
+                <option value="نقدي بالخزينة">💵 نقدي بالخزينة (يدخل عهدة خزينة مدير الحسابات تلقائياً)</option>
                 <option value="تحويل بنكي">🏦 تحويل بنكي</option>
+                <option value="تحويل لم. عبدالمنعم">👤 تحويل / تسليم لم. عبدالمنعم (عهدة م. عبدالمنعم)</option>
+                <option value="تحويل لم. محمد وهدان">👤 تحويل / تسليم لم. محمد وهدان (عهدة م. وهدان)</option>
+                <option value="تحويل فودافون كاش — المدير الإداري (إسلام)">📱 تحويل / فودافون كاش — المدير الإداري (إسلام)</option>
                 <option value="شيك بنكي محصل فوراً">✅ شيك بنكي محصل فوراً</option>
                 <option value="تسوية حسابية">📒 تسوية مع حساب العميل</option>
               </select>
@@ -18674,7 +18699,7 @@ function submitPalletDepositAccountModal(e) {
   const finalPdepMethod = pdepBankAccObj ? `${method} — ${pdepBankAccObj.bankName} (${pdepBankAccObj.accountNumber})` : method;
 
   state.financialTransactions = state.financialTransactions || [];
-  state.financialTransactions.unshift({
+  const newPdepFinTx = {
     id: uid('fin'),
     voucherNo: vchNo,
     date: opDate,
@@ -18697,7 +18722,12 @@ function submitPalletDepositAccountModal(e) {
     createdBy: currentUser?.name || 'الحسابات',
     approvedBy: currentUser?.name || 'الحسابات',
     updatedAt: now
-  });
+  };
+  state.financialTransactions.unshift(newPdepFinTx);
+
+  if (amount > 0 && typeof autoSyncClientPaymentToTreasuryAndPartnerCustody === 'function') {
+    autoSyncClientPaymentToTreasuryAndPartnerCustody(newPdepFinTx, pt, null);
+  }
 
   if (isRefund) {
     if (method.includes('بنك') || method.includes('شيك')) {
@@ -19065,7 +19095,7 @@ function submitCollectCheckModal(e, checkId) {
 
   const txId = uid('fin');
   state.financialTransactions = state.financialTransactions || [];
-  state.financialTransactions.unshift({
+  const newChkFinTx = {
     id: txId,
     checkId: chk.id,
     voucherNo: `CHK-${chk.checkNumber}`,
@@ -19082,10 +19112,15 @@ function submitCollectCheckModal(e, checkId) {
     createdBy: currentUser?.name || 'الحسابات',
     approvedBy: currentUser?.name || 'الحسابات',
     updatedAt: now
-  });
+  };
+  state.financialTransactions.unshift(newChkFinTx);
 
   if (depositTarget.includes('نقدي')) {
     state.treasuryBalances.cashVault = Number(state.treasuryBalances.cashVault || 0) + amount;
+    if (typeof autoSyncClientPaymentToTreasuryAndPartnerCustody === 'function') {
+      const chkClientObj = (state.partners || []).find(p => p && (p.id === chk.clientId || p.name === chk.clientName)) || { id: chk.clientId || '', name: chk.clientName || 'عميل' };
+      autoSyncClientPaymentToTreasuryAndPartnerCustody(newChkFinTx, chkClientObj, null);
+    }
   } else {
     state.treasuryBalances.bankAccount = Number(state.treasuryBalances.bankAccount || 0) + amount;
   }
@@ -19231,6 +19266,9 @@ function deleteCheckRecord(checkId) {
   markRecordIdDeleted(chk.id);
   (state.financialTransactions || []).forEach(tx => {
     if (tx.id === chk.linkedPaymentTxId || tx.checkId === chk.id) {
+      if (typeof removeLinkedAutoSyncTransactionsForFinTx === 'function') {
+        removeLinkedAutoSyncTransactionsForFinTx(tx.id);
+      }
       markRecordIdDeleted(tx.id);
     }
   });
@@ -20922,9 +20960,9 @@ function submitMatrixCellOperation(e) {
       updatedAt: now
     });
 
-    // Immediately reflect in Financial Transactions & Treasury so accounting users see updated balances right away
+    // Immediately reflect in Financial Transactions & Accounts Manager Treasury Settlement
     if (totalAmount > 0) {
-      state.financialTransactions.unshift({
+      const newDirectSaleTx = {
         id: uid('fin'),
         voucherNo: `INV-${voucherNo}`,
         date: opDate,
@@ -20935,12 +20973,16 @@ function submitMatrixCellOperation(e) {
         totalAmount,
         paidAmount: totalAmount,
         remainingAmount: 0,
-        paymentMethod: 'خزينة المبيعات',
+        paymentMethod: 'نقدي بالخزينة',
         createdBy: currentUser.name,
         approvedBy: currentUser.name,
         updatedAt: now
-      });
+      };
+      state.financialTransactions.unshift(newDirectSaleTx);
       state.treasuryBalances.cashVault = Number(state.treasuryBalances.cashVault || 0) + totalAmount;
+      if (typeof autoSyncClientPaymentToTreasuryAndPartnerCustody === 'function') {
+        autoSyncClientPaymentToTreasuryAndPartnerCustody(newDirectSaleTx, { id: '', name: clientName }, null);
+      }
     }
 
     closeModal();
@@ -23398,7 +23440,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=184', window.location.href);
+  const urlObj = new URL('./print.html?v=185', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '170');
   if (landscape) urlObj.searchParams.set('l', '1');
@@ -25789,6 +25831,9 @@ function deleteOrderWithStockRestore(orderId, skipConfirm = false) {
           state.treasuryBalances.cashVault = Math.max(0, Number(state.treasuryBalances.cashVault || 0) - paid);
         }
       }
+      if (typeof removeLinkedAutoSyncTransactionsForFinTx === 'function') {
+        removeLinkedAutoSyncTransactionsForFinTx(tx.id);
+      }
       markRecordIdDeleted(tx.id);
     }
   });
@@ -25985,6 +26030,9 @@ function deleteWarehouseMovementWithRestore(movId) {
         } else {
           state.treasuryBalances.cashVault = Math.max(0, Number(state.treasuryBalances.cashVault || 0) - paid);
         }
+      }
+      if (typeof removeLinkedAutoSyncTransactionsForFinTx === 'function') {
+        removeLinkedAutoSyncTransactionsForFinTx(tx.id);
       }
       markRecordIdDeleted(tx.id);
     }
@@ -26769,6 +26817,18 @@ function submitEditFinancialTxModal(e, txId) {
       state.treasuryBalances.checksUnderCollection = Math.max(0, Number(state.treasuryBalances.checksUnderCollection || 0) + diffPaid);
     } else {
       state.treasuryBalances.cashVault = Math.max(0, Number(state.treasuryBalances.cashVault || 0) + diffPaid);
+    }
+  }
+
+  // Re-sync unsettled auto-linked Accounts Manager Treasury / Partner / Admin custody entries when a client tx is edited
+  if (['sales_invoice', 'client_payment', 'pallet_deposit_payment', 'pallet_deposit_refund'].includes(tx.type) &&
+      typeof removeLinkedAutoSyncTransactionsForFinTx === 'function' &&
+      typeof autoSyncClientPaymentToTreasuryAndPartnerCustody === 'function') {
+    const unlocked = removeLinkedAutoSyncTransactionsForFinTx(tx.id);
+    if (unlocked && newPaid > 0) {
+      const syncClient = (state.partners || []).find(p => p && (p.id === tx.partnerId || (tx.partnerName && p.name === tx.partnerName))) || { id: tx.partnerId || '', name: tx.partnerName || 'عميل' };
+      const syncOrder = tx.orderId ? (state.productionOrders || []).find(o => o && o.id === tx.orderId) : null;
+      autoSyncClientPaymentToTreasuryAndPartnerCustody(tx, syncClient, syncOrder);
     }
   }
 
@@ -27891,6 +27951,9 @@ function deleteFinancialTxRecord(txId) {
     }
   }
 
+  if (typeof removeLinkedAutoSyncTransactionsForFinTx === 'function') {
+    removeLinkedAutoSyncTransactionsForFinTx(tx.id);
+  }
   const affectedClientId = tx.partnerId || ((state.partners || []).find(p => p.name && tx.partnerName && p.name.trim() === tx.partnerName.trim())?.id);
   markRecordIdDeleted(tx.id);
   state.financialTransactions = (state.financialTransactions || []).filter(t => t.id !== tx.id);
