@@ -15227,6 +15227,17 @@ function saveClientOrderStatementChanges(e, orderId, alsoApproveExecutive = fals
       if (state.treasuryBalances) {
         state.treasuryBalances.cashVault = Math.max(0, Number(state.treasuryBalances.cashVault || 0) + (newStmtPaid - oldStmtPaid));
       }
+      // v186: Keep unsettled auto-linked Accounts Manager Treasury / Partner / Admin custody synced when paid amount is edited on statement
+      const stmtSyncTx = linkedReceipt || linkedInvStmt;
+      if (stmtSyncTx && !ord.isOldExecutedOrder &&
+          typeof removeLinkedAutoSyncTransactionsForFinTx === 'function' &&
+          typeof autoSyncClientPaymentToTreasuryAndPartnerCustody === 'function') {
+        const unlocked = removeLinkedAutoSyncTransactionsForFinTx(stmtSyncTx.id);
+        if (unlocked && newStmtPaid > 0) {
+          const stmtClient = (state.partners || []).find(p => p && (p.id === ord.clientId || p.name === ord.clientName)) || { id: ord.clientId || '', name: ord.clientName || 'عميل' };
+          autoSyncClientPaymentToTreasuryAndPartnerCustody(stmtSyncTx, stmtClient, ord);
+        }
+      }
     }
   }
 
@@ -23440,7 +23451,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=185', window.location.href);
+  const urlObj = new URL('./print.html?v=186', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '170');
   if (landscape) urlObj.searchParams.set('l', '1');
@@ -26651,6 +26662,9 @@ function deletePartnerRecord(clientId) {
         state.treasuryBalances.cashVault = Math.max(0, +(Number(state.treasuryBalances.cashVault || 0) + sign * paid).toFixed(2));
       }
     }
+    if (typeof removeLinkedAutoSyncTransactionsForFinTx === 'function') {
+      removeLinkedAutoSyncTransactionsForFinTx(tx.id);
+    }
     markRecordIdDeleted(tx.id);
   }
   state.financialTransactions = (state.financialTransactions || []).filter(tx => !clientTxs.some(ct => ct.id === tx.id));
@@ -26701,9 +26715,23 @@ function openEditFinancialTxModal(txId) {
               <div class="form-group">
                 <label>طريقة الدفع</label>
                 <select id="eftx-method" class="form-control" style="font-weight:700;">
-                  <option value="نقدي بالخزينة" ${(tx.paymentMethod || '').includes('نقد') || !(tx.paymentMethod || '').includes('بنك') ? 'selected' : ''}>💵 نقدي بالخزينة</option>
-                  <option value="تحويل بنكي" ${(tx.paymentMethod || '').includes('بنك') ? 'selected' : ''}>🏦 تحويل بنكي</option>
-                  <option value="شيك بنكي" ${(tx.paymentMethod || '').includes('شيك') ? 'selected' : ''}>📝 شيك بنكي</option>
+                  ${(() => {
+                    const pm = String(tx.paymentMethod || '');
+                    const isAbd = pm.includes('عبدالمنعم') || pm.includes('عبد المنعم');
+                    const isWah = pm.includes('وهدان');
+                    const isAdm = pm.includes('إسلام') || pm.includes('اسلام') || pm.includes('المدير الإداري');
+                    const isBnk = !isAbd && !isWah && !isAdm && pm.includes('بنك');
+                    const isChk = !isAbd && !isWah && !isAdm && !isBnk && pm.includes('شيك');
+                    const isCash = !isAbd && !isWah && !isAdm && !isBnk && !isChk;
+                    return `
+                      <option value="نقدي بالخزينة" ${isCash ? 'selected' : ''}>💵 نقدي بالخزينة (خزينة مدير الحسابات)</option>
+                      <option value="تحويل بنكي" ${isBnk ? 'selected' : ''}>🏦 تحويل بنكي</option>
+                      <option value="تحويل لم. عبدالمنعم" ${isAbd ? 'selected' : ''}>👤 تحويل / تسليم لم. عبدالمنعم</option>
+                      <option value="تحويل لم. محمد وهدان" ${isWah ? 'selected' : ''}>👤 تحويل / تسليم لم. محمد وهدان</option>
+                      <option value="تحويل فودافون كاش — المدير الإداري (إسلام)" ${isAdm ? 'selected' : ''}>📱 فودافون كاش — المدير الإداري (إسلام)</option>
+                      <option value="شيك بنكي" ${isChk ? 'selected' : ''}>📝 شيك بنكي</option>
+                    `;
+                  })()}
                 </select>
               </div>
             ` : `
@@ -27659,6 +27687,15 @@ function submitClientOrderPiecePricesBatch(e, clientId) {
         if (state.treasuryBalances) {
           state.treasuryBalances.cashVault = Math.max(0, Number(state.treasuryBalances.cashVault || 0) + (newOrdPaid - oldOrdPaid));
         }
+        // v186: Keep unsettled auto-linked Accounts Manager Treasury / Custody row in sync with batch-edited order paid amount
+        if (linkedInv && !ord.isOldExecutedOrder &&
+            typeof removeLinkedAutoSyncTransactionsForFinTx === 'function' &&
+            typeof autoSyncClientPaymentToTreasuryAndPartnerCustody === 'function') {
+          const unlocked = removeLinkedAutoSyncTransactionsForFinTx(linkedInv.id);
+          if (unlocked && newOrdPaid > 0) {
+            autoSyncClientPaymentToTreasuryAndPartnerCustody(linkedInv, pt, ord);
+          }
+        }
       }
 
       // Also update unitSheetPrice & totalSaleAmount on any linked warehouse movements
@@ -27749,6 +27786,17 @@ function submitClientOrderPiecePricesBatch(e, clientId) {
           state.treasuryBalances.checksUnderCollection = Math.max(0, Number(state.treasuryBalances.checksUnderCollection || 0) + signedDiff);
         } else {
           state.treasuryBalances.cashVault = Math.max(0, Number(state.treasuryBalances.cashVault || 0) + signedDiff);
+        }
+      }
+
+      // v186: Re-sync unsettled auto-linked Accounts Manager Treasury / Custody row when a payment is batch-edited
+      if (tx.type !== 'client_credit' &&
+          typeof removeLinkedAutoSyncTransactionsForFinTx === 'function' &&
+          typeof autoSyncClientPaymentToTreasuryAndPartnerCustody === 'function') {
+        const unlocked = removeLinkedAutoSyncTransactionsForFinTx(tx.id);
+        if (unlocked && newAmt > 0) {
+          const linkedOrd = tx.orderId ? (state.productionOrders || []).find(o => o && o.id === tx.orderId) : null;
+          autoSyncClientPaymentToTreasuryAndPartnerCustody(tx, pt, linkedOrd);
         }
       }
 
