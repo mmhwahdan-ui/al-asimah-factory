@@ -1916,6 +1916,46 @@ function smartMergeListClient(a = [], b = [], deletedSet = new Set(), minResetTs
       if (tA === 0 && tB === 0 && (prev.active === false || item.active === false)) {
         mergedItem = { ...mergedItem, active: false };
       }
+      // v188: Forward-only stage & dispatch integrity protection for productionOrders!
+      // Prevents a stale device (e.g. after recalculateClientAccountChainFromOpeningBalance bumped updatedAt)
+      // from regressing a completed/dispatched order backwards to ready_for_car_dispatch / in_progress.
+      if (prev.orderNumber || item.orderNumber) {
+        const revA = prev.revertedToWarehouseAt ? Date.parse(prev.revertedToWarehouseAt) || 0 : 0;
+        const revB = item.revertedToWarehouseAt ? Date.parse(item.revertedToWarehouseAt) || 0 : 0;
+        const newerExplicitRevert = (revB > revA && revB >= tA) || (revA > revB && revA >= tB);
+        if (!newerExplicitRevert) {
+          const stageRank = {
+            pending_executive: 1,
+            pending_warehouse_prep: 2,
+            pending_accountant_release: 3,
+            ready_for_car_dispatch: 4,
+            completed: 5
+          };
+          const sA = prev.stage || prev.status || '';
+          const sB = item.stage || item.status || '';
+          const rA = stageRank[sA] || 0;
+          const rB = stageRank[sB] || 0;
+          if (rA > rB || rB > rA) {
+            const advanced = rA >= rB ? prev : item;
+            mergedItem.stage = advanced.stage || advanced.status;
+            if (advanced.stage === 'completed' || advanced.status === 'completed') {
+              mergedItem.status = 'completed';
+              if (advanced.stockDeducted === true) mergedItem.stockDeducted = true;
+              if (advanced.stockDeductedAt) mergedItem.stockDeductedAt = advanced.stockDeductedAt;
+            }
+          }
+          // Preserve whichever carDispatches array has more recorded trips
+          const dispA = Array.isArray(prev.carDispatches) ? prev.carDispatches : [];
+          const dispB = Array.isArray(item.carDispatches) ? item.carDispatches : [];
+          if (dispA.length > dispB.length) {
+            mergedItem.carDispatches = dispA;
+            if (prev.carDispatchVoucher) mergedItem.carDispatchVoucher = prev.carDispatchVoucher;
+          } else if (dispB.length > dispA.length) {
+            mergedItem.carDispatches = dispB;
+            if (item.carDispatchVoucher) mergedItem.carDispatchVoucher = item.carDispatchVoucher;
+          }
+        }
+      }
       map.set(item.id, mergedItem);
     }
   }
@@ -2594,6 +2634,46 @@ function normalizeState(s) {
 
     s.deletedIds = Array.from(delSetV96);
     s.undispatchedStockRestoredV96Done = true;
+  }
+
+  // v188 Permanent Order Completion Self-Healing Guard:
+  // If a production order already has a carDispatchVoucher / carDispatches covering 100% of ordered sheets
+  // (remaining === 0) yet got stuck at ready_for_car_dispatch / in_progress, auto-heal to completed immediately
+  // so it never lingers in Delayed Approvals ("موافقات متأخرة") or risks double-dispatching!
+  if (Array.isArray(s.productionOrders)) {
+    for (const ord of s.productionOrders) {
+      if (!ord || (ord.stage === 'completed' && ord.status === 'completed')) continue;
+      const dispatches = Array.isArray(ord.carDispatches) && ord.carDispatches.length > 0
+        ? ord.carDispatches
+        : (ord.carDispatchVoucher && ord.carDispatchVoucher.voucherNo ? [ord.carDispatchVoucher] : []);
+      if (dispatches.length === 0) continue;
+
+      const totalOrdered = (ord.items || []).reduce((acc, it) => acc + Math.max(0, Number(it?.sheetsCount || 0)), 0) || Number(ord.totalSheetsCount || 0);
+      const sumTripsLoaded = dispatches.reduce((acc, d) => acc + Math.max(0, Number(d?.loadedSheetsCount || 0)), 0);
+      const hasItemRemTracking = (ord.items || []).length > 0 && (ord.items || []).every(it => it && it.remainingUndispatchedSheets !== undefined);
+      const sumItemRem = hasItemRemTracking
+        ? (ord.items || []).reduce((acc, it) => acc + Math.max(0, Number(it.remainingUndispatchedSheets || 0)), 0)
+        : null;
+      const lastDisp = dispatches[dispatches.length - 1];
+      const lastTripZeroRem = lastDisp && Number(lastDisp.loadedSheetsCount || 0) > 0 && Number(lastDisp.remainingOrderSheetsAfterTrip) === 0;
+      const isLegacySingleFullDispatch = !ord.hasPartialDispatchTracking && Boolean(ord.carDispatchVoucher && ord.carDispatchVoucher.voucherNo) && sumTripsLoaded === 0;
+      const isFullyDispatched =
+        (totalOrdered > 0 && sumTripsLoaded >= totalOrdered) ||
+        (hasItemRemTracking && sumItemRem === 0 && (sumTripsLoaded > 0 || lastTripZeroRem)) ||
+        lastTripZeroRem ||
+        isLegacySingleFullDispatch;
+
+      if (isFullyDispatched) {
+        ord.stage = 'completed';
+        ord.status = 'completed';
+        if (!ord.skipWarehouseDeduction) {
+          ord.stockDeducted = true;
+          if (!ord.stockDeductedAt) ord.stockDeductedAt = lastDisp?.dispatchedAt || ord.updatedAt || new Date().toISOString();
+        }
+        ord.totalDispatchedSheetsCount = totalOrdered || sumTripsLoaded;
+        ord.remainingUndispatchedSheets = 0;
+      }
+    }
   }
 
   // v125 Permanent Dispatched-Order Stock Integrity Guard:
@@ -5597,14 +5677,21 @@ function getMyDelayedApprovalsList() {
         secondaryJs: `closeModal(); openClientOrderStatementModal('${ord.id}');`
       });
     } else if (st === 'ready_for_car_dispatch' && isWarehouseOrAdmin) {
+      const loadSum = typeof getOrderLoadingSummary === 'function' ? getOrderLoadingSummary(ord) : null;
+      const remSheets = loadSum ? Number(loadSum.totalRemainingSheets || 0) : Number(ord.totalSheetsCount || 0);
+      const loadedSoFar = loadSum ? Number(loadSum.totalLoadedSheets || 0) : 0;
+      // v188: Never show already 100%-dispatched orders in Delayed Approvals!
+      if (loadSum && remSheets <= 0 && (loadedSoFar > 0 || Boolean(ord.carDispatchVoucher))) continue;
       list.push({
         id: `del_car_${ord.id}`,
         orderId: ord.id,
         type: 'order_car',
-        badgeText: '4️⃣ تحميل وصرف السيارة',
+        badgeText: loadedSoFar > 0 ? '4️⃣ استكمال تحميل سيارة (متبقي)' : '4️⃣ تحميل وصرف السيارة',
         badgeColor: '#dc2626',
         title: `أمر تحميل وصرف سيارة للطلبية (${ord.orderNumber}) — العميل: ${ord.clientName}`,
-        subtitle: `معتمدة مالياً (${fmtNum(ord.totalSheetsCount || 0, 0)} قطعة) — بانتظار تسجيل بيانات السيارة والسائق والبالتات`,
+        subtitle: loadedSoFar > 0
+          ? `تم تحميل (${fmtNum(loadedSoFar, 0)}) من (${fmtNum(ord.totalSheetsCount || 0, 0)}) قطعة — المتبقي للتحميل: (${fmtNum(remSheets, 0)} قطعة)`
+          : `معتمدة مالياً (${fmtNum(ord.totalSheetsCount || 0, 0)} قطعة) — بانتظار تسجيل بيانات السيارة والسائق والبالتات`,
         actionLabel: '🚚 فتح إذن صرف السيارة',
         onClickJs: `closeModal(); openVehicleDispatchVoucherModal('${ord.id}');`,
         secondaryLabel: '📄 عرض الطلبية',
@@ -15759,6 +15846,7 @@ function revertOrderToWarehousePrep(orderId) {
   ord.placedInNegativeStockAt = '';
   ord.warehousePrepApprovedBy = '';
   ord.warehousePrepApprovedAt = '';
+  ord.revertedToWarehouseAt = now;
   ord.updatedAt = now;
 
   closeModal();
@@ -23451,7 +23539,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=187', window.location.href);
+  const urlObj = new URL('./print.html?v=188', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '170');
   if (landscape) urlObj.searchParams.set('l', '1');
@@ -26941,6 +27029,14 @@ function recalculateClientAccountChainFromOpeningBalance(clientId, forceRelinkAl
   });
 
   clientOrders.forEach(ord => {
+    // Snapshot financial fields so we only bump ord.updatedAt when something actually changed
+    // (prevents innocent chain recalculations from bumping timestamps on untouched orders across devices!)
+    const prevSnapshotPrevDebt = Number(ord.previousDebtAmount || 0);
+    const prevSnapshotPaid = Number(ord.paidTowardOrderAmount || 0);
+    const prevSnapshotTotalReq = Number(ord.totalRequiredAmount || 0);
+    const prevSnapshotFinRem = ord.financialSettlement ? Number(ord.financialSettlement.remainingDebt || 0) : null;
+    const prevSnapshotFinCum = ord.financialSettlement ? Number(ord.financialSettlement.cumulativeClientDebt || 0) : null;
+
     // Sync linked sales_invoice for this order first
     syncOrderLinkedFinancialInvoice(ord, ord.orderNumber, now);
 
@@ -26970,7 +27066,18 @@ function recalculateClientAccountChainFromOpeningBalance(clientId, forceRelinkAl
       ord.financialSettlement.remainingDebt = Math.max(0, +(net - paidTowardOrd).toFixed(2));
       ord.financialSettlement.cumulativeClientDebt = ord.totalRequiredAmount;
     }
-    ord.updatedAt = now;
+
+    const chainChanged =
+      Math.abs(Number(ord.previousDebtAmount || 0) - prevSnapshotPrevDebt) > 0.001 ||
+      Math.abs(Number(ord.paidTowardOrderAmount || 0) - prevSnapshotPaid) > 0.001 ||
+      Math.abs(Number(ord.totalRequiredAmount || 0) - prevSnapshotTotalReq) > 0.001 ||
+      (ord.financialSettlement && (
+        Math.abs(Number(ord.financialSettlement.remainingDebt || 0) - Number(prevSnapshotFinRem || 0)) > 0.001 ||
+        Math.abs(Number(ord.financialSettlement.cumulativeClientDebt || 0) - Number(prevSnapshotFinCum || 0)) > 0.001
+      ));
+    if (chainChanged) {
+      ord.updatedAt = now;
+    }
   });
 }
 
