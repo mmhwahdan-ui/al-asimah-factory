@@ -5415,6 +5415,10 @@ function render() {
             };
             return orderedIds.map(id => navMap[id] || '').join('');
           })()}
+
+          <button class="nav-item ${activeTab === 'user_guide' ? 'active' : ''}" style="border:1.5px solid #10b981;margin-top:6px;background:${activeTab === 'user_guide' ? '' : 'rgba(16,185,129,0.12)'};" onclick="setTab('user_guide')">
+            <span>📖 دليل الاستخدام (شرح بالعامية)</span>
+          </button>
         </nav>
 
         <div class="sidebar-footer">
@@ -5634,6 +5638,7 @@ function renderActiveTabContent() {
     case 'chat': return renderChatAndTasksTab();
     case 'reports': return renderReports();
     case 'settings': return renderSettings();
+    case 'user_guide': return typeof renderUserGuideTab === 'function' ? renderUserGuideTab() : renderDashboard();
     default: return renderDashboard();
   }
 }
