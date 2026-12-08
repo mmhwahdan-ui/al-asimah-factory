@@ -4480,6 +4480,9 @@ function initTheme() {
   document.documentElement.setAttribute('data-theme', savedTheme);
   document.documentElement.setAttribute('data-flash-mode', getApprovalFlashMode());
   document.documentElement.setAttribute('data-vision-mode', getVisionMode());
+  if (typeof applyUiPreferencesToDom === 'function') {
+    applyUiPreferencesToDom();
+  }
 }
 
 function toggleTheme() {
@@ -4487,6 +4490,14 @@ function toggleTheme() {
   const next = current === 'dark' ? 'light' : 'dark';
   document.documentElement.setAttribute('data-theme', next);
   localStorage.setItem(THEME_KEY, next);
+  if (typeof getActiveUiPreferences === 'function' && typeof saveLocalUiPreferences === 'function') {
+    const prefs = getActiveUiPreferences();
+    prefs.colorMode = next;
+    if (next === 'light' && prefs.themePreset === 'cosmic_space') {
+      prefs.themePreset = 'classic_wood';
+    }
+    saveLocalUiPreferences(prefs);
+  }
   render();
 }
 
@@ -4531,6 +4542,9 @@ function activateLoggedInUserContext(user) {
   ]);
   syncUserContextToServiceWorker();
   startBackgroundKeepAliveEngine();
+  if (typeof applyUiPreferencesToDom === 'function') {
+    applyUiPreferencesToDom();
+  }
 }
 
 function handleLoginSubmit(e) {
@@ -5247,6 +5261,9 @@ function render() {
     appEl.innerHTML = renderLoginScreen();
     return;
   }
+  if (typeof applyUiPreferencesToDom === 'function') {
+    applyUiPreferencesToDom();
+  }
 
   // Preserve active input focus, cursor position, and scroll positions (sidebar, mobile landscape shell & window) across re-renders
   const prevSidebarNav = document.querySelector('.sidebar-nav');
@@ -5347,71 +5364,62 @@ function render() {
           </button>
           ` : ''}
 
+          ${(() => {
+            const uiPrefsSidebar = typeof getActiveUiPreferences === 'function' ? getActiveUiPreferences(currentUser) : null;
+            const defaultSidebarOrder = ['dashboard', 'warehouses', 'production', 'approvals', 'accounting', 'admin_custody', 'accounts_breakeven', 'shipment_costing', 'chat', 'reports', 'settings'];
+            const orderedIds = (uiPrefsSidebar && Array.isArray(uiPrefsSidebar.sidebarOrder) && uiPrefsSidebar.sidebarOrder.length) ? uiPrefsSidebar.sidebarOrder : defaultSidebarOrder;
+            const navMap = {
+              dashboard: `
           <button class="nav-item ${activeTab === 'dashboard' ? 'active' : ''}" onclick="setTab('dashboard')">
             <span>${canSeeFinancialPrices() ? '📊 لوحة القيادة والمؤشرات' : '📊 لوحة متابعة كميات المخازن'}</span>
-          </button>
-
-          ${hasPerm('warehouses') ? `
+          </button>`,
+              warehouses: hasPerm('warehouses') ? `
           <button class="nav-item ${activeTab === 'warehouses' ? 'active' : ''} ${pendingReturnsCount > 0 && canApproveSalesReturn(currentUser) ? 'flash-approval-nav' : ''}" onclick="setTab('warehouses')">
             <span>${canSeeFinancialPrices() ? '🏭 المخازن الأربعة والرصيد' : '🏭 أرصدة كميات المخازن'}</span>
             ${pendingReturnsCount > 0 ? `<span class="nav-badge ${canApproveSalesReturn(currentUser) ? 'flash-approval-badge' : ''}" style="background:#7c3aed;">${pendingReturnsCount}</span>` : ''}
-          </button>
-          ` : ''}
-
-          ${hasPerm('production') && !isAccountsManagerRole(currentUser) ? `
+          </button>` : '',
+              production: (hasPerm('production') && !isAccountsManagerRole(currentUser)) ? `
           <button class="nav-item ${activeTab === 'production' ? 'active' : ''} ${pendingPrepOrdersCount > 0 ? 'flash-approval-nav' : ''}" onclick="setTab('production')">
             <span>📋 أوامر تجهيز طلبية للعميل</span>
             ${pendingPrepOrdersCount > 0 ? `<span class="nav-badge flash-approval-badge" style="background:#d97706;">${pendingPrepOrdersCount}</span>` : ''}
-          </button>
-          ` : ''}
-
-          ${hasPerm('approvals') ? `
+          </button>` : '',
+              approvals: hasPerm('approvals') ? `
           <button class="nav-item ${activeTab === 'approvals' ? 'active' : ''} ${pendingApprovalsCount > 0 ? 'flash-approval-nav' : ''}" onclick="setTab('approvals')">
             <span>${canSeeFinancialPrices() ? '✅ اعتماد أذون الصرف والسيارات' : '✅ أذون تحميل وصرف السيارات'}</span>
             ${pendingApprovalsCount > 0 ? `<span class="nav-badge flash-approval-badge">${pendingApprovalsCount}</span>` : ''}
-          </button>
-          ` : ''}
-
-          ${canSeeFinancialPrices() && (hasPerm('salesAccounting') || hasPerm('clientsSuppliers')) ? `
+          </button>` : '',
+              accounting: (canSeeFinancialPrices() && (hasPerm('salesAccounting') || hasPerm('clientsSuppliers'))) ? `
           <button class="nav-item ${activeTab === 'accounting' ? 'active' : ''}" onclick="setTab('accounting')">
             <span>💰 حسابات ومبيعات العملاء</span>
-          </button>
-          ` : ''}
-
-          ${canAccessAdminCustodyWindow(currentUser) ? `
+          </button>` : '',
+              admin_custody: canAccessAdminCustodyWindow(currentUser) ? `
           <button class="nav-item" onclick="closeMobileSidebar(); openAdminCustodyAndTimesheetWindowModal('timesheet');">
             <span>👷⏱️ التايم شيت الورقي وعهدة الإداري</span>
-          </button>
-          ` : ''}
-
-          ${canAccessAccountsManagerConfidentialWindow(currentUser) ? `
+          </button>` : '',
+              accounts_breakeven: canAccessAccountsManagerConfidentialWindow(currentUser) ? `
           <button class="nav-item" onclick="closeMobileSidebar(); openAccountsManagerBreakEvenWindowModal('payroll');">
             <span>🏦⚖️ مرتبات الإدارة والعمالة والتعادل</span>
-          </button>
-          ` : ''}
-
-          ${canSeeLogPurchaseCosts(currentUser) ? `
+          </button>` : '',
+              shipment_costing: canSeeLogPurchaseCosts(currentUser) ? `
           <button class="nav-item" onclick="closeMobileSidebar(); openShipmentFullCostingReportModal();">
             <span>🔥🚢 تكلفة رسائل الجذوع وخشب الحريق / م³</span>
-          </button>
-          ` : ''}
-
+          </button>` : '',
+              chat: `
           <button class="nav-item ${activeTab === 'chat' ? 'active' : ''}" onclick="setTab('chat')">
             <span>💬 الشات والمهام بين الحسابات</span>
             ${openTasksForMeCount > 0 ? `<span class="nav-badge" style="background:#2563eb;">${openTasksForMeCount}</span>` : ''}
-          </button>
-
-          ${hasPerm('reports') ? `
+          </button>`,
+              reports: hasPerm('reports') ? `
           <button class="nav-item ${activeTab === 'reports' ? 'active' : ''}" onclick="setTab('reports')">
             <span>${canSeeFinancialPrices() ? '📈 التقارير الشاملة والربحية' : '📈 تقارير جرد كميات المخازن'}</span>
-          </button>
-          ` : ''}
-
-          ${canSeeFinancialPrices() ? `
+          </button>` : '',
+              settings: canSeeFinancialPrices() ? `
           <button class="nav-item ${activeTab === 'settings' ? 'active' : ''}" onclick="setTab('settings')">
             <span>🔧 الأصناف والـ 8 مستخدمين</span>
-          </button>
-          ` : ''}
+          </button>` : ''
+            };
+            return orderedIds.map(id => navMap[id] || '').join('');
+          })()}
         </nav>
 
         <div class="sidebar-footer">
@@ -5446,6 +5454,9 @@ function render() {
                   ${activeTab === 'quick_home' ? '📂 النظام الكامل' : '⚡ وصول سريع'}
                 </button>
               ` : ''}
+              <button type="button" class="ui-customizer-topbar-btn" onclick="openUiCustomizerModal()" title="تخصيص الخط والألوان والثيم الفضائي وترتيب الشبابيك والمؤشرات وأصوات الكتابة">
+                🎨 المظهر${typeof getActiveUiPreferences === 'function' && getActiveUiPreferences().themePreset === 'cosmic_space' ? ' 🌌' : ''}${typeof getActiveUiPreferences === 'function' && getActiveUiPreferences().typingSoundMode !== 'off' ? ' 🔊' : ''}
+              </button>
               <button type="button" class="vision-toggle-btn ${getVisionMode() === 'ultra' ? 'vision-ultra' : getVisionMode() === 'high' ? 'vision-active' : ''}" onclick="cycleVisionMode()" title="تبديل درجة التباين وتكبير الخط (يُحفظ تلقائياً على جهازك): ${getVisionModeFullLabel()}">
                 ${getVisionModeShortLabel()}
               </button>
@@ -7840,9 +7851,44 @@ function renderDashboard() {
   const qcTotalValue = qcMetrics.totalVolumeM3 * Number(quickCalc.pricePerM3 || 0);
   const avgPalletStockValue = totalPallets > 0 ? (totalVeneerValue / totalPallets) : 0;
 
-  return `
-    ${renderCibLiveExchangeRateDashboardCardHtml()}
+  const uiDashPrefs = typeof getActiveUiPreferences === 'function' ? getActiveUiPreferences(currentUser) : null;
+  const kpiOrder = (uiDashPrefs && Array.isArray(uiDashPrefs.dashboardKpiOrder)) ? uiDashPrefs.dashboardKpiOrder : ['veneer_stock', 'veneer_value', 'raw_logs', 'active_orders'];
+  const hiddenKpis = new Set(uiDashPrefs && Array.isArray(uiDashPrefs.dashboardHiddenKpis) ? uiDashPrefs.dashboardHiddenKpis : []);
+  const sectionOrder = (uiDashPrefs && Array.isArray(uiDashPrefs.dashboardSectionOrder)) ? uiDashPrefs.dashboardSectionOrder : ['cib_rates', 'alerts_banners', 'kpi_stats', 'quick_actions', 'smart_alerts', 'breakeven_banner', 'active_batch_banner', 'quick_calc', 'bottom_tables'];
+  const hiddenSections = new Set(uiDashPrefs && Array.isArray(uiDashPrefs.dashboardHiddenSections) ? uiDashPrefs.dashboardHiddenSections : []);
 
+  const kpiCardsMap = {
+    veneer_stock: (totalSheets > 0 || totalDeficitSheets > 0 || totalPallets > 0) ? `
+      <div class="stat-card">
+        <span class="stat-title">رصيد كميات مخزن القشرة التامة (250×125)</span>
+        <div class="stat-value">${fmtNum(totalSheets, 0)} فرخ</div>
+        ${totalDeficitSheets > 0 ? `<div style="color:var(--danger);font-weight:900;font-size:0.86rem;margin-top:2px;">${fmtNum(totalDeficitSheets, 0)} عجز</div>` : ''}
+        <div class="stat-sub"><strong>${fmtNum(totalVolumeM3, 3)}</strong> م³ | <strong>${totalPallets}</strong> بالتة</div>
+      </div>` : '',
+    veneer_value: ((canSeeFinancialPrices() ? totalVeneerValue > 0 : totalVolumeM3 > 0) || totalPallets > 0) ? `
+      <div class="stat-card accent">
+        <span class="stat-title">${canSeeFinancialPrices() ? 'قيمة البالتة وإجمالي قيمة مخزون البالتات' : 'إجمالي حجم وبالتات القشرة بالمخزن'}</span>
+        <div class="stat-value">${canSeeFinancialPrices() ? fmtMoney(totalVeneerValue) : fmtNum(totalVolumeM3, 3) + ' م³'}</div>
+        <div class="stat-sub">${canSeeFinancialPrices() ? `عدد البالتات: <strong>${totalPallets} بالتة</strong> | متوسط قيمة البالتة: <strong>${fmtMoney(avgPalletStockValue)}</strong>` : `عدد البالتات: <strong>${totalPallets} بالتة</strong> | مصنفة حسب التخانة (قص / سدا) والجودة`}</div>
+      </div>` : '',
+    raw_logs: rawLogsM3 > 0 ? `
+      <div class="stat-card info">
+        <span class="stat-title">رصيد الخشب الخام (الجذوع)</span>
+        <div class="stat-value">${fmtNum(rawLogsM3, 2)} م³</div>
+        <div class="stat-sub">متوسط نسبة التصافي في التشغيل: <strong>${avgYield}%</strong></div>
+      </div>` : '',
+    active_orders: (totalActionableOrders > 0 || pendingSalesReturns.length > 0 || totalAlerts > 0) ? `
+      <div class="stat-card ${totalActionableOrders > 0 ? 'danger' : 'success'}" style="cursor:pointer;" onclick="setTab('production')">
+        <span class="stat-title">أوامر التجهيز والمرتجعات الجارية</span>
+        <div class="stat-value">${totalActionableOrders} طلب جاري</div>
+        <div class="stat-sub">مرتجعات بانتظار الموافقة: <strong>${pendingSalesReturns.length}</strong> | نواقص الخامات: <strong>${totalAlerts}</strong></div>
+      </div>` : ''
+  };
+  const renderedKpisHtml = kpiOrder.filter(id => !hiddenKpis.has(id)).map(id => kpiCardsMap[id] || '').join('');
+
+  const dashSectionsMap = {
+    cib_rates: `${renderCibLiveExchangeRateDashboardCardHtml()}`,
+    alerts_banners: `
     ${pendingSalesReturns.length > 0 && canApproveSalesReturn(currentUser) ? `
       <div class="card flash-approval-banner" style="background:rgba(124,58,237,0.12);border:2px solid #7c3aed;padding:16px 20px;margin-bottom:18px;">
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
@@ -7966,45 +8012,9 @@ function renderDashboard() {
           </button>
         </div>
       </div>
-    ` : ''}
-
-    <!-- Top Stats (Only non-zero cards are displayed) -->
-    <div class="stats-grid">
-      ${totalSheets > 0 || totalDeficitSheets > 0 || totalPallets > 0 ? `
-      <div class="stat-card">
-        <span class="stat-title">رصيد كميات مخزن القشرة التامة (250×125)</span>
-        <div class="stat-value">${fmtNum(totalSheets, 0)} فرخ</div>
-        ${totalDeficitSheets > 0 ? `<div style="color:var(--danger);font-weight:900;font-size:0.86rem;margin-top:2px;">${fmtNum(totalDeficitSheets, 0)} عجز</div>` : ''}
-        <div class="stat-sub"><strong>${fmtNum(totalVolumeM3, 3)}</strong> م³ | <strong>${totalPallets}</strong> بالتة</div>
-      </div>
-      ` : ''}
-
-      ${(canSeeFinancialPrices() ? totalVeneerValue > 0 : totalVolumeM3 > 0) || totalPallets > 0 ? `
-      <div class="stat-card accent">
-        <span class="stat-title">${canSeeFinancialPrices() ? 'قيمة البالتة وإجمالي قيمة مخزون البالتات' : 'إجمالي حجم وبالتات القشرة بالمخزن'}</span>
-        <div class="stat-value">${canSeeFinancialPrices() ? fmtMoney(totalVeneerValue) : fmtNum(totalVolumeM3, 3) + ' م³'}</div>
-        <div class="stat-sub">${canSeeFinancialPrices() ? `عدد البالتات: <strong>${totalPallets} بالتة</strong> | متوسط قيمة البالتة: <strong>${fmtMoney(avgPalletStockValue)}</strong>` : `عدد البالتات: <strong>${totalPallets} بالتة</strong> | مصنفة حسب التخانة (قص / سدا) والجودة`}</div>
-      </div>
-      ` : ''}
-
-      ${rawLogsM3 > 0 ? `
-      <div class="stat-card info">
-        <span class="stat-title">رصيد الخشب الخام (الجذوع)</span>
-        <div class="stat-value">${fmtNum(rawLogsM3, 2)} م³</div>
-        <div class="stat-sub">متوسط نسبة التصافي في التشغيل: <strong>${avgYield}%</strong></div>
-      </div>
-      ` : ''}
-
-      ${totalActionableOrders > 0 || pendingSalesReturns.length > 0 || totalAlerts > 0 ? `
-      <div class="stat-card ${totalActionableOrders > 0 ? 'danger' : 'success'}" style="cursor:pointer;" onclick="setTab('production')">
-        <span class="stat-title">أوامر التجهيز والمرتجعات الجارية</span>
-        <div class="stat-value">${totalActionableOrders} طلب جاري</div>
-        <div class="stat-sub">مرتجعات بانتظار الموافقة: <strong>${pendingSalesReturns.length}</strong> | نواقص الخامات: <strong>${totalAlerts}</strong></div>
-      </div>
-      ` : ''}
-    </div>
-
-    <!-- Quick Action Buttons (Unique actions only — no duplicates of topbar/sidebar) -->
+    ` : ''}`,
+    kpi_stats: renderedKpisHtml ? `<div class="stats-grid">${renderedKpisHtml}</div>` : '',
+    quick_actions: `
     <div class="card" style="padding:16px 20px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
         <div style="font-weight:800;font-size:0.98rem;">⚡ حركات المخازن والإجراءات السريعة (${currentUser.name}):</div>
@@ -8026,11 +8036,9 @@ function renderDashboard() {
           ` : ''}
         </div>
       </div>
-    </div>
-
-    ${renderSmartFinancialAndPalletAlertsBannerHtml()}
-
-    ${canAccessAccountsManagerConfidentialWindow(currentUser) ? (() => {
+    </div>`,
+    smart_alerts: `${renderSmartFinancialAndPalletAlertsBannerHtml()}`,
+    breakeven_banner: canAccessAccountsManagerConfidentialWindow(currentUser) ? (() => {
       const bm = computeAccountsManagerAndBreakEvenMetrics(getCurrentYearMonthStr());
       return `
         <div class="card" style="padding:14px 18px;margin-bottom:16px;border:2px solid #059669;background:linear-gradient(135deg,rgba(5,150,105,0.09),rgba(124,58,237,0.06));">
@@ -8057,11 +8065,9 @@ function renderDashboard() {
           </div>
         </div>
       `;
-    })() : ''}
-    ${renderActiveShipmentBatchBannerHtml()}
-
-    <!-- Interactive Wood Veneer Calculator (Partners ONLY: عبد المنعم & وهدان) -->
-    ${isFullAdmin(currentUser) ? `
+    })() : '',
+    active_batch_banner: `${renderActiveShipmentBatchBannerHtml()}`,
+    quick_calc: isFullAdmin(currentUser) ? `
     <div class="card">
       <div class="card-header" style="flex-wrap:wrap;gap:8px;">
         <div>
@@ -8157,10 +8163,8 @@ function renderDashboard() {
           <strong>${fmtNum(qcMetrics.totalVolumeM3, 4)} م³</strong>
         </div>
       </div>
-    </div>
-    ` : ''}
-
-    <!-- Two Columns: Active Client Preparation Orders & Warehouse Summary by Grade/Thickness -->
+    </div>` : '',
+    bottom_tables: `
     <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(320px, 1fr));gap:16px;">
       <div class="card">
         <div class="card-header">
@@ -8244,8 +8248,10 @@ function renderDashboard() {
           </table>
         </div>
       </div>
-    </div>
-  `;
+    </div>`
+  };
+
+  return sectionOrder.filter(id => !hiddenSections.has(id)).map(id => dashSectionsMap[id] || '').join('\n');
 }
 
 function normalizeNumericInputString(raw) {
@@ -12518,6 +12524,9 @@ function renderSettings() {
       </button>
       <button class="tab-btn ${activeSettingsSubTab === 'backup' ? 'active' : ''}" onclick="activeSettingsSubTab='backup'; render();">
         💾 النسخ الاحتياطي وبيانات المصنع
+      </button>
+      <button class="tab-btn" style="border-color:var(--primary);color:var(--primary);" onclick="openUiCustomizerModal()">
+        🎨 المظهر والخطوط والترتيب والصوت
       </button>
     </div>
 

@@ -1,6 +1,7 @@
 @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800;900&display=swap');
 
 :root {
+  --app-font-family: 'Cairo', system-ui, -apple-system, sans-serif;
   --bg-main: #f1f5f9;
   --bg-card: #ffffff;
   --bg-elevated: #e2e8f0;
@@ -46,7 +47,7 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0;
-  font-family: 'Cairo', system-ui, -apple-system, sans-serif;
+  font-family: var(--app-font-family, 'Cairo', system-ui, -apple-system, sans-serif);
 }
 
 body {
@@ -2884,5 +2885,135 @@ body.is-printing-mode #mobile-landscape-portal {
   .pc-entry-grid > .form-group,
   .pc-entry-grid > div {
     grid-column: span 1 !important;
+  }
+}
+
+
+/* ============================================================================
+   v196: UI CUSTOMIZER BUTTON & COSMIC SPACE SCI-FI THEME (GPU-LIGHTWEIGHT CSS)
+   ============================================================================ */
+.ui-customizer-topbar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 9px;
+  border: 1.5px solid var(--primary);
+  background: var(--primary-light);
+  color: var(--primary);
+  font-size: 0.78rem;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+}
+.ui-customizer-topbar-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+}
+[data-ui-preset="cosmic_space"] .ui-customizer-topbar-btn {
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(168, 85, 247, 0.26));
+  border-color: #38bdf8;
+  color: #e0f2fe;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.35);
+}
+
+/* Cosmic Space Deep Starfield — Pure static CSS gradients (ZERO canvas / ZERO CPU loop!) */
+[data-ui-preset="cosmic_space"] body {
+  background-color: #040714;
+  background-image:
+    radial-gradient(1.5px 1.5px at 14% 22%, rgba(255, 255, 255, 0.75) 50%, transparent 100%),
+    radial-gradient(1px 1px at 32% 68%, rgba(186, 230, 253, 0.65) 50%, transparent 100%),
+    radial-gradient(1.6px 1.6px at 56% 18%, rgba(233, 213, 255, 0.7) 50%, transparent 100%),
+    radial-gradient(1.2px 1.2px at 78% 42%, rgba(255, 255, 255, 0.7) 50%, transparent 100%),
+    radial-gradient(1.5px 1.5px at 88% 82%, rgba(125, 211, 252, 0.65) 50%, transparent 100%),
+    radial-gradient(1px 1px at 22% 88%, rgba(255, 255, 255, 0.55) 50%, transparent 100%),
+    radial-gradient(ellipse at 18% 8%, rgba(56, 189, 248, 0.16) 0%, transparent 48%),
+    radial-gradient(ellipse at 85% 90%, rgba(168, 85, 247, 0.18) 0%, transparent 52%),
+    linear-gradient(180deg, #040714 0%, #09112b 55%, #050817 100%);
+  background-attachment: fixed;
+  color: #f8fafc;
+}
+
+[data-ui-preset="cosmic_space"] .sidebar {
+  background: linear-gradient(180deg, rgba(6, 11, 29, 0.96) 0%, rgba(14, 21, 52, 0.96) 100%);
+  border-left: 1px solid rgba(56, 189, 248, 0.28);
+  box-shadow: -4px 0 22px rgba(56, 189, 248, 0.12);
+}
+
+[data-ui-preset="cosmic_space"] .nav-item:hover {
+  background: rgba(56, 189, 248, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.35);
+}
+
+[data-ui-preset="cosmic_space"] .nav-item.active {
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.32), rgba(168, 85, 247, 0.32));
+  border: 1px solid rgba(56, 189, 248, 0.72);
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.32);
+}
+
+[data-ui-preset="cosmic_space"] .topbar {
+  background: rgba(9, 15, 38, 0.92);
+  border-bottom: 1px solid rgba(56, 189, 248, 0.3);
+  box-shadow: 0 4px 18px rgba(56, 189, 248, 0.12);
+}
+
+[data-ui-preset="cosmic_space"] .card,
+[data-ui-preset="cosmic_space"] .stat-card,
+[data-ui-preset="cosmic_space"] .modal-box {
+  background: rgba(13, 21, 46, 0.9);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  box-shadow: 0 8px 24px rgba(2, 6, 23, 0.55), 0 0 1px rgba(168, 85, 247, 0.45);
+}
+
+[data-ui-preset="cosmic_space"] .stat-card:hover {
+  border-color: rgba(56, 189, 248, 0.78);
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.25), 0 8px 24px rgba(2, 6, 23, 0.6);
+  transform: translateY(-2px);
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+
+[data-ui-preset="cosmic_space"] .btn-primary {
+  background: linear-gradient(135deg, #0284c7 0%, #7c3aed 100%);
+  border-color: #38bdf8;
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.32);
+}
+[data-ui-preset="cosmic_space"] .btn-primary:hover {
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.55), 0 0 8px rgba(168, 85, 247, 0.45);
+}
+
+[data-ui-preset="cosmic_space"] input:focus,
+[data-ui-preset="cosmic_space"] select:focus,
+[data-ui-preset="cosmic_space"] textarea:focus,
+[data-ui-preset="cosmic_space"] .form-control:focus {
+  border-color: #38bdf8 !important;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.28), 0 0 12px rgba(168, 85, 247, 0.25) !important;
+  outline: none;
+}
+
+[data-ui-preset="cosmic_space"] th {
+  background: rgba(20, 34, 74, 0.96);
+  color: #bae6fd;
+  border-bottom-color: rgba(56, 189, 248, 0.35);
+}
+
+[data-ui-preset="cosmic_space"] tr:hover td {
+  background: rgba(56, 189, 248, 0.09);
+}
+
+/* Guarantee printed & PDF documents are ALWAYS crisp official white even when Cosmic theme is active */
+@media print {
+  [data-ui-preset="cosmic_space"] body,
+  [data-ui-preset="cosmic_space"] .card,
+  [data-ui-preset="cosmic_space"] .stat-card,
+  [data-ui-preset="cosmic_space"] th,
+  [data-ui-preset="cosmic_space"] td {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #000000 !important;
+    box-shadow: none !important;
+    border-color: #cbd5e1 !important;
   }
 }
