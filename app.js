@@ -10712,11 +10712,12 @@ let ordersSearchQuery = '';
 
 function matchesClientSearchQuery(code, name, phone, city, extraText, rawQuery) {
   if (!rawQuery || !rawQuery.trim()) return true;
-  const q = rawQuery.trim().toLowerCase();
+  const normAr = (s) => String(s || '').toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+  const q = normAr(rawQuery.trim());
   const qNorm = q.replace(/[\s\-_]/g, '');
   const fields = [code || '', name || '', phone || '', city || '', extraText || ''];
   return fields.some(f => {
-    const low = String(f).toLowerCase();
+    const low = normAr(f);
     const norm = low.replace(/[\s\-_]/g, '');
     return low.includes(q) || (qNorm.length > 0 && norm.includes(qNorm));
   });
@@ -10763,7 +10764,8 @@ function handleClientSearchInput(val) {
     const name = tr.getAttribute('data-name') || '';
     const phone = tr.getAttribute('data-phone') || '';
     const city = tr.getAttribute('data-city') || '';
-    const matched = matchesClientSearchQuery(code, name, phone, city, '', val);
+    const aliases = tr.getAttribute('data-aliases') || '';
+    const matched = matchesClientSearchQuery(code, name, phone, city, aliases, val);
     tr.style.display = matched ? '' : 'none';
     if (matched) visibleCount++;
   });
@@ -11751,6 +11753,7 @@ function renderAccounting() {
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
           ${canCodeClient ? `<button class="btn btn-primary" onclick="openNewPartnerModal()">➕ إضافة عميل جديد بالكود</button>` : ''}
+          ${isFullAdmin(currentUser) ? `<button class="btn btn-outline" style="border-color:#0f766e;color:#0f766e;font-weight:900;" onclick="openMergeClientsModal()">👑🔗 دمج كودين عميل في كود واحد</button>` : ''}
           ${canIssueOrders ? `<button class="btn btn-accent" onclick="openNewClientOrderPrepModal()">📋 إنشاء أمر تجهيز طلبية لعميل</button>` : ''}
           ${(canEditFin || isFullAdmin(currentUser)) ? `
             <button class="btn" style="background:linear-gradient(135deg,#dc2626,#b91c1c);color:#fff;font-weight:900;" onclick="openDebtAgingAndCollectionWindowModal()">
@@ -11809,15 +11812,17 @@ function renderAccounting() {
               const finalTotalDebt = +(m.netDebt + m.unpaidPalletDeposit).toFixed(2);
               const isDebtor = finalTotalDebt > 0;
               const isCreditor = finalTotalDebt < 0;
-              const isVisible = matchesClientSearchQuery(pt.code, pt.name, pt.phone, pt.city, '', clientSearchQuery);
+              const aliasStr = [pt.contactPerson || '', ...(Array.isArray(pt.aliases) ? pt.aliases : [])].filter(Boolean).join(' / ');
+              const isVisible = matchesClientSearchQuery(pt.code, pt.name, pt.phone, pt.city, aliasStr, clientSearchQuery);
 
               return `
-                <tr data-client-search="1" data-code="${pt.code || ''}" data-name="${pt.name || ''}" data-phone="${pt.phone || ''}" data-city="${pt.city || ''}" data-orders="${m.orders.length}" data-debit="${m.totalDebit}" data-credit="${m.totalCredit}" data-final-debt="${finalTotalDebt}" data-pallets="${m.netPalletsAtClient}" data-pallets-val="${m.netPalletsValue}" style="${isVisible ? '' : 'display:none;'}">
+                <tr data-client-search="1" data-code="${pt.code || ''}" data-name="${pt.name || ''}" data-phone="${pt.phone || ''}" data-city="${pt.city || ''}" data-aliases="${String(aliasStr).replace(/"/g, '&quot;')}" data-orders="${m.orders.length}" data-debit="${m.totalDebit}" data-credit="${m.totalCredit}" data-final-debt="${finalTotalDebt}" data-pallets="${m.netPalletsAtClient}" data-pallets-val="${m.netPalletsValue}" style="${isVisible ? '' : 'display:none;'}">
                   <td>
                     <span class="badge badge-info">${pt.code || 'CL-001'}</span>
                   </td>
                   <td>
                     <strong style="font-size:0.82rem;">${pt.name}</strong><br/>
+                    ${aliasStr ? `<small style="color:#0f766e;font-weight:800;font-size:0.68rem;">👤 ${aliasStr}</small><br/>` : ''}
                     <small style="color:var(--text-muted);font-size:0.68rem;">${pt.phone || '-'} | ${pt.city || '-'}</small>
                     ${m.totalRemainingUnloadedSheets > 0 ? `
                       <div style="margin-top:3px;">

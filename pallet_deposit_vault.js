@@ -659,6 +659,12 @@ function normalizePalletSearchArabic(str) {
     .trim();
 }
 
+function getClientSearchHaystackText(c) {
+  if (!c) return '';
+  const aliases = Array.isArray(c.aliases) ? c.aliases.join(' ') : '';
+  return `${c.code || ''} ${c.name || ''} ${c.contactPerson || ''} ${aliases} ${c.city || ''} ${c.phone || ''}`;
+}
+
 function filterPalletVaultClientSelectLive(query) {
   const sel = document.getElementById('pdv-client-id');
   const badge = document.getElementById('pdv-client-search-badge');
@@ -667,12 +673,15 @@ function filterPalletVaultClientSelectLive(query) {
   const clients = (state?.partners || []).filter(p => p && p.type !== 'supplier').sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'));
   const matched = !q
     ? clients
-    : clients.filter(c => normalizePalletSearchArabic(`${c.code || ''} ${c.name || ''} ${c.city || ''} ${c.phone || ''}`).includes(q));
+    : clients.filter(c => normalizePalletSearchArabic(getClientSearchHaystackText(c)).includes(q));
   const prevVal = sel.value;
   sel.innerHTML = (matched.length === 0
     ? `<option value="">❌ لا يوجد عميل/مصنع مطابق — ${typeof isFullAdmin === 'function' && isFullAdmin(currentUser) ? 'اضغط 👑➕ تكويد عميل جديد' : 'جرّب اسم آخر'}</option>`
     : (!q ? `<option value="">— اختر العميل / المصنع (${clients.length}) —</option>` : '') +
-      matched.map(c => `<option value="${c.id}">[${c.code || 'CL'}] ${c.name}${c.city ? ' — ' + c.city : ''}</option>`).join(''));
+      matched.map(c => {
+        const aliasHint = Array.isArray(c.aliases) && c.aliases.length > 0 ? ` (${c.aliases.join(' / ')})` : (c.contactPerson ? ` (${c.contactPerson})` : '');
+        return `<option value="${c.id}">[${c.code || 'CL'}] ${c.name}${aliasHint}${c.city ? ' — ' + c.city : ''}</option>`;
+      }).join(''));
   if (matched.some(c => c.id === prevVal)) {
     sel.value = prevVal;
   } else if (q && matched.length > 0) {
@@ -1004,6 +1013,9 @@ function renderPalletDepositVaultTabHtml() {
             <button type="button" class="btn btn-sm btn-success" style="font-weight:900;" onclick="openQuickAddClientFromPalletVaultModal()">
               👑➕ تكويد عميل / مصنع جديد
             </button>
+            <button type="button" class="btn btn-sm btn-outline" style="border-color:#0f766e;color:#0f766e;font-weight:900;" onclick="openMergeClientsModal()">
+              👑🔗 دمج كودين عميل في كود واحد
+            </button>
           ` : ''}
           ${canManage ? `
             <button type="button" class="btn btn-sm btn-outline" style="border-color:#7c3aed;color:#5b21b6;font-weight:900;" onclick="setPalletDepositVaultOpeningBalanceByPartner()">
@@ -1155,10 +1167,15 @@ function renderPalletDepositVaultTabHtml() {
               </tr>
             </thead>
             <tbody>
-              ${visibleClientSummaries.map(c => `
-                <tr data-pdv-client-row="1" data-pdv-hay="${String(`${c.clientCode} ${c.clientName}`).replace(/"/g, '&quot;')}" data-pdv-pallets="${c.netPalletsAtClient}" data-pdv-pallets-val="${c.palletsDebtValue}" data-pdv-col="${c.totalCollected}" data-pdv-ref="${c.totalRefunded}" data-pdv-net="${c.netBalance}" style="${c.netBalance > 0 ? 'background:rgba(124,58,237,0.06);' : c.netPalletsAtClient > 0 ? 'background:rgba(217,119,6,0.05);' : ''}">
+              ${visibleClientSummaries.map(c => {
+                const fullPartner = (state?.partners || []).find(p => p && p.id === c.clientId);
+                const aliasText = fullPartner ? [fullPartner.contactPerson || '', ...(Array.isArray(fullPartner.aliases) ? fullPartner.aliases : [])].filter(Boolean).join(' / ') : '';
+                const rowHay = `${c.clientCode} ${c.clientName} ${aliasText}`;
+                return `
+                <tr data-pdv-client-row="1" data-pdv-hay="${String(rowHay).replace(/"/g, '&quot;')}" data-pdv-pallets="${c.netPalletsAtClient}" data-pdv-pallets-val="${c.palletsDebtValue}" data-pdv-col="${c.totalCollected}" data-pdv-ref="${c.totalRefunded}" data-pdv-net="${c.netBalance}" style="${c.netBalance > 0 ? 'background:rgba(124,58,237,0.06);' : c.netPalletsAtClient > 0 ? 'background:rgba(217,119,6,0.05);' : ''}">
                   <td>
                     <strong style="cursor:pointer;color:#5b21b6;" onclick="setPalletDepositVaultFilter(_palletDepositVaultStatusFilter, '${_palletDepositVaultClientFilter === c.clientId ? 'all' : c.clientId}')">[${c.clientCode}] ${c.clientName}</strong>
+                    ${aliasText ? `<br/><small style="color:#0f766e;font-weight:700;">👤 ${aliasText}</small>` : ''}
                   </td>
                   <td>
                     <strong style="color:${c.netPalletsAtClient > 0 ? '#b45309' : '#15803d'};">${c.netPalletsAtClient} طبلية</strong>
@@ -1179,11 +1196,13 @@ function renderPalletDepositVaultTabHtml() {
                         <button type="button" class="btn btn-sm btn-outline" style="padding:2px 7px;font-size:0.72rem;border-color:#7c3aed;color:#5b21b6;font-weight:800;" onclick="prefillPalletDepositVaultForm('collect', '${c.clientId}', ${Math.max(1, c.netPalletsAtClient) * c.palletUnitPrice}, ${Math.max(1, c.netPalletsAtClient)})">📥 تحصيل تأمين</button>
                         ${c.netBalance > 0 ? `<button type="button" class="btn btn-sm btn-danger" style="padding:2px 7px;font-size:0.72rem;font-weight:800;" onclick="prefillPalletDepositVaultForm('refund', '${c.clientId}', ${c.netBalance}, ${Math.max(1, c.netPalletsAtClient)})">📤 رد تأمين</button>` : ''}
                         <button type="button" class="btn btn-sm btn-outline" style="padding:2px 7px;font-size:0.72rem;border-color:#0284c7;color:#0369a1;font-weight:900;" onclick="openEditClientPalletBalanceModal('${c.clientId}')">✏️ تعديل الحساب</button>
+                        ${isPartner ? `<button type="button" class="btn btn-sm btn-outline" style="padding:2px 7px;font-size:0.72rem;border-color:#0f766e;color:#0f766e;font-weight:900;" onclick="openMergeClientsModal('${c.clientId}')" title="دمج هذا الكود مع كود شركة/عميل آخر">🔗 دمج كود</button>` : ''}
                       </div>
                     </td>
                   ` : ''}
                 </tr>
-              `).join('') || `<tr><td colspan="${canManage ? 8 : 7}" style="text-align:center;padding:14px;color:var(--text-muted);">لا توجد بيانات مطابقة للفلتر المختار.</td></tr>`}
+              `;
+              }).join('') || `<tr><td colspan="${canManage ? 8 : 7}" style="text-align:center;padding:14px;color:var(--text-muted);">لا توجد بيانات مطابقة للفلتر المختار.</td></tr>`}
               <tr id="pdv-summary-empty-search-row" style="display:none;"><td colspan="${canManage ? 8 : 7}" style="text-align:center;padding:12px;color:var(--text-muted);font-weight:800;">لا يوجد عميل أو مصنع مطابق للبحث.</td></tr>
             </tbody>
             <tfoot id="pdv-summary-tfoot">
@@ -1387,4 +1406,408 @@ function printPalletDepositVaultPdf(clientFilter = 'all') {
   if (typeof openUniversalPrintDocument === 'function') {
     openUniversalPrintDocument(html, 'كشف عهدة وخزنة تأمين الطبالي وطبالي العملاء', true);
   }
+}
+
+
+/* ============================================================================
+   PARTNER-ONLY MERGE TWO CLIENT CODES INTO ONE UNIFIED CLIENT (v205)
+   - Transfers ALL orders, invoices, payments, pallet deposits, pallet movements,
+     checks, sales returns, warehouse movements, approvals, treasury txs,
+     quotations, opening balances, and preserves source name as alias/contactPerson!
+   - Strictly Partners ONLY (isFullAdmin).
+   ============================================================================ */
+
+function _recordMatchesClientForMerge(rec, clientObj, idKeys, nameKeys) {
+  if (!rec || !clientObj) return false;
+  for (const k of idKeys) {
+    if (rec[k] && rec[k] === clientObj.id) return true;
+  }
+  const hasAnyId = idKeys.some(k => Boolean(rec[k]));
+  if (!hasAnyId && clientObj.name) {
+    const cNorm = String(clientObj.name).trim();
+    for (const nk of nameKeys) {
+      if (rec[nk] && String(rec[nk]).trim() === cNorm) return true;
+    }
+  }
+  return false;
+}
+
+function computeClientMergeSnapshot(clientId) {
+  const clientObj = (state?.partners || []).find(p => p && p.id === clientId);
+  if (!clientObj) return null;
+
+  const orders = (state?.productionOrders || []).filter(o => _recordMatchesClientForMerge(o, clientObj, ['clientId'], ['clientName']));
+  const finTxs = (state?.financialTransactions || []).filter(t => _recordMatchesClientForMerge(t, clientObj, ['partnerId', 'clientId'], ['partnerName', 'clientName']));
+  const palletMoves = (state?.palletMovements || []).filter(pm => _recordMatchesClientForMerge(pm, clientObj, ['clientId'], ['clientName']));
+  const checks = (state?.checksUnderCollection || []).filter(c => _recordMatchesClientForMerge(c, clientObj, ['clientId'], ['clientName']));
+  const salesReturns = (state?.salesReturns || []).filter(r => _recordMatchesClientForMerge(r, clientObj, ['clientId'], ['clientName']));
+  const whMoves = (state?.warehouseMovements || []).filter(w => _recordMatchesClientForMerge(w, clientObj, ['clientId', 'partnerId'], ['clientName', 'partnerName']));
+  const approvals = (state?.approvalRequests || []).filter(a => _recordMatchesClientForMerge(a, clientObj, ['clientId', 'partnerId'], ['clientName', 'partnerName']));
+  const quotations = (state?.quotations || []).filter(q => _recordMatchesClientForMerge(q, clientObj, ['clientId'], ['clientName']));
+
+  let depositPaid = Number(clientObj.openingPalletDepositPaid || 0);
+  let depositRefunded = 0;
+  let palletDepositTxCount = 0;
+  let otherFinTxCount = 0;
+  for (const tx of finTxs) {
+    const isPDep = tx.accountType === 'pallet_deposit' || tx.type === 'pallet_deposit_payment' || tx.type === 'pallet_deposit_refund' || tx.type === 'pallet_deposit_charge';
+    if (isPDep) {
+      palletDepositTxCount++;
+      const amt = Number(tx.paidAmount || tx.totalAmount || 0);
+      if (tx.type === 'pallet_deposit_refund') depositRefunded += amt;
+      else depositPaid += amt;
+    } else {
+      otherFinTxCount++;
+    }
+  }
+  const netPalletDeposit = +(depositPaid - depositRefunded).toFixed(2);
+  const delSum = Number(clientObj.openingPalletsDelivered || 0) + palletMoves.reduce((s, pm) => s + Number(pm.deliveredCount || 0), 0);
+  const recSum = Number(clientObj.openingPalletsReceived || 0) + palletMoves.reduce((s, pm) => s + Number(pm.receivedCount || 0), 0);
+  const netPallets = Math.max(0, delSum - recSum);
+
+  return {
+    client: clientObj,
+    ordersCount: orders.length,
+    palletDepositTxCount,
+    otherFinTxCount,
+    netPalletDeposit,
+    palletMovesCount: palletMoves.length,
+    netPallets,
+    checksCount: checks.length,
+    salesReturnsCount: salesReturns.length,
+    whMovesCount: whMoves.length,
+    approvalsCount: approvals.length,
+    quotationsCount: quotations.length,
+    openingDebit: Number(clientObj.openingDebit || 0),
+    openingCredit: Number(clientObj.openingCredit || 0)
+  };
+}
+
+function filterMergeClientDropdown(which, query) {
+  const sel = document.getElementById(which === 'source' ? 'pdv-merge-source-id' : 'pdv-merge-target-id');
+  if (!sel) return;
+  const q = normalizePalletSearchArabic(query);
+  const clients = (state?.partners || []).filter(p => p && p.type !== 'supplier').sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'));
+  const matched = !q ? clients : clients.filter(c => normalizePalletSearchArabic(getClientSearchHaystackText(c)).includes(q));
+  const prev = sel.value;
+  sel.innerHTML = (matched.length === 0
+    ? '<option value="">❌ لا يوجد عميل مطابق</option>'
+    : (!q ? `<option value="">— اختر العميل (${clients.length}) —</option>` : '') +
+      matched.map(c => `<option value="${c.id}">[${c.code || 'CL'}] ${c.name}${c.city ? ' — ' + c.city : ''}</option>`).join(''));
+  if (matched.some(c => c.id === prev)) sel.value = prev;
+  else if (q && matched.length > 0) sel.value = matched[0].id;
+  updateMergeClientsPreview();
+}
+
+function updateMergeClientsPreview() {
+  const box = document.getElementById('pdv-merge-preview-box');
+  const btn = document.getElementById('pdv-merge-confirm-btn');
+  if (!box) return;
+  const sourceId = document.getElementById('pdv-merge-source-id')?.value || '';
+  const targetId = document.getElementById('pdv-merge-target-id')?.value || '';
+
+  if (!sourceId || !targetId) {
+    box.innerHTML = `<div style="text-align:center;color:var(--text-muted);font-weight:700;padding:10px;">اختر الكود الفرعي (الذي سيُدمج) والكود الأساسي (الذي سيبقى) لعرض معاينة كاملة قبل التنفيذ.</div>`;
+    if (btn) btn.disabled = true;
+    return;
+  }
+  if (sourceId === targetId) {
+    box.innerHTML = `<div style="text-align:center;color:#dc2626;font-weight:900;padding:10px;">⚠️ لا يمكن دمج العميل مع نفسه — اختر كودين مختلفين.</div>`;
+    if (btn) btn.disabled = true;
+    return;
+  }
+
+  const srcSnap = computeClientMergeSnapshot(sourceId);
+  const tgtSnap = computeClientMergeSnapshot(targetId);
+  if (!srcSnap || !tgtSnap) {
+    if (btn) btn.disabled = true;
+    return;
+  }
+
+  const combinedPallets = srcSnap.netPallets + tgtSnap.netPallets;
+  const combinedDeposit = +(srcSnap.netPalletDeposit + tgtSnap.netPalletDeposit).toFixed(2);
+  const combinedOrders = srcSnap.ordersCount + tgtSnap.ordersCount;
+
+  box.innerHTML = `
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">
+      <div style="background:rgba(220,38,38,0.06);border:1.5px solid #dc2626;border-radius:9px;padding:9px 11px;font-size:0.8rem;">
+        <div style="font-weight:900;color:#b91c1c;margin-bottom:4px;">🔴 سيتم نقله وإلغاء كوده:</div>
+        <div style="font-weight:900;">[${srcSnap.client.code}] ${srcSnap.client.name}</div>
+        <div>🛡️ تأمين طبالي بالخزنة: <strong style="color:#5b21b6;">${fmtMoney(srcSnap.netPalletDeposit)}</strong> (${srcSnap.palletDepositTxCount} حركة)</div>
+        <div>🪵 طبالي طرفه: <strong style="color:#b45309;">${srcSnap.netPallets} طبلية</strong> (${srcSnap.palletMovesCount} حركة)</div>
+        <div>📋 طلبيات: <strong>${srcSnap.ordersCount}</strong> | فواتير/دفعات: <strong>${srcSnap.otherFinTxCount}</strong> | شيكات: <strong>${srcSnap.checksCount}</strong></div>
+      </div>
+      <div style="background:rgba(22,163,74,0.06);border:1.5px solid #16a34a;border-radius:9px;padding:9px 11px;font-size:0.8rem;">
+        <div style="font-weight:900;color:#15803d;margin-bottom:4px;">🟢 الكود الأساسي بعد الدمج:</div>
+        <div style="font-weight:900;">[${tgtSnap.client.code}] ${tgtSnap.client.name}</div>
+        <div>🛡️ إجمالي تأمين الطبالي الموحّد: <strong style="color:#5b21b6;">${fmtMoney(combinedDeposit)}</strong></div>
+        <div>🪵 إجمالي الطبالي الموحّدة طرفه: <strong style="color:#b45309;">${combinedPallets} طبلية</strong></div>
+        <div>📋 إجمالي الطلبيات: <strong>${combinedOrders}</strong> | + سيُحفظ اسم <strong>(${srcSnap.client.name})</strong> كاسم بديل يظهر في البحث فوراً!</div>
+      </div>
+    </div>
+    <div style="background:rgba(124,58,237,0.08);border:1px dashed #7c3aed;border-radius:8px;padding:7px 10px;font-size:0.78rem;color:#5b21b6;font-weight:800;">
+      ✅ سيتم تحويل كل الحسابات والطلبيات وتأمينات الطبالي وحركات الطبالي والشيكات والأرصدة الافتتاحية من <strong>[${srcSnap.client.code}] ${srcSnap.client.name}</strong> إلى <strong>[${tgtSnap.client.code}] ${tgtSnap.client.name}</strong> وحذف الكود المكرر نهائياً.
+    </div>
+  `;
+  if (btn) btn.disabled = false;
+}
+
+function openMergeClientsModal(preselectedSourceId = '') {
+  if (!(typeof isFullAdmin === 'function' && isFullAdmin(currentUser))) {
+    alert('⛔ دمج كودين عميل في كود واحد متاح للشركاء فقط (م. عبدالمنعم و م. وهدان)!');
+    return;
+  }
+  const clients = (state?.partners || []).filter(p => p && p.type !== 'supplier').sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'));
+  const existing = document.getElementById('pdv-merge-clients-overlay');
+  if (existing) existing.remove();
+
+  const overlay = document.createElement('div');
+  overlay.id = 'pdv-merge-clients-overlay';
+  overlay.className = 'modal-backdrop';
+  overlay.style.zIndex = '10080';
+  overlay.onclick = (ev) => { if (ev.target === overlay) overlay.remove(); };
+  overlay.innerHTML = `
+    <div class="modal-box" style="max-width:680px;">
+      <div class="card-header">
+        <div class="card-title" style="color:#0f766e;">👑🔗 دمج كودين عميل في كود واحد موحّد (صلاحية الشركاء فقط)</div>
+        <button type="button" class="btn btn-sm btn-outline" onclick="document.getElementById('pdv-merge-clients-overlay')?.remove()">✕</button>
+      </div>
+      <div style="font-size:0.8rem;color:var(--text-muted);margin-bottom:10px;">
+        استخدم هذه الأداة عندما يكون للعميل كود مؤقت باسم الشخص (مثلاً في خزنة الطبالي) وكود آخر باسم الشركة أو المصنع، لتوحيد جميع الحسابات والتأمينات والطبالي والطلبيات في كود واحد.
+      </div>
+      <form onsubmit="submitMergeClientsModal(event)">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
+          <div style="background:rgba(220,38,38,0.04);border:1.5px solid #fca5a5;border-radius:10px;padding:10px;">
+            <label style="font-weight:900;color:#b91c1c;display:block;margin-bottom:4px;">🔴 1) الكود الفرعي / المكرر (سيُنقل ويُحذف) *</label>
+            <input type="text" class="form-control" placeholder="🔍 ابحث باسم الشخص أو الكود..." oninput="filterMergeClientDropdown('source', this.value)" style="margin-bottom:5px;padding:4px 8px;font-size:0.78rem;" autocomplete="off" />
+            <select id="pdv-merge-source-id" class="form-control" required onchange="updateMergeClientsPreview()" style="font-weight:800;">
+              <option value="">— اختر الكود الفرعي (${clients.length}) —</option>
+              ${clients.map(c => `<option value="${c.id}" ${c.id === preselectedSourceId ? 'selected' : ''}>[${c.code || 'CL'}] ${c.name}${c.city ? ' — ' + c.city : ''}</option>`).join('')}
+            </select>
+          </div>
+          <div style="background:rgba(22,163,74,0.04);border:1.5px solid #86efac;border-radius:10px;padding:10px;">
+            <label style="font-weight:900;color:#15803d;display:block;margin-bottom:4px;">🟢 2) الكود الأساسي الموحّد (سيبقى) *</label>
+            <input type="text" class="form-control" placeholder="🔍 ابحث باسم الشركة أو المصنع..." oninput="filterMergeClientDropdown('target', this.value)" style="margin-bottom:5px;padding:4px 8px;font-size:0.78rem;" autocomplete="off" />
+            <select id="pdv-merge-target-id" class="form-control" required onchange="updateMergeClientsPreview()" style="font-weight:800;">
+              <option value="">— اختر الكود الأساسي (${clients.length}) —</option>
+              ${clients.map(c => `<option value="${c.id}">[${c.code || 'CL'}] ${c.name}${c.city ? ' — ' + c.city : ''}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+
+        <div id="pdv-merge-preview-box" style="margin-bottom:12px;"></div>
+
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button type="button" class="btn btn-outline" onclick="document.getElementById('pdv-merge-clients-overlay')?.remove()">إلغاء</button>
+          <button id="pdv-merge-confirm-btn" type="submit" class="btn btn-primary" disabled style="background:#0f766e;border-color:#0f766e;font-weight:900;">👑🔗 تأكيد الدمج ونقل جميع الحسابات فوراً</button>
+        </div>
+      </form>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+  updateMergeClientsPreview();
+}
+
+function submitMergeClientsModal(e) {
+  if (e) e.preventDefault();
+  const sourceId = document.getElementById('pdv-merge-source-id')?.value || '';
+  const targetId = document.getElementById('pdv-merge-target-id')?.value || '';
+  const ok = executeMergeTwoClients(sourceId, targetId, false);
+  if (ok) {
+    document.getElementById('pdv-merge-clients-overlay')?.remove();
+  }
+}
+
+function executeMergeTwoClients(sourceId, targetId, skipConfirm = false) {
+  if (!(typeof isFullAdmin === 'function' && isFullAdmin(currentUser))) {
+    alert('⛔ دمج كودين عميل متاح للشركاء فقط (م. عبدالمنعم و م. وهدان)!');
+    return false;
+  }
+  if (!sourceId || !targetId || sourceId === targetId) {
+    alert('⚠️ يرجى اختيار كودين مختلفين للدمج.');
+    return false;
+  }
+  state.partners = Array.isArray(state.partners) ? state.partners : [];
+  const source = state.partners.find(p => p && p.id === sourceId && p.type !== 'supplier');
+  const target = state.partners.find(p => p && p.id === targetId && p.type !== 'supplier');
+  if (!source || !target) {
+    alert('⚠️ تعذر العثور على أحد العميلين المحددين.');
+    return false;
+  }
+
+  if (!skipConfirm) {
+    const confirmed = confirm(
+      `👑🔗 تأكيد دمج العميلين نهائياً:\n\n` +
+      `• سيتم نقل جميع حسابات وتأمينات وطبالي وطلبيات العميل:\n  [${source.code}] ${source.name}\n` +
+      `• إلى الكود الأساسي:\n  [${target.code}] ${target.name}\n` +
+      `• وسيتم حفظ اسم (${source.name}) كاسم بديل وحذف الكود [${source.code}] نهائياً.\n\nهل تريد المتابعة؟`
+    );
+    if (!confirmed) return false;
+  }
+
+  const now = typeof getMonotonicIso === 'function' ? getMonotonicIso() : new Date().toISOString();
+  const today = typeof todayStr === 'function' ? todayStr() : now.slice(0, 10);
+  let movedCount = 0;
+
+  // 1. Production Orders & Car Dispatches
+  for (const ord of (state.productionOrders || [])) {
+    if (_recordMatchesClientForMerge(ord, source, ['clientId'], ['clientName'])) {
+      ord.clientId = target.id;
+      ord.clientCode = target.code || ord.clientCode || 'CL';
+      ord.clientName = target.name;
+      ord.updatedAt = now;
+      movedCount++;
+    }
+  }
+
+  // 2. Financial Transactions (Invoices, Payments, Pallet Deposits & Refunds)
+  for (const tx of (state.financialTransactions || [])) {
+    if (_recordMatchesClientForMerge(tx, source, ['partnerId', 'clientId'], ['partnerName', 'clientName'])) {
+      if ('partnerId' in tx || !('clientId' in tx)) tx.partnerId = target.id;
+      if ('clientId' in tx) tx.clientId = target.id;
+      if ('partnerCode' in tx || tx.partnerCode !== undefined) tx.partnerCode = target.code || 'CL';
+      if ('clientCode' in tx) tx.clientCode = target.code || 'CL';
+      tx.partnerName = target.name;
+      if ('clientName' in tx) tx.clientName = target.name;
+      tx.updatedAt = now;
+      movedCount++;
+    }
+  }
+
+  // 3. Pallet Movements
+  for (const pm of (state.palletMovements || [])) {
+    if (_recordMatchesClientForMerge(pm, source, ['clientId'], ['clientName'])) {
+      pm.clientId = target.id;
+      pm.clientCode = target.code || 'CL';
+      pm.clientName = target.name;
+      pm.updatedAt = now;
+      movedCount++;
+    }
+  }
+
+  // 4. Checks Under Collection
+  for (const chk of (state.checksUnderCollection || [])) {
+    if (_recordMatchesClientForMerge(chk, source, ['clientId'], ['clientName'])) {
+      chk.clientId = target.id;
+      chk.clientCode = target.code || 'CL';
+      chk.clientName = target.name;
+      chk.updatedAt = now;
+      movedCount++;
+    }
+  }
+
+  // 5. Sales Returns
+  for (const ret of (state.salesReturns || [])) {
+    if (_recordMatchesClientForMerge(ret, source, ['clientId'], ['clientName'])) {
+      ret.clientId = target.id;
+      ret.clientCode = target.code || 'CL';
+      ret.clientName = target.name;
+      ret.updatedAt = now;
+      movedCount++;
+    }
+  }
+
+  // 6. Warehouse Movements
+  for (const wm of (state.warehouseMovements || [])) {
+    if (_recordMatchesClientForMerge(wm, source, ['clientId', 'partnerId'], ['clientName', 'partnerName'])) {
+      if ('clientId' in wm) wm.clientId = target.id;
+      if ('partnerId' in wm) wm.partnerId = target.id;
+      if ('clientName' in wm) wm.clientName = target.name;
+      if ('partnerName' in wm) wm.partnerName = target.name;
+      wm.updatedAt = now;
+      movedCount++;
+    }
+  }
+
+  // 7. Approval Requests
+  for (const ap of (state.approvalRequests || [])) {
+    if (_recordMatchesClientForMerge(ap, source, ['clientId', 'partnerId'], ['clientName', 'partnerName'])) {
+      if ('clientId' in ap) ap.clientId = target.id;
+      if ('partnerId' in ap) ap.partnerId = target.id;
+      if ('clientName' in ap) ap.clientName = target.name;
+      if ('partnerName' in ap) ap.partnerName = target.name;
+      ap.updatedAt = now;
+      movedCount++;
+    }
+  }
+
+  // 8. Treasury & Custody Transactions referencing client
+  for (const arrKey of ['accountsTreasuryTransactions', 'partnerCustodyTransactions', 'adminCustodyTransactions']) {
+    for (const r of (state[arrKey] || [])) {
+      if (_recordMatchesClientForMerge(r, source, ['partnerId', 'clientId'], ['partnerName', 'clientName'])) {
+        if ('partnerId' in r) r.partnerId = target.id;
+        if ('clientId' in r) r.clientId = target.id;
+        if ('partnerName' in r) r.partnerName = target.name;
+        if ('clientName' in r) r.clientName = target.name;
+        r.updatedAt = now;
+        movedCount++;
+      }
+    }
+  }
+
+  // 9. Quotations
+  for (const q of (state.quotations || [])) {
+    if (_recordMatchesClientForMerge(q, source, ['clientId'], ['clientName'])) {
+      q.clientId = target.id;
+      q.clientCode = target.code || 'CL';
+      q.clientName = target.name;
+      q.updatedAt = now;
+      movedCount++;
+    }
+  }
+
+  // 10. Merge Opening Balances & Preserve Aliases / Contact Info on Target
+  const srcOpenDebit = Number(source.openingDebit ?? (Number(source.balance || 0) > 0 ? Number(source.balance) : 0));
+  const srcOpenCredit = Number(source.openingCredit ?? (Number(source.balance || 0) < 0 ? Math.abs(Number(source.balance)) : 0));
+  const tgtOpenDebit = Number(target.openingDebit ?? (Number(target.balance || 0) > 0 ? Number(target.balance) : 0));
+  const tgtOpenCredit = Number(target.openingCredit ?? (Number(target.balance || 0) < 0 ? Math.abs(Number(target.balance)) : 0));
+
+  target.openingDebit = +(tgtOpenDebit + srcOpenDebit).toFixed(2);
+  target.openingCredit = +(tgtOpenCredit + srcOpenCredit).toFixed(2);
+  target.openingPalletsDelivered = Number(target.openingPalletsDelivered || 0) + Number(source.openingPalletsDelivered || 0);
+  target.openingPalletsReceived = Number(target.openingPalletsReceived || 0) + Number(source.openingPalletsReceived || 0);
+  target.openingPalletDepositPaid = +(Number(target.openingPalletDepositPaid || 0) + Number(source.openingPalletDepositPaid || 0)).toFixed(2);
+
+  // Deduplicated aliases preserving person's old name & contact person
+  const aliasSet = new Set();
+  const addAlias = (v) => {
+    const clean = String(v || '').trim();
+    if (clean && normalizePalletSearchArabic(clean) !== normalizePalletSearchArabic(target.name)) {
+      aliasSet.add(clean);
+    }
+  };
+  (Array.isArray(target.aliases) ? target.aliases : []).forEach(addAlias);
+  (Array.isArray(source.aliases) ? source.aliases : []).forEach(addAlias);
+  addAlias(source.name);
+  addAlias(source.contactPerson);
+  target.aliases = Array.from(aliasSet);
+
+  if (!target.contactPerson && source.name) target.contactPerson = source.name;
+  if (!target.phone && source.phone) target.phone = source.phone;
+  if (!target.city && source.city) target.city = source.city;
+
+  const mergeNote = `[تم دمج الكود ${source.code || source.id} (${source.name}) بتاريخ ${today} بواسطة ${currentUser?.name || 'الشركاء'}]`;
+  target.notes = target.notes ? `${target.notes} | ${mergeNote}` : mergeNote;
+  target.updatedAt = now;
+
+  // 11. Permanently Delete Source Client Record (with deletedIds tombstone for Firebase sync!)
+  if (typeof markRecordIdDeleted === 'function') {
+    markRecordIdDeleted(source.id);
+  } else {
+    state.deletedIds = Array.isArray(state.deletedIds) ? state.deletedIds : [];
+    if (!state.deletedIds.includes(source.id)) state.deletedIds.push(source.id);
+  }
+  state.partners = state.partners.filter(p => p && p.id !== source.id);
+
+  // 12. Instant Recalculation & UI Refresh
+  if (_palletDepositVaultClientFilter === source.id) {
+    _palletDepositVaultClientFilter = target.id;
+  }
+  recalculateClientPalletBalanceInstant(target.id);
+  saveState(`👑🔗 دمج كود العميل [${source.code}] (${source.name}) في الكود الأساسي [${target.code}] (${target.name}) — تم نقل (${movedCount}) حركة وحفظ الاسم البديل بواسطة ${currentUser?.name}`);
+  if (typeof showToast === 'function') {
+    showToast(`✅ تم دمج [${source.code}] ${source.name} في [${target.code}] ${target.name} بنجاح!`, 'success');
+  }
+  refreshActivePalletDepositVaultViews();
+  return true;
 }
