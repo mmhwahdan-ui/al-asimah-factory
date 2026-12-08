@@ -3290,3 +3290,57 @@ body.is-printing-mode #mobile-landscape-portal {
     border-color: #cbd5e1 !important;
   }
 }
+
+
+/* ============================================================================
+   v198: SYSTEM-WIDE FORM GRID OVERFLOW GUARD (Zero overlapping inputs/buttons!)
+   ============================================================================ */
+.form-group {
+  min-width: 0;
+  max-width: 100%;
+}
+.form-group .form-control,
+.form-group input,
+.form-group select,
+.form-group textarea {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.at-entry-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+.at-entry-grid > .form-group,
+.at-entry-grid > div {
+  min-width: 0 !important;
+  max-width: 100% !important;
+}
+.at-entry-grid .at-flex-row {
+  display: flex;
+  gap: 5px;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+}
+.at-entry-grid .at-flex-row > input,
+.at-entry-grid .at-flex-row > select {
+  flex: 1 1 0%;
+  min-width: 0 !important;
+  width: auto !important;
+}
+.at-entry-grid .at-flex-row > button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+@media screen and (max-width: 720px) {
+  .at-entry-grid {
+    grid-template-columns: 1fr !important;
+  }
+  .at-entry-grid > .form-group,
+  .at-entry-grid > div {
+    grid-column: span 1 !important;
+  }
+}

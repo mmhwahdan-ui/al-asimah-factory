@@ -4198,7 +4198,7 @@ function renderAccountsTreasurySettlementTabHtml() {
               ? `🔓➕ إضافة حركة جديدة داخل التسوية المفتوحة للتعديل (${m.selectedSettlement.code} — ${m.selectedSettlement.title}):`
               : '➕ تسجيل حركة جديدة في تسوية خزينة مدير الحسابات الجارية (إيداعات بنكية / عهد للمدير الإداري / مصروفات / عملة / قروض / أصول):'}
           </div>
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:8px;align-items:end;">
+          <div class="at-entry-grid">
             <div class="form-group" style="margin:0;">
               <label style="font-weight:800;font-size:0.76rem;">📅 التاريخ</label>
               <input id="at-date" type="date" class="form-control" value="${todayStr()}" required style="font-weight:800;" />
@@ -4218,9 +4218,9 @@ function renderAccountsTreasurySettlementTabHtml() {
             </div>
             <div class="form-group" style="margin:0;">
               <label style="font-weight:800;font-size:0.76rem;">🔢 رقم المستند</label>
-              <div style="display:flex;gap:4px;">
+              <div class="at-flex-row">
                 <input id="at-voucher-no" type="text" class="form-control" value="${nextVoucher}" style="font-weight:900;" />
-                <button type="button" class="btn btn-sm btn-outline" style="padding:4px 7px;font-weight:800;" onclick="document.getElementById('at-voucher-no').value='بدون'" title="تعيين بدون مستند">بدون</button>
+                <button type="button" class="btn btn-sm btn-outline" style="padding:4px 9px;font-weight:800;" onclick="document.getElementById('at-voucher-no').value='بدون'" title="تعيين بدون مستند">بدون</button>
               </div>
             </div>
             <div class="form-group" style="margin:0;">
@@ -4277,8 +4277,8 @@ function renderAccountsTreasurySettlementTabHtml() {
 
             <div id="at-fx-box" class="form-group" style="margin:0;grid-column:span 2;display:none;">
               <label style="font-weight:800;font-size:0.76rem;color:#059669;">💶 بيانات العملة الأجنبية (لحساب رصيد خزينة العملة):</label>
-              <div style="display:flex;gap:5px;">
-                <select id="at-fx-curr" class="form-control" style="width:90px;font-weight:900;">
+              <div class="at-flex-row">
+                <select id="at-fx-curr" class="form-control" style="flex:0 0 92px;font-weight:900;">
                   <option value="EUR">€ يورو</option>
                   <option value="USD">$ دولار</option>
                 </select>
@@ -4289,12 +4289,12 @@ function renderAccountsTreasurySettlementTabHtml() {
 
             <div id="at-loan-box" class="form-group" style="margin:0;grid-column:span 2;display:none;">
               <label style="font-weight:800;font-size:0.76rem;color:#ea580c;">💳 اسم العامل وعدد شهور الخصم:</label>
-              <div style="display:flex;gap:5px;">
-                <input id="at-loan-worker" list="at-loan-workers-list" class="form-control" placeholder="اسم العامل..." style="flex:1;font-weight:800;" />
+              <div class="at-flex-row">
+                <input id="at-loan-worker" list="at-loan-workers-list" class="form-control" placeholder="اسم العامل..." style="flex:1 1 auto;font-weight:800;" />
                 <datalist id="at-loan-workers-list">
                   ${activeWorkers.map(w => `<option value="${w.name}"></option>`).join('')}
                 </datalist>
-                <input id="at-loan-months" type="number" min="1" max="36" value="3" class="form-control" style="width:95px;font-weight:800;" title="عدد شهور التقسيط" placeholder="شهور" />
+                <input id="at-loan-months" type="number" min="1" max="36" value="3" class="form-control" style="flex:0 0 95px;font-weight:800;" title="عدد شهور التقسيط" placeholder="شهور" />
               </div>
             </div>
 
