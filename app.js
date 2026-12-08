@@ -4493,8 +4493,9 @@ function toggleTheme() {
   if (typeof getActiveUiPreferences === 'function' && typeof saveLocalUiPreferences === 'function') {
     const prefs = getActiveUiPreferences();
     prefs.colorMode = next;
-    if (next === 'light' && prefs.themePreset === 'cosmic_space') {
-      prefs.themePreset = 'classic_wood';
+    if (next === 'light' && typeof UI_THEME_PRESETS !== 'undefined') {
+      const pObj = UI_THEME_PRESETS.find(p => p.key === prefs.themePreset);
+      if (pObj && pObj.forceDark) prefs.themePreset = 'pearl_glass';
     }
     saveLocalUiPreferences(prefs);
   }

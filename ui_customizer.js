@@ -7,13 +7,34 @@
 const UI_PREFS_STORAGE_PREFIX = 'al_asimah_ui_prefs_v1_';
 
 const UI_FONT_CATALOG = [
-  { key: 'cairo', label: 'Cairo (الافتراضي الرسمي)', family: "'Cairo', system-ui, -apple-system, sans-serif", googleSpec: '' },
-  { key: 'tajawal', label: 'Tajawal (عصري وناعم للعين)', family: "'Tajawal', 'Cairo', system-ui, sans-serif", googleSpec: 'Tajawal:wght@500;700;800;900' },
-  { key: 'almarai', label: 'Almarai (هندسي واضح للأرقام)', family: "'Almarai', 'Cairo', system-ui, sans-serif", googleSpec: 'Almarai:wght@400;700;800' },
-  { key: 'ibm_plex', label: 'IBM Plex Arabic (احترافي رسمي)', family: "'IBM Plex Sans Arabic', 'Cairo', system-ui, sans-serif", googleSpec: 'IBM+Plex+Sans+Arabic:wght@500;600;700' },
-  { key: 'readex', label: 'Readex Pro (حديث ومريح للقراءة)', family: "'Readex Pro', 'Cairo', system-ui, sans-serif", googleSpec: 'Readex+Pro:wght@500;600;700' },
-  { key: 'changa', label: 'Changa (عريض وواضح جداً)', family: "'Changa', 'Cairo', system-ui, sans-serif", googleSpec: 'Changa:wght@500;700;800' },
-  { key: 'tahoma', label: 'Tahoma (كلاسيكي فائق السرعة)', family: "Tahoma, 'Segoe UI', Arial, sans-serif", googleSpec: '' }
+  // خطوط إدارية وعصرية ممتازة للجداول والأرقام
+  { key: 'cairo', cat: 'modern', label: 'Cairo (الافتراضي الرسمي)', family: "'Cairo', system-ui, -apple-system, sans-serif", googleSpec: '' },
+  { key: 'alexandria', cat: 'modern', label: 'Alexandria (مصري عصري فخم)', family: "'Alexandria', 'Cairo', system-ui, sans-serif", googleSpec: 'Alexandria:wght@500;600;700;800' },
+  { key: 'tajawal', cat: 'modern', label: 'Tajawal (عصري وناعم للعين)', family: "'Tajawal', 'Cairo', system-ui, sans-serif", googleSpec: 'Tajawal:wght@500;700;800;900' },
+  { key: 'almarai', cat: 'modern', label: 'Almarai (هندسي واضح للأرقام)', family: "'Almarai', 'Cairo', system-ui, sans-serif", googleSpec: 'Almarai:wght@400;700;800' },
+  { key: 'ibm_plex', cat: 'modern', label: 'IBM Plex Arabic (احترافي رسمي)', family: "'IBM Plex Sans Arabic', 'Cairo', system-ui, sans-serif", googleSpec: 'IBM+Plex+Sans+Arabic:wght@500;600;700' },
+  { key: 'readex', cat: 'modern', label: 'Readex Pro (حديث ومريح للقراءة)', family: "'Readex Pro', 'Cairo', system-ui, sans-serif", googleSpec: 'Readex+Pro:wght@500;600;700' },
+  { key: 'rubik', cat: 'modern', label: 'Rubik (دائري عصري وأنيق)', family: "'Rubik', 'Cairo', system-ui, sans-serif", googleSpec: 'Rubik:wght@500;600;700;800' },
+  { key: 'noto_sans', cat: 'modern', label: 'Noto Sans Arabic (عالمي متوازن)', family: "'Noto Sans Arabic', 'Cairo', system-ui, sans-serif", googleSpec: 'Noto+Sans+Arabic:wght@500;600;700;800' },
+  { key: 'noto_kufi', cat: 'modern', label: 'Noto Kufi Arabic (كوفي هندسي)', family: "'Noto Kufi Arabic', 'Cairo', system-ui, sans-serif", googleSpec: 'Noto+Kufi+Arabic:wght@500;600;700;800' },
+  { key: 'vazirmatn', cat: 'modern', label: 'Vazirmatn (ممتاز جداً للجداول)', family: "'Vazirmatn', 'Cairo', system-ui, sans-serif", googleSpec: 'Vazirmatn:wght@500;600;700;800' },
+  { key: 'zain', cat: 'modern', label: 'Zain (خفيف وعصري جداً)', family: "'Zain', 'Cairo', system-ui, sans-serif", googleSpec: 'Zain:wght@400;700;800' },
+  { key: 'mada', cat: 'modern', label: 'Mada (هندسي نقي ومرتب)', family: "'Mada', 'Cairo', system-ui, sans-serif", googleSpec: 'Mada:wght@500;600;700;800' },
+  { key: 'changa', cat: 'modern', label: 'Changa (عريض وواضح جداً)', family: "'Changa', 'Cairo', system-ui, sans-serif", googleSpec: 'Changa:wght@500;700;800' },
+
+  // خطوط فنية وبارزة وتقنية (ممتازة مع الثيم الفضائي والسايبر)
+  { key: 'el_messiri', cat: 'artistic', label: 'El Messiri (المسيري الفخم)', family: "'El Messiri', 'Cairo', system-ui, sans-serif", googleSpec: 'El+Messiri:wght@500;600;700' },
+  { key: 'baloo', cat: 'artistic', label: 'Baloo Bhaijaan 2 (ممتلئ عصري)', family: "'Baloo Bhaijaan 2', 'Cairo', system-ui, sans-serif", googleSpec: 'Baloo+Bhaijaan+2:wght@500;600;700;800' },
+  { key: 'lalezar', cat: 'artistic', label: 'Lalezar (بارز وقوي للعناوين)', family: "'Lalezar', 'Cairo', system-ui, sans-serif", googleSpec: 'Lalezar' },
+  { key: 'lemonada', cat: 'artistic', label: 'Lemonada (مميز وحيوي)', family: "'Lemonada', 'Cairo', system-ui, sans-serif", googleSpec: 'Lemonada:wght@500;600;700' },
+
+  // خطوط عربية أصيلة وخط النسخ + خطوط النظام السريعة
+  { key: 'amiri', cat: 'classic', label: 'Amiri (الأميري الكلاسيكي الفخم)', family: "'Amiri', 'Cairo', serif", googleSpec: 'Amiri:wght@400;700' },
+  { key: 'noto_naskh', cat: 'classic', label: 'Noto Naskh Arabic (نسخ رسمي)', family: "'Noto Naskh Arabic', 'Cairo', serif", googleSpec: 'Noto+Naskh+Arabic:wght@500;600;700' },
+  { key: 'markazi', cat: 'classic', label: 'Markazi Text (نسخ إداري أنيق)', family: "'Markazi Text', 'Cairo', serif", googleSpec: 'Markazi+Text:wght@500;600;700' },
+  { key: 'harmattan', cat: 'classic', label: 'Harmattan (بسيط ومقروء جداً)', family: "'Harmattan', 'Cairo', sans-serif", googleSpec: 'Harmattan:wght@500;600;700' },
+  { key: 'tahoma', cat: 'classic', label: 'Tahoma (كلاسيكي فائق السرعة)', family: "Tahoma, 'Segoe UI', Arial, sans-serif", googleSpec: '' },
+  { key: 'segoe_ui', cat: 'classic', label: 'Segoe UI (خط ويندوز الرسمي)', family: "'Segoe UI', Tahoma, Arial, sans-serif", googleSpec: '' }
 ];
 
 const UI_THEME_PRESETS = [
@@ -25,6 +46,75 @@ const UI_THEME_PRESETS = [
     forceDark: false,
     light: { primary: '#92400e', primaryHover: '#78350f', primaryLight: '#fef3c7', accent: '#0f5f58', accentLight: '#ccfbf1', sidebar: '#090d16', bgMain: '#f1f5f9', bgCard: '#ffffff', bgElevated: '#e2e8f0' },
     dark:  { primary: '#fbbf24', primaryHover: '#f59e0b', primaryLight: 'rgba(251,191,36,0.22)', accent: '#2dd4bf', accentLight: 'rgba(45,212,191,0.22)', sidebar: '#020617', bgMain: '#020617', bgCard: '#0f172a', bgElevated: '#1e293b' }
+  },
+  {
+    key: 'luxury_gold',
+    label: '👑 الملكي الذهبي (VIP)',
+    desc: 'أسود مخملي فاخر بإطارات ذهب عيار 24 للشركاء والإدارة',
+    preview: ['#f5c542', '#d97706', '#0b0a08'],
+    forceDark: true,
+    darkCardBg: 'linear-gradient(135deg,#0b0a08,#271f0e)',
+    light: { primary: '#f5c542', primaryHover: '#eab308', primaryLight: 'rgba(245,197,66,0.2)', accent: '#fbbf24', accentLight: 'rgba(251,191,36,0.18)', sidebar: '#0a0907', bgMain: '#0b0a08', bgCard: 'rgba(22, 19, 13, 0.94)', bgElevated: 'rgba(38, 32, 20, 0.95)' },
+    dark:  { primary: '#f5c542', primaryHover: '#eab308', primaryLight: 'rgba(245,197,66,0.2)', accent: '#fbbf24', accentLight: 'rgba(251,191,36,0.18)', sidebar: '#0a0907', bgMain: '#0b0a08', bgCard: 'rgba(22, 19, 13, 0.94)', bgElevated: 'rgba(38, 32, 20, 0.95)' }
+  },
+  {
+    key: 'cosmic_space',
+    label: '🌌 الفضاء العميق (Cosmic)',
+    desc: 'نجوم فضائية هادئة وتوهج نيون أزرق وبنفسجي تفاعلي',
+    preview: ['#38bdf8', '#a855f7', '#050816'],
+    forceDark: true,
+    darkCardBg: 'linear-gradient(135deg,#050816,#1e1b4b)',
+    light: { primary: '#38bdf8', primaryHover: '#0ea5e9', primaryLight: 'rgba(56,189,248,0.22)', accent: '#c084fc', accentLight: 'rgba(192,132,252,0.22)', sidebar: '#050816', bgMain: '#040714', bgCard: 'rgba(13, 21, 46, 0.88)', bgElevated: 'rgba(24, 36, 74, 0.92)' },
+    dark:  { primary: '#38bdf8', primaryHover: '#0ea5e9', primaryLight: 'rgba(56,189,248,0.22)', accent: '#c084fc', accentLight: 'rgba(192,132,252,0.22)', sidebar: '#050816', bgMain: '#040714', bgCard: 'rgba(13, 21, 46, 0.88)', bgElevated: 'rgba(24, 36, 74, 0.92)' }
+  },
+  {
+    key: 'cyberpunk_neon',
+    label: '⚡ سايبر نيون (Cyber)',
+    desc: 'أخضر ليزر ومجنتا مستقبلية بإطارات مضيئة عالية الحدة',
+    preview: ['#00f5a0', '#ff2e93', '#05060b'],
+    forceDark: true,
+    darkCardBg: 'linear-gradient(135deg,#05060b,#1b0a24)',
+    light: { primary: '#00f5a0', primaryHover: '#00d98b', primaryLight: 'rgba(0,245,160,0.2)', accent: '#ff4da6', accentLight: 'rgba(255,77,166,0.2)', sidebar: '#05060c', bgMain: '#05060b', bgCard: 'rgba(12, 16, 28, 0.92)', bgElevated: 'rgba(22, 29, 48, 0.94)' },
+    dark:  { primary: '#00f5a0', primaryHover: '#00d98b', primaryLight: 'rgba(0,245,160,0.2)', accent: '#ff4da6', accentLight: 'rgba(255,77,166,0.2)', sidebar: '#05060c', bgMain: '#05060b', bgCard: 'rgba(12, 16, 28, 0.92)', bgElevated: 'rgba(22, 29, 48, 0.94)' }
+  },
+  {
+    key: 'aurora_borealis',
+    label: '🌠 الشفق القطبي (Aurora)',
+    desc: 'أضواء الشمال الساحرة (فيروزي قطبي + بنفسجي حالم)',
+    preview: ['#2dd4bf', '#818cf8', '#04121c'],
+    forceDark: true,
+    darkCardBg: 'linear-gradient(135deg,#04121c,#0f2d38,#1e1b4b)',
+    light: { primary: '#2dd4bf', primaryHover: '#14b8a6', primaryLight: 'rgba(45,212,191,0.22)', accent: '#818cf8', accentLight: 'rgba(129,140,248,0.22)', sidebar: '#04101a', bgMain: '#04111b', bgCard: 'rgba(10, 29, 42, 0.9)', bgElevated: 'rgba(17, 46, 64, 0.92)' },
+    dark:  { primary: '#2dd4bf', primaryHover: '#14b8a6', primaryLight: 'rgba(45,212,191,0.22)', accent: '#818cf8', accentLight: 'rgba(129,140,248,0.22)', sidebar: '#04101a', bgMain: '#04111b', bgCard: 'rgba(10, 29, 42, 0.9)', bgElevated: 'rgba(17, 46, 64, 0.92)' }
+  },
+  {
+    key: 'deep_ocean',
+    label: '🌊 أعماق المحيط (Ocean)',
+    desc: 'أزرق بحري عميق هادئ بلمسات فيروزية مضيئة ومريحة للعين',
+    preview: ['#22d3ee', '#0284c7', '#031525'],
+    forceDark: true,
+    darkCardBg: 'linear-gradient(135deg,#031525,#07344f)',
+    light: { primary: '#22d3ee', primaryHover: '#06b6d4', primaryLight: 'rgba(34,211,238,0.2)', accent: '#38bdf8', accentLight: 'rgba(56,189,248,0.2)', sidebar: '#02111f', bgMain: '#031525', bgCard: 'rgba(7, 33, 56, 0.92)', bgElevated: 'rgba(12, 50, 82, 0.94)' },
+    dark:  { primary: '#22d3ee', primaryHover: '#06b6d4', primaryLight: 'rgba(34,211,238,0.2)', accent: '#38bdf8', accentLight: 'rgba(56,189,248,0.2)', sidebar: '#02111f', bgMain: '#031525', bgCard: 'rgba(7, 33, 56, 0.92)', bgElevated: 'rgba(12, 50, 82, 0.94)' }
+  },
+  {
+    key: 'desert_sunset',
+    label: '🌅 غروب النحاس (Sunset)',
+    desc: 'أخشاب الماهوجني والنحاس الدافئ (متناسق مع عالم الأخشاب)',
+    preview: ['#fb923c', '#f43f5e', '#1a0c08'],
+    forceDark: true,
+    darkCardBg: 'linear-gradient(135deg,#1a0c08,#431407)',
+    light: { primary: '#fb923c', primaryHover: '#f97316', primaryLight: 'rgba(251,146,60,0.22)', accent: '#fb7185', accentLight: 'rgba(251,113,133,0.2)', sidebar: '#160906', bgMain: '#180b07', bgCard: 'rgba(38, 18, 12, 0.92)', bgElevated: 'rgba(60, 28, 18, 0.94)' },
+    dark:  { primary: '#fb923c', primaryHover: '#f97316', primaryLight: 'rgba(251,146,60,0.22)', accent: '#fb7185', accentLight: 'rgba(251,113,133,0.2)', sidebar: '#160906', bgMain: '#180b07', bgCard: 'rgba(38, 18, 12, 0.92)', bgElevated: 'rgba(60, 28, 18, 0.94)' }
+  },
+  {
+    key: 'pearl_glass',
+    label: '🤍 اللؤلؤي الكريستالي',
+    desc: 'نهاري مشرق وفائق النقاء بتدرج سماوي لؤلؤي حديث',
+    preview: ['#2563eb', '#7c3aed', '#eff6ff'],
+    forceDark: false,
+    light: { primary: '#2563eb', primaryHover: '#1d4ed8', primaryLight: '#dbeafe', accent: '#7c3aed', accentLight: '#ede9fe', sidebar: '#1e1b4b', bgMain: '#f5f7ff', bgCard: 'rgba(255, 255, 255, 0.94)', bgElevated: '#eef2ff' },
+    dark:  { primary: '#60a5fa', primaryHover: '#3b82f6', primaryLight: 'rgba(96,165,250,0.22)', accent: '#a78bfa', accentLight: 'rgba(167,139,250,0.22)', sidebar: '#0f1029', bgMain: '#090a1a', bgCard: '#141630', bgElevated: '#202347' }
   },
   {
     key: 'royal_blue',
@@ -61,15 +151,6 @@ const UI_THEME_PRESETS = [
     forceDark: false,
     light: { primary: '#4f46e5', primaryHover: '#4338ca', primaryLight: '#e0e7ff', accent: '#0891b2', accentLight: '#cffafe', sidebar: '#111827', bgMain: '#f3f4f6', bgCard: '#ffffff', bgElevated: '#e5e7eb' },
     dark:  { primary: '#818cf8', primaryHover: '#6366f1', primaryLight: 'rgba(129,140,248,0.22)', accent: '#22d3ee', accentLight: 'rgba(34,211,238,0.22)', sidebar: '#090d16', bgMain: '#070a11', bgCard: '#111827', bgElevated: '#1f2937' }
-  },
-  {
-    key: 'cosmic_space',
-    label: '🌌 الفضاء العميق (Cosmic)',
-    desc: 'ثيم فضائي كوني بنجوم هادئة وتوهج نيون تفاعلي (خفيف 100%)',
-    preview: ['#38bdf8', '#a855f7', '#050816'],
-    forceDark: true,
-    light: { primary: '#38bdf8', primaryHover: '#0ea5e9', primaryLight: 'rgba(56,189,248,0.22)', accent: '#c084fc', accentLight: 'rgba(192,132,252,0.22)', sidebar: '#050816', bgMain: '#040714', bgCard: 'rgba(13, 21, 46, 0.88)', bgElevated: 'rgba(24, 36, 74, 0.92)' },
-    dark:  { primary: '#38bdf8', primaryHover: '#0ea5e9', primaryLight: 'rgba(56,189,248,0.22)', accent: '#c084fc', accentLight: 'rgba(192,132,252,0.22)', sidebar: '#050816', bgMain: '#040714', bgCard: 'rgba(13, 21, 46, 0.88)', bgElevated: 'rgba(24, 36, 74, 0.92)' }
   }
 ];
 
@@ -116,6 +197,7 @@ const UI_DASHBOARD_SECTION_META = [
 function getDefaultUiPreferences() {
   return {
     fontKey: 'cairo',
+    customFontName: '',
     fontScale: 100,
     themePreset: 'classic_wood',
     colorMode: (typeof localStorage !== 'undefined' && localStorage.getItem('al_asimah_theme') === 'dark') ? 'dark' : 'light',
@@ -154,10 +236,17 @@ function mergeOrderedIds(savedOrder, defaultIds) {
   return out;
 }
 
+function sanitizeCustomFontName(raw) {
+  return String(raw || '').replace(/[^a-zA-Z0-9\s\-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 48);
+}
+
 function normalizeUiPreferences(raw) {
   const def = getDefaultUiPreferences();
   const src = (raw && typeof raw === 'object') ? raw : {};
-  const validFont = UI_FONT_CATALOG.some(f => f.key === src.fontKey) ? src.fontKey : def.fontKey;
+  const cleanCustomFont = sanitizeCustomFontName(src.customFontName);
+  const validFont = (src.fontKey === 'custom_google' && cleanCustomFont)
+    ? 'custom_google'
+    : (UI_FONT_CATALOG.some(f => f.key === src.fontKey) ? src.fontKey : def.fontKey);
   const scaleNum = Number(src.fontScale);
   const validScale = (Number.isFinite(scaleNum) && scaleNum >= 85 && scaleNum <= 125) ? Math.round(scaleNum) : 100;
   const validPreset = (src.themePreset === 'custom' || UI_THEME_PRESETS.some(p => p.key === src.themePreset)) ? src.themePreset : def.themePreset;
@@ -169,6 +258,7 @@ function normalizeUiPreferences(raw) {
 
   return {
     fontKey: validFont,
+    customFontName: cleanCustomFont,
     fontScale: validScale,
     themePreset: validPreset,
     colorMode: validMode,
@@ -241,15 +331,29 @@ function saveLocalUiPreferences(prefs, userObj) {
   });
   try {
     localStorage.setItem(getUiPrefsStorageKey(userObj), JSON.stringify(normalized));
-    localStorage.setItem('al_asimah_theme', normalized.themePreset === 'cosmic_space' ? 'dark' : normalized.colorMode);
+    const pObj = UI_THEME_PRESETS.find(p => p.key === normalized.themePreset);
+    localStorage.setItem('al_asimah_theme', (pObj && pObj.forceDark) ? 'dark' : normalized.colorMode);
   } catch (_) {}
   applyUiPreferencesToDom(normalized);
   return normalized;
 }
 
-function ensureGoogleFontLoaded(fontKey) {
+function ensureGoogleFontLoaded(fontKey, customFontName = '') {
   try {
     if (typeof document === 'undefined' || !document.head) return;
+    if (fontKey === 'custom_google') {
+      const clean = sanitizeCustomFontName(customFontName);
+      if (!clean) return;
+      const slug = clean.toLowerCase().replace(/\s+/g, '-');
+      const linkId = 'asimah-gfont-custom-' + slug;
+      if (document.getElementById(linkId)) return;
+      const link = document.createElement('link');
+      link.id = linkId;
+      link.rel = 'stylesheet';
+      link.href = 'https://fonts.googleapis.com/css2?family=' + encodeURIComponent(clean).replace(/%20/g, '+') + '&display=swap';
+      document.head.appendChild(link);
+      return;
+    }
     const f = UI_FONT_CATALOG.find(item => item.key === fontKey);
     if (!f || !f.googleSpec) return;
     const linkId = 'asimah-gfont-' + f.key;
@@ -294,9 +398,14 @@ function applyUiPreferencesToDom(prefsInput) {
   const root = document.documentElement;
 
   // 1. Font family & scale
-  const fontObj = UI_FONT_CATALOG.find(f => f.key === prefs.fontKey) || UI_FONT_CATALOG[0];
-  ensureGoogleFontLoaded(fontObj.key);
-  root.style.setProperty('--app-font-family', fontObj.family);
+  if (prefs.fontKey === 'custom_google' && prefs.customFontName) {
+    ensureGoogleFontLoaded('custom_google', prefs.customFontName);
+    root.style.setProperty('--app-font-family', `'${prefs.customFontName}', 'Cairo', system-ui, sans-serif`);
+  } else {
+    const fontObj = UI_FONT_CATALOG.find(f => f.key === prefs.fontKey) || UI_FONT_CATALOG[0];
+    ensureGoogleFontLoaded(fontObj.key);
+    root.style.setProperty('--app-font-family', fontObj.family);
+  }
   root.style.setProperty('--app-font-scale', (prefs.fontScale / 100).toFixed(3));
   if (prefs.fontScale !== 100) {
     root.style.fontSize = prefs.fontScale + '%';
@@ -499,6 +608,7 @@ function initUiSoundEngineListeners() {
    UI CUSTOMIZER MODAL & INTERACTIVE CONTROLS
    ============================================================================ */
 let _uiCustomizerActiveTab = 'appearance'; // 'appearance' | 'layout' | 'sound'
+let _uiFontCategoryFilter = 'all'; // 'all' | 'modern' | 'artistic' | 'classic'
 
 function openUiCustomizerModal(tab = null) {
   if (tab) _uiCustomizerActiveTab = tab;
@@ -507,31 +617,38 @@ function openUiCustomizerModal(tab = null) {
   const prefs = getActiveUiPreferences();
   const isPartner = typeof isFullAdmin === 'function' && typeof currentUser !== 'undefined' && isFullAdmin(currentUser);
   const companyBroadcast = getCompanyBroadcastUiPrefs();
+  const activePresetObj = UI_THEME_PRESETS.find(p => p.key === prefs.themePreset);
+  const isForcedDarkPreset = Boolean(activePresetObj && activePresetObj.forceDark);
+
+  const filteredFonts = _uiFontCategoryFilter === 'all'
+    ? UI_FONT_CATALOG
+    : UI_FONT_CATALOG.filter(f => f.cat === _uiFontCategoryFilter);
 
   const renderAppearanceTab = () => `
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;">
-      <!-- 1. Theme Presets -->
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;">
+      <!-- 1. Theme Presets (12 Distinctive Themes) -->
       <div class="card" style="margin:0;padding:14px;">
-        <div style="font-weight:900;font-size:0.95rem;margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
-          <span>🎨 ثيمات الألوان الجاهزة (بما فيها الثيم الفضائي)</span>
+        <div style="font-weight:900;font-size:0.95rem;margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+          <span>🎨 12 ثيم مميز (ملكي ذهبي / فضائي / سايبر / شفق / محيط...)</span>
           <div style="display:flex;gap:6px;">
-            <button type="button" class="btn btn-sm ${prefs.colorMode === 'light' && prefs.themePreset !== 'cosmic_space' ? 'btn-primary' : 'btn-outline'}" onclick="updateUiPrefField('colorMode', 'light')">☀️ فاتح</button>
-            <button type="button" class="btn btn-sm ${prefs.colorMode === 'dark' || prefs.themePreset === 'cosmic_space' ? 'btn-primary' : 'btn-outline'}" onclick="updateUiPrefField('colorMode', 'dark')">🌙 داكن</button>
+            <button type="button" class="btn btn-sm ${prefs.colorMode === 'light' && !isForcedDarkPreset ? 'btn-primary' : 'btn-outline'}" onclick="updateUiPrefField('colorMode', 'light')">☀️ فاتح</button>
+            <button type="button" class="btn btn-sm ${prefs.colorMode === 'dark' || isForcedDarkPreset ? 'btn-primary' : 'btn-outline'}" onclick="updateUiPrefField('colorMode', 'dark')">🌙 داكن</button>
           </div>
         </div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;max-height:430px;overflow-y:auto;padding-left:4px;">
           ${UI_THEME_PRESETS.map(p => {
             const active = prefs.themePreset === p.key;
+            const isSpecialDark = Boolean(p.darkCardBg);
             return `
-              <button type="button" onclick="selectUiThemePreset('${p.key}')" style="text-align:right;padding:10px;border-radius:10px;cursor:pointer;border:2px solid ${active ? 'var(--primary)' : 'var(--border-color)'};background:${p.key === 'cosmic_space' ? 'linear-gradient(135deg,#050816,#1e1b4b)' : 'var(--bg-elevated)'};color:${p.key === 'cosmic_space' ? '#f8fafc' : 'var(--text-main)'};box-shadow:${active ? '0 0 0 3px var(--primary-light)' : 'none'};transition:all 0.15s;">
+              <button type="button" onclick="selectUiThemePreset('${p.key}')" style="text-align:right;padding:10px;border-radius:10px;cursor:pointer;border:2px solid ${active ? p.preview[0] : 'var(--border-color)'};background:${isSpecialDark ? p.darkCardBg : 'var(--bg-elevated)'};color:${isSpecialDark ? '#f8fafc' : 'var(--text-main)'};box-shadow:${active ? '0 0 0 3px var(--primary-light)' : 'none'};transition:all 0.15s;">
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;margin-bottom:4px;">
-                  <strong style="font-size:0.84rem;">${p.label}</strong>
+                  <strong style="font-size:0.82rem;">${p.label}</strong>
                   ${active ? '<span>✅</span>' : ''}
                 </div>
                 <div style="display:flex;gap:4px;margin-bottom:5px;">
-                  ${p.preview.map(c => `<span style="width:18px;height:10px;border-radius:4px;background:${c};border:1px solid rgba(255,255,255,0.35);display:inline-block;"></span>`).join('')}
+                  ${p.preview.map(c => `<span style="width:18px;height:10px;border-radius:4px;background:${c};border:1px solid rgba(255,255,255,0.4);display:inline-block;"></span>`).join('')}
                 </div>
-                <div style="font-size:0.71rem;opacity:0.85;line-height:1.3;">${p.desc}</div>
+                <div style="font-size:0.7rem;opacity:0.86;line-height:1.3;">${p.desc}</div>
               </button>
             `;
           }).join('')}
@@ -557,17 +674,29 @@ function openUiCustomizerModal(tab = null) {
         </div>
       </div>
 
-      <!-- 2. Font & Size -->
+      <!-- 2. Font & Size (23 Arabic Fonts + Custom Google Font Input) -->
       <div class="card" style="margin:0;padding:14px;">
-        <div style="font-weight:900;font-size:0.95rem;margin-bottom:10px;">🔤 خط الكتابة (Font) وحجم الخط</div>
-        <div style="display:flex;flex-direction:column;gap:7px;">
-          ${UI_FONT_CATALOG.map(f => {
+        <div style="font-weight:900;font-size:0.95rem;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+          <span>🔤 23 خط عربي + إضافة أي خط حر</span>
+          <span class="badge badge-info" style="font-size:0.72rem;">تحمّل عند الاختيار فقط</span>
+        </div>
+
+        <!-- Category Filter Pills -->
+        <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:9px;">
+          <button type="button" class="btn btn-sm ${_uiFontCategoryFilter === 'all' ? 'btn-primary' : 'btn-outline'}" style="padding:3px 9px;font-size:0.75rem;" onclick="setUiFontCategoryFilter('all')">الكل (${UI_FONT_CATALOG.length})</button>
+          <button type="button" class="btn btn-sm ${_uiFontCategoryFilter === 'modern' ? 'btn-primary' : 'btn-outline'}" style="padding:3px 9px;font-size:0.75rem;" onclick="setUiFontCategoryFilter('modern')">إداري وعصري (13)</button>
+          <button type="button" class="btn btn-sm ${_uiFontCategoryFilter === 'artistic' ? 'btn-primary' : 'btn-outline'}" style="padding:3px 9px;font-size:0.75rem;" onclick="setUiFontCategoryFilter('artistic')">فني وبارز (4)</button>
+          <button type="button" class="btn btn-sm ${_uiFontCategoryFilter === 'classic' ? 'btn-primary' : 'btn-outline'}" style="padding:3px 9px;font-size:0.75rem;" onclick="setUiFontCategoryFilter('classic')">نسخ وأصيل (6)</button>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:6px;max-height:310px;overflow-y:auto;padding-left:4px;">
+          ${filteredFonts.map(f => {
             const active = prefs.fontKey === f.key;
             return `
-              <button type="button" onclick="updateUiPrefField('fontKey', '${f.key}')" style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;border-radius:9px;cursor:pointer;border:2px solid ${active ? 'var(--primary)' : 'var(--border-color)'};background:${active ? 'var(--primary-light)' : 'var(--bg-card)'};color:var(--text-main);text-align:right;">
+              <button type="button" onclick="updateUiPrefField('fontKey', '${f.key}')" style="display:flex;align-items:center;justify-content:space-between;padding:7px 11px;border-radius:9px;cursor:pointer;border:2px solid ${active ? 'var(--primary)' : 'var(--border-color)'};background:${active ? 'var(--primary-light)' : 'var(--bg-card)'};color:var(--text-main);text-align:right;">
                 <div>
-                  <div style="font-weight:800;font-size:0.88rem;font-family:${f.family};">${f.label}</div>
-                  <div style="font-size:0.75rem;color:var(--text-muted);font-family:${f.family};">معاينة: مصنع العاصمة — 125 × 250 سم — 540,000 ج.م</div>
+                  <div style="font-weight:800;font-size:0.86rem;font-family:${f.family};">${f.label}</div>
+                  <div style="font-size:0.74rem;color:var(--text-muted);font-family:${f.family};">معاينة: مصنع العاصمة — 125 × 250 سم — 540,000 ج.م</div>
                 </div>
                 <span>${active ? '✅' : '○'}</span>
               </button>
@@ -575,7 +704,19 @@ function openUiCustomizerModal(tab = null) {
           }).join('')}
         </div>
 
-        <div style="margin-top:14px;padding:10px 12px;border-radius:10px;background:var(--bg-elevated);">
+        <!-- Custom Google Font by Name -->
+        <div style="margin-top:10px;padding:9px 11px;border-radius:10px;border:1px dashed var(--primary);background:var(--bg-elevated);">
+          <div style="font-weight:800;font-size:0.8rem;margin-bottom:6px;">➕ إضافة أي خط إضافي من Google Fonts بالاسم:</div>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <input id="ui-custom-gfont-input" type="text" class="form-control" dir="ltr" style="font-size:0.82rem;padding:5px 9px;"
+              value="${prefs.customFontName || ''}"
+              placeholder="مثال: Reem Kufi أو Aref Ruqaa أو Scheherazade New" />
+            <button type="button" class="btn btn-sm btn-primary" style="white-space:nowrap;" onclick="applyCustomGoogleFontInput()">✨ تطبيق</button>
+          </div>
+          ${prefs.fontKey === 'custom_google' && prefs.customFontName ? `<div style="font-size:0.74rem;color:var(--success);margin-top:4px;font-weight:800;">✅ مفعّل حالياً: ${prefs.customFontName}</div>` : ''}
+        </div>
+
+        <div style="margin-top:10px;padding:9px 11px;border-radius:10px;background:var(--bg-elevated);">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
             <span style="font-weight:800;font-size:0.84rem;">🔍 حجم خط البرنامج بالكامل:</span>
             <strong style="color:var(--primary);">${prefs.fontScale}%</strong>
@@ -773,11 +914,35 @@ function updateUiCustomColor(field, value) {
   openUiCustomizerModal(_uiCustomizerActiveTab);
 }
 
+function setUiFontCategoryFilter(cat) {
+  _uiFontCategoryFilter = cat || 'all';
+  openUiCustomizerModal('appearance');
+}
+
+function applyCustomGoogleFontInput() {
+  const inp = document.getElementById('ui-custom-gfont-input');
+  const clean = sanitizeCustomFontName(inp ? inp.value : '');
+  if (!clean) {
+    alert('اكتب اسم الخط بالإنجليزية من Google Fonts (مثال: Reem Kufi أو Aref Ruqaa أو Scheherazade New)');
+    return;
+  }
+  const prefs = getActiveUiPreferences();
+  prefs.customFontName = clean;
+  prefs.fontKey = 'custom_google';
+  saveLocalUiPreferences(prefs);
+  if (typeof render === 'function') render();
+  openUiCustomizerModal('appearance');
+  if (typeof showToast === 'function') showToast(`✅ تم تطبيق الخط: ${clean}`, 'success');
+}
+
 function updateUiPrefField(field, value) {
   const prefs = getActiveUiPreferences();
   prefs[field] = value;
-  if (field === 'colorMode' && value === 'light' && prefs.themePreset === 'cosmic_space') {
-    prefs.themePreset = 'classic_wood';
+  if (field === 'colorMode' && value === 'light') {
+    const pObj = UI_THEME_PRESETS.find(p => p.key === prefs.themePreset);
+    if (pObj && pObj.forceDark) {
+      prefs.themePreset = 'pearl_glass';
+    }
   }
   saveLocalUiPreferences(prefs);
   if (typeof render === 'function') render();

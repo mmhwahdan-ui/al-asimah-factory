@@ -3017,3 +3017,276 @@ body.is-printing-mode #mobile-landscape-portal {
     border-color: #cbd5e1 !important;
   }
 }
+
+
+/* ============================================================================
+   v197: 6 EXTRA SIGNATURE DISTINCTIVE THEMES (GPU-LIGHTWEIGHT CSS + PRINT SAFE)
+   - luxury_gold (👑 Black & 24K Gold VIP)
+   - cyberpunk_neon (⚡ Cyber Matrix Green & Magenta)
+   - aurora_borealis (🌠 Northern Lights Teal & Indigo)
+   - deep_ocean (🌊 Deep Abyssal Ocean Turquoise)
+   - desert_sunset (🌅 Warm Copper Mahogany Sunset)
+   - pearl_glass (🤍 Luminous Crystal Pearl Light)
+   ============================================================================ */
+
+/* 1) 👑 LUXURY GOLD VIP */
+[data-ui-preset="luxury_gold"] body {
+  background-color: #0b0a08;
+  background-image:
+    radial-gradient(ellipse at 20% 0%, rgba(245, 197, 66, 0.14) 0%, transparent 50%),
+    radial-gradient(ellipse at 85% 95%, rgba(217, 119, 6, 0.13) 0%, transparent 50%),
+    linear-gradient(180deg, #0b0a08 0%, #17130b 55%, #0c0a07 100%);
+  background-attachment: fixed;
+  color: #fefce8;
+}
+[data-ui-preset="luxury_gold"] .sidebar {
+  background: linear-gradient(180deg, #0a0907 0%, #1a140a 100%);
+  border-left: 1px solid rgba(245, 197, 66, 0.34);
+}
+[data-ui-preset="luxury_gold"] .nav-item.active {
+  background: linear-gradient(135deg, rgba(245, 197, 66, 0.28), rgba(217, 119, 6, 0.24));
+  border: 1px solid rgba(245, 197, 66, 0.78);
+  color: #fef08a;
+  box-shadow: 0 0 14px rgba(245, 197, 66, 0.28);
+}
+[data-ui-preset="luxury_gold"] .topbar {
+  background: rgba(15, 13, 9, 0.94);
+  border-bottom: 1px solid rgba(245, 197, 66, 0.36);
+}
+[data-ui-preset="luxury_gold"] .card,
+[data-ui-preset="luxury_gold"] .stat-card,
+[data-ui-preset="luxury_gold"] .modal-box {
+  background: rgba(22, 19, 13, 0.94);
+  border: 1px solid rgba(245, 197, 66, 0.34);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+}
+[data-ui-preset="luxury_gold"] .btn-primary {
+  background: linear-gradient(135deg, #d97706 0%, #f5c542 100%);
+  border-color: #fde047;
+  color: #1c1304;
+  box-shadow: 0 0 12px rgba(245, 197, 66, 0.32);
+}
+[data-ui-preset="luxury_gold"] th {
+  background: rgba(38, 30, 15, 0.96);
+  color: #fde68a;
+  border-bottom-color: rgba(245, 197, 66, 0.4);
+}
+[data-ui-preset="luxury_gold"] input:focus,
+[data-ui-preset="luxury_gold"] select:focus,
+[data-ui-preset="luxury_gold"] textarea:focus {
+  border-color: #f5c542 !important;
+  box-shadow: 0 0 0 3px rgba(245, 197, 66, 0.26) !important;
+}
+
+/* 2) ⚡ CYBERPUNK NEON */
+[data-ui-preset="cyberpunk_neon"] body {
+  background-color: #05060b;
+  background-image:
+    radial-gradient(ellipse at 12% 10%, rgba(0, 245, 160, 0.14) 0%, transparent 46%),
+    radial-gradient(ellipse at 88% 85%, rgba(255, 46, 147, 0.16) 0%, transparent 48%),
+    linear-gradient(180deg, #05060b 0%, #0b0d1a 55%, #070511 100%);
+  background-attachment: fixed;
+  color: #f0fdf9;
+}
+[data-ui-preset="cyberpunk_neon"] .sidebar {
+  background: linear-gradient(180deg, #05060c 0%, #12091c 100%);
+  border-left: 1px solid rgba(0, 245, 160, 0.38);
+}
+[data-ui-preset="cyberpunk_neon"] .nav-item.active {
+  background: linear-gradient(135deg, rgba(0, 245, 160, 0.24), rgba(255, 46, 147, 0.28));
+  border: 1px solid #00f5a0;
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(0, 245, 160, 0.35);
+}
+[data-ui-preset="cyberpunk_neon"] .topbar {
+  background: rgba(8, 10, 20, 0.94);
+  border-bottom: 1px solid rgba(0, 245, 160, 0.35);
+}
+[data-ui-preset="cyberpunk_neon"] .card,
+[data-ui-preset="cyberpunk_neon"] .stat-card,
+[data-ui-preset="cyberpunk_neon"] .modal-box {
+  background: rgba(12, 16, 28, 0.92);
+  border: 1px solid rgba(0, 245, 160, 0.32);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6), 0 0 1px rgba(255, 46, 147, 0.45);
+}
+[data-ui-preset="cyberpunk_neon"] .btn-primary {
+  background: linear-gradient(135deg, #059669 0%, #db2777 100%);
+  border-color: #00f5a0;
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(0, 245, 160, 0.34);
+}
+[data-ui-preset="cyberpunk_neon"] th {
+  background: rgba(18, 26, 44, 0.96);
+  color: #6ee7b7;
+  border-bottom-color: rgba(0, 245, 160, 0.38);
+}
+[data-ui-preset="cyberpunk_neon"] input:focus,
+[data-ui-preset="cyberpunk_neon"] select:focus,
+[data-ui-preset="cyberpunk_neon"] textarea:focus {
+  border-color: #00f5a0 !important;
+  box-shadow: 0 0 0 3px rgba(0, 245, 160, 0.28), 0 0 10px rgba(255, 46, 147, 0.25) !important;
+}
+
+/* 3) 🌠 AURORA BOREALIS */
+[data-ui-preset="aurora_borealis"] body {
+  background-color: #04111b;
+  background-image:
+    radial-gradient(ellipse at 25% 5%, rgba(45, 212, 191, 0.2) 0%, transparent 50%),
+    radial-gradient(ellipse at 78% 20%, rgba(129, 140, 248, 0.2) 0%, transparent 48%),
+    radial-gradient(ellipse at 50% 95%, rgba(16, 185, 129, 0.14) 0%, transparent 50%),
+    linear-gradient(180deg, #04111b 0%, #091d2e 55%, #071022 100%);
+  background-attachment: fixed;
+  color: #f0fdfa;
+}
+[data-ui-preset="aurora_borealis"] .sidebar {
+  background: linear-gradient(180deg, #04101a 0%, #0c2236 100%);
+  border-left: 1px solid rgba(45, 212, 191, 0.32);
+}
+[data-ui-preset="aurora_borealis"] .nav-item.active {
+  background: linear-gradient(135deg, rgba(45, 212, 191, 0.28), rgba(129, 140, 248, 0.3));
+  border: 1px solid rgba(45, 212, 191, 0.72);
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(45, 212, 191, 0.28);
+}
+[data-ui-preset="aurora_borealis"] .card,
+[data-ui-preset="aurora_borealis"] .stat-card,
+[data-ui-preset="aurora_borealis"] .modal-box {
+  background: rgba(10, 29, 42, 0.9);
+  border: 1px solid rgba(45, 212, 191, 0.3);
+}
+[data-ui-preset="aurora_borealis"] .btn-primary {
+  background: linear-gradient(135deg, #0d9488 0%, #6366f1 100%);
+  border-color: #2dd4bf;
+  color: #ffffff;
+}
+[data-ui-preset="aurora_borealis"] th {
+  background: rgba(14, 42, 60, 0.96);
+  color: #99f6e4;
+}
+
+/* 4) 🌊 DEEP OCEAN */
+[data-ui-preset="deep_ocean"] body {
+  background-color: #031525;
+  background-image:
+    radial-gradient(ellipse at 50% 0%, rgba(34, 211, 238, 0.16) 0%, transparent 52%),
+    radial-gradient(ellipse at 15% 85%, rgba(2, 132, 199, 0.18) 0%, transparent 50%),
+    linear-gradient(180deg, #031525 0%, #062844 55%, #021220 100%);
+  background-attachment: fixed;
+  color: #ecfeff;
+}
+[data-ui-preset="deep_ocean"] .sidebar {
+  background: linear-gradient(180deg, #02111f 0%, #052540 100%);
+  border-left: 1px solid rgba(34, 211, 238, 0.3);
+}
+[data-ui-preset="deep_ocean"] .nav-item.active {
+  background: linear-gradient(135deg, rgba(6, 182, 212, 0.32), rgba(2, 132, 199, 0.34));
+  border: 1px solid rgba(34, 211, 238, 0.72);
+  color: #ffffff;
+}
+[data-ui-preset="deep_ocean"] .card,
+[data-ui-preset="deep_ocean"] .stat-card,
+[data-ui-preset="deep_ocean"] .modal-box {
+  background: rgba(7, 33, 56, 0.92);
+  border: 1px solid rgba(34, 211, 238, 0.28);
+}
+[data-ui-preset="deep_ocean"] .btn-primary {
+  background: linear-gradient(135deg, #0284c7 0%, #0891b2 100%);
+  border-color: #22d3ee;
+  color: #ffffff;
+}
+[data-ui-preset="deep_ocean"] th {
+  background: rgba(10, 48, 80, 0.96);
+  color: #a5f3fc;
+}
+
+/* 5) 🌅 DESERT COPPER SUNSET */
+[data-ui-preset="desert_sunset"] body {
+  background-color: #180b07;
+  background-image:
+    radial-gradient(ellipse at 20% 8%, rgba(251, 146, 60, 0.18) 0%, transparent 48%),
+    radial-gradient(ellipse at 85% 90%, rgba(244, 63, 94, 0.16) 0%, transparent 50%),
+    linear-gradient(180deg, #180b07 0%, #2b130b 55%, #160906 100%);
+  background-attachment: fixed;
+  color: #fff7ed;
+}
+[data-ui-preset="desert_sunset"] .sidebar {
+  background: linear-gradient(180deg, #160906 0%, #2e140c 100%);
+  border-left: 1px solid rgba(251, 146, 60, 0.34);
+}
+[data-ui-preset="desert_sunset"] .nav-item.active {
+  background: linear-gradient(135deg, rgba(251, 146, 60, 0.3), rgba(244, 63, 94, 0.28));
+  border: 1px solid rgba(251, 146, 60, 0.78);
+  color: #ffffff;
+}
+[data-ui-preset="desert_sunset"] .card,
+[data-ui-preset="desert_sunset"] .stat-card,
+[data-ui-preset="desert_sunset"] .modal-box {
+  background: rgba(38, 18, 12, 0.92);
+  border: 1px solid rgba(251, 146, 60, 0.32);
+}
+[data-ui-preset="desert_sunset"] .btn-primary {
+  background: linear-gradient(135deg, #ea580c 0%, #e11d48 100%);
+  border-color: #fb923c;
+  color: #ffffff;
+}
+[data-ui-preset="desert_sunset"] th {
+  background: rgba(58, 26, 16, 0.96);
+  color: #fed7aa;
+}
+
+/* 6) 🤍 PEARL CRYSTAL GLASS (Ultra-clean luminous light theme) */
+[data-ui-preset="pearl_glass"][data-theme="light"] body {
+  background-color: #f5f7ff;
+  background-image:
+    radial-gradient(ellipse at 15% 10%, rgba(59, 130, 246, 0.1) 0%, transparent 45%),
+    radial-gradient(ellipse at 85% 90%, rgba(124, 58, 237, 0.09) 0%, transparent 48%),
+    linear-gradient(180deg, #f8faff 0%, #eef2ff 100%);
+  background-attachment: fixed;
+}
+[data-ui-preset="pearl_glass"][data-theme="light"] .card,
+[data-ui-preset="pearl_glass"][data-theme="light"] .stat-card {
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(99, 102, 241, 0.22);
+  box-shadow: 0 6px 20px rgba(37, 99, 235, 0.07);
+}
+[data-ui-preset="pearl_glass"][data-theme="light"] .btn-primary {
+  background: linear-gradient(135deg, #2563eb 0%, #7c3aed 100%);
+  border-color: #3b82f6;
+  color: #ffffff;
+}
+
+/* Guarantee printed & PDF documents are ALWAYS crisp official white across ALL signature themes */
+@media print {
+  [data-ui-preset="luxury_gold"] body,
+  [data-ui-preset="luxury_gold"] .card,
+  [data-ui-preset="luxury_gold"] .stat-card,
+  [data-ui-preset="luxury_gold"] th,
+  [data-ui-preset="luxury_gold"] td,
+  [data-ui-preset="cyberpunk_neon"] body,
+  [data-ui-preset="cyberpunk_neon"] .card,
+  [data-ui-preset="cyberpunk_neon"] .stat-card,
+  [data-ui-preset="cyberpunk_neon"] th,
+  [data-ui-preset="cyberpunk_neon"] td,
+  [data-ui-preset="aurora_borealis"] body,
+  [data-ui-preset="aurora_borealis"] .card,
+  [data-ui-preset="aurora_borealis"] .stat-card,
+  [data-ui-preset="aurora_borealis"] th,
+  [data-ui-preset="aurora_borealis"] td,
+  [data-ui-preset="deep_ocean"] body,
+  [data-ui-preset="deep_ocean"] .card,
+  [data-ui-preset="deep_ocean"] .stat-card,
+  [data-ui-preset="deep_ocean"] th,
+  [data-ui-preset="deep_ocean"] td,
+  [data-ui-preset="desert_sunset"] body,
+  [data-ui-preset="desert_sunset"] .card,
+  [data-ui-preset="desert_sunset"] .stat-card,
+  [data-ui-preset="desert_sunset"] th,
+  [data-ui-preset="desert_sunset"] td,
+  [data-ui-preset="pearl_glass"] body {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #000000 !important;
+    box-shadow: none !important;
+    border-color: #cbd5e1 !important;
+  }
+}
