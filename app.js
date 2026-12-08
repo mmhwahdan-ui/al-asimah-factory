@@ -444,15 +444,15 @@ function canEditWarehouseAndCatalog(user = currentUser) {
   if (!user) return false;
   if (isFullAdmin(user)) return true;
   if (isAccountsManagerRole(user) || isReadOnlyObserverRole(user)) return false;
-  return Boolean(user.permissions && (user.permissions.warehouseIssueReceive || user.permissions.approveExecutive));
+  return Boolean(user.permissions && user.permissions.warehouseIssueReceive);
 }
 
 // 5) صلاحية تسجيل وتعديل الدفعات والشيكات وحسابات العملاء وتعديل البيانات المالية (أعمال المحاسب — مدير الحسابات مشاهدة فقط)
 function canEditFinancialAndClientRecords(user = currentUser) {
   if (!user) return false;
   if (isFullAdmin(user)) return true;
-  if (isAccountsManagerRole(user) || isAdminManagerRole(user) || isWarehouseKeeperOnly(user) || isReadOnlyObserverRole(user)) return false;
-  if (user.permissions && (user.permissions.approveExecutive || user.permissions.editFinancialRecords === true)) return true;
+  if (isAccountsManagerRole(user) || isAdminManagerRole(user) || isWarehouseKeeperOnly(user) || isReadOnlyObserverRole(user) || user.roleKey === 'operations_manager') return false;
+  if (user.permissions && user.permissions.editFinancialRecords === true) return true;
   if (user.roleKey === 'accountant' && user.permissions?.editFinancialRecords !== false) {
     return true;
   }
@@ -477,11 +477,82 @@ function canApproveWarehouseStage(user = currentUser) {
   return false;
 }
 
-// 8) صلاحية الاعتماد التنفيذي الشامل
+// 8) صلاحية الاعتماد التنفيذي الشامل — حصرية للشركاء فقط (عبد المنعم ووهدان) ولا تُمنح لأي مستخدم آخر
 function canApproveExecutiveStage(user = currentUser) {
   if (!user) return false;
-  if (isFullAdmin(user)) return true;
-  return Boolean(user.permissions && user.permissions.approveExecutive);
+  return isFullAdmin(user);
+}
+
+// مصدر الحقيقة الموحد لقفل الصلاحيات المحظورة برمجياً لكل دور وظيفي (يطابق الجدول مع الكود الفعلي 100%)
+function getHardBlockedPermReasonForUser(user, permKey) {
+  if (!user || isFullAdmin(user)) return '';
+  if (permKey === 'approveExecutive') {
+    return '🔒 صلاحية الاعتماد التنفيذي والتعديل الشامل حصرية للشركاء فقط (عبد المنعم ووهدان)';
+  }
+  if (permKey === 'settingsUsers') {
+    return '🔒 إدارة المستخدمين والصلاحيات حصرية للشركاء فقط (عبد المنعم ووهدان)';
+  }
+  if (isWarehouseKeeperOnly(user)) {
+    if (permKey === 'production') return '🔒 إصدار أوامر التجهيز ممنوع برمجياً عن أمين المخزن';
+    if (permKey === 'clientsSuppliers') return '🔒 تكويد العملاء ممنوع برمجياً عن أمين المخزن';
+    if (permKey === 'approveFinancial') return '🔒 الموافقة على حسابات أوامر التجهيز ممنوعة برمجياً عن أمين المخزن';
+    if (permKey === 'salesAccounting') return '🔒 حسابات العملاء والأسعار مخفية برمجياً عن أمين المخزن';
+    if (permKey === 'editFinancialRecords') return '🔒 تعديل الحسابات والدفعات ممنوع برمجياً عن أمين المخزن';
+  } else if (isAccountsManagerRole(user)) {
+    if (permKey === 'warehouseIssueReceive') return '🔒 دور مدير الحسابات إشراف ومراجعة وتكاليف فقط بدون تشغيل مخازن';
+    if (permKey === 'production') return '🔒 دور مدير الحسابات إشراف ومراجعة فقط بدون إصدار أوامر تجهيز';
+    if (permKey === 'clientsSuppliers') return '🔒 دور مدير الحسابات إشراف ومراجعة فقط بدون تكويد عملاء';
+    if (permKey === 'approveFinancial') return '🔒 اعتماد حسابات أوامر التجهيز من اختصاص المحاسب والشركاء فقط';
+    if (permKey === 'editFinancialRecords') return '🔒 التعديل اليومي لحسابات العملاء من اختصاص المحاسب والشركاء فقط';
+    if (permKey === 'approveWarehouse') return '🔒 موافقة تجهيز المخزن وإذن السيارة ممنوعة برمجياً عن مدير الحسابات';
+  } else if (isAdminManagerRole(user)) {
+    if (permKey === 'clientsSuppliers') return '🔒 تكويد العملاء ممنوع برمجياً عن المدير الإداري';
+    if (permKey === 'approveFinancial') return '🔒 الموافقة على حسابات أوامر التجهيز ممنوعة برمجياً عن المدير الإداري';
+    if (permKey === 'salesAccounting') return '🔒 حسابات العملاء والأسعار مخفية برمجياً عن المدير الإداري';
+    if (permKey === 'editFinancialRecords') return '🔒 التعديل المالي ممنوع برمجياً عن المدير الإداري';
+  } else if (user.roleKey === 'operations_manager' || user.id === 'u-7') {
+    if (permKey === 'approveFinancial') return '🔒 اعتماد الحسابات ممنوع برمجياً عن مدير التشغيل';
+    if (permKey === 'salesAccounting') return '🔒 حسابات العملاء والأسعار مخفية برمجياً عن مدير التشغيل';
+    if (permKey === 'editFinancialRecords') return '🔒 التعديل المالي ممنوع برمجياً عن مدير التشغيل';
+  } else if (isReadOnlyObserverRole(user)) {
+    if (permKey === 'warehouseIssueReceive') return '🔒 حساب الاطلاع الكامل بدون إضافة/صرف وتعديل مخازن';
+    if (permKey === 'editFinancialRecords') return '🔒 حساب الاطلاع الكامل بدون تعديل السجلات المالية';
+    if (permKey === 'approveWarehouse') return '🔒 حساب الاطلاع الكامل بدون موافقة تجهيز المخزن وإذن السيارة';
+  }
+  return '';
+}
+
+function enforceHardRolePermissionGuards(u) {
+  if (!u || typeof u !== 'object') return;
+  u.permissions = u.permissions || {};
+  if (isFullAdmin(u)) {
+    u.permissions = {
+      dashboard: true,
+      warehouses: true,
+      warehouseIssueReceive: true,
+      production: true,
+      approvals: true,
+      approveFinancial: true,
+      approveExecutive: true,
+      approveWarehouse: true,
+      salesAccounting: true,
+      clientsSuppliers: true,
+      editFinancialRecords: true,
+      reports: true,
+      settingsUsers: true
+    };
+    return;
+  }
+  const guardedKeys = [
+    'warehouses', 'warehouseIssueReceive', 'production', 'clientsSuppliers',
+    'approveFinancial', 'salesAccounting', 'editFinancialRecords',
+    'approveWarehouse', 'approveExecutive', 'reports', 'settingsUsers'
+  ];
+  for (const k of guardedKeys) {
+    if (getHardBlockedPermReasonForUser(u, k)) {
+      u.permissions[k] = false;
+    }
+  }
 }
 
 // 9) صلاحية تعديل بيان طلبية قائم بعد إصداره:
@@ -2133,20 +2204,17 @@ function normalizeState(s) {
     } else if (u.roleKey === 'warehouse_keeper') {
       if (u.permissions.warehouseIssueReceive === undefined) u.permissions.warehouseIssueReceive = true;
       if (u.permissions.approveWarehouse === undefined) u.permissions.approveWarehouse = true;
-      u.permissions.salesAccounting = false;
-      u.permissions.clientsSuppliers = false;
-      u.permissions.approveFinancial = false;
-      u.permissions.editFinancialRecords = false;
-    } else if (['accountant', 'accounts_manager', 'accounting_manager'].includes(u.roleKey)) {
+    } else if (u.roleKey === 'accountant') {
       if (u.permissions.salesAccounting === undefined) u.permissions.salesAccounting = true;
       if (u.permissions.clientsSuppliers === undefined) u.permissions.clientsSuppliers = true;
       if (u.permissions.approveFinancial === undefined) u.permissions.approveFinancial = true;
       if (u.permissions.editFinancialRecords === undefined) u.permissions.editFinancialRecords = true;
+    } else if (['accounts_manager', 'accounting_manager'].includes(u.roleKey)) {
+      if (u.permissions.salesAccounting === undefined) u.permissions.salesAccounting = true;
     } else if (u.roleKey === 'admin_manager') {
       if (u.permissions.approveWarehouse === undefined) u.permissions.approveWarehouse = true;
-      if (u.permissions.clientsSuppliers === undefined) u.permissions.clientsSuppliers = true;
-      if (u.permissions.editFinancialRecords === undefined) u.permissions.editFinancialRecords = false;
     }
+    enforceHardRolePermissionGuards(u);
   }
 
   s.factoryInfo.bankAccountsText = sanitizeBankAccountsText(s.factoryInfo.bankAccountsText);
@@ -3030,37 +3098,16 @@ async function fetchRemoteState() {
 
 function applyRolePermissionGuardsToUsers(usersList) {
   if (!Array.isArray(usersList)) return;
-  // Ensure CEO and Projects Manager always have full permissions, and Warehouse Keeper never sees financial accounting
+  // Ensure CEO and Projects Manager always have full permissions, and every non-partner obeys hard role guards (no approveExecutive leak!)
   for (const u of usersList) {
     if (!u) continue;
-    if (u.roleKey === 'ceo' || u.roleKey === 'projects_manager') {
-      u.permissions = {
-        dashboard: true,
-        warehouses: true,
-        warehouseIssueReceive: true,
-        production: true,
-        approvals: true,
-        approveFinancial: true,
-        approveExecutive: true,
-        approveWarehouse: true,
-        salesAccounting: true,
-        clientsSuppliers: true,
-        editFinancialRecords: true,
-        reports: true,
-        settingsUsers: true
-      };
-    } else if (u.roleKey === 'warehouse_keeper') {
-      u.permissions = u.permissions || {};
-      if (u.permissions.production === undefined) u.permissions.production = true;
+    u.permissions = u.permissions || {};
+    if (u.roleKey === 'warehouse_keeper') {
       if (u.permissions.approvals === undefined) u.permissions.approvals = true;
-      u.permissions.salesAccounting = false;
-      u.permissions.approveFinancial = false;
-      u.permissions.editFinancialRecords = false;
     } else if (['accountant', 'accounts_manager', 'accounting_manager', 'admin_manager'].includes(u.roleKey)) {
-      u.permissions = u.permissions || {};
-      if (u.permissions.production === undefined) u.permissions.production = true;
       if (u.permissions.approvals === undefined) u.permissions.approvals = true;
     }
+    enforceHardRolePermissionGuards(u);
   }
 }
 
@@ -7267,7 +7314,7 @@ function getQuickAccessActionsCatalog(user = currentUser) {
       color: '#0284c7',
       title: 'إصدار طلبية / أمر تجهيز جديد',
       sub: 'إنشاء طلبية بيع أو أمر تجهيز جديد لعميل',
-      allowed: hasPerm('production') || isFullAdmin(user),
+      allowed: canIssuePrepOrders(user),
       run: () => openNewClientOrderPrepModal()
     },
     {
@@ -7287,7 +7334,7 @@ function getQuickAccessActionsCatalog(user = currentUser) {
       color: '#15803d',
       title: 'تسجيل تحصيل دفعة من عميل',
       sub: 'نقدي بالخزينة أو تحويل بنكي أو تحويل للشركاء',
-      allowed: !isReadOnly && canSeeFinancialPrices(user),
+      allowed: canEditFinancialAndClientRecords(user),
       run: () => openNewFinancialTxModal()
     },
     {
@@ -7327,7 +7374,7 @@ function getQuickAccessActionsCatalog(user = currentUser) {
       color: '#0369a1',
       title: 'تسجيل شيك جديد تحت التحصيل',
       sub: 'إضافة شيك عميل وتحديد تاريخ الاستحقاق',
-      allowed: !isReadOnly && canSeeFinancialPrices(user),
+      allowed: canEditFinancialAndClientRecords(user),
       run: () => openNewCheckUnderCollectionModal()
     },
     {
@@ -7337,7 +7384,7 @@ function getQuickAccessActionsCatalog(user = currentUser) {
       color: '#b45309',
       title: 'تسجيل حركة بالتات خشبية',
       sub: 'تسليم أو استلام مرتجع بالتات وتأمينها',
-      allowed: !isReadOnly && canSeeFinancialPrices(user),
+      allowed: canEditFinancialAndClientRecords(user),
       run: () => openPalletDepositAccountModal()
     },
     {
@@ -7347,7 +7394,7 @@ function getQuickAccessActionsCatalog(user = currentUser) {
       color: '#166534',
       title: 'إضافة خامات / رسالة جذوع جديدة',
       sub: 'تسجيل رسالة حاويات أو خامات في المخزن',
-      allowed: !isReadOnly && (hasPerm('warehouseIssueReceive') || isFullAdmin(user)),
+      allowed: canEditWarehouseAndCatalog(user),
       run: () => openAddRawMaterialModal()
     },
     {
@@ -7357,7 +7404,7 @@ function getQuickAccessActionsCatalog(user = currentUser) {
       color: '#1e40af',
       title: 'إضافة عميل أو مورد جديد',
       sub: 'فتح حساب جديد لعميل أو مورد في النظام',
-      allowed: !isReadOnly && (hasPerm('clientsSuppliers') || isFullAdmin(user)),
+      allowed: canCodeNewClients(user),
       run: () => openNewPartnerModal()
     },
 
@@ -12610,6 +12657,7 @@ function renderUsersPermissionsSettings() {
           <div class="card-title">👥 إدارة الـ 8 مستخدمين وتخصيص الصلاحيات والباسوردات (PIN)</div>
           <small style="color:var(--text-muted);">
             🔒 <strong>عبد المنعم</strong> و<strong>وهدان</strong> لهما كامل الصلاحيات الدائمة وحق منح الصلاحيات وتغيير باسوردات جميع المستخدمين والموبايلات، <strong>ولا يحق لأي مستخدم تعديل صلاحياته</strong>.
+            <br/>🛡️ الخانات المقفلة بعلامة <strong>🔒</strong> محمية برمجياً (مثل <strong>الاعتماد التنفيذي الشامل</strong> الحصري للشركاء فقط) لمنع أي منح خاطئ للصلاحيات.
           </small>
         </div>
         <button class="btn btn-primary" onclick="openPasswordsManagerModal()">
@@ -12618,40 +12666,54 @@ function renderUsersPermissionsSettings() {
       </div>
 
       <div class="table-responsive">
-        <table>
+        <table class="users-perms-table">
           <thead>
             <tr>
-              <th>#</th>
-              <th>الاسم والمنصب</th>
-              <th>الباسورد (PIN)</th>
-              ${permKeys.map(pk => `<th>${pk.label}</th>`).join('')}
-              <th>تعديل الباسورد / الاسم</th>
+              <th class="col-idx">#</th>
+              <th class="col-user">الاسم والمنصب</th>
+              <th class="col-pin">الباسورد (PIN)</th>
+              ${permKeys.map(pk => `<th class="col-perm ${pk.key === 'approveExecutive' ? 'col-perm-exec' : ''}">${pk.label}</th>`).join('')}
+              <th class="col-action">تعديل الباسورد / الاسم</th>
             </tr>
           </thead>
           <tbody>
             ${state.users.map((u, idx) => {
               const targetIsFullAdmin = isFullAdmin(u);
               const isSelf = currentUser && u.id === currentUser.id;
-              const disableCheckbox = !canManagePerms || targetIsFullAdmin || isSelf;
               return `
                 <tr>
-                  <td><strong>${idx + 1}</strong></td>
-                  <td>
+                  <td class="col-idx"><strong>${idx + 1}</strong></td>
+                  <td class="col-user">
                     <strong>${u.name}</strong>
                     ${targetIsFullAdmin ? `<span class="badge badge-success" style="margin-right:4px;">كامل الصلاحيات</span>` : ''}
                     <br/>
                     <small style="color:var(--text-muted);">${u.roleTitle}</small>
                   </td>
-                  <td><code>${canManagePerms || isSelf ? u.pin : '****'}</code></td>
-                  ${permKeys.map(pk => `
-                    <td style="text-align:center;">
-                      <input type="checkbox" ${targetIsFullAdmin || (u.permissions && u.permissions[pk.key]) ? 'checked' : ''}
+                  <td class="col-pin"><code>${canManagePerms || isSelf ? u.pin : '****'}</code></td>
+                  ${permKeys.map(pk => {
+                    const hardBlockReason = getHardBlockedPermReasonForUser(u, pk.key);
+                    const isHardBlocked = Boolean(hardBlockReason);
+                    const isChecked = targetIsFullAdmin || (!isHardBlocked && Boolean(u.permissions && u.permissions[pk.key]));
+                    const disableCheckbox = !canManagePerms || targetIsFullAdmin || isSelf || isHardBlocked;
+                    const tooltip = targetIsFullAdmin
+                      ? 'صلاحية كاملة دائمة للشركاء'
+                      : isHardBlocked
+                        ? hardBlockReason
+                        : isSelf
+                          ? 'لا يحق لأي مستخدم تعديل صلاحياته'
+                          : 'اضغط لتفعيل أو إيقاف الصلاحية';
+                    const safeTooltip = String(tooltip || '').replace(/"/g, '&quot;');
+                    return `
+                    <td class="col-perm ${isHardBlocked ? 'perm-cell-locked' : ''} ${pk.key === 'approveExecutive' ? 'col-perm-exec-cell' : ''}" title="${safeTooltip}">
+                      ${isHardBlocked ? `<span class="perm-locked-badge" title="${safeTooltip}">🔒</span>` : `
+                      <input type="checkbox" ${isChecked ? 'checked' : ''}
                         ${disableCheckbox ? 'disabled' : ''}
-                        title="${targetIsFullAdmin ? 'صلاحية كاملة دائمة' : isSelf ? 'لا يحق لأي مستخدم تعديل صلاحياته' : ''}"
-                        onchange="toggleUserPerm('${u.id}', '${pk.key}', this.checked)" />
+                        title="${safeTooltip}"
+                        onchange="toggleUserPerm('${u.id}', '${pk.key}', this.checked)" />`}
                     </td>
-                  `).join('')}
-                  <td>
+                  `;
+                  }).join('')}
+                  <td class="col-action">
                     ${canManagePerms || isSelf ? `
                       <button class="btn btn-sm btn-primary" onclick="openPasswordsManagerModal('${u.id}')">🔑 تغيير الباسورد</button>
                     ` : '-'}
@@ -21510,6 +21572,12 @@ function toggleUserPerm(userId, permKey, checked) {
     render();
     return;
   }
+  const hardBlockReason = getHardBlockedPermReasonForUser(user, permKey);
+  if (hardBlockReason) {
+    alert(`⛔ لا يمكن تعديل هذه الصلاحية:\n${hardBlockReason}`);
+    render();
+    return;
+  }
   user.permissions = user.permissions || {};
   user.permissions[permKey] = Boolean(checked);
   user.permInitializedV76 = true;
@@ -21517,11 +21585,14 @@ function toggleUserPerm(userId, permKey, checked) {
     user.permissions.approvals = true;
   }
   if (checked && (permKey === 'clientsSuppliers' || permKey === 'editFinancialRecords')) {
-    user.permissions.salesAccounting = true;
+    if (!getHardBlockedPermReasonForUser(user, 'salesAccounting')) {
+      user.permissions.salesAccounting = true;
+    }
   }
   if (checked && permKey === 'warehouseIssueReceive') {
     user.permissions.warehouses = true;
   }
+  enforceHardRolePermissionGuards(user);
   user.updatedAt = new Date().toISOString();
   saveState(`تعديل صلاحية (${permKey}) للمستخدم ${user.name} بواسطة ${currentUser.name}`);
 }

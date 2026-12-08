@@ -1769,13 +1769,16 @@ body.is-printing-mode #print-area {
     overflow-y: visible !important;
   }
 
-  /* System-wide table overflow guard: allow badges, buttons & text inside table cells to wrap cleanly */
+  /* System-wide table overflow guard: NEVER split Arabic words mid-letter in headers; wrap cleanly between words */
   table:not(.matrix-table):not(.ts-paper-grid) th {
     white-space: normal !important;
-    line-height: 1.3;
+    word-break: normal !important;
+    overflow-wrap: normal !important;
+    line-height: 1.35;
   }
   table:not(.matrix-table):not(.ts-paper-grid) td {
-    overflow-wrap: anywhere;
+    word-break: normal;
+    overflow-wrap: break-word;
     word-wrap: break-word;
   }
   table:not(.matrix-table):not(.ts-paper-grid) td .badge {
@@ -1870,14 +1873,16 @@ body.is-printing-mode #print-area {
     table-layout: auto;
   }
   th, td {
-    padding: 5px 6px;
+    padding: 6px 7px;
     word-break: normal;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
     white-space: normal;
   }
   th {
     font-size: 0.74rem;
     white-space: normal;
+    word-break: normal;
+    overflow-wrap: normal;
   }
 
   /* Guaranteed 100%-fit proportional column layouts for main wide operational tables (Statement & Actions column ALWAYS visible!) */
@@ -1929,6 +1934,91 @@ body.is-printing-mode #print-area {
   .desktop-only-sidebar-btn {
     display: none !important;
   }
+}
+
+/* Global Arabic table header protection + Users & Permissions Matrix Table (Desktop & Mobile) */
+th {
+  word-break: normal;
+  overflow-wrap: normal;
+}
+table.users-perms-table {
+  min-width: 1180px;
+  table-layout: auto !important;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+table.users-perms-table th,
+table.users-perms-table td {
+  border-bottom: 1px solid var(--border-color);
+  border-left: 1px solid var(--border-color);
+  padding: 8px 8px;
+  vertical-align: middle;
+}
+table.users-perms-table thead th {
+  text-align: center;
+  font-size: 0.76rem;
+  line-height: 1.4;
+  word-break: normal !important;
+  overflow-wrap: normal !important;
+  white-space: normal !important;
+  background: var(--bg-elevated);
+  padding: 10px 8px;
+}
+table.users-perms-table .col-idx {
+  width: 38px;
+  min-width: 38px;
+  text-align: center;
+}
+table.users-perms-table .col-user {
+  min-width: 215px;
+  text-align: right;
+  position: sticky;
+  right: 0;
+  z-index: 4;
+  background: var(--bg-card);
+  box-shadow: -3px 0 8px rgba(15, 23, 42, 0.08);
+}
+table.users-perms-table thead th.col-user {
+  z-index: 6;
+  background: var(--bg-elevated);
+  text-align: right;
+}
+table.users-perms-table .col-pin {
+  min-width: 82px;
+  text-align: center;
+  white-space: nowrap;
+}
+table.users-perms-table .col-perm {
+  min-width: 92px;
+  max-width: 120px;
+  text-align: center;
+}
+table.users-perms-table .col-perm-exec {
+  background: rgba(180, 83, 9, 0.12);
+  color: #92400e;
+}
+table.users-perms-table .col-perm-exec-cell {
+  background: rgba(180, 83, 9, 0.04);
+}
+table.users-perms-table .perm-cell-locked {
+  background: rgba(148, 163, 184, 0.12);
+}
+table.users-perms-table .perm-locked-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: rgba(100, 116, 139, 0.16);
+  font-size: 0.78rem;
+  cursor: not-allowed;
+  user-select: none;
+}
+table.users-perms-table .col-action {
+  min-width: 118px;
+  text-align: center;
+  white-space: nowrap;
 }
 
 /* Paper Timesheet Active Row Guide Highlight (keeps vertical column colors clearly visible) */
@@ -2486,7 +2576,8 @@ html[data-vision-mode="ultra"] .stat-value {
   .matrix-table th,
   .matrix-table td {
     padding: 5px 4px !important;
-    word-break: break-word;
+    word-break: normal;
+    overflow-wrap: normal;
   }
   .matrix-corner-th,
   .matrix-thickness-td {
