@@ -1799,6 +1799,18 @@ body.is-printing-mode #print-area {
     text-align: center;
   }
 
+  /* Universal Table Totals Row (v204) */
+  table tfoot tr.table-total-row td,
+  table tfoot tr td {
+    background: linear-gradient(180deg, rgba(124, 58, 237, 0.11), rgba(15, 118, 110, 0.08)) !important;
+    border-top: 2.5px solid var(--primary) !important;
+    border-bottom: 1.5px solid var(--border-color) !important;
+    font-weight: 900 !important;
+    color: var(--text-main);
+    padding-top: 9px !important;
+    padding-bottom: 9px !important;
+  }
+
   /* Make all data/workspace modals open Full-Screen edge-to-edge */
   .modal-backdrop:has(.modal-box:not([style*="440px"]):not([style*="480px"]):not([style*="520px"]):not([style*="560px"]):not([style*="580px"])) {
     padding: 0 !important;

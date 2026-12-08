@@ -9,6 +9,13 @@
    ============================================================================ */
 
 let _palletDepositVaultClientFilter = 'all';
+let _palletDepositVaultStatusFilter = 'all'; // 'all' | 'has_deposit' | 'debt_only' | 'refunded_zero'
+
+function setPalletDepositVaultFilter(statusFilter, clientFilter) {
+  if (typeof statusFilter === 'string') _palletDepositVaultStatusFilter = statusFilter;
+  if (typeof clientFilter === 'string') _palletDepositVaultClientFilter = clientFilter;
+  refreshActivePalletDepositVaultViews();
+}
 
 function canManagePalletDepositVault(user = currentUser) {
   if (!user) return false;
@@ -676,6 +683,33 @@ function filterPalletVaultClientSelectLive(query) {
   }
 }
 
+function updatePalletVaultSummaryFooterLive() {
+  const tfoot = document.getElementById('pdv-summary-tfoot');
+  if (!tfoot) return;
+  const rows = Array.from(document.querySelectorAll('tr[data-pdv-client-row="1"]')).filter(tr => tr.style.display !== 'none');
+  let totPallets = 0, totPalletsVal = 0, totCol = 0, totRef = 0, totNet = 0;
+  rows.forEach(tr => {
+    totPallets += Number(tr.getAttribute('data-pdv-pallets') || 0);
+    totPalletsVal += Number(tr.getAttribute('data-pdv-pallets-val') || 0);
+    totCol += Number(tr.getAttribute('data-pdv-col') || 0);
+    totRef += Number(tr.getAttribute('data-pdv-ref') || 0);
+    totNet += Number(tr.getAttribute('data-pdv-net') || 0);
+  });
+  const canManage = canManagePalletDepositVault(currentUser);
+  tfoot.innerHTML = `
+    <tr class="table-total-row">
+      <td><strong>📊 الإجمالي (${rows.length} عميل)</strong></td>
+      <td style="color:#b45309;"><strong>🪵 ${fmtNum(totPallets, 0)} طبلية (${fmtMoney(totPalletsVal)})</strong></td>
+      <td>—</td>
+      <td style="color:#15803d;"><strong>+${fmtMoney(totCol)}</strong></td>
+      <td>—</td>
+      <td style="color:#dc2626;"><strong>−${fmtMoney(totRef)}</strong></td>
+      <td style="color:#5b21b6;font-size:0.96rem;"><strong>${fmtMoney(totNet)}</strong></td>
+      ${canManage ? '<td>—</td>' : ''}
+    </tr>
+  `;
+}
+
 function filterPalletVaultSummaryTableLive(query) {
   const q = normalizePalletSearchArabic(query);
   const rows = document.querySelectorAll('tr[data-pdv-client-row="1"]');
@@ -688,6 +722,7 @@ function filterPalletVaultSummaryTableLive(query) {
   });
   const emptyRow = document.getElementById('pdv-summary-empty-search-row');
   if (emptyRow) emptyRow.style.display = (rows.length > 0 && shown === 0) ? '' : 'none';
+  updatePalletVaultSummaryFooterLive();
 }
 
 function selectPalletVaultModeQuickBtn(mode) {
@@ -919,9 +954,37 @@ function renderPalletDepositVaultTabHtml() {
   const clients = (state?.partners || []).filter(p => p && p.type !== 'supplier').sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'));
   const defaultPalletPrice = Number(state?.catalog?.woodenPalletUnitPrice || 500);
 
-  const filteredRows = _palletDepositVaultClientFilter === 'all'
+  const allCount = m.clientSummaries.length;
+  const hasDepCount = m.clientSummaries.filter(c => c.netBalance > 0).length;
+  const debtOnlyCount = m.clientSummaries.filter(c => c.netPalletsAtClient > 0 && c.netBalance <= 0).length;
+  const refundedCount = m.clientSummaries.filter(c => c.totalRefunded > 0 && c.netBalance <= 0).length;
+
+  const visibleClientSummaries = m.clientSummaries.filter(c => {
+    if (_palletDepositVaultClientFilter !== 'all' && c.clientId !== _palletDepositVaultClientFilter) return false;
+    if (_palletDepositVaultStatusFilter === 'has_deposit') return c.netBalance > 0;
+    if (_palletDepositVaultStatusFilter === 'debt_only') return c.netPalletsAtClient > 0 && c.netBalance <= 0;
+    if (_palletDepositVaultStatusFilter === 'refunded_zero') return c.totalRefunded > 0 && c.netBalance <= 0;
+    return true;
+  });
+
+  const visibleClientIds = new Set(visibleClientSummaries.map(c => c.clientId));
+  const filteredRows = (_palletDepositVaultClientFilter === 'all' && _palletDepositVaultStatusFilter === 'all')
     ? m.rows
-    : m.rows.filter(r => r.clientId === _palletDepositVaultClientFilter);
+    : m.rows.filter(r => {
+      if (_palletDepositVaultClientFilter !== 'all') return r.clientId === _palletDepositVaultClientFilter;
+      return visibleClientIds.has(r.clientId);
+    });
+
+  const sumVisPallets = visibleClientSummaries.reduce((s, c) => s + c.netPalletsAtClient, 0);
+  const sumVisPalletsVal = +visibleClientSummaries.reduce((s, c) => s + c.palletsDebtValue, 0).toFixed(2);
+  const sumVisCol = +visibleClientSummaries.reduce((s, c) => s + c.totalCollected, 0).toFixed(2);
+  const sumVisRef = +visibleClientSummaries.reduce((s, c) => s + c.totalRefunded, 0).toFixed(2);
+  const sumVisNet = +visibleClientSummaries.reduce((s, c) => s + c.netBalance, 0).toFixed(2);
+
+  const sumLogPallets = filteredRows.reduce((s, r) => s + Number(r.palletsCount || 0), 0);
+  const sumLogCol = +filteredRows.reduce((s, r) => s + Number(r.collectAmt || 0), 0).toFixed(2);
+  const sumLogRef = +filteredRows.reduce((s, r) => s + Number(r.refundAmt || 0), 0).toFixed(2);
+  const sumLogNet = +(sumLogCol - sumLogRef).toFixed(2);
 
   return `
     <div style="background:rgba(124,58,237,0.05);border:2px solid #7c3aed;border-radius:14px;padding:12px 14px;">
@@ -1042,15 +1105,41 @@ function renderPalletDepositVaultTabHtml() {
         </form>
       ` : ''}
 
-      <!-- Per-Client Breakdown: Deposits + Physical Pallets Debt + Live Search -->
+      <!-- Per-Client Breakdown: Deposits + Physical Pallets Debt + Filter Bar + Live Search -->
       <div style="margin-bottom:14px;">
-        <div style="font-weight:900;color:var(--text-main);font-size:0.9rem;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-          <span>👤 موقف الطبالي والتأمين لكل عميل (${m.clientSummaries.length} عميل / مصنع):</span>
-          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-            <input type="text" class="form-control" placeholder="🔍 ابحث في الجدول باسم العميل أو المصنع..." oninput="filterPalletVaultSummaryTableLive(this.value)" style="width:240px;max-width:100%;padding:4px 9px;font-size:0.78rem;border-color:#0284c7;" />
-            ${_palletDepositVaultClientFilter !== 'all' ? `<button type="button" class="btn btn-sm btn-outline" onclick="_palletDepositVaultClientFilter='all';refreshActivePalletDepositVaultViews()">عرض كل العملاء</button>` : ''}
+        <div style="background:var(--bg-card);border:1.5px solid #cbd5e1;border-radius:10px;padding:9px 11px;margin-bottom:8px;">
+          <div style="font-weight:900;color:#5b21b6;font-size:0.86rem;margin-bottom:7px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+            <span>🔍 فلتر خزنة تأمين الطبالي (اعرف في الخزنة كام ولمين أو اعرض الكل):</span>
+            ${(_palletDepositVaultStatusFilter !== 'all' || _palletDepositVaultClientFilter !== 'all') ? `
+              <button type="button" class="btn btn-sm btn-outline" style="padding:2px 8px;font-size:0.74rem;font-weight:900;" onclick="setPalletDepositVaultFilter('all', 'all')">♻️ إظهار الكل</button>
+            ` : ''}
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
+            <button type="button" class="btn btn-sm ${_palletDepositVaultStatusFilter === 'all' ? 'btn-primary' : 'btn-outline'}" style="${_palletDepositVaultStatusFilter === 'all' ? 'background:#5b21b6;border-color:#5b21b6;color:#fff;' : ''}font-weight:900;" onclick="setPalletDepositVaultFilter('all', _palletDepositVaultClientFilter)">
+              📋 الكل (${allCount})
+            </button>
+            <button type="button" class="btn btn-sm ${_palletDepositVaultStatusFilter === 'has_deposit' ? 'btn-primary' : 'btn-outline'}" style="${_palletDepositVaultStatusFilter === 'has_deposit' ? 'background:#16a34a;border-color:#16a34a;color:#fff;' : 'border-color:#16a34a;color:#15803d;'}font-weight:900;" onclick="setPalletDepositVaultFilter('has_deposit', _palletDepositVaultClientFilter)">
+              💰 في الخزنة الآن — لمين؟ (${hasDepCount})
+            </button>
+            <button type="button" class="btn btn-sm ${_palletDepositVaultStatusFilter === 'debt_only' ? 'btn-primary' : 'btn-outline'}" style="${_palletDepositVaultStatusFilter === 'debt_only' ? 'background:#d97706;border-color:#d97706;color:#fff;' : 'border-color:#d97706;color:#b45309;'}font-weight:900;" onclick="setPalletDepositVaultFilter('debt_only', _palletDepositVaultClientFilter)">
+              ⚠️ طبالي بدون تأمين (${debtOnlyCount})
+            </button>
+            <button type="button" class="btn btn-sm ${_palletDepositVaultStatusFilter === 'refunded_zero' ? 'btn-primary' : 'btn-outline'}" style="${_palletDepositVaultStatusFilter === 'refunded_zero' ? 'background:#0284c7;border-color:#0284c7;color:#fff;' : 'border-color:#0284c7;color:#0369a1;'}font-weight:900;" onclick="setPalletDepositVaultFilter('refunded_zero', _palletDepositVaultClientFilter)">
+              ✅ تم رد تأمينهم (${refundedCount})
+            </button>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <select class="form-control" style="width:270px;max-width:100%;padding:4px 8px;font-size:0.8rem;font-weight:800;border-color:#7c3aed;" onchange="setPalletDepositVaultFilter(_palletDepositVaultStatusFilter, this.value)">
+              <option value="all" ${_palletDepositVaultClientFilter === 'all' ? 'selected' : ''}>👥 عرض كل العملاء / المصانع (${m.clientSummaries.length})</option>
+              ${m.clientSummaries.map(c => `<option value="${c.clientId}" ${_palletDepositVaultClientFilter === c.clientId ? 'selected' : ''}>[${c.clientCode}] ${c.clientName} — بالخزنة: ${fmtMoney(c.netBalance)} | طبالي: ${c.netPalletsAtClient}</option>`).join('')}
+            </select>
+            <input type="text" class="form-control" placeholder="🔍 ابحث في الجدول باسم العميل أو المصنع..." oninput="filterPalletVaultSummaryTableLive(this.value)" style="width:250px;max-width:100%;padding:4px 9px;font-size:0.78rem;border-color:#0284c7;" />
+            <span style="font-size:0.78rem;font-weight:900;color:#5b21b6;margin-right:auto;">
+              الظاهر الآن: (${visibleClientSummaries.length}) عميل — إجمالي بالخزنة: ${fmtMoney(sumVisNet)}
+            </span>
           </div>
         </div>
+
         <div class="table-responsive">
           <table>
             <thead>
@@ -1066,10 +1155,10 @@ function renderPalletDepositVaultTabHtml() {
               </tr>
             </thead>
             <tbody>
-              ${m.clientSummaries.map(c => `
-                <tr data-pdv-client-row="1" data-pdv-hay="${String(`${c.clientCode} ${c.clientName}`).replace(/"/g, '&quot;')}" style="${c.netBalance > 0 ? 'background:rgba(124,58,237,0.06);' : c.netPalletsAtClient > 0 ? 'background:rgba(217,119,6,0.05);' : ''}">
+              ${visibleClientSummaries.map(c => `
+                <tr data-pdv-client-row="1" data-pdv-hay="${String(`${c.clientCode} ${c.clientName}`).replace(/"/g, '&quot;')}" data-pdv-pallets="${c.netPalletsAtClient}" data-pdv-pallets-val="${c.palletsDebtValue}" data-pdv-col="${c.totalCollected}" data-pdv-ref="${c.totalRefunded}" data-pdv-net="${c.netBalance}" style="${c.netBalance > 0 ? 'background:rgba(124,58,237,0.06);' : c.netPalletsAtClient > 0 ? 'background:rgba(217,119,6,0.05);' : ''}">
                   <td>
-                    <strong style="cursor:pointer;color:#5b21b6;" onclick="_palletDepositVaultClientFilter='${_palletDepositVaultClientFilter === c.clientId ? 'all' : c.clientId}';refreshActivePalletDepositVaultViews()">[${c.clientCode}] ${c.clientName}</strong>
+                    <strong style="cursor:pointer;color:#5b21b6;" onclick="setPalletDepositVaultFilter(_palletDepositVaultStatusFilter, '${_palletDepositVaultClientFilter === c.clientId ? 'all' : c.clientId}')">[${c.clientCode}] ${c.clientName}</strong>
                   </td>
                   <td>
                     <strong style="color:${c.netPalletsAtClient > 0 ? '#b45309' : '#15803d'};">${c.netPalletsAtClient} طبلية</strong>
@@ -1094,9 +1183,21 @@ function renderPalletDepositVaultTabHtml() {
                     </td>
                   ` : ''}
                 </tr>
-              `).join('') || `<tr><td colspan="${canManage ? 8 : 7}" style="text-align:center;padding:14px;color:var(--text-muted);">لا توجد تأمينات أو طبالي قائمة على العملاء بعد.</td></tr>`}
+              `).join('') || `<tr><td colspan="${canManage ? 8 : 7}" style="text-align:center;padding:14px;color:var(--text-muted);">لا توجد بيانات مطابقة للفلتر المختار.</td></tr>`}
               <tr id="pdv-summary-empty-search-row" style="display:none;"><td colspan="${canManage ? 8 : 7}" style="text-align:center;padding:12px;color:var(--text-muted);font-weight:800;">لا يوجد عميل أو مصنع مطابق للبحث.</td></tr>
             </tbody>
+            <tfoot id="pdv-summary-tfoot">
+              <tr class="table-total-row">
+                <td><strong>📊 الإجمالي (${visibleClientSummaries.length} عميل)</strong></td>
+                <td style="color:#b45309;"><strong>🪵 ${fmtNum(sumVisPallets, 0)} طبلية (${fmtMoney(sumVisPalletsVal)})</strong></td>
+                <td>—</td>
+                <td style="color:#15803d;"><strong>+${fmtMoney(sumVisCol)}</strong></td>
+                <td>—</td>
+                <td style="color:#dc2626;"><strong>−${fmtMoney(sumVisRef)}</strong></td>
+                <td style="color:#5b21b6;font-size:0.96rem;"><strong>${fmtMoney(sumVisNet)}</strong></td>
+                ${canManage ? '<td>—</td>' : ''}
+              </tr>
+            </tfoot>
           </table>
         </div>
       </div>
@@ -1149,6 +1250,16 @@ function renderPalletDepositVaultTabHtml() {
                 </tr>
               `).join('') || `<tr><td colspan="${canManage ? 11 : 10}" style="text-align:center;padding:14px;">لا توجد حركات مسجلة.</td></tr>`}
             </tbody>
+            <tfoot>
+              <tr class="table-total-row">
+                <td colspan="4"><strong>📊 الإجمالي (${filteredRows.length} حركة)</strong></td>
+                <td><strong>${fmtNum(sumLogPallets, 0)} طبلية</strong></td>
+                <td style="color:#15803d;white-space:nowrap;"><strong>+${fmtMoney(sumLogCol)}</strong></td>
+                <td style="color:#dc2626;white-space:nowrap;"><strong>−${fmtMoney(sumLogRef)}</strong></td>
+                <td style="color:#5b21b6;white-space:nowrap;"><strong>صافي: ${fmtMoney(sumLogNet)}</strong></td>
+                <td colspan="${canManage ? 3 : 2}">—</td>
+              </tr>
+            </tfoot>
           </table>
         </div>
       </div>
@@ -1159,7 +1270,26 @@ function renderPalletDepositVaultTabHtml() {
 function printPalletDepositVaultPdf(clientFilter = 'all') {
   const m = computePalletDepositVaultMetrics();
   const factoryName = state?.factoryInfo?.name || 'مصنع العاصمة للصناعات المتخصصة';
-  const rows = clientFilter && clientFilter !== 'all' ? m.rows.filter(r => r.clientId === clientFilter) : m.rows;
+  const filteredClients = m.clientSummaries.filter(c => {
+    if (clientFilter && clientFilter !== 'all' && c.clientId !== clientFilter) return false;
+    if (_palletDepositVaultStatusFilter === 'has_deposit') return c.netBalance > 0;
+    if (_palletDepositVaultStatusFilter === 'debt_only') return c.netPalletsAtClient > 0 && c.netBalance <= 0;
+    if (_palletDepositVaultStatusFilter === 'refunded_zero') return c.totalRefunded > 0 && c.netBalance <= 0;
+    return true;
+  });
+  const allowedIds = new Set(filteredClients.map(c => c.clientId));
+  const rows = (clientFilter && clientFilter !== 'all')
+    ? m.rows.filter(r => r.clientId === clientFilter)
+    : (_palletDepositVaultStatusFilter === 'all' ? m.rows : m.rows.filter(r => allowedIds.has(r.clientId)));
+
+  const pdfSumPlt = filteredClients.reduce((s, c) => s + c.netPalletsAtClient, 0);
+  const pdfSumCol = +filteredClients.reduce((s, c) => s + c.totalCollected, 0).toFixed(2);
+  const pdfSumRef = +filteredClients.reduce((s, c) => s + c.totalRefunded, 0).toFixed(2);
+  const pdfSumNet = +filteredClients.reduce((s, c) => s + c.netBalance, 0).toFixed(2);
+
+  const pdfLogPlt = rows.reduce((s, r) => s + Number(r.palletsCount || 0), 0);
+  const pdfLogCol = +rows.reduce((s, r) => s + Number(r.collectAmt || 0), 0).toFixed(2);
+  const pdfLogRef = +rows.reduce((s, r) => s + Number(r.refundAmt || 0), 0).toFixed(2);
 
   const html = `
     <div style="border:2.5px solid #000;padding:18px;font-family:'Cairo',sans-serif;direction:rtl;background:#fff;color:#000;">
@@ -1171,7 +1301,7 @@ function printPalletDepositVaultPdf(clientFilter = 'all') {
         ${typeof getPrintTopLeftLogoHtml === 'function' ? getPrintTopLeftLogoHtml(`<div style="border:1.5px solid #000;padding:4px 10px;border-radius:6px;font-size:12px;"><strong>رصيد خزنة التأمين:</strong> ${fmtMoney(m.liveVaultBalance)}<br/><strong>الطبالي طرف العملاء:</strong> ${m.totalPalletsAtAllClients} طبلية<br/><strong>التاريخ:</strong> ${typeof todayStr === 'function' ? todayStr() : ''}</div>`) : ''}
       </div>
 
-      <h3 style="margin:0 0 6px;font-size:14px;">👤 موقف الطبالي والتأمين لكل عميل (${m.clientSummaries.length}):</h3>
+      <h3 style="margin:0 0 6px;font-size:14px;">👤 موقف الطبالي والتأمين لكل عميل (${filteredClients.length}):</h3>
       <table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:14px;">
         <thead>
           <tr style="background:#ede9fe;">
@@ -1185,7 +1315,7 @@ function printPalletDepositVaultPdf(clientFilter = 'all') {
           </tr>
         </thead>
         <tbody>
-          ${m.clientSummaries.map(c => `
+          ${filteredClients.map(c => `
             <tr>
               <td style="border:1px solid #000;padding:5px;font-weight:800;">[${c.clientCode}] ${c.clientName}</td>
               <td style="border:1px solid #000;padding:5px;text-align:center;font-weight:800;">${c.netPalletsAtClient} طبلية</td>
@@ -1197,6 +1327,17 @@ function printPalletDepositVaultPdf(clientFilter = 'all') {
             </tr>
           `).join('')}
         </tbody>
+        <tfoot>
+          <tr style="background:#f1f5f9;font-weight:900;">
+            <td style="border:1.5px solid #000;padding:5px;">الإجمالي (${filteredClients.length} عميل)</td>
+            <td style="border:1.5px solid #000;padding:5px;text-align:center;">${pdfSumPlt} طبلية</td>
+            <td style="border:1.5px solid #000;padding:5px;text-align:center;">—</td>
+            <td style="border:1.5px solid #000;padding:5px;text-align:center;color:#15803d;">+${fmtMoney(pdfSumCol)}</td>
+            <td style="border:1.5px solid #000;padding:5px;text-align:center;">—</td>
+            <td style="border:1.5px solid #000;padding:5px;text-align:center;color:#b91c1c;">−${fmtMoney(pdfSumRef)}</td>
+            <td style="border:1.5px solid #000;padding:5px;text-align:center;color:#5b21b6;">${fmtMoney(pdfSumNet)}</td>
+          </tr>
+        </tfoot>
       </table>
 
       <h3 style="margin:0 0 6px;font-size:14px;">📋 سجل الحركات الزمني الكامل (${rows.length} حركة):</h3>
@@ -1229,6 +1370,16 @@ function printPalletDepositVaultPdf(clientFilter = 'all') {
             </tr>
           `).join('')}
         </tbody>
+        <tfoot>
+          <tr style="background:#f1f5f9;font-weight:900;">
+            <td colspan="4" style="border:1.5px solid #000;padding:5px;">الإجمالي (${rows.length} حركة)</td>
+            <td style="border:1.5px solid #000;padding:5px;text-align:center;">${pdfLogPlt} طبلية</td>
+            <td style="border:1.5px solid #000;padding:5px;text-align:center;color:#15803d;">+${fmtMoney(pdfLogCol)}</td>
+            <td style="border:1.5px solid #000;padding:5px;text-align:center;color:#b91c1c;">−${fmtMoney(pdfLogRef)}</td>
+            <td style="border:1.5px solid #000;padding:5px;text-align:center;color:#5b21b6;">${fmtMoney(pdfLogCol - pdfLogRef)}</td>
+            <td style="border:1.5px solid #000;padding:5px;text-align:center;">—</td>
+          </tr>
+        </tfoot>
       </table>
     </div>
   `;
