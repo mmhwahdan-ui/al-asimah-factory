@@ -2258,19 +2258,10 @@ function normalizeState(s) {
     if (!Number(pt.palletUnitPrice) || Number(pt.palletUnitPrice) <= 0) {
       pt.palletUnitPrice = 500;
     }
-    // Restore مصنع الفنيه (CL-101) baseline openingPalletsDelivered = 31 if it was accidentally zeroed when creating ORD-2026-111
-    if (pt.id === 'pt-mwg51zbd-ajlh' || pt.code === 'CL-101') {
-      if (Number(pt.openingPalletsDelivered || 0) === 0 && Number(pt.openingPalletsReceived || 0) === 0 && (pt.finalNetPallets === undefined || Number(pt.finalNetPallets) === 31)) {
-        pt.openingPalletsDelivered = 31;
-        pt.openingPalletsReceived = 0;
-      }
-    } else if (pt.id === 'pt-mwncuwe6-unmn' || pt.code === 'CL-104') {
-      if (Number(pt.openingPalletsDelivered || 0) === 0 && Number(pt.openingPalletsReceived || 0) === 0 && (pt.finalNetPallets === undefined || Number(pt.finalNetPallets) === 12)) {
-        pt.openingPalletsDelivered = 12;
-        pt.openingPalletsReceived = 0;
-      }
-    } else if (Number(pt.openingPalletsDelivered || 0) === 0 && Number(pt.openingPalletsReceived || 0) === 0 && Number(pt.finalNetPallets || 0) > 0) {
-      pt.openingPalletsDelivered = Number(pt.finalNetPallets);
+    if (pt.openingPalletsDelivered === undefined || pt.openingPalletsDelivered === null || !Number.isFinite(Number(pt.openingPalletsDelivered))) {
+      pt.openingPalletsDelivered = 0;
+    }
+    if (pt.openingPalletsReceived === undefined || pt.openingPalletsReceived === null || !Number.isFinite(Number(pt.openingPalletsReceived))) {
       pt.openingPalletsReceived = 0;
     }
   }

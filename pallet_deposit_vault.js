@@ -72,7 +72,7 @@ function recalculateClientPalletBalanceInstant(clientIdOrName) {
   const delSum = Number(clientObj.openingPalletsDelivered || 0) + pms.reduce((s, pm) => s + Number(pm.deliveredCount || 0), 0);
   const recSum = Number(clientObj.openingPalletsReceived || 0) + pms.reduce((s, pm) => s + Number(pm.receivedCount || 0), 0);
   clientObj.finalNetPallets = Math.max(0, delSum - recSum);
-  clientObj.updatedAt = typeof getMonotonicIso === 'function' ? getMonotonicIso() : new Date().toISOString();
+  clientObj.updatedAt = typeof getMonotonicIso === 'function' ? getMonotonicIso(clientObj.updatedAt) : new Date().toISOString();
   if (typeof recalculateClientAccountChainFromOpeningBalance === 'function') {
     try { recalculateClientAccountChainFromOpeningBalance(clientObj.id, true); } catch (_) {}
   }
@@ -270,13 +270,22 @@ function onPalletDepositVaultOpModeChanged() {
   const amtBox = document.getElementById('pdv-amount-box');
   const amtInp = document.getElementById('pdv-amount');
   const syncRetBox = document.getElementById('pdv-sync-return-box');
+  const syncDelBox = document.getElementById('pdv-sync-deliver-box');
+  const syncDelChk = document.getElementById('pdv-sync-deliver-chk');
   const pltLbl = document.getElementById('pdv-pallets-label');
   const submitBtn = document.getElementById('pdv-submit-btn');
 
   const isPalletsOnly = mode === 'receive_pallets_only';
+  const isCollectMode = mode === 'collect' || mode === 'old_collect';
   if (amtBox) amtBox.style.display = isPalletsOnly ? 'none' : 'block';
   if (amtInp) amtInp.required = !isPalletsOnly;
   if (syncRetBox) syncRetBox.style.display = mode === 'refund' ? 'flex' : 'none';
+  if (syncDelBox) syncDelBox.style.display = isCollectMode ? 'flex' : 'none';
+  if (syncDelChk && isCollectMode) {
+    const cid = document.getElementById('pdv-client-id')?.value || '';
+    const info = cid ? getClientPalletUnitPriceAndNet(cid) : { netPallets: 0 };
+    syncDelChk.checked = mode === 'old_collect' || info.netPallets === 0;
+  }
   if (pltLbl) {
     pltLbl.textContent = isPalletsOnly
       ? '🪵 عدد الطبالي المستلمة من العميل الآن *'
@@ -339,6 +348,7 @@ function submitPalletDepositVaultTxForm(e) {
   const palletsCount = Math.max(0, Math.round(Number(document.getElementById('pdv-pallets-count')?.value || 0)));
   const amount = +Math.max(0, Number(document.getElementById('pdv-amount')?.value || 0)).toFixed(2);
   const syncReturnPalletsOnRefund = Boolean(document.getElementById('pdv-sync-return-chk')?.checked);
+  const syncDeliverPalletsOnCollect = Boolean(document.getElementById('pdv-sync-deliver-chk')?.checked);
   const desc = (document.getElementById('pdv-desc')?.value || '').trim();
   const clientObj = (state?.partners || []).find(p => p && p.id === clientId);
 
@@ -413,6 +423,28 @@ function submitPalletDepositVaultTxForm(e) {
       linkedFinancialTxId: txId,
       source: 'pallet_deposit_vault_refund',
       notes: `استلام (${palletsCount}) طبلية مرتجعة مع رد تأمين (${fmtMoney(amount)}) — ${desc || clientObj.name}`,
+      createdBy: currentUser?.name || 'المدير الإداري',
+      createdAt: now,
+      updatedAt: now
+    });
+  } else if (!isRefund && syncDeliverPalletsOnCollect && palletsCount > 0) {
+    state.palletMovements = Array.isArray(state.palletMovements) ? state.palletMovements : [];
+    linkedPmId = typeof uid === 'function' ? uid('plm') : ('plm-' + Date.now());
+    state.palletMovements.unshift({
+      id: linkedPmId,
+      voucherNo,
+      date,
+      clientId: clientObj.id,
+      clientCode: clientObj.code || 'CL',
+      clientName: clientObj.name,
+      deliveredCount: palletsCount,
+      receivedCount: 0,
+      palletUnitPrice: unitPrice,
+      totalDeliveredValue: +(palletsCount * unitPrice).toFixed(2),
+      totalReceivedValue: 0,
+      linkedFinancialTxId: txId,
+      source: 'pallet_deposit_vault_collect',
+      notes: `إثبات (${palletsCount}) طبلية طرف العميل مع تأمين (${fmtMoney(amount)}) — ${desc || clientObj.name}`,
       createdBy: currentUser?.name || 'المدير الإداري',
       createdAt: now,
       updatedAt: now
@@ -600,8 +632,17 @@ function submitEditPalletDepositVaultEntry(e, recordKind, recordId) {
         lpm.clientId = clientObj.id;
         lpm.clientCode = clientObj.code || 'CL';
         lpm.clientName = clientObj.name;
-        lpm.receivedCount = palletsCount;
-        lpm.totalReceivedValue = +(palletsCount * unitP).toFixed(2);
+        if (isRefund) {
+          lpm.deliveredCount = 0;
+          lpm.receivedCount = palletsCount;
+          lpm.totalDeliveredValue = 0;
+          lpm.totalReceivedValue = +(palletsCount * unitP).toFixed(2);
+        } else {
+          lpm.deliveredCount = palletsCount;
+          lpm.receivedCount = 0;
+          lpm.totalDeliveredValue = +(palletsCount * unitP).toFixed(2);
+          lpm.totalReceivedValue = 0;
+        }
         lpm.updatedAt = now;
       }
     }
@@ -704,6 +745,10 @@ function onPalletDepositVaultClientChanged(clientId) {
     } else {
       amtEl.value = +(suggestedCount * info.unitPrice).toFixed(2);
     }
+  }
+  const syncDelChk = document.getElementById('pdv-sync-deliver-chk');
+  if (syncDelChk && (mode === 'collect' || mode === 'old_collect')) {
+    syncDelChk.checked = mode === 'old_collect' || info.netPallets === 0;
   }
 }
 
@@ -1002,7 +1047,8 @@ function openEditClientPalletBalanceModal(clientId) {
         <button type="button" class="btn btn-sm btn-outline" onclick="document.getElementById('pdv-edit-client-acct-overlay')?.remove()">✕</button>
       </div>
       <div style="background:rgba(2,132,199,0.08);border:1.5px solid #0284c7;padding:10px 12px;border-radius:9px;margin-bottom:12px;font-size:0.82rem;">
-        <div>📊 الحركات المسجلة على النظام: مسلم بالسيارات: <strong>${movDel}</strong> | مرتجع مستلم: <strong>${movRec}</strong></div>
+        <div>🏁 رصيد أول المدة المسجل: <strong>+${openDel}</strong> / مرتجع افتتاحي: <strong>−${openRec}</strong></div>
+        <div>📊 الحركات المسجلة على النظام: مسلم بالسيارات: <strong>+${movDel}</strong> | مرتجع مستلم: <strong>−${movRec}</strong></div>
         <div>🪵 صافي الطبالي الفعلي طرف العميل حالياً: <strong style="color:#b45309;font-size:0.98rem;">${curNet} طبلية</strong> (بقيمة ${fmtMoney(curNet * unitPrice)})</div>
       </div>
       <form onsubmit="submitEditClientPalletBalanceModal(event, '${clientObj.id}')">
@@ -1053,9 +1099,19 @@ function submitEditClientPalletBalanceModal(e, clientId) {
     clientObj.openingPalletsDelivered = 0;
     clientObj.openingPalletsReceived = Math.abs(diffFromMovs);
   }
+  const oldUnitPrice = Number(clientObj.palletUnitPrice || state?.catalog?.woodenPalletUnitPrice || 500);
   clientObj.palletUnitPrice = unitPrice;
+  if (unitPrice > 0 && Math.abs(unitPrice - oldUnitPrice) > 0.001) {
+    const nowPm = typeof getMonotonicIso === 'function' ? getMonotonicIso() : new Date().toISOString();
+    allPms.forEach(pm => {
+      pm.palletUnitPrice = unitPrice;
+      pm.totalDeliveredValue = +(Number(pm.deliveredCount || 0) * unitPrice).toFixed(2);
+      pm.totalReceivedValue = +(Number(pm.receivedCount || 0) * unitPrice).toFixed(2);
+      pm.updatedAt = nowPm;
+    });
+  }
   clientObj.finalNetPallets = targetNet;
-  clientObj.updatedAt = typeof getMonotonicIso === 'function' ? getMonotonicIso() : new Date().toISOString();
+  clientObj.updatedAt = typeof getMonotonicIso === 'function' ? getMonotonicIso(clientObj.updatedAt) : new Date().toISOString();
 
   recalculateClientPalletBalanceInstant(clientObj.id);
   document.getElementById('pdv-edit-client-acct-overlay')?.remove();
@@ -1228,6 +1284,10 @@ function renderPalletDepositVaultTabHtml() {
               </button>
             </div>
           </div>
+          <label id="pdv-sync-deliver-box" style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:0.8rem;font-weight:800;color:#b45309;cursor:pointer;">
+            <input id="pdv-sync-deliver-chk" type="checkbox" />
+            <span>🪵 إضافة عدد الطبالي أعلاه لرصيد الطبالي طرف العميل (فعّلها للتأمينات القديمة التي ليس لها إذن سيارة سابق)</span>
+          </label>
           <label id="pdv-sync-return-box" style="display:none;align-items:center;gap:6px;margin-top:8px;font-size:0.8rem;font-weight:800;color:#0f766e;cursor:pointer;">
             <input id="pdv-sync-return-chk" type="checkbox" checked />
             <span>✅ إثبات استلام الطبالي المرتجعة (العدد أعلاه) في حساب العميل تلقائياً مع رد التأمين</span>
