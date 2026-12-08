@@ -1333,7 +1333,10 @@ function autoSyncClientPaymentToTreasuryAndPartnerCustody(finTx, clientObj, orde
   const isScrapOrWasteSale = txTypeStr.includes('scrap') || txTypeStr.includes('waste') || txTypeStr.includes('firewood') ||
     txDescStr.includes('هوالك') || txDescStr.includes('قصاقيص');
   const isSupplierTx = txTypeStr.includes('supplier') || txTypeStr.includes('purchase') || clientObj.type === 'supplier';
-  if (isScrapOrWasteSale || isSupplierTx) return;
+  // v201: Pallet Deposits (تأمين الطبالي / البالتات) belong EXCLUSIVELY to the independent Pallet Deposit Custody Vault (طرف المدير الإداري)
+  // and must NEVER mix with Accounts Manager Cash Treasury or Admin Manager Expense/Scrap Custody!
+  const isPalletDepositTx = finTx.accountType === 'pallet_deposit' || txTypeStr === 'pallet_deposit_payment' || txTypeStr === 'pallet_deposit_refund';
+  if (isScrapOrWasteSale || isSupplierTx || isPalletDepositTx) return;
 
   const method = String(finTx.paymentMethod || '').trim();
   const dateStr = String(finTx.date || todayStr()).slice(0, 10);
@@ -5213,6 +5216,9 @@ function renderFollowUpLedgersTabHtml() {
         <button type="button" class="btn btn-sm ${_followUpLedgerSubTab === 'customs_agencies' ? 'btn-primary' : 'btn-outline'}" style="font-weight:800;${_followUpLedgerSubTab === 'customs_agencies' ? '' : 'border-color:#0369a1;color:#0369a1;'}" onclick="_followUpLedgerSubTab='customs_agencies';openAccountsManagerBreakEvenWindowModal('followup_ledgers')">
           🚢 شركات التخليص الجمركي (${typeof computeCustomsAgenciesLedger === 'function' ? computeCustomsAgenciesLedger().agencies.length : 0})
         </button>
+        <button type="button" class="btn btn-sm ${_followUpLedgerSubTab === 'pallet_deposit_vault' ? 'btn-primary' : 'btn-outline'}" style="font-weight:800;${_followUpLedgerSubTab === 'pallet_deposit_vault' ? 'background:#7c3aed;border-color:#7c3aed;' : 'border-color:#7c3aed;color:#5b21b6;'}" onclick="_followUpLedgerSubTab='pallet_deposit_vault';openAccountsManagerBreakEvenWindowModal('followup_ledgers')">
+          🛡️ خزنة تأمين الطبالي (${typeof computePalletDepositVaultMetrics === 'function' ? fmtMoney(computePalletDepositVaultMetrics().liveVaultBalance) : '0 ج.م'})
+        </button>
         <button type="button" class="btn btn-sm ${_followUpLedgerSubTab === 'worker_loans' ? 'btn-primary' : 'btn-outline'}" style="font-weight:800;" onclick="_followUpLedgerSubTab='worker_loans';openAccountsManagerBreakEvenWindowModal('followup_ledgers')">
           💳 قروض العمال (متبقي: ${fmtMoney(f.totalLoansRemaining)})
         </button>
@@ -5419,6 +5425,8 @@ function renderFollowUpLedgersTabHtml() {
         </div>
       `; })() : _followUpLedgerSubTab === 'customs_agencies' ? (
         typeof renderCustomsAgenciesTabHtml === 'function' ? renderCustomsAgenciesTabHtml() : ''
+      ) : _followUpLedgerSubTab === 'pallet_deposit_vault' ? (
+        typeof renderPalletDepositVaultTabHtml === 'function' ? renderPalletDepositVaultTabHtml() : ''
       ) : _followUpLedgerSubTab === 'worker_loans' ? `
         <div class="table-responsive">
           <table>
@@ -5521,6 +5529,10 @@ function renderFollowUpLedgersTabHtml() {
 function printFollowUpLedgerPdf(ledgerKey = 'partners_custody') {
   if (ledgerKey === 'customs_agencies' && typeof printCustomsAgencyStatementPdf === 'function') {
     printCustomsAgencyStatementPdf(typeof _selectedCustomsAgencyFilterId !== 'undefined' ? _selectedCustomsAgencyFilterId : 'all');
+    return;
+  }
+  if (ledgerKey === 'pallet_deposit_vault' && typeof printPalletDepositVaultPdf === 'function') {
+    printPalletDepositVaultPdf(typeof _palletDepositVaultClientFilter !== 'undefined' ? _palletDepositVaultClientFilter : 'all');
     return;
   }
   const f = computeIndependentFollowUpLedgers();

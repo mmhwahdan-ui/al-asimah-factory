@@ -39184,6 +39184,9 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
           <button type="button" class="btn btn-sm ${_adminCustodyModalSubTab === 'settlement' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;border-color:#d97706;${_adminCustodyModalSubTab === 'settlement' ? 'background:#d97706;' : 'color:#b45309;'}" onclick="openAdminCustodyAndTimesheetWindowModal('settlement')">
             ⚖️🔒 5️⃣ تسوية العهدة وتقفيل التسوية${allSettlements.length > 0 ? ` (${allSettlements.length} مقفلة)` : ''}
           </button>
+          <button type="button" class="btn btn-sm ${_adminCustodyModalSubTab === 'pallet_deposit_vault' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;border-color:#7c3aed;${_adminCustodyModalSubTab === 'pallet_deposit_vault' ? 'background:#7c3aed;' : 'color:#5b21b6;'}" onclick="openAdminCustodyAndTimesheetWindowModal('pallet_deposit_vault')">
+            🛡️ 6️⃣ عهدة وخزنة تأمين الطبالي${typeof computePalletDepositVaultMetrics === 'function' ? ` (${fmtMoney(computePalletDepositVaultMetrics().liveVaultBalance)})` : ''}
+          </button>
         </div>
 
         ${_adminCustodyModalSubTab === 'custody' ? `
@@ -39934,6 +39937,8 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
               </table>
             </div>
           </div>
+        ` : _adminCustodyModalSubTab === 'pallet_deposit_vault' ? `
+          ${typeof renderPalletDepositVaultTabHtml === 'function' ? renderPalletDepositVaultTabHtml() : ''}
         ` : `
           <!-- Tab 4: Formal Custody Settlement Between Scrap Sales, Custody Feeds & Expenses + Close & Start Fresh Settlement -->
           ${(() => {
