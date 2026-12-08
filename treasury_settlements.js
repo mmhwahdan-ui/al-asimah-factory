@@ -65,6 +65,7 @@ const PARTNER_CUSTODY_OUT_TYPES = [
   { key: 'to_other_partner', label: '🤝 تحويل من العهدة إلى عهدة الشريك الثاني', hitsBreakEven: false },
   { key: 'bank_to_other_partner', label: '🏛️➡️🤝 تحويل من بنك الشركة إلى الشريك الثاني', hitsBreakEven: false },
   { key: 'to_partners_current', label: '🤝 تحويل من العهدة إلى جاري الشركاء', hitsBreakEven: false },
+  { key: 'to_customs_agency', label: '🚢 دفعة لشركة تخليص جمركي (تظهر أوتوماتيك في كشف التخليص)', hitsBreakEven: false },
   { key: 'other_out', label: '📋 تسوية / مصروف خاص آخر', hitsBreakEven: false }
 ];
 
@@ -1184,6 +1185,26 @@ function computeIndependentFollowUpLedgers() {
       withdrawAmt: isRefundOut ? paid : 0
     });
   }
+  // Direct Company Bank Transfers, Debit Card, Checks, Direct Deposits & Monthly Visa Settlements (Credit Visa purchases are tracked separately until monthly debit!)
+  for (const dt of (Array.isArray(state?.companyBankDirectTransactions) ? state.companyBankDirectTransactions : [])) {
+    if (!dt || dt.affectsBankBalanceImmediately === false) continue;
+    const matchedAcc = dt.bankAccountId ? getCompanyBankAccountById(dt.bankAccountId) : null;
+    const isDep = dt.direction === 'in';
+    bankRows.push({
+      directTxId: dt.id,
+      date: dt.date,
+      source: dt.paymentMethodLabel || (isDep ? '📥 إيداع بنكي مباشر' : '🌐 تحويل بنكي / كارت الشركة'),
+      recipient: dt.targetName || dt.customsAgencyName || dt.createdBy || '',
+      bankAccountId: matchedAcc ? matchedAcc.id : (dt.bankAccountId || ''),
+      bankName: matchedAcc ? matchedAcc.bankName : (dt.bankName || 'البنك'),
+      bankAccountNumber: matchedAcc ? matchedAcc.accountNumber : (dt.bankAccountNumber || ''),
+      checkNumber: dt.referenceNo || '',
+      voucherNo: dt.referenceNo || 'بنكي',
+      description: (dt.customsAgencyName ? `[🚢 ${dt.customsAgencyName}] ` : '') + (dt.description || ''),
+      depositAmt: isDep ? Number(dt.amount || 0) : 0,
+      withdrawAmt: isDep ? 0 : Number(dt.amount || 0)
+    });
+  }
   bankRows.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
   const bankTotalDeposits = +bankRows.reduce((s, r) => s + r.depositAmt, 0).toFixed(2);
   const bankTotalWithdrawals = +bankRows.reduce((s, r) => s + r.withdrawAmt, 0).toFixed(2);
@@ -1253,14 +1274,29 @@ function computeIndependentFollowUpLedgers() {
     fxByCurrency[curr].netFx = +(fxByCurrency[curr].boughtFx - fxByCurrency[curr].soldFx).toFixed(2);
   }
 
-  // 4) Sister Companies Ledger
-  const sisterTxs = allTreasuryTxs.filter(t => t.analysisKey === 'sister_companies');
+  // 4) Sister Companies Ledger (Cash Treasury + Direct Company Bank / Visa)
+  const directBankAll = (Array.isArray(state?.companyBankDirectTransactions) ? state.companyBankDirectTransactions : []).filter(Boolean);
+  const sisterTxs = [
+    ...allTreasuryTxs.filter(t => t.analysisKey === 'sister_companies'),
+    ...directBankAll.filter(dt => dt.targetType === 'sister_company').map(dt => ({
+      date: dt.date, direction: dt.direction, amount: dt.amount,
+      voucherNo: dt.referenceNo || 'بنكي',
+      description: `🏦 ${dt.bankName} — ${dt.targetName ? dt.targetName + ': ' : ''}${dt.description}`
+    }))
+  ].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
   const sisterTotalOut = +sisterTxs.filter(t => t.direction === 'out').reduce((s, t) => s + Number(t.amount || 0), 0).toFixed(2);
   const sisterTotalIn = +sisterTxs.filter(t => t.direction === 'in').reduce((s, t) => s + Number(t.amount || 0), 0).toFixed(2);
 
-  // 5) Assets Ledger
-  const assetTxs = allTreasuryTxs.filter(t => t.analysisKey === 'assets');
-  const assetTotalOut = +assetTxs.filter(t => t.direction === 'out').reduce((s, t) => s + Number(t.amount || 0), 0).toFixed(2);
+  // 5) Assets Ledger (Cash Treasury + Direct Company Bank / Visa)
+  const assetTxs = [
+    ...allTreasuryTxs.filter(t => t.analysisKey === 'assets'),
+    ...directBankAll.filter(dt => dt.targetType === 'asset').map(dt => ({
+      date: dt.date, direction: dt.direction, amount: dt.amount,
+      voucherNo: dt.referenceNo || 'بنكي',
+      description: `🏦 ${dt.bankName} — ${dt.targetName ? dt.targetName + ': ' : ''}${dt.description}`
+    }))
+  ].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+  const assetTotalOut = +assetTxs.reduce((s, t) => s + Number(t.amount || 0), 0).toFixed(2);
 
   return {
     abdelmonemCustody,
@@ -2268,6 +2304,7 @@ function onPartnerCustodyOutTypeChanged() {
   const inMethodBox = document.getElementById('pc-in-method-box');
   const inTargetPartnerBox = document.getElementById('pc-in-target-partner-box');
   const expSubBox = document.getElementById('pc-exp-sub-box');
+  const customsBox = document.getElementById('pc-customs-agency-box');
   const bankBox = document.getElementById('pc-bank-box');
   const bankLbl = document.getElementById('pc-bank-box-label');
   const otherPartnerNote = document.getElementById('pc-other-partner-note');
@@ -2280,6 +2317,7 @@ function onPartnerCustodyOutTypeChanged() {
   if (inMethodBox) inMethodBox.style.display = dir === 'in' ? 'block' : 'none';
   if (inTargetPartnerBox) inTargetPartnerBox.style.display = isBankIn ? 'block' : 'none';
   if (expSubBox) expSubBox.style.display = (dir === 'out' && outType === 'expense_out') ? 'block' : 'none';
+  if (customsBox) customsBox.style.display = (dir === 'out' && outType === 'to_customs_agency') ? 'block' : 'none';
   const showBank = (dir === 'out' && (outType === 'to_company_bank' || isBankToOther)) || isBankIn;
   if (bankBox) bankBox.style.display = showBank ? 'block' : 'none';
   if (bankLbl) {
@@ -2718,6 +2756,13 @@ function submitPartnerCustodyTxForm(e, partnerKey) {
     }
   }
 
+  const pcCustomsAgencyId = (direction === 'out' && outType === 'to_customs_agency')
+    ? (document.getElementById('pc-customs-agency-id')?.value || '')
+    : '';
+  const pcCustomsAgencyObj = (pcCustomsAgencyId && typeof getCustomsAgencyById === 'function')
+    ? getCustomsAgencyById(pcCustomsAgencyId)
+    : null;
+
   state.partnerCustodyTransactions = state.partnerCustodyTransactions || [];
   state.partnerCustodyTransactions.push({
     id: pcId,
@@ -2729,6 +2774,8 @@ function submitPartnerCustodyTxForm(e, partnerKey) {
     txTypeLabel,
     receiptMethod: 'cash',
     expenseSubCategoryKey,
+    customsAgencyId: pcCustomsAgencyObj ? pcCustomsAgencyObj.id : '',
+    customsAgencyName: pcCustomsAgencyObj ? pcCustomsAgencyObj.name : '',
     bankAccountId,
     bankName,
     bankAccountNumber,
@@ -4805,6 +4852,15 @@ function renderPartnerCustodyTabHtml() {
                 ${(typeof getAccountsManagerExpenseCategories === 'function' ? getAccountsManagerExpenseCategories() : ACCOUNTS_MANAGER_EXPENSE_CATEGORIES).filter(c => c.key !== 'partners_current').map(c => `<option value="${c.key}" ${c.key === 'telecom_internet' ? 'selected' : ''}>${c.label}</option>`).join('')}
               </select>
             </div>
+            <div id="pc-customs-agency-box" class="form-group" style="grid-column:span 2;display:none;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;margin-bottom:3px;">
+                <label style="font-weight:800;font-size:0.76rem;color:#0369a1;margin:0;">🚢 اختر شركة التخليص الجمركي (تظهر أوتوماتيك في كشف حسابها):</label>
+                ${typeof openAddCustomsAgencyModal === 'function' ? `<button type="button" class="btn btn-sm btn-outline" style="padding:1px 7px;font-size:0.72rem;border-color:#0369a1;color:#0369a1;font-weight:900;flex-shrink:0;" onclick="openAddCustomsAgencyModal('pc-customs-agency-id')">➕ شركة تخليص</button>` : ''}
+              </div>
+              <select id="pc-customs-agency-id" class="form-control" style="font-weight:900;border-color:#0369a1;">
+                ${typeof renderCustomsAgencyOptionsHtml === 'function' ? renderCustomsAgencyOptionsHtml('', false) : ''}
+              </select>
+            </div>
             <div id="pc-in-method-box" class="form-group" style="grid-column:span 2;display:none;">
               <label style="font-weight:800;font-size:0.76rem;color:#0f766e;">💳 مصدر / طريقة استلام العهدة:</label>
               <select id="pc-in-method" class="form-control" style="font-weight:900;border-color:#0f766e;" onchange="onPartnerCustodyOutTypeChanged()">
@@ -5152,7 +5208,10 @@ function renderFollowUpLedgersTabHtml() {
           👤 عهد الشركاء (م. عبدالمنعم: ${fmtMoney(f.abdelmonemCustody.liveBalance)} | م. وهدان: ${fmtMoney(f.wahdanCustody.liveBalance)})
         </button>
         <button type="button" class="btn btn-sm ${_followUpLedgerSubTab === 'bank' ? 'btn-primary' : 'btn-outline'}" style="font-weight:800;" onclick="_followUpLedgerSubTab='bank';openAccountsManagerBreakEvenWindowModal('followup_ledgers')">
-          🏦 كشف البنوك (${f.bankRows.length} حركة)
+          🏦 كشف البنوك والفيزا (${f.bankRows.length} حركة)
+        </button>
+        <button type="button" class="btn btn-sm ${_followUpLedgerSubTab === 'customs_agencies' ? 'btn-primary' : 'btn-outline'}" style="font-weight:800;${_followUpLedgerSubTab === 'customs_agencies' ? '' : 'border-color:#0369a1;color:#0369a1;'}" onclick="_followUpLedgerSubTab='customs_agencies';openAccountsManagerBreakEvenWindowModal('followup_ledgers')">
+          🚢 شركات التخليص الجمركي (${typeof computeCustomsAgenciesLedger === 'function' ? computeCustomsAgenciesLedger().agencies.length : 0})
         </button>
         <button type="button" class="btn btn-sm ${_followUpLedgerSubTab === 'worker_loans' ? 'btn-primary' : 'btn-outline'}" style="font-weight:800;" onclick="_followUpLedgerSubTab='worker_loans';openAccountsManagerBreakEvenWindowModal('followup_ledgers')">
           💳 قروض العمال (متبقي: ${fmtMoney(f.totalLoansRemaining)})
@@ -5211,7 +5270,65 @@ function renderFollowUpLedgersTabHtml() {
             });
         const filtDeps = +filteredBankRows.reduce((s, r) => s + r.depositAmt, 0).toFixed(2);
         const filtWds = +filteredBankRows.reduce((s, r) => s + r.withdrawAmt, 0).toFixed(2);
+        const isPartnerDel = typeof isFullAdmin === 'function' && isFullAdmin(currentUser);
+        const canInputDirect = typeof canInputCompanyBankAndCustoms === 'function' && canInputCompanyBankAndCustoms(currentUser);
+        const visaSummary = typeof computeCompanyCreditVisaSummary === 'function' ? computeCompanyCreditVisaSummary() : null;
         return `
+        ${typeof renderCompanyBankDirectTransferFormHtml === 'function' ? renderCompanyBankDirectTransferFormHtml() : ''}
+
+        ${visaSummary ? `
+          <div style="background:linear-gradient(135deg,rgba(217,119,6,0.11),rgba(124,58,237,0.06));border:2px solid #d97706;border-radius:12px;padding:10px 14px;margin-bottom:12px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+              <div>
+                <div style="font-weight:900;color:#92400e;font-size:0.94rem;">
+                  💳 حساب كارت فيزا الشركة الائتماني (مشتريات Credit — لا يُخصم من الحساب الجاري إلا يوم السداد الشهري)
+                </div>
+                <div style="font-size:0.82rem;margin-top:4px;display:flex;gap:14px;flex-wrap:wrap;font-weight:800;">
+                  <span>إجمالي المشتريات بالفيزا (${visaSummary.purchaseCount}): <strong style="color:#b45309;">${fmtMoney(visaSummary.totalPurchases)}</strong></span>
+                  <span>المسدد من الحساب الجاري (${visaSummary.settlementCount}): <strong style="color:#15803d;">${fmtMoney(visaSummary.totalSettled)}</strong></span>
+                  <span>المستحق خصمه من البنك: <strong style="color:${visaSummary.outstanding > 0 ? '#dc2626' : '#047857'};font-size:0.96rem;">${fmtMoney(visaSummary.outstanding)}</strong></span>
+                  <span>📅 يوم الخصم الشهري: <strong style="color:#1d4ed8;">يوم ${visaSummary.debitDay}</strong> (القادم: ${visaSummary.nextDebitDateStr} — ${visaSummary.daysUntilDebit === 0 ? 'اليوم!' : `باقي ${visaSummary.daysUntilDebit} يوم`})</span>
+                </div>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                ${canInputDirect ? `
+                  <button type="button" class="btn btn-sm btn-success" style="font-weight:900;" onclick="openSettleCompanyVisaModal()">
+                    🏦 إثبات خصم سداد الفيزا من الحساب الجاري
+                  </button>
+                ` : ''}
+                ${isPartnerDel ? `
+                  <button type="button" class="btn btn-sm btn-outline" style="border-color:#d97706;color:#92400e;font-weight:900;" onclick="editCompanyVisaDebitDayByPartner()">
+                    👑 تعديل يوم الخصم (${visaSummary.debitDay})
+                  </button>
+                ` : ''}
+              </div>
+            </div>
+            ${visaSummary.visaPurchases.length > 0 ? `
+              <details style="margin-top:8px;">
+                <summary style="cursor:pointer;font-weight:800;font-size:0.8rem;color:#78350f;">📋 عرض تفاصيل حركات كارت الفيزا الائتماني (${visaSummary.visaPurchases.length} عملية)</summary>
+                <div class="table-responsive" style="margin-top:6px;">
+                  <table style="font-size:0.78rem;">
+                    <thead><tr><th>التاريخ</th><th>الحساب / الكارت</th><th>الجهة / التوجيه</th><th>البيان</th><th>المبلغ</th><th>بواسطة</th>${isPartnerDel ? '<th>حذف</th>' : ''}</tr></thead>
+                    <tbody>
+                      ${visaSummary.visaPurchases.map(vp => `
+                        <tr>
+                          <td style="white-space:nowrap;">${vp.date}</td>
+                          <td>${vp.bankName}</td>
+                          <td><span class="badge badge-warning">${vp.targetName || vp.targetTypeLabel}</span></td>
+                          <td>${vp.description}</td>
+                          <td style="font-weight:900;color:#b45309;">${fmtMoney(vp.amount)}</td>
+                          <td>${vp.createdBy || ''}</td>
+                          ${isPartnerDel ? `<td><button type="button" class="btn btn-sm btn-danger" style="padding:2px 6px;" onclick="deleteCompanyBankDirectTxByPartner('${vp.id}')">🗑️</button></td>` : ''}
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            ` : ''}
+          </div>
+        ` : ''}
+
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;background:var(--bg-card);padding:9px 12px;border-radius:10px;border:1.5px solid #0f766e;">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:1;min-width:220px;">
             <strong style="font-size:0.84rem;color:#0f766e;">🏦 فلتر حساب البنك:</strong>
@@ -5274,7 +5391,7 @@ function renderFollowUpLedgersTabHtml() {
 
         <div class="table-responsive">
           <table>
-            <thead><tr><th>التاريخ</th><th>المصدر / المستلم</th><th>البنك ورقم الحساب</th><th>رقم الشيك / الإيصال</th><th>البيان</th><th>إيداع بالبنك (+)</th><th>سحب / شيك (−)</th><th>المستند</th></tr></thead>
+            <thead><tr><th>التاريخ</th><th>المصدر / المستلم</th><th>البنك ورقم الحساب</th><th>رقم الشيك / المرجع</th><th>البيان</th><th>إيداع بالبنك (+)</th><th>سحب / تحويل (−)</th><th>المستند</th>${isPartnerDel ? '<th>حذف</th>' : ''}</tr></thead>
             <tbody>
               ${filteredBankRows.map(r => `
                 <tr>
@@ -5286,20 +5403,23 @@ function renderFollowUpLedgersTabHtml() {
                   <td style="color:#16a34a;font-weight:900;white-space:nowrap;">${r.depositAmt > 0 ? fmtMoney(r.depositAmt) : '—'}</td>
                   <td style="color:#dc2626;font-weight:900;white-space:nowrap;">${r.withdrawAmt > 0 ? fmtMoney(r.withdrawAmt) : '—'}</td>
                   <td>${r.voucherNo}</td>
+                  ${isPartnerDel ? `<td>${r.directTxId ? `<button type="button" class="btn btn-sm btn-danger" style="padding:2px 6px;" onclick="deleteCompanyBankDirectTxByPartner('${r.directTxId}')" title="حذف الحركة البنكية وأثرها المرتبط">🗑️</button>` : '—'}</td>` : ''}
                 </tr>
-              `).join('') || '<tr><td colspan="8" style="text-align:center;padding:14px;">لا توجد حركات بنكية مسجلة لهذا الحساب بعد.</td></tr>'}
+              `).join('') || `<tr><td colspan="${isPartnerDel ? 9 : 8}" style="text-align:center;padding:14px;">لا توجد حركات بنكية مسجلة لهذا الحساب بعد.</td></tr>`}
             </tbody>
             <tfoot>
               <tr style="background:rgba(15,118,110,0.12);font-weight:900;">
                 <td colspan="5">الإجمالي (${filteredBankRows.length} حركة)</td>
                 <td style="color:#15803d;">${fmtMoney(filtDeps)}</td>
                 <td style="color:#b91c1c;">${fmtMoney(filtWds)}</td>
-                <td>صافي: ${fmtMoney(+(filtDeps - filtWds).toFixed(2))}</td>
+                <td colspan="${isPartnerDel ? 2 : 1}">صافي: ${fmtMoney(+(filtDeps - filtWds).toFixed(2))}</td>
               </tr>
             </tfoot>
           </table>
         </div>
-      `; })() : _followUpLedgerSubTab === 'worker_loans' ? `
+      `; })() : _followUpLedgerSubTab === 'customs_agencies' ? (
+        typeof renderCustomsAgenciesTabHtml === 'function' ? renderCustomsAgenciesTabHtml() : ''
+      ) : _followUpLedgerSubTab === 'worker_loans' ? `
         <div class="table-responsive">
           <table>
             <thead><tr><th>اسم العامل</th><th>إجمالي القرض</th><th>المسدد / المخصوم</th><th>المتبقي</th><th>عدد الشهور</th>${canEdit ? '<th>تحصيل قسط</th>' : ''}</tr></thead>
@@ -5399,6 +5519,10 @@ function renderFollowUpLedgersTabHtml() {
 }
 
 function printFollowUpLedgerPdf(ledgerKey = 'partners_custody') {
+  if (ledgerKey === 'customs_agencies' && typeof printCustomsAgencyStatementPdf === 'function') {
+    printCustomsAgencyStatementPdf(typeof _selectedCustomsAgencyFilterId !== 'undefined' ? _selectedCustomsAgencyFilterId : 'all');
+    return;
+  }
   const f = computeIndependentFollowUpLedgers();
   _lastActiveReportGeneratorFn = () => printFollowUpLedgerPdf(ledgerKey);
   if (ledgerKey === 'partners_custody') {
