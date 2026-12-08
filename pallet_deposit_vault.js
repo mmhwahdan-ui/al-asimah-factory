@@ -1,0 +1,939 @@
+/* ============================================================================
+   INDEPENDENT PALLET DEPOSIT CUSTODY VAULT & CLIENT PALLET RETURNS (v202)
+   - Permissions:
+     * Partners (عبد المنعم / وهدان) + Admin Manager (المدير الإداري): FULL CRUD
+       (Add new/old deposits, partial/full refunds, receive partial/full client pallets,
+       edit any movement, delete any movement — all updating client accounts instantly!)
+     * Accountant & Accounts Manager: READ-ONLY visibility & PDF printing ONLY!
+   - Completely isolated from Admin Manager Expense/Scrap Custody & Accounts Manager Treasury.
+   ============================================================================ */
+
+let _palletDepositVaultClientFilter = 'all';
+
+function canManagePalletDepositVault(user = currentUser) {
+  if (!user) return false;
+  if (typeof isFullAdmin === 'function' && isFullAdmin(user)) return true;
+  if (typeof isAdminManagerRole === 'function' && isAdminManagerRole(user)) return true;
+  return false;
+}
+
+function canViewPalletDepositVault(user = currentUser) {
+  if (!user) return false;
+  if (canManagePalletDepositVault(user)) return true;
+  if (typeof isAccountsManagerRole === 'function' && isAccountsManagerRole(user)) return true;
+  if (user.roleKey === 'accountant' || user.id === 'u-4') return true;
+  return false;
+}
+
+// Backward-compatible alias
+function canInputPalletDepositVault(user = currentUser) {
+  return canManagePalletDepositVault(user);
+}
+
+function getPalletDepositVaultOpeningBalance() {
+  return +Number(state?.factoryInfo?.palletDepositVaultOpeningBalance || 0).toFixed(2);
+}
+
+function setPalletDepositVaultOpeningBalanceByPartner() {
+  if (!canManagePalletDepositVault(currentUser)) {
+    alert('⛔ ضبط الرصيد الافتتاحي لخزنة تأمين الطبالي متاح للشركاء والمدير الإداري فقط!');
+    return;
+  }
+  const cur = getPalletDepositVaultOpeningBalance();
+  const raw = prompt('🛡️ أدخل الرصيد الافتتاحي لخزنة تأمين الطبالي (ج.م) قبل العمل على البرنامج:', String(cur));
+  if (raw === null) return;
+  const val = Number(String(raw).trim());
+  if (!Number.isFinite(val)) {
+    alert('⚠️ يرجى إدخال رقم صحيح.');
+    return;
+  }
+  state.factoryInfo = state.factoryInfo || {};
+  state.factoryInfo.palletDepositVaultOpeningBalance = +val.toFixed(2);
+  state.factoryInfo.palletDepositVaultOpeningUpdatedAt = typeof getMonotonicIso === 'function' ? getMonotonicIso() : new Date().toISOString();
+  saveState(`🛡️ ضبط الرصيد الافتتاحي لخزنة تأمين الطبالي إلى ${fmtMoney(val)} بواسطة ${currentUser?.name}`);
+  refreshActivePalletDepositVaultViews();
+}
+
+function recalculateClientPalletBalanceInstant(clientIdOrName) {
+  if (!state || !clientIdOrName) return;
+  const clientObj = (state.partners || []).find(p => p && (p.id === clientIdOrName || (p.name && p.name.trim() === String(clientIdOrName).trim())));
+  if (!clientObj) return;
+  const pms = (state.palletMovements || []).filter(pm => pm && (
+    (pm.clientId && pm.clientId === clientObj.id) ||
+    (!pm.clientId && pm.clientName && clientObj.name && pm.clientName.trim() === clientObj.name.trim())
+  ));
+  const delSum = Number(clientObj.openingPalletsDelivered || 0) + pms.reduce((s, pm) => s + Number(pm.deliveredCount || 0), 0);
+  const recSum = Number(clientObj.openingPalletsReceived || 0) + pms.reduce((s, pm) => s + Number(pm.receivedCount || 0), 0);
+  clientObj.finalNetPallets = Math.max(0, delSum - recSum);
+  clientObj.updatedAt = typeof getMonotonicIso === 'function' ? getMonotonicIso() : new Date().toISOString();
+  if (typeof recalculateClientAccountChainFromOpeningBalance === 'function') {
+    try { recalculateClientAccountChainFromOpeningBalance(clientObj.id, true); } catch (_) {}
+  }
+}
+
+function refreshActivePalletDepositVaultViews() {
+  const modalRoot = document.getElementById('modal-root');
+  if (typeof _adminCustodyModalSubTab !== 'undefined' && _adminCustodyModalSubTab === 'pallet_deposit_vault' && typeof openAdminCustodyAndTimesheetWindowModal === 'function') {
+    if (modalRoot && modalRoot.innerHTML && modalRoot.innerHTML.includes('openAdminCustodyAndTimesheetWindowModal')) {
+      openAdminCustodyAndTimesheetWindowModal('pallet_deposit_vault');
+      return;
+    }
+  }
+  if (typeof _followUpLedgerSubTab !== 'undefined' && _followUpLedgerSubTab === 'pallet_deposit_vault' && typeof openAccountsManagerBreakEvenWindowModal === 'function') {
+    openAccountsManagerBreakEvenWindowModal('followup_ledgers');
+    return;
+  }
+  if (typeof render === 'function') render();
+}
+
+function computePalletDepositVaultMetrics() {
+  const allFin = (Array.isArray(state?.financialTransactions) ? state.financialTransactions : []).filter(Boolean);
+  const allPms = (Array.isArray(state?.palletMovements) ? state.palletMovements : []).filter(Boolean);
+  const allClients = (Array.isArray(state?.partners) ? state.partners : []).filter(p => p && p.type !== 'supplier');
+  const openingBalance = getPalletDepositVaultOpeningBalance();
+  const defaultPalletPrice = Number(state?.catalog?.woodenPalletUnitPrice || 500);
+
+  // 1) Financial Pallet Deposit / Refund rows
+  const finRows = allFin
+    .filter(tx => tx.accountType === 'pallet_deposit' || tx.type === 'pallet_deposit_payment' || tx.type === 'pallet_deposit_refund')
+    .filter(tx => Number(tx.paidAmount || tx.totalAmount || 0) > 0)
+    .map(tx => {
+      const isRefund = tx.type === 'pallet_deposit_refund';
+      const amt = +Number(tx.paidAmount || tx.totalAmount || 0).toFixed(2);
+      const pm = String(tx.paymentMethod || '');
+      const isBankHeld = pm.includes('تحويل بنكي') || Boolean(tx.bankAccountId);
+      const clientObj = allClients.find(p => (tx.partnerId && p.id === tx.partnerId) || (tx.partnerName && p.name && p.name.trim() === tx.partnerName.trim()));
+      return {
+        id: tx.id,
+        recordKind: 'fin',
+        date: String(tx.date || '').slice(0, 10),
+        createdAt: tx.createdAt || tx.updatedAt || '',
+        clientId: clientObj ? clientObj.id : (tx.partnerId || tx.partnerName || 'unknown'),
+        clientCode: clientObj ? (clientObj.code || 'CL') : (tx.partnerCode || 'CL'),
+        clientName: clientObj ? clientObj.name : (tx.partnerName || 'عميل'),
+        opMode: isRefund ? 'refund' : (tx.isOldPalletDeposit ? 'old_collect' : 'collect'),
+        isRefund,
+        isOldDeposit: Boolean(tx.isOldPalletDeposit),
+        palletsCount: Math.max(0, Number(tx.palletsCount || 0)),
+        amount: amt,
+        collectAmt: isRefund ? 0 : amt,
+        refundAmt: isRefund ? amt : 0,
+        isBankHeld,
+        linkedPalletMovementId: tx.linkedPalletMovementId || '',
+        voucherNo: tx.voucherNo || '—',
+        description: tx.description || (isRefund ? 'رد تأمين طبالي للعميل' : 'تحصيل تأمين طبالي من العميل'),
+        createdBy: tx.createdBy || ''
+      };
+    });
+
+  // 2) Physical Pallet Return movements (receivedCount > 0, not already linked to a fin refund)
+  const linkedPmIds = new Set(finRows.map(r => r.linkedPalletMovementId).filter(Boolean));
+  const palletReturnRows = allPms
+    .filter(pm => Number(pm.receivedCount || 0) > 0 && !linkedPmIds.has(pm.id))
+    .map(pm => {
+      const clientObj = allClients.find(p => (pm.clientId && p.id === pm.clientId) || (pm.clientName && p.name && p.name.trim() === pm.clientName.trim()));
+      return {
+        id: pm.id,
+        recordKind: 'pallet_return',
+        date: String(pm.date || '').slice(0, 10),
+        createdAt: pm.createdAt || pm.updatedAt || '',
+        clientId: clientObj ? clientObj.id : (pm.clientId || pm.clientName || 'unknown'),
+        clientCode: clientObj ? (clientObj.code || 'CL') : (pm.clientCode || 'CL'),
+        clientName: clientObj ? clientObj.name : (pm.clientName || 'عميل'),
+        opMode: 'receive_pallets_only',
+        isRefund: false,
+        isOldDeposit: false,
+        palletsCount: Math.max(0, Number(pm.receivedCount || 0)),
+        amount: 0,
+        collectAmt: 0,
+        refundAmt: 0,
+        isBankHeld: false,
+        linkedPalletMovementId: '',
+        voucherNo: pm.voucherNo || 'استلام طبالي',
+        description: pm.notes || `استلام عدد (${pm.receivedCount}) طبلية مرتجعة من العميل`,
+        createdBy: pm.createdBy || ''
+      };
+    });
+
+  const combinedChrono = [...finRows, ...palletReturnRows].sort((a, b) => {
+    const dc = String(a.date || '').localeCompare(String(b.date || ''));
+    if (dc !== 0) return dc;
+    return String(a.createdAt || a.id).localeCompare(String(b.createdAt || b.id));
+  });
+
+  let runningVault = openingBalance;
+  const rows = combinedChrono.map(r => {
+    if (r.recordKind === 'fin' && !r.isBankHeld) {
+      runningVault = +(runningVault + r.collectAmt - r.refundAmt).toFixed(2);
+    }
+    return { ...r, runningVaultBalance: runningVault };
+  });
+
+  const cashFinRows = rows.filter(r => r.recordKind === 'fin' && !r.isBankHeld);
+  const totalCollected = +cashFinRows.reduce((s, r) => s + r.collectAmt, 0).toFixed(2);
+  const totalRefunded = +cashFinRows.reduce((s, r) => s + r.refundAmt, 0).toFixed(2);
+  const liveVaultBalance = +(openingBalance + totalCollected - totalRefunded).toFixed(2);
+
+  // Per-Client unified summary (BOTH deposit balances AND physical pallets held / owed!)
+  const clientMap = new Map();
+  const ensureClientEntry = (clientObj, fallbackId, fallbackCode, fallbackName) => {
+    const key = clientObj ? clientObj.id : (fallbackId || fallbackName);
+    if (!clientMap.has(key)) {
+      const unitP = Number(clientObj?.palletUnitPrice || defaultPalletPrice || 500);
+      const clientPms = clientObj ? allPms.filter(pm => (pm.clientId && pm.clientId === clientObj.id) || (!pm.clientId && pm.clientName && clientObj.name && pm.clientName.trim() === clientObj.name.trim())) : [];
+      const delCnt = Number(clientObj?.openingPalletsDelivered || 0) + clientPms.reduce((s, pm) => s + Number(pm.deliveredCount || 0), 0);
+      const recCnt = Number(clientObj?.openingPalletsReceived || 0) + clientPms.reduce((s, pm) => s + Number(pm.receivedCount || 0), 0);
+      const netPalletsAtClient = Math.max(0, delCnt - recCnt);
+      clientMap.set(key, {
+        clientId: key,
+        clientCode: clientObj ? (clientObj.code || 'CL') : (fallbackCode || 'CL'),
+        clientName: clientObj ? clientObj.name : (fallbackName || 'عميل'),
+        palletUnitPrice: unitP,
+        palletsDeliveredTotal: delCnt,
+        palletsReturnedTotal: recCnt,
+        netPalletsAtClient,
+        palletsDebtValue: +(netPalletsAtClient * unitP).toFixed(2),
+        totalCollected: 0,
+        totalRefunded: 0,
+        palletsDepositPaidCount: 0,
+        palletsDepositRefundedCount: 0,
+        netBalance: 0,
+        depositDates: [],
+        refundDates: [],
+        returnDates: [],
+        txCount: 0
+      });
+    }
+    return clientMap.get(key);
+  };
+
+  // Seed all clients who currently have physical pallets owed (e.g. مصنع الفنيه: 12 pallets)
+  for (const cl of allClients) {
+    const cPms = allPms.filter(pm => (pm.clientId && pm.clientId === cl.id) || (!pm.clientId && pm.clientName && cl.name && pm.clientName.trim() === cl.name.trim()));
+    const del = Number(cl.openingPalletsDelivered || 0) + cPms.reduce((s, pm) => s + Number(pm.deliveredCount || 0), 0);
+    const rec = Number(cl.openingPalletsReceived || 0) + cPms.reduce((s, pm) => s + Number(pm.receivedCount || 0), 0);
+    if (del - rec > 0) {
+      ensureClientEntry(cl, cl.id, cl.code, cl.name);
+    }
+  }
+
+  for (const r of rows) {
+    const cl = allClients.find(p => p.id === r.clientId || (p.name && p.name.trim() === r.clientName.trim()));
+    const c = ensureClientEntry(cl, r.clientId, r.clientCode, r.clientName);
+    c.txCount += 1;
+    if (r.recordKind === 'pallet_return') {
+      if (r.date && !c.returnDates.includes(r.date)) c.returnDates.push(r.date);
+    } else if (r.isRefund) {
+      c.totalRefunded = +(c.totalRefunded + r.refundAmt).toFixed(2);
+      c.palletsDepositRefundedCount += r.palletsCount;
+      if (r.date && !c.refundDates.includes(r.date)) c.refundDates.push(r.date);
+    } else {
+      c.totalCollected = +(c.totalCollected + r.collectAmt).toFixed(2);
+      c.palletsDepositPaidCount += r.palletsCount;
+      if (r.date && !c.depositDates.includes(r.date)) c.depositDates.push(r.date);
+    }
+    c.netBalance = +(c.totalCollected - c.totalRefunded).toFixed(2);
+  }
+
+  const clientSummaries = Array.from(clientMap.values()).sort((a, b) => {
+    const aHasDep = a.netBalance > 0 ? 2 : (a.netPalletsAtClient > 0 ? 1 : 0);
+    const bHasDep = b.netBalance > 0 ? 2 : (b.netPalletsAtClient > 0 ? 1 : 0);
+    if (bHasDep !== aHasDep) return bHasDep - aHasDep;
+    if (b.netBalance !== a.netBalance) return b.netBalance - a.netBalance;
+    return b.netPalletsAtClient - a.netPalletsAtClient;
+  });
+
+  const activeDepositClientsCount = clientSummaries.filter(c => c.netBalance > 0).length;
+  const totalPalletsAtAllClients = clientSummaries.reduce((s, c) => s + c.netPalletsAtClient, 0);
+
+  return {
+    openingBalance,
+    totalCollected,
+    totalRefunded,
+    liveVaultBalance,
+    activeDepositClientsCount,
+    totalPalletsAtAllClients,
+    clientSummaries,
+    rows
+  };
+}
+
+function onPalletDepositVaultOpModeChanged() {
+  const mode = document.getElementById('pdv-op-mode')?.value || 'collect';
+  const amtBox = document.getElementById('pdv-amount-box');
+  const amtInp = document.getElementById('pdv-amount');
+  const syncRetBox = document.getElementById('pdv-sync-return-box');
+  const pltLbl = document.getElementById('pdv-pallets-label');
+  const submitBtn = document.getElementById('pdv-submit-btn');
+
+  const isPalletsOnly = mode === 'receive_pallets_only';
+  if (amtBox) amtBox.style.display = isPalletsOnly ? 'none' : 'block';
+  if (amtInp) amtInp.required = !isPalletsOnly;
+  if (syncRetBox) syncRetBox.style.display = mode === 'refund' ? 'flex' : 'none';
+  if (pltLbl) {
+    pltLbl.textContent = isPalletsOnly
+      ? '🪵 عدد الطبالي المستلمة من العميل الآن *'
+      : mode === 'refund'
+        ? '🪵 عدد الطبالي المرتجعة (إن وجدت)'
+        : '🪵 عدد الطبالي المؤمّن عليها';
+  }
+  if (submitBtn) {
+    submitBtn.textContent = isPalletsOnly
+      ? '🪵 حفظ استلام الطبالي وتعديل حساب العميل فوراً'
+      : mode === 'refund'
+        ? '📤 حفظ رد التأمين وتعديل الخزنة وحساب العميل فوراً'
+        : mode === 'old_collect'
+          ? '⏮️ حفظ تأمين طبالي قديم في الخزنة فوراً'
+          : '💾 حفظ تحصيل التأمين في خزنة الطبالي فوراً';
+  }
+}
+
+function prefillPalletDepositVaultForm(mode, clientId, suggestedAmount = 0, suggestedPallets = 0) {
+  const modeEl = document.getElementById('pdv-op-mode');
+  const clEl = document.getElementById('pdv-client-id');
+  const amtEl = document.getElementById('pdv-amount');
+  const pltEl = document.getElementById('pdv-pallets-count');
+  const descEl = document.getElementById('pdv-desc');
+  if (modeEl) modeEl.value = mode;
+  if (clEl && clientId) clEl.value = clientId;
+  if (pltEl) pltEl.value = Math.max(1, Number(suggestedPallets || 1));
+  if (amtEl) amtEl.value = mode === 'receive_pallets_only' ? 0 : (Number(suggestedAmount) > 0 ? Number(suggestedAmount) : '');
+  if (descEl) {
+    descEl.value = mode === 'receive_pallets_only'
+      ? 'استلام جزء من الطبالي اللي على العميل (تخفيض مديونية الطبالي)'
+      : mode === 'refund'
+        ? 'رد جزء / كل تأمين الطبالي للعميل من خزنة تأمين الطبالي'
+        : mode === 'old_collect'
+          ? 'إضافة تأمين طبالي قديم سابق في خزنة تأمين الطبالي'
+          : 'استلام تأمين طبالي من العميل في خزنة تأمين الطبالي';
+  }
+  onPalletDepositVaultOpModeChanged();
+  if (mode === 'receive_pallets_only' && pltEl) pltEl.focus();
+  else if (amtEl) amtEl.focus();
+}
+
+function submitPalletDepositVaultTxForm(e) {
+  if (e) e.preventDefault();
+  if (!canManagePalletDepositVault(currentUser)) {
+    alert('⛔ الإضافة والتحصيل والرد واستلام الطبالي متاحة للشركاء (عبد المنعم / وهدان) والمدير الإداري فقط!');
+    return;
+  }
+  const date = document.getElementById('pdv-date')?.value || (typeof todayStr === 'function' ? todayStr() : new Date().toISOString().slice(0, 10));
+  const mode = document.getElementById('pdv-op-mode')?.value || 'collect';
+  const clientId = document.getElementById('pdv-client-id')?.value || '';
+  const palletsCount = Math.max(0, Math.round(Number(document.getElementById('pdv-pallets-count')?.value || 0)));
+  const amount = +Math.max(0, Number(document.getElementById('pdv-amount')?.value || 0)).toFixed(2);
+  const syncReturnPalletsOnRefund = Boolean(document.getElementById('pdv-sync-return-chk')?.checked);
+  const desc = (document.getElementById('pdv-desc')?.value || '').trim();
+  const clientObj = (state?.partners || []).find(p => p && p.id === clientId);
+
+  if (!clientObj) {
+    alert('⚠️ يرجى اختيار العميل أولاً.');
+    return;
+  }
+
+  const now = typeof getMonotonicIso === 'function' ? getMonotonicIso() : new Date().toISOString();
+  const unitPrice = Number(clientObj.palletUnitPrice || state?.catalog?.woodenPalletUnitPrice || 500);
+
+  // Mode 1: Receive partial/full physical pallets from client WITHOUT cash refund (e.g. مصنع الفنيه)
+  if (mode === 'receive_pallets_only') {
+    if (palletsCount <= 0) {
+      alert('⚠️ يرجى إدخال عدد الطبالي المستلمة من العميل (أكبر من صفر).');
+      return;
+    }
+    state.palletMovements = Array.isArray(state.palletMovements) ? state.palletMovements : [];
+    const pmId = typeof uid === 'function' ? uid('plm') : ('plm-' + Date.now());
+    state.palletMovements.unshift({
+      id: pmId,
+      voucherNo: 'PLT-IN-' + String(Date.now()).slice(-4),
+      date,
+      clientId: clientObj.id,
+      clientCode: clientObj.code || 'CL',
+      clientName: clientObj.name,
+      deliveredCount: 0,
+      receivedCount: palletsCount,
+      palletUnitPrice: unitPrice,
+      totalDeliveredValue: 0,
+      totalReceivedValue: +(palletsCount * unitPrice).toFixed(2),
+      source: 'pallet_deposit_vault',
+      notes: desc || `استلام عدد (${palletsCount}) طبلية مرتجعة من العميل ${clientObj.name}`,
+      createdBy: currentUser?.name || 'المدير الإداري',
+      createdAt: now,
+      updatedAt: now
+    });
+    recalculateClientPalletBalanceInstant(clientObj.id);
+    saveState(`🪵↩️ استلام عدد (${palletsCount}) طبلية مرتجعة من العميل (${clientObj.name}) وتخفيض رصيد الطبالي عليه لحظياً بواسطة ${currentUser?.name}`);
+    if (typeof showToast === 'function') showToast(`✅ تم استلام (${palletsCount}) طبلية من ${clientObj.name} وتحديث حساباته فوراً`, 'success');
+    refreshActivePalletDepositVaultViews();
+    return;
+  }
+
+  // Modes 2/3/4: Financial Collect / Old Collect / Partial or Full Refund
+  if (amount <= 0) {
+    alert('⚠️ يرجى إدخال مبلغ تأمين صحيح أكبر من صفر.');
+    return;
+  }
+
+  const isRefund = mode === 'refund';
+  const isOld = mode === 'old_collect';
+  const voucherNo = 'PDEP-' + String(Date.now()).slice(-5);
+  const txId = typeof uid === 'function' ? uid('fin') : ('fin-' + Date.now());
+
+  let linkedPmId = '';
+  if (isRefund && syncReturnPalletsOnRefund && palletsCount > 0) {
+    state.palletMovements = Array.isArray(state.palletMovements) ? state.palletMovements : [];
+    linkedPmId = typeof uid === 'function' ? uid('plm') : ('plm-' + Date.now());
+    state.palletMovements.unshift({
+      id: linkedPmId,
+      voucherNo,
+      date,
+      clientId: clientObj.id,
+      clientCode: clientObj.code || 'CL',
+      clientName: clientObj.name,
+      deliveredCount: 0,
+      receivedCount: palletsCount,
+      palletUnitPrice: unitPrice,
+      totalDeliveredValue: 0,
+      totalReceivedValue: +(palletsCount * unitPrice).toFixed(2),
+      linkedFinancialTxId: txId,
+      source: 'pallet_deposit_vault_refund',
+      notes: `استلام (${palletsCount}) طبلية مرتجعة مع رد تأمين (${fmtMoney(amount)}) — ${desc || clientObj.name}`,
+      createdBy: currentUser?.name || 'المدير الإداري',
+      createdAt: now,
+      updatedAt: now
+    });
+  }
+
+  state.financialTransactions = Array.isArray(state.financialTransactions) ? state.financialTransactions : [];
+  state.financialTransactions.unshift({
+    id: txId,
+    voucherNo,
+    date,
+    type: isRefund ? 'pallet_deposit_refund' : 'pallet_deposit_payment',
+    typeLabel: isRefund
+      ? '🔄 رد تأمين طبالي للعميل (خزنة تأمين الطبالي)'
+      : isOld
+        ? '⏮️ تأمين طبالي قديم (خزنة تأمين الطبالي)'
+        : '🛡️ تحصيل تأمين طبالي (خزنة تأمين الطبالي)',
+    accountType: 'pallet_deposit',
+    custodyVault: 'pallet_deposit_vault',
+    isOldPalletDeposit: isOld,
+    linkedPalletMovementId: linkedPmId,
+    partnerId: clientObj.id,
+    partnerCode: clientObj.code || 'CL',
+    partnerName: clientObj.name,
+    palletsCount,
+    totalAmount: amount,
+    paidAmount: amount,
+    remainingAmount: 0,
+    paymentMethod: 'خزنة تأمين الطبالي (المدير الإداري)',
+    description: desc || (isRefund
+      ? `رد تأمين طبالي (${palletsCount ? palletsCount + ' طبلية' : 'جزئي/كلي'}) للعميل ${clientObj.name}`
+      : isOld
+        ? `تأمين طبالي قديم (${palletsCount || '—'} طبلية) للعميل ${clientObj.name}`
+        : `استلام تأمين عدد (${palletsCount || '—'}) طبلية من العميل ${clientObj.name}`),
+    createdBy: currentUser?.name || 'المدير الإداري',
+    createdAt: now,
+    updatedAt: now
+  });
+
+  recalculateClientPalletBalanceInstant(clientObj.id);
+  saveState(`🛡️ ${isRefund ? 'رد' : isOld ? 'إضافة قديم' : 'تحصيل'} تأمين طبالي للعميل (${clientObj.name}) بمبلغ ${fmtMoney(amount)} (${palletsCount} طبلية) بواسطة ${currentUser?.name}`);
+  if (typeof showToast === 'function') {
+    showToast(`✅ تم تحديث خزنة تأمين الطبالي وحساب العميل (${clientObj.name}) لحظياً`, 'success');
+  }
+  refreshActivePalletDepositVaultViews();
+}
+
+function openEditPalletDepositVaultEntryModal(recordKind, recordId) {
+  if (!canManagePalletDepositVault(currentUser)) {
+    alert('⛔ تعديل حركات تأمين الطبالي متاح للشركاء والمدير الإداري فقط!');
+    return;
+  }
+  const clients = (state?.partners || []).filter(p => p && p.type !== 'supplier').sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'));
+  let rec = null;
+  let curDate = '', curClientId = '', curType = 'collect', curPallets = 0, curAmount = 0, curDesc = '';
+
+  if (recordKind === 'pallet_return') {
+    rec = (state?.palletMovements || []).find(p => p && p.id === recordId);
+    if (!rec) return;
+    curDate = String(rec.date || '').slice(0, 10);
+    curClientId = rec.clientId || '';
+    curType = 'receive_pallets_only';
+    curPallets = Number(rec.receivedCount || 0);
+    curAmount = 0;
+    curDesc = rec.notes || '';
+  } else {
+    rec = (state?.financialTransactions || []).find(t => t && t.id === recordId);
+    if (!rec) return;
+    curDate = String(rec.date || '').slice(0, 10);
+    curClientId = rec.partnerId || '';
+    curType = rec.type === 'pallet_deposit_refund' ? 'refund' : (rec.isOldPalletDeposit ? 'old_collect' : 'collect');
+    curPallets = Number(rec.palletsCount || 0);
+    curAmount = Number(rec.paidAmount || rec.totalAmount || 0);
+    curDesc = rec.description || '';
+  }
+
+  const existing = document.getElementById('pdv-edit-overlay');
+  if (existing) existing.remove();
+  const overlay = document.createElement('div');
+  overlay.id = 'pdv-edit-overlay';
+  overlay.className = 'modal-backdrop';
+  overlay.style.zIndex = '10060';
+  overlay.onclick = (ev) => { if (ev.target === overlay) overlay.remove(); };
+  overlay.innerHTML = `
+    <div class="modal-box" style="max-width:520px;">
+      <div class="card-header">
+        <div class="card-title">✏️ تعديل حركة ${recordKind === 'pallet_return' ? 'استلام طبالي مرتجعة' : 'تأمين طبالي'}</div>
+        <button type="button" class="btn btn-sm btn-outline" onclick="document.getElementById('pdv-edit-overlay')?.remove()">✕</button>
+      </div>
+      <form onsubmit="submitEditPalletDepositVaultEntry(event, '${recordKind}', '${recordId}')">
+        <div class="form-group">
+          <label>📅 التاريخ *</label>
+          <input id="pdve-date" type="date" class="form-control" value="${curDate}" required />
+        </div>
+        <div class="form-group">
+          <label>👤 العميل *</label>
+          <select id="pdve-client-id" class="form-control" required>
+            ${clients.map(c => `<option value="${c.id}" ${c.id === curClientId ? 'selected' : ''}>[${c.code || 'CL'}] ${c.name}</option>`).join('')}
+          </select>
+        </div>
+        ${recordKind === 'fin' ? `
+          <div class="form-group">
+            <label>🔄 نوع الحركة *</label>
+            <select id="pdve-type" class="form-control">
+              <option value="collect" ${curType === 'collect' ? 'selected' : ''}>📥 تحصيل تأمين طبالي (+)</option>
+              <option value="old_collect" ${curType === 'old_collect' ? 'selected' : ''}>⏮️ تأمين طبالي قديم (+)</option>
+              <option value="refund" ${curType === 'refund' ? 'selected' : ''}>📤 رد تأمين طبالي للعميل (−)</option>
+            </select>
+          </div>
+        ` : ''}
+        <div class="form-group">
+          <label>🪵 عدد الطبالي</label>
+          <input id="pdve-pallets" type="number" min="0" step="1" class="form-control" value="${curPallets}" required />
+        </div>
+        ${recordKind === 'fin' ? `
+          <div class="form-group">
+            <label>💰 المبلغ (ج.م) *</label>
+            <input id="pdve-amount" type="number" step="0.01" min="0.01" class="form-control" value="${curAmount}" required style="font-weight:900;border-color:#7c3aed;" />
+          </div>
+        ` : ''}
+        <div class="form-group">
+          <label>📝 البيان</label>
+          <input id="pdve-desc" type="text" class="form-control" value="${String(curDesc).replace(/"/g, '&quot;')}" />
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">
+          <button type="button" class="btn btn-outline" onclick="document.getElementById('pdv-edit-overlay')?.remove()">إلغاء</button>
+          <button type="submit" class="btn btn-primary" style="background:#7c3aed;border-color:#7c3aed;font-weight:900;">💾 حفظ التعديل وتحديث الحسابات لحظياً</button>
+        </div>
+      </form>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+}
+
+function submitEditPalletDepositVaultEntry(e, recordKind, recordId) {
+  if (e) e.preventDefault();
+  if (!canManagePalletDepositVault(currentUser)) return;
+  const date = document.getElementById('pdve-date')?.value || (typeof todayStr === 'function' ? todayStr() : new Date().toISOString().slice(0, 10));
+  const clientId = document.getElementById('pdve-client-id')?.value || '';
+  const palletsCount = Math.max(0, Math.round(Number(document.getElementById('pdve-pallets')?.value || 0)));
+  const desc = (document.getElementById('pdve-desc')?.value || '').trim();
+  const clientObj = (state?.partners || []).find(p => p && p.id === clientId);
+  if (!clientObj) return;
+  const now = typeof getMonotonicIso === 'function' ? getMonotonicIso() : new Date().toISOString();
+
+  if (recordKind === 'pallet_return') {
+    const pm = (state?.palletMovements || []).find(p => p && p.id === recordId);
+    if (!pm) return;
+    const oldClientId = pm.clientId;
+    const unitP = Number(pm.palletUnitPrice || clientObj.palletUnitPrice || state?.catalog?.woodenPalletUnitPrice || 500);
+    pm.date = date;
+    pm.clientId = clientObj.id;
+    pm.clientCode = clientObj.code || 'CL';
+    pm.clientName = clientObj.name;
+    pm.receivedCount = palletsCount;
+    pm.totalReceivedValue = +(palletsCount * unitP).toFixed(2);
+    pm.notes = desc || pm.notes;
+    pm.updatedAt = now;
+    if (oldClientId && oldClientId !== clientObj.id) recalculateClientPalletBalanceInstant(oldClientId);
+    recalculateClientPalletBalanceInstant(clientObj.id);
+  } else {
+    const tx = (state?.financialTransactions || []).find(t => t && t.id === recordId);
+    if (!tx) return;
+    const oldClientId = tx.partnerId;
+    const newMode = document.getElementById('pdve-type')?.value || 'collect';
+    const amount = +Math.max(0.01, Number(document.getElementById('pdve-amount')?.value || 0)).toFixed(2);
+    const isRefund = newMode === 'refund';
+    tx.date = date;
+    tx.partnerId = clientObj.id;
+    tx.partnerCode = clientObj.code || 'CL';
+    tx.partnerName = clientObj.name;
+    tx.type = isRefund ? 'pallet_deposit_refund' : 'pallet_deposit_payment';
+    tx.typeLabel = isRefund ? '🔄 رد تأمين طبالي للعميل (خزنة تأمين الطبالي)' : newMode === 'old_collect' ? '⏮️ تأمين طبالي قديم (خزنة تأمين الطبالي)' : '🛡️ تحصيل تأمين طبالي (خزنة تأمين الطبالي)';
+    tx.isOldPalletDeposit = newMode === 'old_collect';
+    tx.palletsCount = palletsCount;
+    tx.totalAmount = amount;
+    tx.paidAmount = amount;
+    tx.description = desc || tx.description;
+    tx.updatedAt = now;
+    if (tx.linkedPalletMovementId) {
+      const lpm = (state?.palletMovements || []).find(p => p && p.id === tx.linkedPalletMovementId);
+      if (lpm) {
+        const unitP = Number(lpm.palletUnitPrice || clientObj.palletUnitPrice || 500);
+        lpm.date = date;
+        lpm.clientId = clientObj.id;
+        lpm.clientCode = clientObj.code || 'CL';
+        lpm.clientName = clientObj.name;
+        lpm.receivedCount = palletsCount;
+        lpm.totalReceivedValue = +(palletsCount * unitP).toFixed(2);
+        lpm.updatedAt = now;
+      }
+    }
+    if (oldClientId && oldClientId !== clientObj.id) recalculateClientPalletBalanceInstant(oldClientId);
+    recalculateClientPalletBalanceInstant(clientObj.id);
+  }
+
+  document.getElementById('pdv-edit-overlay')?.remove();
+  saveState(`✏️ تعديل حركة في خزنة تأمين الطبالي للعميل (${clientObj.name}) بواسطة ${currentUser?.name}`);
+  if (typeof showToast === 'function') showToast('✅ تم حفظ التعديل وتحديث الخزنة وحساب العميل لحظياً', 'success');
+  refreshActivePalletDepositVaultViews();
+}
+
+function deletePalletDepositVaultEntry(recordKind, recordId) {
+  if (!canManagePalletDepositVault(currentUser)) {
+    alert('⛔ حذف حركات تأمين الطبالي متاح للشركاء والمدير الإداري فقط!');
+    return;
+  }
+  if (recordKind === 'pallet_return') {
+    const pm = (state?.palletMovements || []).find(p => p && p.id === recordId);
+    if (!pm) return;
+    if (!confirm(`🗑️ هل تريد حذف حركة استلام (${pm.receivedCount} طبلية) من العميل (${pm.clientName}) وإرجاع رصيد الطبالي عليه فوراً؟`)) return;
+    if (typeof markRecordIdDeleted === 'function') markRecordIdDeleted(pm.id);
+    state.palletMovements = (state.palletMovements || []).filter(p => p && p.id !== recordId);
+    recalculateClientPalletBalanceInstant(pm.clientId || pm.clientName);
+    saveState(`🗑️ حذف حركة استلام (${pm.receivedCount} طبلية) للعميل (${pm.clientName}) بواسطة ${currentUser?.name}`);
+    refreshActivePalletDepositVaultViews();
+    return;
+  }
+
+  const tx = (state?.financialTransactions || []).find(t => t && t.id === recordId);
+  if (!tx) return;
+  if (!confirm(`🗑️ هل تريد حذف حركة تأمين الطبالي (${tx.partnerName} — ${fmtMoney(tx.paidAmount || tx.totalAmount)}) وتحديث الخزنة وحساب العميل فوراً؟`)) return;
+  if (typeof markRecordIdDeleted === 'function') markRecordIdDeleted(tx.id);
+  state.financialTransactions = (state.financialTransactions || []).filter(t => t && t.id !== recordId);
+  if (tx.linkedPalletMovementId) {
+    if (typeof markRecordIdDeleted === 'function') markRecordIdDeleted(tx.linkedPalletMovementId);
+    state.palletMovements = (state.palletMovements || []).filter(p => p && p.id !== tx.linkedPalletMovementId);
+  }
+  if (typeof removeLinkedAutoSyncTransactionsForFinTx === 'function') {
+    removeLinkedAutoSyncTransactionsForFinTx(tx.id);
+  }
+  recalculateClientPalletBalanceInstant(tx.partnerId || tx.partnerName);
+  saveState(`🗑️ حذف حركة تأمين طبالي (${tx.partnerName} — ${fmtMoney(tx.paidAmount || tx.totalAmount)}) بواسطة ${currentUser?.name}`);
+  refreshActivePalletDepositVaultViews();
+}
+
+function renderPalletDepositVaultTabHtml() {
+  if (!canViewPalletDepositVault(currentUser)) {
+    return `<div style="padding:18px;text-align:center;color:var(--danger);font-weight:800;">⛔ خزنة تأمين الطبالي متاحة للشركاء والمدير الإداري والمحاسب ومدير الحسابات فقط.</div>`;
+  }
+  const m = computePalletDepositVaultMetrics();
+  const canManage = canManagePalletDepositVault(currentUser);
+  const clients = (state?.partners || []).filter(p => p && p.type !== 'supplier').sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'));
+  const defaultPalletPrice = Number(state?.catalog?.woodenPalletUnitPrice || 500);
+
+  const filteredRows = _palletDepositVaultClientFilter === 'all'
+    ? m.rows
+    : m.rows.filter(r => r.clientId === _palletDepositVaultClientFilter);
+
+  return `
+    <div style="background:rgba(124,58,237,0.05);border:2px solid #7c3aed;border-radius:14px;padding:12px 14px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+        <div>
+          <div style="font-weight:900;color:#5b21b6;font-size:1.02rem;">
+            🛡️ عهدة وخزنة تأمين الطبالي ومتابعة طبالي العملاء (طرف المدير الإداري)
+          </div>
+          <small style="color:var(--text-muted);font-weight:700;">
+            ${canManage
+              ? '✅ صلاحية كاملة (إضافة تأمين جديد/قديم + رد جزئي/كلي + استلام طبالي من العملاء + تعديل وحذف وتحديث الحسابات لحظياً)'
+              : '👁️ وضع العرض والمتابعة والطباعة فقط (الإدخال والتعديل والحذف مقتصر على الشركاء والمدير الإداري فقط)'}
+          </small>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          ${canManage ? `
+            <button type="button" class="btn btn-sm btn-outline" style="border-color:#7c3aed;color:#5b21b6;font-weight:900;" onclick="setPalletDepositVaultOpeningBalanceByPartner()">
+              🏁 رصيد افتتاحي (${fmtMoney(m.openingBalance)})
+            </button>
+          ` : ''}
+          <button type="button" class="btn btn-sm btn-primary" style="background:#7c3aed;border-color:#7c3aed;font-weight:900;" onclick="printPalletDepositVaultPdf('${_palletDepositVaultClientFilter}')">
+            🖨️ طباعة الكشف PDF
+          </button>
+        </div>
+      </div>
+
+      <!-- Vault Summary Cards -->
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:10px;margin-bottom:12px;">
+        <div style="background:var(--bg-card);padding:10px 12px;border-radius:10px;border:1.5px solid #7c3aed;border-right:5px solid #7c3aed;">
+          <small style="color:var(--text-muted);font-weight:800;">💰 الفلوس الموجودة بخزنة تأمين الطبالي الآن</small>
+          <div style="font-weight:900;font-size:1.2rem;color:#5b21b6;margin-top:2px;">${fmtMoney(m.liveVaultBalance)}</div>
+          <small style="color:#6d28d9;font-weight:800;">أمانة لعدد (${m.activeDepositClientsCount}) عميل</small>
+        </div>
+        <div style="background:var(--bg-card);padding:10px 12px;border-radius:10px;border:1px solid var(--border-color);border-right:4px solid #16a34a;">
+          <small style="color:var(--text-muted);font-weight:800;">📥 إجمالي التأمينات المحصّلة (+)</small>
+          <div style="font-weight:900;font-size:1.06rem;color:#15803d;margin-top:2px;">+${fmtMoney(m.totalCollected)}</div>
+          ${m.openingBalance !== 0 ? `<small style="color:var(--text-muted);">+ افتتاحي: ${fmtMoney(m.openingBalance)}</small>` : ''}
+        </div>
+        <div style="background:var(--bg-card);padding:10px 12px;border-radius:10px;border:1px solid var(--border-color);border-right:4px solid #dc2626;">
+          <small style="color:var(--text-muted);font-weight:800;">📤 إجمالي التأمينات المردودة (−)</small>
+          <div style="font-weight:900;font-size:1.06rem;color:#dc2626;margin-top:2px;">−${fmtMoney(m.totalRefunded)}</div>
+        </div>
+        <div style="background:var(--bg-card);padding:10px 12px;border-radius:10px;border:1px solid var(--border-color);border-right:4px solid #d97706;">
+          <small style="color:var(--text-muted);font-weight:800;">🪵 إجمالي الطبالي طرف العملاء حالياً</small>
+          <div style="font-weight:900;font-size:1.06rem;color:#b45309;margin-top:2px;">${fmtNum(m.totalPalletsAtAllClients, 0)} طبلية</div>
+          <small style="color:var(--text-muted);">بقيمة تقديرية: ${fmtMoney(m.totalPalletsAtAllClients * defaultPalletPrice)}</small>
+        </div>
+      </div>
+
+      <!-- Unified Entry Form (Partners & Admin Manager ONLY!) -->
+      ${canManage ? `
+        <form onsubmit="submitPalletDepositVaultTxForm(event)" style="background:var(--bg-card);border:1.5px solid #7c3aed;border-radius:10px;padding:10px 12px;margin-bottom:12px;">
+          <div style="font-weight:900;color:#5b21b6;font-size:0.88rem;margin-bottom:8px;">
+            ➕ تسجيل حركة جديدة (تحصيل تأمين جديد/قديم | رد جزء أو كل التأمين | استلام جزء من طبالي العميل):
+          </div>
+          <div class="at-entry-grid">
+            <div class="form-group" style="margin:0;">
+              <label style="font-size:0.75rem;font-weight:800;">📅 التاريخ *</label>
+              <input id="pdv-date" type="date" class="form-control" value="${typeof todayStr === 'function' ? todayStr() : new Date().toISOString().slice(0, 10)}" required />
+            </div>
+            <div class="form-group" style="margin:0;grid-column:span 2;">
+              <label style="font-size:0.75rem;font-weight:800;">🔄 نوع العملية *</label>
+              <select id="pdv-op-mode" class="form-control" style="font-weight:900;border-color:#7c3aed;" onchange="onPalletDepositVaultOpModeChanged()">
+                <option value="collect">📥 تحصيل تأمين طبالي جديد (+ للخزنة)</option>
+                <option value="old_collect">⏮️ إضافة تأمين طبالي قديم سابق (+ للخزنة)</option>
+                <option value="refund">📤 رد جزء أو كل تأمين الطبالي للعميل (− من الخزنة)</option>
+                <option value="receive_pallets_only">🪵↩️ استلام جزء من الطبالي اللي على العميل (بدون رد فلوس — يخصم من الطبالي فوراً)</option>
+              </select>
+            </div>
+            <div class="form-group" style="margin:0;grid-column:span 2;">
+              <label style="font-size:0.75rem;font-weight:800;">👤 العميل *</label>
+              <select id="pdv-client-id" class="form-control" required style="font-weight:900;">
+                <option value="">— اختر العميل —</option>
+                ${clients.map(c => `<option value="${c.id}" ${_palletDepositVaultClientFilter === c.id ? 'selected' : ''}>[${c.code || 'CL'}] ${c.name}</option>`).join('')}
+              </select>
+            </div>
+            <div class="form-group" style="margin:0;">
+              <label id="pdv-pallets-label" style="font-size:0.75rem;font-weight:800;">🪵 عدد الطبالي المؤمّن عليها</label>
+              <input id="pdv-pallets-count" type="number" min="0" step="1" class="form-control" value="2" oninput="const md=document.getElementById('pdv-op-mode')?.value;const a=document.getElementById('pdv-amount');if(a&&md!=='receive_pallets_only'&&Number(this.value)>0)a.value=Number(this.value)*${defaultPalletPrice};" style="font-weight:900;text-align:center;" />
+            </div>
+            <div id="pdv-amount-box" class="form-group" style="margin:0;">
+              <label style="font-size:0.75rem;font-weight:900;color:#5b21b6;">💰 المبلغ (ج.م) *</label>
+              <input id="pdv-amount" type="number" step="0.01" min="0.01" class="form-control" value="${2 * defaultPalletPrice}" required style="font-weight:900;border:2px solid #7c3aed;" />
+            </div>
+            <div class="form-group" style="margin:0;grid-column:span 2;">
+              <label style="font-size:0.75rem;font-weight:800;">📝 البيان / رقم السيارة / ملاحظات</label>
+              <input id="pdv-desc" type="text" class="form-control" placeholder="مثال: استلام 5 طبالي من مصنع الفنيه / أو رد تأمين جزئي..." />
+            </div>
+            <div>
+              <button id="pdv-submit-btn" type="submit" class="btn btn-primary" style="width:100%;background:#7c3aed;border-color:#7c3aed;font-weight:900;padding:8px;">
+                💾 حفظ تحصيل التأمين في خزنة الطبالي فوراً
+              </button>
+            </div>
+          </div>
+          <label id="pdv-sync-return-box" style="display:none;align-items:center;gap:6px;margin-top:8px;font-size:0.8rem;font-weight:800;color:#0f766e;cursor:pointer;">
+            <input id="pdv-sync-return-chk" type="checkbox" checked />
+            <span>✅ إثبات استلام الطبالي المرتجعة (العدد أعلاه) في حساب العميل تلقائياً مع رد التأمين</span>
+          </label>
+        </form>
+      ` : ''}
+
+      <!-- Per-Client Breakdown: Deposits + Physical Pallets Debt -->
+      <div style="margin-bottom:14px;">
+        <div style="font-weight:900;color:var(--text-main);font-size:0.9rem;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+          <span>👤 موقف الطبالي والتأمين لكل عميل (الفلوس اللي بالخزنة + الطبالي المديونية على العملاء):</span>
+          ${_palletDepositVaultClientFilter !== 'all' ? `<button type="button" class="btn btn-sm btn-outline" onclick="_palletDepositVaultClientFilter='all';refreshActivePalletDepositVaultViews()">عرض كل العملاء</button>` : ''}
+        </div>
+        <div class="table-responsive">
+          <table>
+            <thead>
+              <tr>
+                <th>العميل</th>
+                <th>الطبالي القائمة طرف العميل الآن</th>
+                <th>تاريخ دفع التأمين</th>
+                <th>إجمالي التأمين المدفوع (+)</th>
+                <th>تاريخ رد التأمين</th>
+                <th>إجمالي التأمين المردود (−)</th>
+                <th>المتبقي له في خزنة الطبالي</th>
+                ${canManage ? '<th>إجراءات فورية</th>' : ''}
+              </tr>
+            </thead>
+            <tbody>
+              ${m.clientSummaries.map(c => `
+                <tr style="${c.netBalance > 0 ? 'background:rgba(124,58,237,0.06);' : c.netPalletsAtClient > 0 ? 'background:rgba(217,119,6,0.05);' : ''}">
+                  <td>
+                    <strong style="cursor:pointer;color:#5b21b6;" onclick="_palletDepositVaultClientFilter='${_palletDepositVaultClientFilter === c.clientId ? 'all' : c.clientId}';refreshActivePalletDepositVaultViews()">[${c.clientCode}] ${c.clientName}</strong>
+                  </td>
+                  <td>
+                    <strong style="color:${c.netPalletsAtClient > 0 ? '#b45309' : '#15803d'};">${c.netPalletsAtClient} طبلية</strong>
+                    ${c.netPalletsAtClient > 0 && c.netBalance <= 0 ? `<br/><small style="color:#dc2626;font-weight:800;">مديونية بدون تأمين (${fmtMoney(c.palletsDebtValue)})</small>` : ''}
+                    ${c.returnDates.length > 0 ? `<br/><small style="color:#0f766e;">آخر استلام طبالي: ${c.returnDates[c.returnDates.length - 1]}</small>` : ''}
+                  </td>
+                  <td style="white-space:nowrap;color:#15803d;font-weight:800;">${c.depositDates.join(' ، ') || '—'}</td>
+                  <td style="color:#15803d;font-weight:900;">${c.totalCollected > 0 ? fmtMoney(c.totalCollected) : '—'}</td>
+                  <td style="white-space:nowrap;color:#dc2626;font-weight:800;">${c.refundDates.join(' ، ') || '—'}</td>
+                  <td style="color:#dc2626;font-weight:900;">${c.totalRefunded > 0 ? fmtMoney(c.totalRefunded) : '—'}</td>
+                  <td style="font-weight:900;font-size:0.94rem;color:${c.netBalance > 0 ? '#5b21b6' : 'var(--text-muted)'};">
+                    ${c.netBalance > 0 ? fmtMoney(c.netBalance) : '0 ج.م'}
+                  </td>
+                  ${canManage ? `
+                    <td>
+                      <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                        ${c.netPalletsAtClient > 0 ? `<button type="button" class="btn btn-sm btn-outline" style="padding:2px 6px;font-size:0.72rem;border-color:#0f766e;color:#0f766e;font-weight:800;" onclick="prefillPalletDepositVaultForm('receive_pallets_only', '${c.clientId}', 0, ${c.netPalletsAtClient})">🪵 استلام طبالي</button>` : ''}
+                        <button type="button" class="btn btn-sm btn-outline" style="padding:2px 6px;font-size:0.72rem;border-color:#7c3aed;color:#5b21b6;font-weight:800;" onclick="prefillPalletDepositVaultForm('collect', '${c.clientId}', ${Math.max(1, c.netPalletsAtClient) * c.palletUnitPrice}, ${Math.max(1, c.netPalletsAtClient)})">📥 تحصيل تأمين</button>
+                        ${c.netBalance > 0 ? `<button type="button" class="btn btn-sm btn-danger" style="padding:2px 6px;font-size:0.72rem;font-weight:800;" onclick="prefillPalletDepositVaultForm('refund', '${c.clientId}', ${c.netBalance}, ${c.netPalletsAtClient})">🔄 رد تأمين</button>` : ''}
+                      </div>
+                    </td>
+                  ` : ''}
+                </tr>
+              `).join('') || `<tr><td colspan="${canManage ? 8 : 7}" style="text-align:center;padding:14px;color:var(--text-muted);">لا توجد تأمينات أو طبالي قائمة على العملاء بعد.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Full Chronological Log with Edit & Delete (Partners & Admin Manager ONLY!) -->
+      <div>
+        <div style="font-weight:900;color:var(--text-main);font-size:0.9rem;margin-bottom:6px;">
+          📋 سجل حركات التأمين واستلام الطبالي المرتجعة (${filteredRows.length} حركة):
+        </div>
+        <div class="table-responsive">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>التاريخ</th>
+                <th>العميل</th>
+                <th>النوع</th>
+                <th>عدد الطبالي</th>
+                <th>تأمين مستلم (+)</th>
+                <th>تأمين مردود (−)</th>
+                <th>رصيد الخزنة</th>
+                <th>البيان والسند</th>
+                <th>بواسطة</th>
+                ${canManage ? '<th>تعديل / حذف</th>' : ''}
+              </tr>
+            </thead>
+            <tbody>
+              ${filteredRows.map((r, idx) => `
+                <tr>
+                  <td><strong>${idx + 1}</strong></td>
+                  <td style="white-space:nowrap;"><strong>${r.date}</strong></td>
+                  <td><strong>[${r.clientCode}] ${r.clientName}</strong></td>
+                  <td>
+                    <span class="badge ${r.recordKind === 'pallet_return' ? 'badge-info' : r.isRefund ? 'badge-danger' : 'badge-success'}">
+                      ${r.recordKind === 'pallet_return' ? '🪵 استلام طبالي' : r.isRefund ? '📤 رد تأمين' : r.isOldDeposit ? '⏮️ تأمين قديم' : '📥 تحصيل تأمين'}
+                    </span>
+                  </td>
+                  <td><strong>${r.palletsCount || '—'}</strong></td>
+                  <td style="color:#15803d;font-weight:900;white-space:nowrap;">${r.collectAmt > 0 ? '+' + fmtMoney(r.collectAmt) : '—'}</td>
+                  <td style="color:#dc2626;font-weight:900;white-space:nowrap;">${r.refundAmt > 0 ? '−' + fmtMoney(r.refundAmt) : '—'}</td>
+                  <td style="font-weight:900;color:#5b21b6;white-space:nowrap;">${r.recordKind === 'pallet_return' ? '<small style="color:var(--text-muted);">عيني</small>' : r.isBankHeld ? '<small>بنكي</small>' : fmtMoney(r.runningVaultBalance)}</td>
+                  <td>${r.description} <small style="color:var(--text-muted);">(${r.voucherNo})</small></td>
+                  <td>${r.createdBy || '—'}</td>
+                  ${canManage ? `
+                    <td style="white-space:nowrap;">
+                      <button type="button" class="btn btn-sm btn-outline" style="padding:2px 6px;border-color:#0284c7;color:#0369a1;" onclick="openEditPalletDepositVaultEntryModal('${r.recordKind}', '${r.id}')" title="تعديل">✏️</button>
+                      <button type="button" class="btn btn-sm btn-danger" style="padding:2px 6px;" onclick="deletePalletDepositVaultEntry('${r.recordKind}', '${r.id}')" title="حذف">🗑️</button>
+                    </td>
+                  ` : ''}
+                </tr>
+              `).join('') || `<tr><td colspan="${canManage ? 11 : 10}" style="text-align:center;padding:14px;">لا توجد حركات مسجلة.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function printPalletDepositVaultPdf(clientFilter = 'all') {
+  const m = computePalletDepositVaultMetrics();
+  const factoryName = state?.factoryInfo?.name || 'مصنع العاصمة للصناعات المتخصصة';
+  const rows = clientFilter && clientFilter !== 'all' ? m.rows.filter(r => r.clientId === clientFilter) : m.rows;
+
+  const html = `
+    <div style="border:2.5px solid #000;padding:18px;font-family:'Cairo',sans-serif;direction:rtl;background:#fff;color:#000;">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #000;padding-bottom:10px;margin-bottom:14px;">
+        <div>
+          <h1 style="margin:0;font-size:19px;font-weight:900;">${factoryName}</h1>
+          <h2 style="margin:4px 0 0;font-size:15px;color:#5b21b6;">🛡️ كشف عهدة وخزنة تأمين الطبالي وطبالي العملاء (طرف المدير الإداري)</h2>
+        </div>
+        ${typeof getPrintTopLeftLogoHtml === 'function' ? getPrintTopLeftLogoHtml(`<div style="border:1.5px solid #000;padding:4px 10px;border-radius:6px;font-size:12px;"><strong>رصيد خزنة التأمين:</strong> ${fmtMoney(m.liveVaultBalance)}<br/><strong>الطبالي طرف العملاء:</strong> ${m.totalPalletsAtAllClients} طبلية<br/><strong>التاريخ:</strong> ${typeof todayStr === 'function' ? todayStr() : ''}</div>`) : ''}
+      </div>
+
+      <h3 style="margin:0 0 6px;font-size:14px;">👤 موقف الطبالي والتأمين لكل عميل (${m.clientSummaries.length}):</h3>
+      <table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:14px;">
+        <thead>
+          <tr style="background:#ede9fe;">
+            <th style="border:1px solid #000;padding:5px;">العميل</th>
+            <th style="border:1px solid #000;padding:5px;">طبالي طرفه الآن</th>
+            <th style="border:1px solid #000;padding:5px;">تاريخ الدفع</th>
+            <th style="border:1px solid #000;padding:5px;">تأمين مدفوع (+)</th>
+            <th style="border:1px solid #000;padding:5px;">تاريخ الرد</th>
+            <th style="border:1px solid #000;padding:5px;">تأمين مردود (−)</th>
+            <th style="border:1px solid #000;padding:5px;">المتبقي بالخزنة</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${m.clientSummaries.map(c => `
+            <tr>
+              <td style="border:1px solid #000;padding:5px;font-weight:800;">[${c.clientCode}] ${c.clientName}</td>
+              <td style="border:1px solid #000;padding:5px;text-align:center;font-weight:800;">${c.netPalletsAtClient} طبلية</td>
+              <td style="border:1px solid #000;padding:5px;text-align:center;">${c.depositDates.join(' ، ') || '—'}</td>
+              <td style="border:1px solid #000;padding:5px;text-align:center;color:#15803d;font-weight:800;">${c.totalCollected > 0 ? fmtMoney(c.totalCollected) : '—'}</td>
+              <td style="border:1px solid #000;padding:5px;text-align:center;">${c.refundDates.join(' ، ') || '—'}</td>
+              <td style="border:1px solid #000;padding:5px;text-align:center;color:#b91c1c;font-weight:800;">${c.totalRefunded > 0 ? fmtMoney(c.totalRefunded) : '—'}</td>
+              <td style="border:1px solid #000;padding:5px;text-align:center;font-weight:900;">${fmtMoney(c.netBalance)}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+
+      <h3 style="margin:0 0 6px;font-size:14px;">📋 سجل الحركات الزمني الكامل (${rows.length} حركة):</h3>
+      <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
+        <thead>
+          <tr style="background:#e2e8f0;">
+            <th style="border:1px solid #000;padding:5px;">#</th>
+            <th style="border:1px solid #000;padding:5px;">التاريخ</th>
+            <th style="border:1px solid #000;padding:5px;">العميل</th>
+            <th style="border:1px solid #000;padding:5px;">النوع</th>
+            <th style="border:1px solid #000;padding:5px;">الطبالي</th>
+            <th style="border:1px solid #000;padding:5px;">تأمين (+)</th>
+            <th style="border:1px solid #000;padding:5px;">رد (−)</th>
+            <th style="border:1px solid #000;padding:5px;">رصيد الخزنة</th>
+            <th style="border:1px solid #000;padding:5px;">البيان</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.map((r, i) => `
+            <tr>
+              <td style="border:1px solid #000;padding:4px;text-align:center;">${i + 1}</td>
+              <td style="border:1px solid #000;padding:4px;white-space:nowrap;">${r.date}</td>
+              <td style="border:1px solid #000;padding:4px;font-weight:700;">${r.clientName}</td>
+              <td style="border:1px solid #000;padding:4px;text-align:center;">${r.recordKind === 'pallet_return' ? 'استلام طبالي' : r.isRefund ? 'رد تأمين' : 'تحصيل تأمين'}</td>
+              <td style="border:1px solid #000;padding:4px;text-align:center;">${r.palletsCount || '—'}</td>
+              <td style="border:1px solid #000;padding:4px;text-align:center;color:#15803d;font-weight:800;">${r.collectAmt > 0 ? fmtMoney(r.collectAmt) : '—'}</td>
+              <td style="border:1px solid #000;padding:4px;text-align:center;color:#b91c1c;font-weight:800;">${r.refundAmt > 0 ? fmtMoney(r.refundAmt) : '—'}</td>
+              <td style="border:1px solid #000;padding:4px;text-align:center;font-weight:900;">${r.recordKind === 'pallet_return' ? 'عيني' : fmtMoney(r.runningVaultBalance)}</td>
+              <td style="border:1px solid #000;padding:4px;">${r.description}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+
+  if (typeof openUniversalPrintDocument === 'function') {
+    openUniversalPrintDocument(html, 'كشف عهدة وخزنة تأمين الطبالي وطبالي العملاء', true);
+  }
+}
