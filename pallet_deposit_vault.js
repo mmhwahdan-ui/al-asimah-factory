@@ -665,6 +665,59 @@ function getClientSearchHaystackText(c) {
   return `${c.code || ''} ${c.name || ''} ${c.contactPerson || ''} ${aliases} ${c.city || ''} ${c.phone || ''}`;
 }
 
+function getClientPalletUnitPriceAndNet(clientId) {
+  const defaultPrice = Number(state?.catalog?.woodenPalletUnitPrice || 500);
+  const cl = (state?.partners || []).find(p => p && p.id === clientId);
+  if (!cl) return { unitPrice: defaultPrice, netPallets: 0, netDeposit: 0 };
+  const unitPrice = Number(cl.palletUnitPrice || defaultPrice || 500);
+  const pms = (state?.palletMovements || []).filter(pm => pm && (
+    (pm.clientId && pm.clientId === cl.id) ||
+    (!pm.clientId && pm.clientName && cl.name && pm.clientName.trim() === cl.name.trim())
+  ));
+  const delSum = Number(cl.openingPalletsDelivered || 0) + pms.reduce((s, pm) => s + Number(pm.deliveredCount || 0), 0);
+  const recSum = Number(cl.openingPalletsReceived || 0) + pms.reduce((s, pm) => s + Number(pm.receivedCount || 0), 0);
+  const netPallets = Math.max(0, delSum - recSum);
+  const finTxs = (state?.financialTransactions || []).filter(tx => tx &&
+    (tx.accountType === 'pallet_deposit' || tx.type === 'pallet_deposit_payment' || tx.type === 'pallet_deposit_refund') &&
+    ((tx.partnerId && tx.partnerId === cl.id) || (tx.partnerName && cl.name && tx.partnerName.trim() === cl.name.trim()))
+  );
+  let depCol = 0, depRef = 0;
+  finTxs.forEach(tx => {
+    const amt = Number(tx.paidAmount || tx.totalAmount || 0);
+    if (tx.type === 'pallet_deposit_refund') depRef += amt;
+    else depCol += amt;
+  });
+  return { unitPrice, netPallets, netDeposit: +(depCol - depRef).toFixed(2) };
+}
+
+function onPalletDepositVaultClientChanged(clientId) {
+  if (!clientId) return;
+  const mode = document.getElementById('pdv-op-mode')?.value || 'collect';
+  const pltEl = document.getElementById('pdv-pallets-count');
+  const amtEl = document.getElementById('pdv-amount');
+  const info = getClientPalletUnitPriceAndNet(clientId);
+  const suggestedCount = info.netPallets > 0 ? info.netPallets : 2;
+  if (pltEl) pltEl.value = suggestedCount;
+  if (amtEl && mode !== 'receive_pallets_only') {
+    if (mode === 'refund' && info.netDeposit > 0) {
+      amtEl.value = info.netDeposit;
+    } else {
+      amtEl.value = +(suggestedCount * info.unitPrice).toFixed(2);
+    }
+  }
+}
+
+function onPalletDepositVaultPalletsInputChanged(rawVal) {
+  const mode = document.getElementById('pdv-op-mode')?.value || 'collect';
+  const amtEl = document.getElementById('pdv-amount');
+  if (!amtEl || mode === 'receive_pallets_only') return;
+  const cnt = Math.max(0, Number(rawVal || 0));
+  if (cnt <= 0) return;
+  const clientId = document.getElementById('pdv-client-id')?.value || '';
+  const info = getClientPalletUnitPriceAndNet(clientId);
+  amtEl.value = +(cnt * info.unitPrice).toFixed(2);
+}
+
 function filterPalletVaultClientSelectLive(query) {
   const sel = document.getElementById('pdv-client-id');
   const badge = document.getElementById('pdv-client-search-badge');
@@ -686,6 +739,7 @@ function filterPalletVaultClientSelectLive(query) {
     sel.value = prevVal;
   } else if (q && matched.length > 0) {
     sel.value = matched[0].id;
+    onPalletDepositVaultClientChanged(matched[0].id);
   }
   if (badge) {
     badge.textContent = q ? `نتائج البحث: (${matched.length}) عميل / مصنع` : '';
@@ -747,6 +801,14 @@ function selectPalletVaultModeQuickBtn(mode) {
   onPalletDepositVaultOpModeChanged();
 }
 
+function updateQuickAddClientDepositPreview() {
+  const p = Math.max(0, Math.round(Number(document.getElementById('pdv-qc-open-pallets')?.value || 0)));
+  const pr = Math.max(0, Number(document.getElementById('pdv-qc-pallet-price')?.value || 500));
+  const tot = +(p * pr).toFixed(2);
+  const lbl = document.getElementById('pdv-qc-dep-total-lbl');
+  if (lbl) lbl.textContent = `${p} × ${pr} = ${fmtMoney(tot)}`;
+}
+
 function openQuickAddClientFromPalletVaultModal() {
   if (!(typeof isFullAdmin === 'function' && isFullAdmin(currentUser))) {
     alert('⛔ تكويد عميل / مصنع جديد من هذه الشاشة مخصص للشركاء فقط (م. عبدالمنعم و م. وهدان)!');
@@ -754,6 +816,7 @@ function openQuickAddClientFromPalletVaultModal() {
   }
   const searchVal = (document.getElementById('pdv-client-search')?.value || '').trim();
   const defaultUnitPrice = Number(state?.catalog?.woodenPalletUnitPrice || 500);
+  const today = typeof todayStr === 'function' ? todayStr() : new Date().toISOString().slice(0, 10);
   const existing = document.getElementById('pdv-quick-add-client-overlay');
   if (existing) existing.remove();
   const overlay = document.createElement('div');
@@ -762,7 +825,7 @@ function openQuickAddClientFromPalletVaultModal() {
   overlay.style.zIndex = '10070';
   overlay.onclick = (ev) => { if (ev.target === overlay) overlay.remove(); };
   overlay.innerHTML = `
-    <div class="modal-box" style="max-width:520px;">
+    <div class="modal-box" style="max-width:540px;">
       <div class="card-header">
         <div class="card-title">👑➕ تكويد عميل / مصنع جديد (لخزنة تأمين الطبالي والنظام بالكامل)</div>
         <button type="button" class="btn btn-sm btn-outline" onclick="document.getElementById('pdv-quick-add-client-overlay')?.remove()">✕</button>
@@ -784,17 +847,28 @@ function openQuickAddClientFromPalletVaultModal() {
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
           <div class="form-group">
-            <label>🪵 طبالي سابقة طرف العميل الآن (اختياري)</label>
-            <input id="pdv-qc-open-pallets" type="number" min="0" step="1" class="form-control" value="0" />
+            <label>🪵 طبالي سابقة طرف العميل الآن</label>
+            <input id="pdv-qc-open-pallets" type="number" min="0" step="1" class="form-control" value="0" oninput="updateQuickAddClientDepositPreview()" style="font-weight:900;" />
           </div>
           <div class="form-group">
             <label>💰 قيمة الطبلية الواحدة (ج.م)</label>
-            <input id="pdv-qc-pallet-price" type="number" min="0" step="1" class="form-control" value="${defaultUnitPrice}" />
+            <input id="pdv-qc-pallet-price" type="number" min="0" step="1" class="form-control" value="${defaultUnitPrice}" oninput="updateQuickAddClientDepositPreview()" style="font-weight:900;" />
           </div>
+        </div>
+        <div style="background:rgba(124,58,237,0.07);border:1.5px solid #7c3aed;border-radius:9px;padding:9px 11px;margin-top:6px;">
+          <label style="display:flex;align-items:center;gap:7px;cursor:pointer;font-weight:900;color:#5b21b6;font-size:0.83rem;margin:0;">
+            <input id="pdv-qc-record-deposit" type="checkbox" checked />
+            <span>🛡️ سجل تأمين هذه الطبالي في خزنة التأمين فوراً (<span id="pdv-qc-dep-total-lbl">0 × ${defaultUnitPrice} = 0.00 ج.م</span>)</span>
+          </label>
+          <div style="margin-top:6px;display:flex;align-items:center;gap:8px;">
+            <label style="font-size:0.74rem;font-weight:800;margin:0;white-space:nowrap;">📅 تاريخ دفع التأمين:</label>
+            <input id="pdv-qc-deposit-date" type="date" class="form-control" value="${today}" style="padding:3px 7px;font-size:0.78rem;max-width:170px;" />
+          </div>
+          <small style="color:var(--text-muted);display:block;margin-top:3px;">لو العميل عليه طبالي <strong>بدون تأمين</strong> (مديونية فقط)، شيل علامة الصح من فوق.</small>
         </div>
         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">
           <button type="button" class="btn btn-outline" onclick="document.getElementById('pdv-quick-add-client-overlay')?.remove()">إلغاء</button>
-          <button type="submit" class="btn btn-success" style="font-weight:900;">👑💾 تكويد العميل واختياره فوراً</button>
+          <button type="submit" class="btn btn-success" style="font-weight:900;">👑💾 تكويد العميل وحفظ الحساب فوراً</button>
         </div>
       </form>
     </div>
@@ -810,6 +884,8 @@ function submitQuickAddClientFromPalletVault(e) {
   const city = (document.getElementById('pdv-qc-city')?.value || '').trim();
   const openPallets = Math.max(0, Math.round(Number(document.getElementById('pdv-qc-open-pallets')?.value || 0)));
   const palletPrice = Math.max(0, Number(document.getElementById('pdv-qc-pallet-price')?.value || 500));
+  const recordDepositNow = Boolean(document.getElementById('pdv-qc-record-deposit')?.checked);
+  const depositDate = document.getElementById('pdv-qc-deposit-date')?.value || (typeof todayStr === 'function' ? todayStr() : new Date().toISOString().slice(0, 10));
   if (!name) {
     alert('⚠️ يرجى كتابة اسم العميل أو المصنع.');
     return;
@@ -820,7 +896,10 @@ function submitQuickAddClientFromPalletVault(e) {
     alert(`⚠️ العميل (${dup.name}) مسجل بالفعل بكود (${dup.code}) — سيتم اختياره الآن.`);
     document.getElementById('pdv-quick-add-client-overlay')?.remove();
     const sel = document.getElementById('pdv-client-id');
-    if (sel) sel.value = dup.id;
+    if (sel) {
+      sel.value = dup.id;
+      onPalletDepositVaultClientChanged(dup.id);
+    }
     return;
   }
   const maxClNum = state.partners.reduce((mx, p) => {
@@ -852,10 +931,42 @@ function submitQuickAddClientFromPalletVault(e) {
     updatedAt: now
   };
   state.partners.push(newClient);
-  saveState(`👑➕ تكويد عميل جديد (${nextCode} — ${name}) من شاشة خزنة تأمين الطبالي بواسطة ${currentUser?.name}`);
+
+  const depositAmt = +(openPallets * palletPrice).toFixed(2);
+  if (recordDepositNow && openPallets > 0 && depositAmt > 0) {
+    state.financialTransactions = Array.isArray(state.financialTransactions) ? state.financialTransactions : [];
+    state.financialTransactions.unshift({
+      id: typeof uid === 'function' ? uid('fin') : ('fin-' + Date.now()),
+      voucherNo: 'PDEP-' + String(Date.now()).slice(-5),
+      date: depositDate,
+      type: 'pallet_deposit_payment',
+      typeLabel: '⏮️ تأمين طبالي قديم (خزنة تأمين الطبالي)',
+      accountType: 'pallet_deposit',
+      custodyVault: 'pallet_deposit_vault',
+      isOldPalletDeposit: true,
+      linkedPalletMovementId: '',
+      partnerId: newClient.id,
+      partnerCode: nextCode,
+      partnerName: name,
+      palletsCount: openPallets,
+      palletUnitPrice: palletPrice,
+      totalAmount: depositAmt,
+      paidAmount: depositAmt,
+      remainingAmount: 0,
+      paymentMethod: 'خزنة تأمين الطبالي (المدير الإداري)',
+      description: `تأمين طبالي قديم عدد (${openPallets}) طبلية × ${palletPrice} ج للعميل ${name}`,
+      createdBy: currentUser?.name || 'الشركاء',
+      createdAt: now,
+      updatedAt: now
+    });
+  }
+
+  saveState(`👑➕ تكويد عميل جديد (${nextCode} — ${name})${recordDepositNow && depositAmt > 0 ? ` + تسجيل تأمين (${openPallets} طبلية = ${fmtMoney(depositAmt)})` : ''} من شاشة خزنة تأمين الطبالي بواسطة ${currentUser?.name}`);
   document.getElementById('pdv-quick-add-client-overlay')?.remove();
   _palletDepositVaultClientFilter = newClient.id;
-  if (typeof showToast === 'function') showToast(`✅ تم تكويد العميل [${nextCode}] ${name} بنجاح!`, 'success');
+  if (typeof showToast === 'function') {
+    showToast(`✅ تم تكويد [${nextCode}] ${name}${recordDepositNow && depositAmt > 0 ? ` وتسجيل تأمين ${fmtMoney(depositAmt)} فوراً` : ''}!`, 'success');
+  }
   refreshActivePalletDepositVaultViews();
 }
 
@@ -1087,19 +1198,26 @@ function renderPalletDepositVaultTabHtml() {
               </div>
               <input id="pdv-client-search" type="text" class="form-control" placeholder="🔍 بحث سريع باسم العميل أو المصنع أو الكود..." oninput="filterPalletVaultClientSelectLive(this.value)" style="margin-bottom:4px;padding:4px 8px;font-size:0.78rem;border-color:#0284c7;" autocomplete="off" />
               <small id="pdv-client-search-badge" style="display:block;font-size:0.7rem;color:#0369a1;font-weight:800;"></small>
-              <select id="pdv-client-id" class="form-control" required style="font-weight:900;">
+              <select id="pdv-client-id" class="form-control" required style="font-weight:900;" onchange="onPalletDepositVaultClientChanged(this.value)">
                 <option value="">— اختر العميل / المصنع (${clients.length}) —</option>
                 ${clients.map(c => `<option value="${c.id}" ${_palletDepositVaultClientFilter === c.id ? 'selected' : ''}>[${c.code || 'CL'}] ${c.name}${c.city ? ' — ' + c.city : ''}</option>`).join('')}
               </select>
             </div>
+            ${(() => {
+              const selInfo = _palletDepositVaultClientFilter !== 'all' ? getClientPalletUnitPriceAndNet(_palletDepositVaultClientFilter) : { unitPrice: defaultPalletPrice, netPallets: 2 };
+              const initCnt = selInfo.netPallets > 0 ? selInfo.netPallets : 2;
+              const initAmt = +(initCnt * selInfo.unitPrice).toFixed(2);
+              return `
             <div class="form-group" style="margin:0;">
               <label id="pdv-pallets-label" style="font-size:0.75rem;font-weight:800;">🪵 عدد الطبالي المؤمّن عليها</label>
-              <input id="pdv-pallets-count" type="number" min="0" step="1" class="form-control" value="2" oninput="const md=document.getElementById('pdv-op-mode')?.value;const a=document.getElementById('pdv-amount');if(a&&md!=='receive_pallets_only'&&Number(this.value)>0)a.value=Number(this.value)*${defaultPalletPrice};" style="font-weight:900;text-align:center;" />
+              <input id="pdv-pallets-count" type="number" min="0" step="1" class="form-control" value="${initCnt}" oninput="onPalletDepositVaultPalletsInputChanged(this.value)" style="font-weight:900;text-align:center;" />
             </div>
             <div id="pdv-amount-box" class="form-group" style="margin:0;">
               <label style="font-size:0.75rem;font-weight:900;color:#5b21b6;">💰 المبلغ (ج.م) *</label>
-              <input id="pdv-amount" type="number" step="0.01" min="0.01" class="form-control" value="${2 * defaultPalletPrice}" required style="font-weight:900;border:2px solid #7c3aed;" />
+              <input id="pdv-amount" type="number" step="0.01" min="0.01" class="form-control" value="${initAmt}" required style="font-weight:900;border:2px solid #7c3aed;" />
             </div>
+              `;
+            })()}
             <div class="form-group" style="margin:0;grid-column:span 2;">
               <label style="font-size:0.75rem;font-weight:800;">📝 البيان / رقم السيارة / ملاحظات</label>
               <input id="pdv-desc" type="text" class="form-control" placeholder="مثال: استلام 5 طبالي من مصنع الفنيه / أو رد تأمين جزئي..." />
