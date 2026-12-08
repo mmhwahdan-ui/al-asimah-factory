@@ -3085,7 +3085,16 @@ async function fetchRemoteState() {
   if (localData && fbData) {
     return smartMergeClientState(localData, fbData);
   }
-  if (fbData) return normalizeState(fbData);
+  if (fbData) {
+    if (typeof validateCloudTransitionAntiWipe === 'function' && state) {
+      const checkPull = validateCloudTransitionAntiWipe(state, fbData, 'cloud_to_device', false);
+      if (!checkPull.safe) {
+        if (typeof notifyAntiWipeShieldTriggered === 'function') notifyAntiWipeShieldTriggered('cloud_to_device', checkPull.reason);
+        return normalizeState(state);
+      }
+    }
+    return normalizeState(fbData);
+  }
   if (localData) return normalizeState(localData);
   throw new Error('Offline');
 }
@@ -4153,15 +4162,25 @@ async function saveState(logMessage = '', hiddenFromRoles = [], forceReplaceMode
         for (let fbAttempt = 1; fbAttempt <= 3 && !synced; fbAttempt++) {
           try {
             let canSafePutToCloud = Boolean(forceReplaceMode);
+            let liveCloudBaseline = null;
             if (!forceReplaceMode) {
               const curFbRes = await fetch(FIREBASE_CLOUD_URL, { cache: 'no-store' });
               if (curFbRes.ok) {
                 const curFb = await curFbRes.json();
                 if (curFb && curFb.users) {
+                  liveCloudBaseline = curFb;
                   state = smartMergeClientState(curFb, state);
                   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
                 }
                 canSafePutToCloud = true;
+              }
+            }
+            if (canSafePutToCloud && !forceReplaceMode && liveCloudBaseline && typeof validateCloudTransitionAntiWipe === 'function') {
+              const checkPush = validateCloudTransitionAntiWipe(liveCloudBaseline, state, 'device_to_cloud', false);
+              if (!checkPush.safe) {
+                if (typeof notifyAntiWipeShieldTriggered === 'function') notifyAntiWipeShieldTriggered('device_to_cloud', checkPush.reason);
+                canSafePutToCloud = false;
+                break;
               }
             }
             if (canSafePutToCloud) {
@@ -12674,6 +12693,7 @@ function renderBackupSettings() {
       <div style="display:flex;gap:12px;flex-wrap:wrap;">
         <button class="btn btn-primary" onclick="downloadBackupJson()">⬇️ تحميل نسخة احتياطية كاملة (JSON)</button>
         <button class="btn btn-accent" onclick="exportPalletsCsv()">📊 تصدير جرد القشرة لملف إكسيل (CSV)</button>
+        ${isExec ? `<button class="btn btn-success" style="font-weight:900;" onclick="openDailyCloudBackupsModal()">🛡️📸 النسخ اليومية السحابية (آخر 30 يوم)</button>` : ''}
         ${isExec ? `<button class="btn btn-danger" onclick="resetAllFactoryData()">🗑️ تصفير وتفريغ النظام بالكامل (بدء من الصفر)</button>` : ''}
       </div>
     </div>
