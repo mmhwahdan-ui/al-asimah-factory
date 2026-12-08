@@ -1190,7 +1190,13 @@ function renderPalletDepositVaultTabHtml() {
             </button>
           ` : ''}
           <button type="button" class="btn btn-sm btn-primary" style="background:#7c3aed;border-color:#7c3aed;font-weight:900;" onclick="printPalletDepositVaultPdf('${_palletDepositVaultClientFilter}')">
-            🖨️ طباعة الكشف PDF
+            🖨️ طباعة التقرير PDF
+          </button>
+          <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:900;display:inline-flex;align-items:center;gap:5px;" onclick="sendPalletDepositVaultReportViaWhatsApp('image', '${_palletDepositVaultClientFilter}')">
+            ${typeof getWhatsAppSvgIconHtml === 'function' ? getWhatsAppSvgIconHtml(14) : '💬'}<span>🖼️ واتساب صورة</span>
+          </button>
+          <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#25D366,#128C7E);color:#fff;font-weight:900;display:inline-flex;align-items:center;gap:5px;" onclick="sendPalletDepositVaultReportViaWhatsApp('pdf', '${_palletDepositVaultClientFilter}')">
+            ${typeof getWhatsAppSvgIconHtml === 'function' ? getWhatsAppSvgIconHtml(14) : '💬'}<span>📄 واتساب PDF</span>
           </button>
         </div>
       </div>
@@ -1374,6 +1380,7 @@ function renderPalletDepositVaultTabHtml() {
                         <button type="button" class="btn btn-sm btn-outline" style="padding:2px 7px;font-size:0.72rem;border-color:#7c3aed;color:#5b21b6;font-weight:800;" onclick="prefillPalletDepositVaultForm('collect', '${c.clientId}', ${Math.max(1, c.netPalletsAtClient) * c.palletUnitPrice}, ${Math.max(1, c.netPalletsAtClient)})">📥 تحصيل تأمين</button>
                         ${c.netBalance > 0 ? `<button type="button" class="btn btn-sm btn-danger" style="padding:2px 7px;font-size:0.72rem;font-weight:800;" onclick="prefillPalletDepositVaultForm('refund', '${c.clientId}', ${c.netBalance}, ${Math.max(1, c.netPalletsAtClient)})">📤 رد تأمين</button>` : ''}
                         <button type="button" class="btn btn-sm btn-outline" style="padding:2px 7px;font-size:0.72rem;border-color:#0284c7;color:#0369a1;font-weight:900;" onclick="openEditClientPalletBalanceModal('${c.clientId}')">✏️ تعديل الحساب</button>
+                        <button type="button" class="btn btn-sm btn-outline" style="padding:2px 6px;font-size:0.72rem;border-color:#25D366;color:#15803d;font-weight:900;" onclick="sendPalletDepositVaultReportViaWhatsApp('pdf', '${c.clientId}')" title="إرسال كشف طبالي وتأمين هذا العميل واتساب PDF">💬 واتساب</button>
                         ${isPartner ? `<button type="button" class="btn btn-sm btn-outline" style="padding:2px 7px;font-size:0.72rem;border-color:#0f766e;color:#0f766e;font-weight:900;" onclick="openMergeClientsModal('${c.clientId}')" title="دمج هذا الكود مع كود شركة/عميل آخر">🔗 دمج كود</button>` : ''}
                       </div>
                     </td>
@@ -1464,20 +1471,47 @@ function renderPalletDepositVaultTabHtml() {
   `;
 }
 
+function sendPalletDepositVaultReportViaWhatsApp(mode = 'pdf', clientFilter = 'all') {
+  const cf = clientFilter || _palletDepositVaultClientFilter || 'all';
+  const clObj = cf !== 'all' ? (state?.partners || []).find(p => p && p.id === cf) : null;
+  const presetPhone = clObj?.phone || '';
+  const presetName = clObj ? `كشف تأمين وطبالي - ${clObj.name}` : 'تقرير عهدة وخزنة تأمين الطبالي';
+  const triggerFn = () => printPalletDepositVaultPdf(cf);
+  if (mode === 'image' && typeof sendReportViaWhatsAppImage === 'function') {
+    sendReportViaWhatsAppImage(triggerFn, presetPhone, presetName);
+  } else if (typeof sendReportViaWhatsApp === 'function') {
+    sendReportViaWhatsApp(triggerFn, presetPhone, presetName, mode === 'image' ? 'image' : 'pdf');
+  } else {
+    printPalletDepositVaultPdf(cf);
+  }
+}
+
 function printPalletDepositVaultPdf(clientFilter = 'all') {
   const m = computePalletDepositVaultMetrics();
   const factoryName = state?.factoryInfo?.name || 'مصنع العاصمة للصناعات المتخصصة';
+  const isSingleClient = Boolean(clientFilter && clientFilter !== 'all');
+  const singleClientObj = isSingleClient ? (state?.partners || []).find(p => p && p.id === clientFilter) : null;
   const filteredClients = m.clientSummaries.filter(c => {
-    if (clientFilter && clientFilter !== 'all' && c.clientId !== clientFilter) return false;
-    if (_palletDepositVaultStatusFilter === 'has_deposit') return c.netBalance > 0;
-    if (_palletDepositVaultStatusFilter === 'debt_only') return c.netPalletsAtClient > 0 && c.netBalance <= 0;
-    if (_palletDepositVaultStatusFilter === 'refunded_zero') return c.totalRefunded > 0 && c.netBalance <= 0;
+    if (isSingleClient && c.clientId !== clientFilter) return false;
+    if (!isSingleClient && _palletDepositVaultStatusFilter === 'has_deposit') return c.netBalance > 0;
+    if (!isSingleClient && _palletDepositVaultStatusFilter === 'debt_only') return c.netPalletsAtClient > 0 && c.netBalance <= 0;
+    if (!isSingleClient && _palletDepositVaultStatusFilter === 'refunded_zero') return c.totalRefunded > 0 && c.netBalance <= 0;
     return true;
   });
   const allowedIds = new Set(filteredClients.map(c => c.clientId));
-  const rows = (clientFilter && clientFilter !== 'all')
+  const rows = isSingleClient
     ? m.rows.filter(r => r.clientId === clientFilter)
     : (_palletDepositVaultStatusFilter === 'all' ? m.rows : m.rows.filter(r => allowedIds.has(r.clientId)));
+
+  const filterSubtitle = isSingleClient && singleClientObj
+    ? `عميل محدد: [${singleClientObj.code || 'CL'}] ${singleClientObj.name}`
+    : _palletDepositVaultStatusFilter === 'has_deposit'
+      ? 'فلتر العرض: العملاء الذين لهم تأمين في الخزنة الآن فقط'
+      : _palletDepositVaultStatusFilter === 'debt_only'
+        ? 'فلتر العرض: العملاء الذين عليهم طبالي بدون تأمين فقط'
+        : _palletDepositVaultStatusFilter === 'refunded_zero'
+          ? 'فلتر العرض: العملاء الذين تم رد تأمينهم بالكامل'
+          : 'فلتر العرض: جميع العملاء والمصانع (التقرير الشامل)';
 
   const pdfSumPlt = filteredClients.reduce((s, c) => s + c.netPalletsAtClient, 0);
   const pdfSumCol = +filteredClients.reduce((s, c) => s + c.totalCollected, 0).toFixed(2);
@@ -1494,8 +1528,9 @@ function printPalletDepositVaultPdf(clientFilter = 'all') {
         <div>
           <h1 style="margin:0;font-size:19px;font-weight:900;">${factoryName}</h1>
           <h2 style="margin:4px 0 0;font-size:15px;color:#5b21b6;">🛡️ كشف عهدة وخزنة تأمين الطبالي وطبالي العملاء (طرف المدير الإداري)</h2>
+          <div style="margin-top:3px;font-size:12px;font-weight:800;color:#334155;">${filterSubtitle}</div>
         </div>
-        ${typeof getPrintTopLeftLogoHtml === 'function' ? getPrintTopLeftLogoHtml(`<div style="border:1.5px solid #000;padding:4px 10px;border-radius:6px;font-size:12px;"><strong>رصيد خزنة التأمين:</strong> ${fmtMoney(m.liveVaultBalance)}<br/><strong>الطبالي طرف العملاء:</strong> ${m.totalPalletsAtAllClients} طبلية<br/><strong>التاريخ:</strong> ${typeof todayStr === 'function' ? todayStr() : ''}</div>`) : ''}
+        ${typeof getPrintTopLeftLogoHtml === 'function' ? getPrintTopLeftLogoHtml(`<div style="border:1.5px solid #000;padding:4px 10px;border-radius:6px;font-size:12px;"><strong>رصيد خزنة التأمين (الظاهر):</strong> ${fmtMoney(pdfSumNet)}<br/><strong>الطبالي طرف العملاء:</strong> ${pdfSumPlt} طبلية<br/><strong>التاريخ:</strong> ${typeof todayStr === 'function' ? todayStr() : ''}</div>`) : ''}
       </div>
 
       <h3 style="margin:0 0 6px;font-size:14px;">👤 موقف الطبالي والتأمين لكل عميل (${filteredClients.length}):</h3>
