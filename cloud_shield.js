@@ -342,3 +342,338 @@ if (typeof window !== 'undefined') {
     }
   }
 }
+
+
+/* ============================================================================
+   ENG. WAHDAN EXCLUSIVE FACTORY RESET PASSWORD & RECOVERY SYSTEM (v212)
+   - Strictly locked to Eng. Wahdan ONLY (u-2 / projects_manager).
+   - Independent reset password (MUST differ from his login PIN!), stored ONLY
+     as a salted SHA-256 hash — NEVER plaintext.
+   - First-time setup by Wahdan:
+     * Independent Reset Password + Confirm
+     * Personal Security Question + Secret Answer (hashed, Arabic-normalized)
+     * Auto-generated one-time Emergency Recovery Key (WAHDAN-XXXX-XXXX, hashed)
+       with 1-click Copy + Send to self on WhatsApp!
+   - Recovery if forgotten:
+     * Either answer the Security Question OR enter the Emergency Recovery Key
+       -> immediately allows setting a brand-new Reset Password!
+   ============================================================================ */
+
+let _wahdanResetGateUnlockedUntil = 0;
+
+function isEngWahdanOnly(user = currentUser) {
+  if (!user) return false;
+  return user.id === 'u-2' || user.roleKey === 'projects_manager';
+}
+
+function _normalizeResetSecretAr(str) {
+  return String(str || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/\s+/g, ' ');
+}
+
+async function hashResetSecretAsync(raw, salt = 'alasimah-wahdan-v212') {
+  const input = `${salt}::${String(raw || '')}`;
+  if (typeof crypto !== 'undefined' && crypto.subtle && typeof TextEncoder !== 'undefined') {
+    const bytes = new TextEncoder().encode(input);
+    const buf = await crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+  // Pure-JS deterministic salted hash fallback (works even in non-secure file:// context)
+  let h1 = 0x811c9dc5, h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193);
+    h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b);
+  }
+  return ('fb_' + (h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0'));
+}
+
+function generateWahdanEmergencyRecoveryKey() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const seg = () => Array.from({ length: 4 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+  return `WAHDAN-${seg()}-${seg()}`;
+}
+
+function getWahdanResetSecurityConfig() {
+  const cfg = state?.factoryInfo?.wahdanResetSecurity;
+  return (cfg && cfg.passwordHash) ? cfg : null;
+}
+
+function isWahdanResetGateUnlocked() {
+  return isEngWahdanOnly(currentUser) && Date.now() < _wahdanResetGateUnlockedUntil;
+}
+
+function consumeWahdanResetGateUnlock() {
+  _wahdanResetGateUnlockedUntil = 0;
+}
+
+function openWahdanResetSecurityGateModal(onSuccessCallbackName = 'openActualFactoryResetChoiceModal', forceSetupMode = false) {
+  if (!isEngWahdanOnly(currentUser)) {
+    alert('⛔ عذراً، تصفير بيانات المصنع وإدارة باسورد التصفير مقفول حصرياً على حساب المهندس وهدان فقط!');
+    return;
+  }
+  const existing = document.getElementById('wahdan-reset-gate-overlay');
+  if (existing) existing.remove();
+
+  const cfg = getWahdanResetSecurityConfig();
+  const isFirstSetup = !cfg || forceSetupMode;
+
+  const overlay = document.createElement('div');
+  overlay.id = 'wahdan-reset-gate-overlay';
+  overlay.className = 'modal-backdrop';
+  overlay.style.zIndex = '10090';
+  overlay.onclick = (ev) => { if (ev.target === overlay) overlay.remove(); };
+
+  if (isFirstSetup) {
+    const generatedKey = generateWahdanEmergencyRecoveryKey();
+    overlay.innerHTML = `
+      <div class="modal-box" style="max-width:560px;">
+        <div class="card-header">
+          <div>
+            <div class="card-title" style="color:#b91c1c;">🔐 إعداد باسورد تصفير المصنع (خاص بالمهندس وهدان فقط)</div>
+            <small style="color:var(--text-muted);font-weight:700;">أول مرة: اختر باسورد تصفير مستقل مختلف عن باسورد دخولك + سؤال أمان + كود طوارئ للاستعادة لو نسيته</small>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline" onclick="document.getElementById('wahdan-reset-gate-overlay')?.remove()">✕</button>
+        </div>
+        <form onsubmit="submitWahdanResetPasswordSetup(event, '${generatedKey}', '${onSuccessCallbackName}')">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <div class="form-group">
+              <label style="font-weight:900;color:#b91c1c;">🔒 باسورد التصفير المستقل *</label>
+              <input id="wrs-pwd" type="password" class="form-control" minlength="4" placeholder="مختلف عن PIN الدخول..." required autofocus />
+            </div>
+            <div class="form-group">
+              <label style="font-weight:900;color:#b91c1c;">🔒 تأكيد باسورد التصفير *</label>
+              <input id="wrs-pwd2" type="password" class="form-control" minlength="4" placeholder="أعد كتابة الباسورد..." required />
+            </div>
+          </div>
+
+          <div style="background:rgba(2,132,199,0.08);border:1.5px solid #0284c7;border-radius:10px;padding:10px 12px;margin-bottom:10px;">
+            <div style="font-weight:900;color:#0369a1;font-size:0.84rem;margin-bottom:6px;">🔑 طريقة الاستعادة (1) — سؤال الأمان السري لو نسيت الباسورد:</div>
+            <div class="form-group" style="margin-bottom:6px;">
+              <label style="font-size:0.78rem;font-weight:800;">❓ اكتب سؤال أمان خاص بك *</label>
+              <input id="wrs-question" type="text" class="form-control" placeholder="مثال: اسم أول مدرسة / تاريخ مميز / لقب خاص..." required />
+            </div>
+            <div class="form-group" style="margin:0;">
+              <label style="font-size:0.78rem;font-weight:800;">✍️ الإجابة السرية (تحفظ مشفّرة) *</label>
+              <input id="wrs-answer" type="text" class="form-control" placeholder="اكتب الإجابة السرية..." required />
+            </div>
+          </div>
+
+          <div style="background:rgba(245,158,11,0.12);border:1.5px solid #d97706;border-radius:10px;padding:10px 12px;margin-bottom:12px;">
+            <div style="font-weight:900;color:#b45309;font-size:0.84rem;margin-bottom:4px;">🆘 طريقة الاستعادة (2) — كود الطوارئ السري الخاص بك (احفظه الآن!):</div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;background:var(--bg-card);padding:8px 10px;border-radius:8px;border:1.5px dashed #d97706;">
+              <code id="wrs-rec-key" style="font-size:1.08rem;font-weight:900;color:#b91c1c;letter-spacing:1.2px;">${generatedKey}</code>
+              <div style="display:flex;gap:5px;">
+                <button type="button" class="btn btn-sm btn-outline" style="font-weight:800;" onclick="navigator.clipboard?.writeText('${generatedKey}'); if(typeof showToast==='function') showToast('✅ تم نسخ كود الطوارئ!', 'success');">📋 نسخ الكود</button>
+                <button type="button" class="btn btn-sm btn-success" style="font-weight:800;" onclick="window.open('https://wa.me/?text='+encodeURIComponent('🔐 كود طوارئ استعادة باسورد تصفير مصنع العاصمة (خاص بم. وهدان فقط): ${generatedKey}'), '_blank')">💬 ابعته لنفسي واتساب</button>
+              </div>
+            </div>
+            <small style="display:block;margin-top:4px;color:#92400e;font-weight:700;">⚠️ لن يظهر هذا الكود مرة أخرى بعد الحفظ لأنه يُخزّن مشفّراً — انسخه أو صوره أو ابعته لنفسك واتساب الآن.</small>
+          </div>
+
+          <div style="display:flex;gap:8px;justify-content:flex-end;">
+            <button type="button" class="btn btn-outline" onclick="document.getElementById('wahdan-reset-gate-overlay')?.remove()">إلغاء</button>
+            <button type="submit" class="btn btn-danger" style="font-weight:900;">🔐💾 حفظ باسورد التصفير وتفعيل الحماية</button>
+          </div>
+        </form>
+      </div>
+    `;
+  } else {
+    overlay.innerHTML = `
+      <div class="modal-box" style="max-width:480px;">
+        <div class="card-header">
+          <div>
+            <div class="card-title" style="color:#b91c1c;">🔐 إدخال باسورد تصفير المصنع (م. وهدان فقط)</div>
+            <small style="color:var(--text-muted);font-weight:700;">هذه الخطوة محمية بباسورد التصفير المستقل الخاص بالمهندس وهدان فقط</small>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline" onclick="document.getElementById('wahdan-reset-gate-overlay')?.remove()">✕</button>
+        </div>
+        <form onsubmit="submitWahdanResetPasswordVerify(event, '${onSuccessCallbackName}')">
+          <div class="form-group">
+            <label style="font-weight:900;color:#b91c1c;">🔒 باسورد التصفير المستقل *</label>
+            <input id="wrv-pwd" type="password" class="form-control" placeholder="أدخل باسورد التصفير الخاص بم. وهدان..." required autofocus style="font-weight:900;border:2px solid #dc2626;" />
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-top:12px;">
+            <button type="button" class="btn btn-sm btn-outline" style="border-color:#d97706;color:#b45309;font-weight:900;" onclick="openWahdanResetPasswordRecoveryModal('${onSuccessCallbackName}')">
+              🔑 نسيت باسورد التصفير؟ (استعادة)
+            </button>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="btn btn-outline" onclick="document.getElementById('wahdan-reset-gate-overlay')?.remove()">إلغاء</button>
+              <button type="submit" class="btn btn-danger" style="font-weight:900;">🔓 تأكيد ومتابعة</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    `;
+  }
+  document.body.appendChild(overlay);
+}
+
+async function submitWahdanResetPasswordSetup(e, generatedKey, onSuccessCallbackName) {
+  if (e) e.preventDefault();
+  if (!isEngWahdanOnly(currentUser)) return;
+  const pwd = String(document.getElementById('wrs-pwd')?.value || '').trim();
+  const pwd2 = String(document.getElementById('wrs-pwd2')?.value || '').trim();
+  const question = String(document.getElementById('wrs-question')?.value || '').trim();
+  const answer = String(document.getElementById('wrs-answer')?.value || '').trim();
+
+  if (pwd.length < 4) {
+    alert('⚠️ يجب أن يكون باسورد التصفير 4 أحرف أو أرقام على الأقل.');
+    return;
+  }
+  if (pwd !== pwd2) {
+    alert('⚠️ الباسورد وتأكيد الباسورد غير متطابقين.');
+    return;
+  }
+  const wahdanUser = (state?.users || []).find(u => u && u.id === 'u-2') || currentUser;
+  if (wahdanUser && wahdanUser.pin && pwd === String(wahdanUser.pin).trim()) {
+    alert('⛔ ممنوع استخدام نفس باسورد دخول الشريك! اختر باسورد تصفير مختلف تماماً لمزيد من الأمان.');
+    return;
+  }
+  if (!question || !answer) {
+    alert('⚠️ يرجى كتابة سؤال الأمان والإجابة السرية لضمان إمكانية الاستعادة لو نسيت الباسورد.');
+    return;
+  }
+
+  const pwdHash = await hashResetSecretAsync(pwd, 'alasimah-reset-pwd');
+  const ansHash = await hashResetSecretAsync(_normalizeResetSecretAr(answer), 'alasimah-reset-ans');
+  const keyHash = await hashResetSecretAsync(generatedKey.toUpperCase(), 'alasimah-reset-key');
+  const nowIso = new Date().toISOString();
+
+  state.factoryInfo = state.factoryInfo || {};
+  state.factoryInfo.wahdanResetSecurity = {
+    ownerUserId: 'u-2',
+    passwordHash: pwdHash,
+    securityQuestion: question,
+    securityAnswerHash: ansHash,
+    recoveryKeyHash: keyHash,
+    configuredAt: nowIso,
+    updatedAt: nowIso
+  };
+
+  document.getElementById('wahdan-reset-gate-overlay')?.remove();
+  await saveState('🔐 تعيين وتفعيل باسورد تصفير المصنع المستقل (خاص بم. وهدان فقط) مع سؤال الأمان وكود الطوارئ');
+  if (typeof showToast === 'function') showToast('✅ تم تفعيل باسورد التصفير المستقل وحفظ طرق الاستعادة بأمان!', 'success');
+
+  if (onSuccessCallbackName === 'openActualFactoryResetChoiceModal') {
+    _wahdanResetGateUnlockedUntil = Date.now() + 120000;
+    if (typeof openActualFactoryResetChoiceModal === 'function') openActualFactoryResetChoiceModal();
+  }
+}
+
+async function submitWahdanResetPasswordVerify(e, onSuccessCallbackName) {
+  if (e) e.preventDefault();
+  if (!isEngWahdanOnly(currentUser)) return;
+  const cfg = getWahdanResetSecurityConfig();
+  if (!cfg) return;
+  const pwd = String(document.getElementById('wrv-pwd')?.value || '').trim();
+  const pwdHash = await hashResetSecretAsync(pwd, 'alasimah-reset-pwd');
+  if (pwdHash !== cfg.passwordHash) {
+    alert('⛔ باسورد التصفير غير صحيح! (لو نسيته اضغط على "🔑 نسيت باسورد التصفير؟").');
+    return;
+  }
+  document.getElementById('wahdan-reset-gate-overlay')?.remove();
+  _wahdanResetGateUnlockedUntil = Date.now() + 120000; // Valid for 2 minutes
+  if (onSuccessCallbackName === 'change_password') {
+    openWahdanResetSecurityGateModal('none', true);
+  } else if (typeof openActualFactoryResetChoiceModal === 'function') {
+    openActualFactoryResetChoiceModal();
+  }
+}
+
+function openWahdanResetPasswordRecoveryModal(onSuccessCallbackName = 'openActualFactoryResetChoiceModal') {
+  if (!isEngWahdanOnly(currentUser)) {
+    alert('⛔ استعادة باسورد التصفير متاحة لحساب م. وهدان فقط!');
+    return;
+  }
+  const cfg = getWahdanResetSecurityConfig();
+  if (!cfg) {
+    openWahdanResetSecurityGateModal(onSuccessCallbackName, true);
+    return;
+  }
+  const existing = document.getElementById('wahdan-reset-gate-overlay');
+  if (existing) existing.remove();
+
+  const overlay = document.createElement('div');
+  overlay.id = 'wahdan-reset-gate-overlay';
+  overlay.className = 'modal-backdrop';
+  overlay.style.zIndex = '10095';
+  overlay.onclick = (ev) => { if (ev.target === overlay) overlay.remove(); };
+  overlay.innerHTML = `
+    <div class="modal-box" style="max-width:520px;">
+      <div class="card-header">
+        <div>
+          <div class="card-title" style="color:#b45309;">🔑 استعادة باسورد تصفير المصنع (م. وهدان فقط)</div>
+          <small style="color:var(--text-muted);font-weight:700;">أجب على سؤال الأمان السري أو أدخل كود الطوارئ (WAHDAN-XXXX-XXXX) لتعيين باسورد جديد</small>
+        </div>
+        <button type="button" class="btn btn-sm btn-outline" onclick="document.getElementById('wahdan-reset-gate-overlay')?.remove()">✕</button>
+      </div>
+      <form onsubmit="submitWahdanResetPasswordRecovery(event, '${onSuccessCallbackName}')">
+        <div style="background:rgba(2,132,199,0.08);border:1.5px solid #0284c7;border-radius:9px;padding:9px 11px;margin-bottom:10px;">
+          <div style="font-size:0.78rem;color:#0369a1;font-weight:900;">❓ سؤال الأمان الخاص بك:</div>
+          <div style="font-weight:900;font-size:0.94rem;margin:4px 0 6px;">${cfg.securityQuestion || 'سؤال الأمان السري'}</div>
+          <input id="wrrec-answer" type="text" class="form-control" placeholder="اكتب الإجابة السرية هنا..." />
+        </div>
+
+        <div style="text-align:center;font-weight:900;color:var(--text-muted);margin:6px 0;">— أو —</div>
+
+        <div style="background:rgba(245,158,11,0.1);border:1.5px solid #d97706;border-radius:9px;padding:9px 11px;margin-bottom:12px;">
+          <label style="font-size:0.78rem;color:#b45309;font-weight:900;display:block;margin-bottom:4px;">🆘 كود الطوارئ السري (Recovery Key):</label>
+          <input id="wrrec-key" type="text" class="form-control" placeholder="WAHDAN-XXXX-XXXX" style="text-transform:uppercase;font-weight:900;letter-spacing:1px;" />
+        </div>
+
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button type="button" class="btn btn-outline" onclick="document.getElementById('wahdan-reset-gate-overlay')?.remove()">إلغاء</button>
+          <button type="submit" class="btn btn-primary" style="background:#d97706;border-color:#d97706;font-weight:900;">✅ تحقق وتعيين باسورد تصفير جديد</button>
+        </div>
+      </form>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+}
+
+async function submitWahdanResetPasswordRecovery(e, onSuccessCallbackName) {
+  if (e) e.preventDefault();
+  if (!isEngWahdanOnly(currentUser)) return;
+  const cfg = getWahdanResetSecurityConfig();
+  if (!cfg) return;
+
+  const ansRaw = String(document.getElementById('wrrec-answer')?.value || '').trim();
+  const keyRaw = String(document.getElementById('wrrec-key')?.value || '').trim().toUpperCase();
+  if (!ansRaw && !keyRaw) {
+    alert('⚠️ أدخل إجابة سؤال الأمان أو كود الطوارئ السري.');
+    return;
+  }
+
+  let verified = false;
+  if (ansRaw && cfg.securityAnswerHash) {
+    const ansHash = await hashResetSecretAsync(_normalizeResetSecretAr(ansRaw), 'alasimah-reset-ans');
+    if (ansHash === cfg.securityAnswerHash) verified = true;
+  }
+  if (!verified && keyRaw && cfg.recoveryKeyHash) {
+    const keyHash = await hashResetSecretAsync(keyRaw, 'alasimah-reset-key');
+    if (keyHash === cfg.recoveryKeyHash) verified = true;
+  }
+
+  if (!verified) {
+    alert('⛔ الإجابة السرية أو كود الطوارئ غير صحيح!');
+    return;
+  }
+
+  if (typeof showToast === 'function') showToast('✅ تم التحقق من هويتك بنجاح — عيّن باسورد التصفير الجديد الآن!', 'success');
+  openWahdanResetSecurityGateModal(onSuccessCallbackName, true);
+}
+
+if (typeof window !== 'undefined') {
+  window.isEngWahdanOnly = isEngWahdanOnly;
+  window.hashResetSecretAsync = hashResetSecretAsync;
+  window.openWahdanResetSecurityGateModal = openWahdanResetSecurityGateModal;
+  window.openWahdanResetPasswordRecoveryModal = openWahdanResetPasswordRecoveryModal;
+  window.isWahdanResetGateUnlocked = isWahdanResetGateUnlocked;
+  window.consumeWahdanResetGateUnlock = consumeWahdanResetGateUnlock;
+}

@@ -12694,22 +12694,36 @@ function renderBackupSettings() {
         <button class="btn btn-primary" onclick="downloadBackupJson()">⬇️ تحميل نسخة احتياطية كاملة (JSON)</button>
         <button class="btn btn-accent" onclick="exportPalletsCsv()">📊 تصدير جرد القشرة لملف إكسيل (CSV)</button>
         ${isExec ? `<button class="btn btn-success" style="font-weight:900;" onclick="openDailyCloudBackupsModal()">🛡️📸 النسخ اليومية السحابية (آخر 30 يوم)</button>` : ''}
-        ${isExec ? `<button class="btn btn-danger" onclick="resetAllFactoryData()">🗑️ تصفير وتفريغ النظام بالكامل (بدء من الصفر)</button>` : ''}
+        ${typeof isEngWahdanOnly === 'function' && isEngWahdanOnly(currentUser) ? `<button class="btn btn-outline" style="border-color:#d97706;color:#b45309;font-weight:900;" onclick="openWahdanResetSecurityGateModal('change_password')">🔐 إدارة / تغيير باسورد التصفير (م. وهدان)</button>` : ''}
+        ${isExec ? `<button class="btn btn-danger" onclick="resetAllFactoryData()">🗑️ تصفير وتفريغ النظام بالكامل (محمي بباسورد م. وهدان)</button>` : ''}
       </div>
     </div>
   `;
 }
 
 function resetAllFactoryData() {
-  if (!isFullAdmin(currentUser)) {
-    alert('⛔ هذه الصلاحية مخصصة لعبد المنعم ووهدان فقط!');
+  if (!(typeof isEngWahdanOnly === 'function' && isEngWahdanOnly(currentUser))) {
+    alert('⛔ عذراً، تصفير بيانات المصنع مقفول حصرياً على حساب المهندس وهدان فقط وبباسورد تصفير مستقل!');
+    return;
+  }
+  if (typeof openWahdanResetSecurityGateModal === 'function') {
+    openWahdanResetSecurityGateModal('openActualFactoryResetChoiceModal');
+    return;
+  }
+  alert('⛔ وحدة أمان التصفير غير محمّلة — اضغط Ctrl+F5 وأعد المحاولة.');
+}
+
+function openActualFactoryResetChoiceModal() {
+  if (!(typeof isEngWahdanOnly === 'function' && isEngWahdanOnly(currentUser))) {
+    alert('⛔ تصفير بيانات المصنع مقفول على م. وهدان فقط!');
+    return;
+  }
+  if (typeof isWahdanResetGateUnlocked === 'function' && !isWahdanResetGateUnlocked()) {
+    openWahdanResetSecurityGateModal('openActualFactoryResetChoiceModal');
     return;
   }
   const modalRoot = document.getElementById('modal-root');
-  if (!modalRoot) {
-    executeFactoryDataReset('full');
-    return;
-  }
+  if (!modalRoot) return;
   modalRoot.innerHTML = `
     <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
       <div class="modal-box" style="max-width:560px;">
@@ -12752,6 +12766,20 @@ function resetAllFactoryData() {
 }
 
 async function executeFactoryDataReset(mode = 'full') {
+  if (!(typeof isEngWahdanOnly === 'function' && isEngWahdanOnly(currentUser))) {
+    alert('⛔ تصفير بيانات المصنع مقفول على م. وهدان فقط!');
+    return;
+  }
+  if (typeof isWahdanResetGateUnlocked === 'function' && !isWahdanResetGateUnlocked()) {
+    alert('⛔ يجب إدخال باسورد التصفير المستقل الخاص بم. وهدان أولاً!');
+    openWahdanResetSecurityGateModal('openActualFactoryResetChoiceModal');
+    return;
+  }
+  if (typeof consumeWahdanResetGateUnlock === 'function') consumeWahdanResetGateUnlock();
+  // Always take an automatic emergency cloud backup BEFORE resetting!
+  if (typeof saveDailyCloudBackupSnapshot === 'function') {
+    try { await saveDailyCloudBackupSnapshot(true, 'prereset_' + String(Date.now()).slice(-4)); } catch (_) {}
+  }
   window._isSavingState = true;
   try {
     const resetTs = Date.now();
