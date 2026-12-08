@@ -11488,6 +11488,7 @@ function renderApprovals() {
                               <div style="font-size:0.72rem;background:var(--bg-elevated);padding:4px 6px;border-radius:6px;border-right:3px solid #16a34a;display:flex;align-items:center;justify-content:space-between;gap:6px;">
                                 <div style="line-height:1.4;">
                                   <div><strong>سيارة ${d.carPlateNumber || '-'}</strong>${dispatches.length > 1 ? ` <small>(نقلة ${d.tripNumber || (dIdx + 1)})</small>` : ''}</div>
+                                  ${d.internalVoucherNo ? `<div style="color:#b91c1c;font-weight:900;">إذن داخلي: #${d.internalVoucherNo}</div>` : ''}
                                   <div>${d.driverName || '-'}</div>
                                   <div style="color:#b45309;font-weight:800;">بالتات ${d.palletsDeliveredCount ?? 0} مسلم مستلم ${d.palletsReceivedCount ?? 0}</div>
                                 </div>
@@ -16289,6 +16290,48 @@ function submitAccountantRelease(e, orderId) {
 }
 
 // STAGE 4 -> COMPLETED (or Partial Multi-Trip Dispatch): Warehouse Keeper / Admin Manager issues Vehicle Dispatch Voucher & Deducts Loaded Stock Immediately & Records Remaining Balance for Client
+function calculateDefaultPalletsForCarItem(thicknessMm, sheetsCount) {
+  const sh = Math.max(0, Number(sheetsCount || 0));
+  if (sh <= 0) return 0;
+  const thk = Number(thicknessMm || 0);
+  const perBundle = (thk > 0 && thk < 1) ? 600 : 500;
+  return Math.ceil(sh / perBundle) * 2;
+}
+
+function isInternalVoucherRequiredOnCarDispatch() {
+  const flag = state?.factoryInfo?.requireInternalVoucherOnCarDispatch;
+  return flag === undefined ? true : Boolean(flag);
+}
+
+function toggleRequireInternalVoucherOnCarDispatchByPartner(reopenOrderId = '') {
+  if (!isFullAdmin(currentUser)) {
+    alert('⛔ التحكم في إلزام أو إلغاء خانة رقم الإذن الداخلي حصري للشركاء فقط (عبد المنعم ووهدان)!');
+    return;
+  }
+  const cur = isInternalVoucherRequiredOnCarDispatch();
+  const next = !cur;
+  const msg = next
+    ? '👑🔒 هل تريد تفعيل إلزام إدخال «رقم الإذن الداخلي» على المدير الإداري وأمين المخزن عند إصدار إذن صرف السيارة؟'
+    : '👑🔓 هل تريد إلغاء إلزام «رقم الإذن الداخلي» وجعله اختيارياً على جميع الأجهزة؟';
+  if (!confirm(msg)) return;
+  state.factoryInfo = state.factoryInfo || {};
+  state.factoryInfo.requireInternalVoucherOnCarDispatch = next;
+  state.factoryInfo.requireInternalVoucherUpdatedBy = currentUser?.name || 'الشركاء';
+  state.factoryInfo.requireInternalVoucherUpdatedAt = getMonotonicIso();
+  saveState(next
+    ? `👑🔒 تفعيل إلزام رقم الإذن الداخلي في إذن صرف السيارة بواسطة ${currentUser?.name}`
+    : `👑🔓 إلغاء إلزام رقم الإذن الداخلي في إذن صرف السيارة بواسطة ${currentUser?.name}`
+  );
+  if (typeof showToast === 'function') {
+    showToast(next ? '🔒 تم تفعيل إلزام رقم الإذن الداخلي على كل الأجهزة' : '🔓 تم إلغاء إلزام رقم الإذن الداخلي على كل الأجهزة', next ? 'success' : 'warning');
+  }
+  if (reopenOrderId) {
+    openVehicleDispatchVoucherModal(reopenOrderId);
+  } else {
+    render();
+  }
+}
+
 function openVehicleDispatchVoucherModal(orderId) {
   if (!canApproveWarehouseStage(currentUser)) {
     alert('⛔ إصدار إذن صرف وتحميل السيارة مخصص لأمين المخزن أو المدير الإداري أو الإدارة!');
@@ -16302,8 +16345,19 @@ function openVehicleDispatchVoucherModal(orderId) {
   const loadSum = getOrderLoadingSummary(ord);
   const clientObj = (state.partners || []).find(p => p.id === ord.clientId || p.name === ord.clientName);
 
-  const defaultSheetsForThisTrip = loadSum.totalRemainingSheets > 0 ? loadSum.totalRemainingSheets : Number(ord.totalSheetsCount || 400);
-  const defaultPallets = Math.max(1, Math.ceil(defaultSheetsForThisTrip / 400));
+  const isPartnerUser = isFullAdmin(currentUser);
+  const requireInternalVoucher = isInternalVoucherRequiredOnCarDispatch();
+  const enforceInternalVoucherForCurrentUser = requireInternalVoucher && !isPartnerUser;
+
+  const defaultRowPalletsArr = (ord.items || []).map(it => {
+    const req = Math.max(0, Number(it.sheetsCount || 0));
+    const prevLoaded = loadSum.isFullyLoaded && !ord.hasPartialDispatchTracking
+      ? req
+      : Math.min(req, Math.max(0, Number(it.dispatchedSheetsCount || 0)));
+    const remBefore = Math.max(0, req - prevLoaded);
+    return calculateDefaultPalletsForCarItem(it.thicknessMm, remBefore);
+  });
+  const defaultPallets = defaultRowPalletsArr.reduce((s, v) => s + v, 0);
   const defaultPalletPrice = getWoodenPalletUnitPrice(clientObj, existingCar);
   const nextTripNum = dispatchesList.length + 1;
 
@@ -16331,7 +16385,7 @@ function openVehicleDispatchVoucherModal(orderId) {
               ${dispatchesList.map((dCar, dIdx) => `
                 <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;background:var(--bg-card);padding:6px 10px;border-radius:8px;border:1px solid var(--border-color);font-size:0.8rem;">
                   <div>
-                    <strong>نقلة (${dIdx + 1}) — ${dCar.voucherNo || 'CAR-' + ord.orderNumber}:</strong>
+                    <strong>نقلة (${dIdx + 1}) — ${dCar.voucherNo || 'CAR-' + ord.orderNumber}${dCar.internalVoucherNo ? ` | إذن داخلي: #${dCar.internalVoucherNo}` : ''}:</strong>
                     📅 ${dCar.dispatchDate || '-'} | 🚚 سيارة: <strong>${dCar.carPlateNumber || '-'}</strong> | سائق: <strong>${dCar.driverName || '-'}</strong>
                     | الكمية المحملة: <strong style="color:#16a34a;">${fmtNum(dCar.loadedSheetsCount || ord.totalSheetsCount || 0, 0)} قطعة</strong>
                     | بالتات: <strong>${dCar.palletsDeliveredCount ?? 0}</strong>
@@ -16388,6 +16442,7 @@ function openVehicleDispatchVoucherModal(orderId) {
                     <th>تم تحميله سابقاً</th>
                     <th>الباقي للعميل قبل السيارة</th>
                     <th style="background:rgba(22,163,74,0.12);color:#15803d;">🚚 الكمية المحمّلة على هذه السيارة الآن</th>
+                    <th style="background:rgba(15,118,110,0.12);color:#0f766e;">🪵 بالتات السطر (تلقائي قابل للتعديل)</th>
                     <th>يتبقى للعميل بعد السيارة</th>
                   </tr>
                 </thead>
@@ -16398,6 +16453,8 @@ function openVehicleDispatchVoucherModal(orderId) {
                       ? req
                       : Math.min(req, Math.max(0, Number(it.dispatchedSheetsCount || 0)));
                     const remBefore = Math.max(0, req - prevLoaded);
+                    const rowDefPallets = defaultRowPalletsArr[idx] || 0;
+                    const ruleHint = (Number(it.thicknessMm || 0) > 0 && Number(it.thicknessMm || 0) < 1) ? 'كل 600 ق = 2 بالتة' : 'كل 500 ق = 2 بالتة';
                     return `
                       <tr>
                         <td><strong>${idx + 1}</strong></td>
@@ -16409,7 +16466,11 @@ function openVehicleDispatchVoucherModal(orderId) {
                         <td><span class="badge badge-info">${fmtNum(prevLoaded, 0)} قطعة</span></td>
                         <td><strong style="color:${remBefore > 0 ? '#d97706' : '#16a34a'};">${fmtNum(remBefore, 0)} قطعة</strong></td>
                         <td style="background:rgba(22,163,74,0.06);">
-                          <input id="car-load-item-${idx}" type="number" min="0" max="${remBefore}" step="1" class="form-control" value="${remBefore}" ${remBefore <= 0 ? 'readonly' : ''} data-req="${req}" data-prev="${prevLoaded}" oninput="recalcCarPartialLoadLive()" style="font-weight:900;border:2px solid ${remBefore > 0 ? '#16a34a' : '#cbd5e1'};max-width:125px;text-align:center;${remBefore <= 0 ? 'background:#f1f5f9;color:#64748b;' : ''}" />
+                          <input id="car-load-item-${idx}" type="number" min="0" max="${remBefore}" step="1" class="form-control" value="${remBefore}" ${remBefore <= 0 ? 'readonly' : ''} data-req="${req}" data-prev="${prevLoaded}" data-thk="${Number(it.thicknessMm || 1.5)}" oninput="recalcCarPartialLoadLive()" style="font-weight:900;border:2px solid ${remBefore > 0 ? '#16a34a' : '#cbd5e1'};max-width:125px;text-align:center;${remBefore <= 0 ? 'background:#f1f5f9;color:#64748b;' : ''}" />
+                        </td>
+                        <td style="background:rgba(15,118,110,0.06);">
+                          <input id="car-row-pallets-${idx}" type="number" min="0" step="1" class="form-control" value="${rowDefPallets}" ${remBefore <= 0 ? 'readonly' : ''} oninput="syncCarTotalPalletsFromRows()" style="font-weight:900;border:2px solid #0f766e;max-width:90px;text-align:center;" title="${ruleHint} — يمكنك تعديل بالتات هذا السطر بحرية" />
+                          <small style="display:block;font-size:0.68rem;color:var(--text-muted);margin-top:2px;">${ruleHint}</small>
                         </td>
                         <td>
                           <strong id="car-rem-after-${idx}" style="color:#64748b;">0 قطعة</strong>
@@ -16424,6 +16485,19 @@ function openVehicleDispatchVoucherModal(orderId) {
           </div>
 
           <div class="form-grid">
+            <div class="form-group">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:4px;">
+                <label style="margin:0;color:#b91c1c;font-weight:900;">
+                  🔢 رقم الإذن الداخلي ${requireInternalVoucher ? '<span style="color:#dc2626;">(إجباري *)</span>' : '<span style="color:var(--text-muted);">(اختياري)</span>'}
+                </label>
+                ${isPartnerUser ? `
+                  <button type="button" class="btn btn-sm btn-outline" style="padding:1px 7px;font-size:0.7rem;border-color:${requireInternalVoucher ? '#dc2626' : '#059669'};color:${requireInternalVoucher ? '#dc2626' : '#059669'};font-weight:900;" onclick="toggleRequireInternalVoucherOnCarDispatchByPartner('${ord.id}')" title="تحكم حصري للشركاء في إلزام أو إلغاء خانة رقم الإذن الداخلي">
+                    ${requireInternalVoucher ? '👑🔓 إلغاء الإلزام' : '👑🔒 تفعيل الإلزام'}
+                  </button>
+                ` : ''}
+              </div>
+              <input id="car-internal-voucher-no" type="text" class="form-control" value="" placeholder="أدخل رقم الإذن الداخلي..." ${enforceInternalVoucherForCurrentUser ? 'required' : ''} style="font-weight:900;border:2px solid #b91c1c;" />
+            </div>
             <div class="form-group">
               <label>تاريخ التحميل وإذن صرف السيارة</label>
               <input id="car-date" type="date" class="form-control" value="${todayStr()}" required />
@@ -16441,7 +16515,10 @@ function openVehicleDispatchVoucherModal(orderId) {
               <input id="car-phone" class="form-control" value="" placeholder="010xxxxxxxx" />
             </div>
             <div class="form-group">
-              <label style="color:var(--accent);font-weight:800;">🪵 عدد البالتات الخشبية المسلمة للعميل مع هذه السيارة</label>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:4px;">
+                <label style="margin:0;color:var(--accent);font-weight:800;">🪵 إجمالي البالتات المسلمة للعميل مع هذه السيارة</label>
+                <button type="button" class="btn btn-sm btn-outline" style="padding:1px 7px;font-size:0.7rem;border-color:#0f766e;color:#0f766e;font-weight:800;" onclick="recalcCarPartialLoadLive(true)" title="إعادة حساب البالتات تلقائياً لكل سطر (كل 500 ق = 2 بالتة | أقل من 1 مم: كل 600 ق = 2 بالتة)">🔄 افتراضي</button>
+              </div>
               <input id="car-pallets-out" type="number" min="0" class="form-control" value="${defaultPallets}" oninput="updateCarPalletsValueLive()" required style="font-weight:800;border-color:var(--accent);" />
             </div>
             <div class="form-group">
@@ -16483,20 +16560,36 @@ function openVehicleDispatchVoucherModal(orderId) {
   recalcCarPartialLoadLive();
 }
 
-function recalcCarPartialLoadLive() {
+function recalcCarPartialLoadLive(forceResetPallets = false) {
   let totalNow = 0;
   let totalRemAfter = 0;
+  let totalRowPallets = 0;
   let idx = 0;
   while (true) {
     const inp = document.getElementById(`car-load-item-${idx}`);
     if (!inp) break;
     const req = Math.max(0, Number(inp.dataset.req || 0));
     const prev = Math.max(0, Number(inp.dataset.prev || 0));
+    const thk = Number(inp.dataset.thk || 1.5);
     const remBefore = Math.max(0, req - prev);
     const nowVal = Math.max(0, Number(inp.value || 0));
     const remAfter = Math.max(0, remBefore - nowVal);
     totalNow += nowVal;
     totalRemAfter += remAfter;
+
+    const rowPltEl = document.getElementById(`car-row-pallets-${idx}`);
+    const autoRowPlt = calculateDefaultPalletsForCarItem(thk, nowVal);
+    if (rowPltEl) {
+      if (forceResetPallets || !rowPltEl.dataset.manualEdited || rowPltEl.dataset.lastSheets !== String(nowVal)) {
+        rowPltEl.value = autoRowPlt;
+        delete rowPltEl.dataset.manualEdited;
+        rowPltEl.dataset.lastSheets = String(nowVal);
+      }
+      totalRowPallets += Math.max(0, Number(rowPltEl.value || 0));
+    } else {
+      totalRowPallets += autoRowPlt;
+    }
+
     const remEl = document.getElementById(`car-rem-after-${idx}`);
     if (remEl) {
       remEl.textContent = `${fmtNum(remAfter, 0)} قطعة`;
@@ -16504,17 +16597,39 @@ function recalcCarPartialLoadLive() {
     }
     idx++;
   }
+  const pltOutEl = document.getElementById('car-pallets-out');
+  if (pltOutEl) {
+    pltOutEl.value = totalRowPallets;
+    updateCarPalletsValueLive();
+  }
   const banner = document.getElementById('car-partial-summary-banner');
   if (banner) {
     if (totalRemAfter > 0) {
       banner.style.background = 'rgba(217,119,6,0.14)';
       banner.style.color = '#b45309';
-      banner.innerHTML = `🚚⏳ تحميل جزئي: سيتم خصم <strong>(${fmtNum(totalNow, 0)} قطعة)</strong> فقط من المخزن الآن، وسيُسجّل للعميل باقي طلبية <strong>(${fmtNum(totalRemAfter, 0)} قطعة)</strong> لتحميلها في سيارة قادمة.`;
+      banner.innerHTML = `🚚⏳ تحميل جزئي: سيتم خصم <strong>(${fmtNum(totalNow, 0)} قطعة)</strong> فقط من المخزن الآن | البالتات الافتراضية: <strong>(${fmtNum(totalRowPallets, 0)} بالتة)</strong> | باقي للعميل: <strong>(${fmtNum(totalRemAfter, 0)} قطعة)</strong>.`;
     } else {
       banner.style.background = 'rgba(22,163,74,0.14)';
       banner.style.color = '#15803d';
-      banner.innerHTML = `✅ تحميل كامل للكمية المتبقية: سيتم خصم <strong>(${fmtNum(totalNow, 0)} قطعة)</strong> من المخزن الآن واكتمال تحميل الطلبية بالكامل (الباقي = 0).`;
+      banner.innerHTML = `✅ تحميل كامل للكمية المتبقية: سيتم خصم <strong>(${fmtNum(totalNow, 0)} قطعة)</strong> من المخزن الآن | البالتات الافتراضية: <strong>(${fmtNum(totalRowPallets, 0)} بالتة)</strong> (الباقي = 0).`;
     }
+  }
+}
+
+function syncCarTotalPalletsFromRows() {
+  let totalRowPallets = 0;
+  let idx = 0;
+  while (true) {
+    const rowPltEl = document.getElementById(`car-row-pallets-${idx}`);
+    if (!rowPltEl) break;
+    rowPltEl.dataset.manualEdited = '1';
+    totalRowPallets += Math.max(0, Number(rowPltEl.value || 0));
+    idx++;
+  }
+  const pltOutEl = document.getElementById('car-pallets-out');
+  if (pltOutEl) {
+    pltOutEl.value = totalRowPallets;
+    updateCarPalletsValueLive();
   }
 }
 
@@ -16540,6 +16655,13 @@ async function submitVehicleDispatchVoucher(e, orderId) {
   }
 
   // Strict pre-validation BEFORE mutating any order/warehouse state: prevent loading more than remaining!
+  const internalVoucherNoPre = (document.getElementById('car-internal-voucher-no')?.value || '').trim();
+  if (isInternalVoucherRequiredOnCarDispatch() && !isFullAdmin(currentUser) && !internalVoucherNoPre) {
+    alert('⛔ يرجى إدخال «رقم الإذن الداخلي» أولاً قبل حفظ إذن صرف السيارة!\n(هذه الخانة إجبارية ويمكن تعديلها أو إلغاؤها من الشركاء فقط)');
+    const ivInp = document.getElementById('car-internal-voucher-no');
+    if (ivInp) ivInp.focus();
+    return;
+  }
   for (let idx = 0; idx < (ord.items || []).length; idx++) {
     const it = ord.items[idx];
     const inp = document.getElementById(`car-load-item-${idx}`);
@@ -16563,6 +16685,7 @@ async function submitVehicleDispatchVoucher(e, orderId) {
   }
 
   try {
+  const internalVoucherNo = (document.getElementById('car-internal-voucher-no')?.value || '').trim();
   const dispatchDate = document.getElementById('car-date')?.value || todayStr();
   const carPlateNumber = (document.getElementById('car-plate')?.value || '').trim();
   const driverName = (document.getElementById('car-driver')?.value || '').trim();
@@ -16662,6 +16785,7 @@ async function submitVehicleDispatchVoucher(e, orderId) {
         orderId: ord.id,
         orderNumber: ord.orderNumber,
         voucherNumber: carVoucherNo,
+        internalVoucherNo: internalVoucherNo || '',
         date: dispatchDate,
         warehouseType: 'finished_veneers',
         warehouseLabel: `إذن صرف وتحميل سيارة مبيعات (نقلة ${tripNumber})`,
@@ -16674,7 +16798,7 @@ async function submitVehicleDispatchVoucher(e, orderId) {
         sheetsCount: tIt.sheetsCount,
         unitSheetPrice: tIt.unitPrice,
         totalSaleAmount: tIt.totalItemAmount,
-        itemSummary: `صرف طلبية (${ord.orderNumber} — نقلة ${tripNumber}) للعميل ${ord.clientName} — مقاس (${formatVeneerDimensions(tIt.lengthCm, tIt.widthCm, true)}) تخانة ${tIt.thicknessMm} مم (${tIt.direction === 'sada' ? 'سدا' : 'قص'}) × ${tIt.gradeName} — المحمل: (${tIt.sheetsCount} ق) والباقي للعميل: (${tIt.remainingAfterTripSheets} ق) — سيارة رقم (${carPlateNumber}) سائق (${driverName})`,
+        itemSummary: `صرف طلبية (${ord.orderNumber} — نقلة ${tripNumber}${internalVoucherNo ? ' — إذن داخلي #' + internalVoucherNo : ''}) للعميل ${ord.clientName} — مقاس (${formatVeneerDimensions(tIt.lengthCm, tIt.widthCm, true)}) تخانة ${tIt.thicknessMm} مم (${tIt.direction === 'sada' ? 'سدا' : 'قص'}) × ${tIt.gradeName} — المحمل: (${tIt.sheetsCount} ق) والباقي للعميل: (${tIt.remainingAfterTripSheets} ق) — سيارة رقم (${carPlateNumber}) سائق (${driverName})`,
         referenceCode: carPlateNumber,
         quantitySummary: `${tIt.sheetsCount} قطعة (${formatVeneerDimensions(tIt.lengthCm, tIt.widthCm, false)}) | ${tIt.volumeM3} م³`,
         performedBy: currentUser.name,
@@ -16691,6 +16815,7 @@ async function submitVehicleDispatchVoucher(e, orderId) {
     state.palletMovements.unshift({
       id: detPmId,
       voucherNo: carVoucherNo,
+      internalVoucherNo: internalVoucherNo || '',
       date: dispatchDate,
       clientId: ord.clientId || clientObj?.id || '',
       clientCode: ord.clientCode || clientObj?.code || 'CL',
@@ -16704,7 +16829,7 @@ async function submitVehicleDispatchVoucher(e, orderId) {
       totalReceivedValue: palletsReceivedValue,
       carPlateNumber,
       driverName,
-      notes: `مع تحميل وصرف الطلبية ${ord.orderNumber} (نقلة ${tripNumber}) — سيارة رقم (${carPlateNumber || '-'})${carNotes ? ' (' + carNotes + ')' : ''}`,
+      notes: `مع تحميل وصرف الطلبية ${ord.orderNumber} (نقلة ${tripNumber}${internalVoucherNo ? ' — إذن داخلي #' + internalVoucherNo : ''}) — سيارة رقم (${carPlateNumber || '-'})${carNotes ? ' (' + carNotes + ')' : ''}`,
       createdBy: currentUser.name,
       updatedAt: now
     });
@@ -16724,6 +16849,7 @@ async function submitVehicleDispatchVoucher(e, orderId) {
   const thisCarVoucherObj = {
     tripNumber,
     voucherNo: carVoucherNo,
+    internalVoucherNo: internalVoucherNo || '',
     dispatchDate,
     carPlateNumber,
     driverName,
@@ -16950,6 +17076,10 @@ function openEditLoadedVehicleDispatchModal(orderId, tripIndex = null) {
 
           <div class="form-grid">
             <div class="form-group">
+              <label style="color:#b91c1c;font-weight:900;">🔢 رقم الإذن الداخلي (تعديل أو إفراغ للإلغاء — للشركاء)</label>
+              <input id="edit-car-internal-voucher-no" type="text" class="form-control" value="${targetCar.internalVoucherNo || ''}" placeholder="اتركه فارغاً لإلغاء الرقم..." style="font-weight:900;border-color:#b91c1c;" />
+            </div>
+            <div class="form-group">
               <label>تاريخ التحميل وإذن السيارة</label>
               <input id="edit-car-date" type="date" class="form-control" value="${targetCar.dispatchDate || ord.date || todayStr()}" required />
             </div>
@@ -16966,7 +17096,10 @@ function openEditLoadedVehicleDispatchModal(orderId, tripIndex = null) {
               <input id="edit-car-phone" class="form-control" value="${targetCar.driverPhone || ''}" />
             </div>
             <div class="form-group">
-              <label style="color:var(--accent);font-weight:800;">🪵 عدد البالتات المسلمة للعميل مع هذه السيارة</label>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;">
+                <label style="margin:0;color:var(--accent);font-weight:800;">🪵 عدد البالتات المسلمة للعميل مع هذه السيارة</label>
+                <button type="button" class="btn btn-sm btn-outline" style="padding:1px 7px;font-size:0.7rem;border-color:#0f766e;color:#0f766e;font-weight:800;" onclick="applyDefaultPalletsToEditLoadedCarModal()">🔄 حساب الافتراضي</button>
+              </div>
               <input id="edit-car-pallets-out" type="number" min="0" class="form-control" value="${Number(targetCar.palletsDeliveredCount || 0)}" required style="font-weight:800;border-color:var(--accent);" />
             </div>
             <div class="form-group">
@@ -17000,6 +17133,21 @@ function openEditLoadedVehicleDispatchModal(orderId, tripIndex = null) {
   `;
 
   recalcEditLoadedCarLive();
+}
+
+function applyDefaultPalletsToEditLoadedCarModal() {
+  let totalPlt = 0;
+  let idx = 0;
+  while (true) {
+    const inp = document.getElementById(`edit-car-loaded-${idx}`);
+    if (!inp) break;
+    const thk = Number(document.getElementById(`edit-car-thk-${idx}`)?.value || 1.5);
+    const sh = Math.max(0, Number(inp.value || 0));
+    totalPlt += calculateDefaultPalletsForCarItem(thk, sh);
+    idx++;
+  }
+  const outEl = document.getElementById('edit-car-pallets-out');
+  if (outEl) outEl.value = totalPlt;
 }
 
 function recalcEditLoadedCarLive() {
@@ -17115,6 +17263,7 @@ function submitEditLoadedVehicleDispatchModal(e, orderId, tripIndex = 0) {
   }
 
   // 2) Read new edited item details & quantities for this trip
+  const internalVoucherNo = (document.getElementById('edit-car-internal-voucher-no')?.value || '').trim();
   const dispatchDate = document.getElementById('edit-car-date')?.value || todayStr();
   const carPlateNumber = (document.getElementById('edit-car-plate')?.value || '').trim();
   const driverName = (document.getElementById('edit-car-driver')?.value || '').trim();
@@ -17256,6 +17405,7 @@ function submitEditLoadedVehicleDispatchModal(e, orderId, tripIndex = 0) {
     const pmRecord = {
       id: existingPmIdx >= 0 ? state.palletMovements[existingPmIdx].id : detPmId,
       voucherNo: carVoucherNo,
+      internalVoucherNo: internalVoucherNo || '',
       date: dispatchDate,
       clientId: ord.clientId || clientObj?.id || '',
       clientCode: ord.clientCode || clientObj?.code || 'CL',
@@ -17269,7 +17419,7 @@ function submitEditLoadedVehicleDispatchModal(e, orderId, tripIndex = 0) {
       totalReceivedValue: palletsReceivedValue,
       carPlateNumber,
       driverName,
-      notes: `مع تحميل وصرف الطلبية ${ord.orderNumber} (نقلة ${tripNumber} — معدل) — سيارة رقم (${carPlateNumber || '-'})${carNotes ? ' (' + carNotes + ')' : ''}`,
+      notes: `مع تحميل وصرف الطلبية ${ord.orderNumber} (نقلة ${tripNumber} — معدل${internalVoucherNo ? ' — إذن داخلي #' + internalVoucherNo : ''}) — سيارة رقم (${carPlateNumber || '-'})${carNotes ? ' (' + carNotes + ')' : ''}`,
       createdBy: currentUser.name,
       updatedAt: now
     };
@@ -17331,6 +17481,7 @@ function submitEditLoadedVehicleDispatchModal(e, orderId, tripIndex = 0) {
     ...oldTripObj,
     tripNumber,
     voucherNo: carVoucherNo,
+    internalVoucherNo: internalVoucherNo || '',
     dispatchDate,
     carPlateNumber,
     driverName,
@@ -24691,6 +24842,7 @@ function buildVehicleDispatchVoucherPrintHtml(ord, movFallback = null, tripIndex
         ${getPrintTopLeftLogoHtml(`
           <div style="border:2px solid #000;padding:5px 10px;border-radius:8px;background:#fff;color:#000;">
             <div><strong>رقم إذن السيارة:</strong> ${car.voucherNo || 'CAR-' + ord.orderNumber}</div>
+            ${car.internalVoucherNo ? `<div><strong>رقم الإذن الداخلي:</strong> ${car.internalVoucherNo}</div>` : ''}
             <div><strong>رقم الطلبية:</strong> ${ord.orderNumber}</div>
             <div><strong>تاريخ التحميل:</strong> ${car.dispatchDate || ord.date || todayStr()}</div>
           </div>
@@ -24812,6 +24964,7 @@ function printVehicleDispatchVoucher(orderId, movId = null, tripIndex = null) {
     sm2: Boolean(reportShowAreaM2) ? 1 : 0,
     fn: state.factoryInfo?.name || 'مصنع العاصمة للصناعات المتخصصة',
     vn: car.voucherNo || ('CAR-' + ord.orderNumber),
+    ivn: car.internalVoucherNo || '',
     on: ord.orderNumber || '',
     dt: car.dispatchDate || ord.date || todayStr(),
     cc: ord.clientCode || 'CL',
