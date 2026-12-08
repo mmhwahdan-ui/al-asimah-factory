@@ -1,21 +1,21 @@
-const CACHE_NAME = 'al-asimah-factory-v209';
+const CACHE_NAME = 'al-asimah-factory-v210';
 const META_CACHE_NAME = 'al-asimah-sw-meta-v1';
 const FIREBASE_DEFAULT_URL = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean.json';
 
 const ASSETS = [
   './',
   './index.html',
-  './print.html?v=209',
-  './styles.css?v=209',
-  './ui_customizer.js?v=209',
-  './treasury_settlements.js?v=209',
-  './bank_customs_ledger.js?v=209',
-  './pallet_deposit_vault.js?v=209',
-  './table_auto_totals.js?v=209',
-  './user_guide.js?v=209',
-  './quotations.js?v=209',
-  './master_backup_pdf.js?v=209',
-  './app.js?v=209',
+  './print.html?v=210',
+  './styles.css?v=210',
+  './ui_customizer.js?v=210',
+  './treasury_settlements.js?v=210',
+  './bank_customs_ledger.js?v=210',
+  './pallet_deposit_vault.js?v=210',
+  './table_auto_totals.js?v=210',
+  './user_guide.js?v=210',
+  './quotations.js?v=210',
+  './master_backup_pdf.js?v=210',
+  './app.js?v=210',
   './manifest.webmanifest',
   './icons/logo.svg',
   './icons/icon-192.png',
