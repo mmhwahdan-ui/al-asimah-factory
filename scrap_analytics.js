@@ -116,6 +116,37 @@ function onAdminScrapCategoryOrUnitChanged(forcePriceFill = true) {
   if (typeof recalcAdminScrapSaleTotalLive === 'function') recalcAdminScrapSaleTotalLive();
 }
 
+function onAdminCustodyScrapCategoryOrUnitChanged(forcePriceFill = true) {
+  const catKey = document.getElementById('adm-cust-scrap-cat')?.value || '';
+  const unit = document.getElementById('adm-cust-scrap-unit')?.value || 'kg';
+  const priceInp = document.getElementById('adm-cust-scrap-price');
+  const priceHint = document.getElementById('adm-cust-scrap-price-hint');
+
+  if (catKey) {
+    const pTon = getScrapCategoryDefaultPricePerTon(catKey);
+    const pKg = +(pTon / 1000).toFixed(2);
+    const defUnitPrice = unit === 'ton' ? pTon : pKg;
+    if (priceInp && (forcePriceFill || !priceInp.value)) {
+      priceInp.value = String(defUnitPrice);
+    }
+    if (priceHint) {
+      priceHint.textContent = `السعر الافتراضي: ${fmtNum(pTon, 0)} ج/طن (${fmtNum(pKg, 2)} ج/كجم) — قابل للتعديل يدوياً`;
+    }
+  } else if (priceHint) {
+    priceHint.textContent = 'اختر نوع الهالك لتنزيل السعر الافتراضي تلقائياً';
+  }
+  recalcAdminCustodyScrapTotalLive();
+}
+
+function recalcAdminCustodyScrapTotalLive() {
+  const qty = Math.max(0, Number(document.getElementById('adm-cust-scrap-qty')?.value || 0));
+  const price = Math.max(0, Number(document.getElementById('adm-cust-scrap-price')?.value || 0));
+  const amtEl = document.getElementById('adm-cust-amt');
+  if (amtEl && qty > 0 && price > 0) {
+    amtEl.value = +(qty * price).toFixed(2);
+  }
+}
+
 function openEditScrapDefaultPricesModal() {
   if (typeof isFullAdmin === 'function' && !isFullAdmin(currentUser)) {
     alert('⛔ تعديل الأسعار الافتراضية للهوالك متاح للشركاء فقط (عبد المنعم ووهدان)!');

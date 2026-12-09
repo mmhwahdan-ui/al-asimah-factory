@@ -24019,9 +24019,9 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=216', window.location.href);
+  const urlObj = new URL('./print.html?v=217', window.location.href);
   urlObj.searchParams.set('job', jobId);
-  urlObj.searchParams.set('v', '216');
+  urlObj.searchParams.set('v', '217');
   if (landscape) urlObj.searchParams.set('l', '1');
   if (extraOptions && extraOptions.orderId) {
     urlObj.searchParams.set('orderId', extraOptions.orderId);
@@ -39430,6 +39430,47 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                     <input id="adm-cust-check-no" type="text" class="form-control" style="width:155px;font-weight:900;border-color:#0f766e;" placeholder="🔢 رقم الشيك..." />
                   </div>
                 </div>
+                <div id="adm-cust-scrap-box" style="display:none;grid-column:1 / -1;background:rgba(217,119,6,0.08);border:2px solid #d97706;border-radius:10px;padding:10px 12px;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+                    <strong style="color:#b45309;font-size:0.86rem;">♻️ تفاصيل بيع الهوالك (إجباري اختيار النوع — ينزل السعر الافتراضي تلقائياً وقابل للتعديل):</strong>
+                    ${isPartnerFullControl ? `<button type="button" class="btn btn-sm btn-outline" style="padding:1px 7px;font-size:0.72rem;border-color:#d97706;color:#b45309;font-weight:900;" onclick="if(typeof openEditScrapDefaultPricesModal==='function') openEditScrapDefaultPricesModal()">⚙️ تعديل الأسعار</button>` : ''}
+                  </div>
+                  <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px;align-items:end;">
+                    <div class="form-group" style="margin:0;grid-column:span 2;">
+                      <label style="font-weight:900;color:#b45309;">🏷️ نوع الهالك المباع (قُرم / بلّر / حشو / شرائط بلّر) *</label>
+                      <select id="adm-cust-scrap-cat" class="form-control" style="font-weight:900;border:2px solid #d97706;" onchange="if(typeof onAdminCustodyScrapCategoryOrUnitChanged==='function') onAdminCustodyScrapCategoryOrUnitChanged(true)">
+                        ${typeof renderScrapCategoryOptionsHtml === 'function' ? renderScrapCategoryOptionsHtml('', true) : ''}
+                      </select>
+                    </div>
+                    <div class="form-group" style="margin:0;">
+                      <label style="font-weight:800;">⚖️ الوزن / الكمية والوحدة</label>
+                      <div style="display:flex;gap:5px;">
+                        <input id="adm-cust-scrap-qty" type="number" step="0.001" min="0" class="form-control" placeholder="مثال: 1000" oninput="if(typeof recalcAdminCustodyScrapTotalLive==='function') recalcAdminCustodyScrapTotalLive()" style="font-weight:800;flex:1;" />
+                        <select id="adm-cust-scrap-unit" class="form-control" style="width:92px;font-weight:900;" onchange="if(typeof onAdminCustodyScrapCategoryOrUnitChanged==='function') onAdminCustodyScrapCategoryOrUnitChanged(true)">
+                          <option value="kg" selected>كجم</option>
+                          <option value="ton">طن</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div class="form-group" style="margin:0;">
+                      <label style="font-weight:800;color:#0369a1;">💲 سعر الكيلو / الطن (قابل للتعديل)</label>
+                      <input id="adm-cust-scrap-price" type="number" step="0.01" min="0" class="form-control" placeholder="ينزل تلقائياً..." oninput="if(typeof recalcAdminCustodyScrapTotalLive==='function') recalcAdminCustodyScrapTotalLive()" style="font-weight:900;border-color:#0284c7;" />
+                      <small id="adm-cust-scrap-price-hint" style="display:block;font-size:0.68rem;color:#0369a1;font-weight:700;margin-top:2px;">اختر نوع الهالك لتنزيل السعر الافتراضي تلقائياً</small>
+                    </div>
+                    <div class="form-group" style="margin:0;">
+                      <label style="font-weight:800;">🚢 رسالة الجذوع</label>
+                      <select id="adm-cust-scrap-shipment" class="form-control" style="font-weight:800;border-color:#0f766e;">
+                        ${(() => {
+                          const allShps = typeof getLogicalLogShipmentsList === 'function' ? getLogicalLogShipmentsList() : [];
+                          const defShp = allShps.find(s => s.isStarted && !s.isProductionClosed) || allShps.find(s => s.isStarted) || allShps[0];
+                          return allShps.length === 0
+                            ? `<option value="">-- الرسالة الحالية --</option>`
+                            : allShps.map((s, idx) => `<option value="${s.shipmentKey}" ${defShp && defShp.shipmentKey === s.shipmentKey ? 'selected' : ''}>رسالة #${idx + 1}: ${s.supplierName}</option>`).join('');
+                        })()}
+                      </select>
+                    </div>
+                  </div>
+                </div>
                 <div class="form-group" style="margin:0;">
                   <label style="font-weight:800;color:var(--primary);">💰 المبلغ (ج.م)</label>
                   <input id="adm-cust-amt" type="number" step="0.01" min="0.01" class="form-control" placeholder="اكتب المبلغ..." required style="font-weight:900;font-size:0.95rem;" />
@@ -40928,9 +40969,14 @@ function toggleAdminCustodyBankCheckBox() {
   const methodVal = document.getElementById('adm-cust-receipt-method')?.value || 'cash';
   const methodBox = document.getElementById('adm-cust-method-box');
   const bankBox = document.getElementById('adm-cust-bank-check-box');
+  const scrapBox = document.getElementById('adm-cust-scrap-box');
+  const scrapCatSel = document.getElementById('adm-cust-scrap-cat');
   const showMethod = dirVal === 'in' && catVal === 'custody_feed';
+  const showScrap = dirVal === 'in' && catVal === 'scrap_sale';
   if (methodBox) methodBox.style.display = showMethod ? 'block' : 'none';
   if (bankBox) bankBox.style.display = (showMethod && methodVal === 'bank_check') ? 'block' : 'none';
+  if (scrapBox) scrapBox.style.display = showScrap ? 'block' : 'none';
+  if (scrapCatSel) scrapCatSel.required = showScrap;
 }
 
 function toggleAdminCustodyCategoryOptions() {
@@ -40978,6 +41024,39 @@ function submitAdminCustodyTransactionForm(e) {
     state.treasuryBalances.bankAccount = +Math.max(0, Number(state.treasuryBalances.bankAccount || 0) - amount).toFixed(2);
   }
 
+  const isScrapSaleIn = direction === 'in' && categoryKey === 'scrap_sale';
+  let scrapCategoryKey = '';
+  let scrapCategoryLabel = '';
+  let weightUnit = 'kg';
+  let quantityKg = 0;
+  let quantityTon = 0;
+  let unitPrice = 0;
+  let unitLabel = '';
+  let shipmentKey = '';
+  let shipmentLabel = '';
+  if (isScrapSaleIn) {
+    scrapCategoryKey = (document.getElementById('adm-cust-scrap-cat')?.value || '').trim();
+    if (!scrapCategoryKey) {
+      alert('⚠️ يرجى اختيار نوع الهالك المباع أولاً (هوالك قُرم / هوالك بلّر / هوالك حشو / هوالك شرائط بلّر).');
+      return;
+    }
+    if (typeof getScrapCategoryMeta === 'function') {
+      const scMeta = getScrapCategoryMeta(scrapCategoryKey);
+      scrapCategoryLabel = `${scMeta.icon} ${scMeta.label}`;
+    }
+    const rawQty = Math.max(0, Number(document.getElementById('adm-cust-scrap-qty')?.value || 0));
+    weightUnit = document.getElementById('adm-cust-scrap-unit')?.value || 'kg';
+    quantityKg = weightUnit === 'kg' ? +rawQty.toFixed(2) : +(rawQty * 1000).toFixed(2);
+    quantityTon = weightUnit === 'ton' ? +rawQty.toFixed(3) : +(rawQty / 1000).toFixed(3);
+    unitPrice = Math.max(0, Number(document.getElementById('adm-cust-scrap-price')?.value || 0));
+    unitLabel = weightUnit === 'kg' ? 'كجم' : 'طن';
+    shipmentKey = (document.getElementById('adm-cust-scrap-shipment')?.value || '').trim();
+    const matchedShp = shipmentKey && typeof getLogicalLogShipmentsList === 'function'
+      ? getLogicalLogShipmentsList().find(s => s.shipmentKey === shipmentKey)
+      : null;
+    shipmentLabel = matchedShp ? `${matchedShp.supplierName} (${matchedShp.containersCount} حاوية)` : '';
+  }
+
   state.adminCustodyTransactions = state.adminCustodyTransactions || [];
   state.adminCustodyTransactions.unshift({
     id: uid('admcust'),
@@ -40985,6 +41064,17 @@ function submitAdminCustodyTransactionForm(e) {
     direction,
     categoryKey,
     categoryLabel,
+    ...(isScrapSaleIn ? {
+      scrapCategoryKey,
+      scrapCategoryLabel,
+      weightUnit,
+      quantityKg,
+      quantityTon,
+      unitPrice,
+      unitLabel,
+      shipmentKey,
+      shipmentLabel
+    } : {}),
     amount: +amount.toFixed(2),
     notes,
     receiptMethod: isBankCheckCustody ? 'bank_check' : 'cash',
@@ -41001,7 +41091,10 @@ function submitAdminCustodyTransactionForm(e) {
   const bankLogExtra = isBankCheckCustody
     ? ` [شيك رقم ${checkNumber || '—'} من ${bankAccObj ? `${bankAccObj.bankName} — حساب ${bankAccObj.accountNumber}` : 'البنك'}]`
     : '';
-  saveState(`💼 ${direction === 'in' ? 'إضافة وارد لعهدة المدير الإداري' : 'صرف من عهدة المدير الإداري'}: (${categoryLabel}) بمبلغ ${fmtMoney(amount)}${bankLogExtra}${notes ? ' — ' + notes : ''}`);
+  const scrapLogExtra = isScrapSaleIn && scrapCategoryLabel
+    ? ` [${scrapCategoryLabel}${quantityKg > 0 ? ` — ${fmtNum(quantityKg, 0)} كجم` : ''}]`
+    : '';
+  saveState(`💼 ${direction === 'in' ? 'إضافة وارد لعهدة المدير الإداري' : 'صرف من عهدة المدير الإداري'}: (${categoryLabel})${scrapLogExtra} بمبلغ ${fmtMoney(amount)}${bankLogExtra}${notes ? ' — ' + notes : ''}`);
   openAdminCustodyAndTimesheetWindowModal('custody', date.slice(0, 7));
 }
 
