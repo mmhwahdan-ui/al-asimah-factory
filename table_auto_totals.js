@@ -51,9 +51,14 @@
       if (/^(#|م|م\.|التسلسل|الكود|كود|رقم|الرقم)$/.test(h)) return 'skip';
       if (/(^رقم\s|تاريخ|التاريخ|الوقت|الساعة|موعد|صلاحية|هاتف|تليفون|موبايل|كود|الكود)/.test(h)) return 'skip';
       if (/((?:^|\s)سعر(?:\s|$)|السعر|قيمة\s+(البالتة|الطبلية|الوحدة|المتر|القطعة|الفرخ)|تخانة|التخانة|مقاس|المقاس|عرض|طول|نسبة|%|متوسط|الحد\s+الأدنى)/.test(h)) return 'skip';
-      if (/(الاسم|(?:^|\s)اسم(?:\s|$)|العميل|المورد|المصنع|الموظف|العامل|السائق|السيارة|اللوحة|الصنف|النوع|الحالة|البيان|وصف|الوصف|ملاحظ|بواسطة|المستخدم|الدور|إجراء|إجراءات|تعديل|حذف|طباعة|تحكم|طريقة|الخزنة|الجهة|الفرع|المدينة|عنوان|البند|الفئة|القسم|الشهر|الوردية|المخزن|الموقع)/.test(h)) {
+      if (/(الاسم|(?:^|\s)اسم(?:\s|$)|العميل|المورد|المصنع|الموظف|العامل|السائق|السيارة|اللوحة|الصنف|النوع|الحالة|البيان|وصف|الوصف|التفاصيل|تفاصيل|سجل\s*(التنفيذ|النشاط|المراجعة|الأحداث)|الحدث|الرسالة|الوظيفة|الصلاحية|ملاحظ|بواسطة|المستخدم|الدور|إجراء|الإجراء|إجراءات|تعديل|حذف|طباعة|تحكم|طريقة|الخزنة|الجهة|الفرع|المدينة|عنوان|البند|الفئة|القسم|الشهر|الوردية|المخزن|الموقع)/.test(h)) {
         return 'skip';
       }
+    }
+
+    // 3b. Mixed "القيمة / الكمية" columns -> auto-detect real unit from cells (NEVER force ج.م on قطعة!)
+    if (/(القيمة|قيمة)/.test(h) && /(الكمية|كمية|عدد|العدد)/.test(h)) {
+      return 'auto';
     }
 
     // 4. Money headers
@@ -62,7 +67,7 @@
     }
 
     // 5. Quantity / count / area / weight headers
-    if (/(عدد|العدد|كمية|الكمية|قطعة|قطع|فرخ|أفرخ|بالتة|بالتات|طبلية|طبالي|مسلم|مستلم|مرتجع|طرفه|المساحة|م²|متر|وزن|الوزن|كجم|طن|لتر|جالون|طلبية|طلبيات|أيام|ساعات|حضور|غياب|تأخير|إجمالي|اجمالي|رصيد\s*(المخزن|الصنف|الحالي)|المتوفر|المتاح)/.test(h)) {
+    if (/(عدد|العدد|كمية|الكمية|قطعة|قطع|فرخ|أفرخ|بالتة|بالتات|طبلية|طبالي|مسلم|مستلم|مرتجع|طرفه|المساحة|م²|م³|متر|وزن|الوزن|كجم|طن|لتر|جالون|طلبية|طلبيات|أيام|ساعات|حضور|غياب|تأخير|إجمالي|اجمالي|رصيد\s*(المخزن|الصنف|الحالي)|المتوفر|المتاح)/.test(h)) {
       return 'qty';
     }
 
@@ -73,12 +78,15 @@
     const s = String(text || '');
     if (/(ج\.م|جنيه|EGP)/.test(s)) return 'ج.م';
     if (/(\$|دولار|USD)/.test(s)) return '$';
+    if (/(€|يورو|EUR)/.test(s)) return '€';
     if (/(طبلية|طبالي)/.test(s)) return 'طبلية';
     if (/(بالتة|بالتات)/.test(s)) return 'بالتة';
-    if (/(م²|م2)/.test(s)) return 'م²';
-    if (/(متر|(?:^|\s)م(?:\s|$))/.test(s) && !/ج\.م/.test(s)) return 'متر';
     if (/(قطعة|قطع|(?:^|\s)ق(?:\s|$))/.test(s)) return 'قطعة';
     if (/(فرخ|أفرخ)/.test(s)) return 'فرخ';
+    if (/(جذع|جذوع)/.test(s)) return 'جذع';
+    if (/(م³|م3)/.test(s)) return 'م³';
+    if (/(م²|م2)/.test(s)) return 'م²';
+    if (/(متر|(?:^|\s)م(?:\s|$))/.test(s) && !/ج\.م/.test(s)) return 'متر';
     if (/(كجم|كيلو)/.test(s)) return 'كجم';
     if (/((?:^|\s)طن(?:\s|$))/.test(s)) return 'طن';
     if (/(لتر)/.test(s)) return 'لتر';
@@ -96,6 +104,12 @@
     // Look at the first non-empty line only so sub-notes/dates don't corrupt the primary metric
     const firstLine = cleaned.split(/\r?\n/).map(s => s.trim()).find(Boolean) || '';
     if (!firstLine) return null;
+
+    // Reject long narrative log sentences on 'auto' columns so prose audit logs NEVER produce nonsense sums!
+    if (colKind === 'auto') {
+      const arabicWords = firstLine.match(/[\u0621-\u064A]{2,}/g) || [];
+      if (firstLine.length > 42 || arabicWords.length > 4) return null;
+    }
 
     // Reject dates (YYYY-MM-DD, DD/MM/YYYY) or voucher codes (CL-101, ORD-2026-101, PDEP-123)
     if (/^\d{4}[-/]\d{1,2}[-/]\d{1,2}$/.test(firstLine) || /^\d{1,2}[-/]\d{1,2}[-/]\d{2,4}$/.test(firstLine)) return null;
@@ -135,7 +149,8 @@
       }
     }
 
-    const isMoney = unit === 'ج.م' || unit === '$' || colKind === 'money';
+    const explicitNonMoneyUnit = Boolean(unit && unit !== 'ج.م' && unit !== '$' && unit !== '€');
+    const isMoney = !explicitNonMoneyUnit && (unit === 'ج.م' || unit === '$' || unit === '€' || colKind === 'money');
     return { value: signed, isMoney, unit: isMoney ? (unit || 'ج.م') : unit };
   }
 

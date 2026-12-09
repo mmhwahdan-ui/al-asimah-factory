@@ -21849,14 +21849,19 @@ function normalizeDomForHtml2CanvasArabic(rootEl) {
     rootEl.querySelectorAll('table').forEach(tbl => {
       tbl.style.borderCollapse = 'collapse';
     });
-    // CRITICAL FOR HTML2CANVAS ARABIC: Never use overflow-wrap:break-word or word-break:break-all/break-word or letter-spacing,
-    // because html2canvas switches from whole-word rendering to per-character glyph splitting when break-word is active!
+    // CRITICAL FOR HTML2CANVAS ARABIC (v214):
+    // Google Variable Font 'Cairo' causes Chrome Canvas 2D to double-bold & widen glyphs by ~25% vs DOM rects,
+    // making Arabic words overlap ("مصنعالعاصمة") and clipping digits ("500" -> "00").
+    // Forcing non-variable system Arabic font (Tahoma/Arial) + disabling ligatures guarantees 1:1 DOM-to-Canvas width!
     rootEl.querySelectorAll('*').forEach(el => {
       el.style.boxSizing = 'border-box';
+      el.style.fontFamily = "Tahoma, Arial, 'Segoe UI', sans-serif";
+      el.style.fontVariantLigatures = 'none';
+      el.style.fontFeatureSettings = 'normal';
       el.style.overflowWrap = 'normal';
       el.style.wordWrap = 'normal';
       el.style.wordBreak = 'normal';
-      el.style.letterSpacing = 'normal';
+      el.style.letterSpacing = '0px';
       el.style.wordSpacing = 'normal';
     });
 
@@ -21895,28 +21900,25 @@ function normalizeDomForHtml2CanvasArabic(rootEl) {
         .replace(/([A-Za-z0-9\u0660-\u0669])\s+:\s+([A-Za-z0-9\u0660-\u0669])/g, '$1 — $2')
         .replace(/\s{2,}/g, ' ');
 
-      // If this text node is already a single non-LTR Arabic word with no spaces, keep it as-is
       if (!/\s/.test(txt) && !isPureLtrTokenRegex.test(txt)) {
         tNode.nodeValue = txt;
         continue;
       }
 
-      // CRITICAL HTML2CANVAS RTL FIX (v213):
-      // Adjacent bare TextNodes collapse back into one string when html2canvas clones the DOM, causing
-      // html2canvas's RTL LineBreaker to draw Arabic words on top of each other ("صرفلمصروفات").
-      // Wrapping EVERY word in its own isolated inline-block <span> with explicit physical margin (0 2px)
-      // guarantees crisp, non-overlapping Arabic word spacing in direct print, WhatsApp images, and PDFs!
+      // v214: Wrap each token in an isolated inline-block <span> using Tahoma + insert real space between spans
+      // so both html2canvas AND innerText (WhatsApp summary) keep crisp, non-overlapping spacing!
       const parts = txt.trim().split(/\s+/).filter(Boolean);
       const frag = document.createDocumentFragment();
       for (let pi = 0; pi < parts.length; pi++) {
+        if (pi > 0) frag.appendChild(document.createTextNode(' '));
         const part = parts[pi];
         const span = document.createElement('span');
         span.setAttribute('data-bidi-fixed', '1');
         if (isPureLtrTokenRegex.test(part)) {
           span.setAttribute('dir', 'ltr');
-          span.style.cssText = 'display:inline-block;direction:ltr;unicode-bidi:isolate;white-space:nowrap;margin:0 2.5px;';
+          span.style.cssText = "display:inline-block;direction:ltr;unicode-bidi:isolate;white-space:nowrap;margin:0 2px;padding:0 1.5px;font-family:Tahoma,Arial,'Segoe UI',sans-serif;";
         } else {
-          span.style.cssText = 'display:inline-block;white-space:nowrap;margin:0 2.2px;';
+          span.style.cssText = "display:inline-block;white-space:nowrap;margin:0 1.5px;padding:0 1px;font-family:Tahoma,Arial,'Segoe UI',sans-serif;";
         }
         span.textContent = part;
         frag.appendChild(span);
@@ -22562,6 +22564,17 @@ async function captureReportElementToCenteredCanvas(contentEl, isLandscape = fal
     el.style.boxSizing = 'border-box';
   });
 
+  const stageFontStyle = document.createElement('style');
+  stageFontStyle.textContent = `
+    #__asimah_img_capture_stage__, #__asimah_img_capture_stage__ * {
+      font-family: Tahoma, Arial, 'Segoe UI', sans-serif !important;
+      font-variant-ligatures: none !important;
+      font-feature-settings: normal !important;
+      letter-spacing: 0px !important;
+      word-spacing: normal !important;
+    }
+  `;
+  stageOuter.appendChild(stageFontStyle);
   stageOuter.appendChild(cloneEl);
 
   let rawCanvas = null;
@@ -22636,6 +22649,9 @@ async function captureReportElementToCenteredCanvas(contentEl, isLandscape = fal
             clonedDoc.body.setAttribute('dir', 'ltr');
             clonedDoc.body.style.cssText += `;direction:ltr !important;margin:0 !important;padding:0 !important;width:${stageW}px !important;overflow:visible !important;background:#ffffff !important;`;
           }
+          const fixSt = clonedDoc.createElement('style');
+          fixSt.textContent = `*, *::before, *::after { font-family: Tahoma, Arial, 'Segoe UI', sans-serif !important; font-variant-ligatures: none !important; font-feature-settings: normal !important; letter-spacing: 0px !important; }`;
+          if (clonedDoc.head) clonedDoc.head.appendChild(fixSt);
         } catch (_) {}
       }
     };
@@ -22678,25 +22694,21 @@ async function captureReportElementToCenteredCanvas(contentEl, isLandscape = fal
 }
 
 async function ensureJsPdfLoadedGlobal() {
-  if ((window.jspdf && typeof window.jspdf.jsPDF === 'function') || typeof window.jsPDF === 'function') {
-    return (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
-  }
-  return new Promise((resolve) => {
-    const existing = document.querySelector('script[src*="jspdf.umd.min.js"]');
-    if (existing) {
-      existing.addEventListener('load', () => resolve((window.jspdf && window.jspdf.jsPDF) || window.jsPDF || null), { once: true });
-      existing.addEventListener('error', () => resolve(null), { once: true });
-      setTimeout(() => resolve((window.jspdf && window.jspdf.jsPDF) || window.jsPDF || null), 4000);
-      return;
-    }
+  const getCtor = () => (window.jspdf && typeof window.jspdf.jsPDF === 'function' ? window.jspdf.jsPDF : (typeof window.jsPDF === 'function' ? window.jsPDF : null));
+  if (getCtor()) return getCtor();
+  const loadScript = (src) => new Promise((resolve) => {
     const s = document.createElement('script');
-    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+    s.src = src;
     s.async = true;
-    s.onload = () => resolve((window.jspdf && window.jspdf.jsPDF) || window.jsPDF || null);
+    const done = () => resolve(getCtor());
+    s.onload = done;
     s.onerror = () => resolve(null);
     document.head.appendChild(s);
-    setTimeout(() => resolve((window.jspdf && window.jspdf.jsPDF) || window.jsPDF || null), 6000);
+    setTimeout(done, 5000);
   });
+  let ctor = await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+  if (!ctor) ctor = await loadScript('https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js');
+  return ctor || getCtor();
 }
 
 async function buildCenteredJsPdfFromElement(contentEl, isLandscape = false, safeName = 'Report.pdf') {
@@ -22729,7 +22741,7 @@ async function buildCenteredJsPdfFromElement(contentEl, isLandscape = false, saf
 
   const pageW = isLandscape ? 297 : 210;
   const pageH = isLandscape ? 210 : 297;
-  const marginMm = 4.5;
+  const marginMm = 6;
   const availW = pageW - marginMm * 2;
   const availH = pageH - marginMm * 2;
   const imgW = centeredCanvas.width;
@@ -22745,8 +22757,8 @@ async function buildCenteredJsPdfFromElement(contentEl, isLandscape = false, saf
       drawW = drawH * imgRatio;
     }
     const offsetX = +((pageW - drawW) / 2).toFixed(2);
-    const offsetY = marginMm;
-    const imgDataUrl = centeredCanvas.toDataURL('image/jpeg', 0.92);
+    const offsetY = drawH < availH * 0.92 ? +((pageH - drawH) / 2).toFixed(2) : marginMm;
+    const imgDataUrl = centeredCanvas.toDataURL('image/jpeg', 0.94);
     pdfObj.addImage(imgDataUrl, 'JPEG', offsetX, offsetY, drawW, drawH, undefined, 'FAST');
   } else {
     for (let pageIdx = 0; pageIdx < pageRanges.length; pageIdx++) {
@@ -22899,10 +22911,19 @@ async function generateCurrentReportImageBlob() {
   });
 }
 
-async function downloadInPageImageFile() {
-  const res = await generateCurrentReportImageBlob();
-  if (res && res.blob) {
-    triggerBlobDownload(res.blob, res.safeName);
+async function downloadInPageImageFile(btnEl = null) {
+  const oldHtml = btnEl ? btnEl.innerHTML : '';
+  if (btnEl) { btnEl.disabled = true; btnEl.innerHTML = '⏳ جاري تجهيز الصورة...'; }
+  try {
+    const res = await generateCurrentReportImageBlob();
+    if (res && res.blob) {
+      triggerBlobDownload(res.blob, res.safeName);
+      if (typeof showToast === 'function') showToast(`✅ تم تحميل صورة التقرير (${res.safeName}) بنجاح!`, 'success');
+    } else if (typeof showToast === 'function') {
+      showToast('⚠️ تعذر تجهيز الصورة — تأكد من الاتصال وحاول مرة أخرى.', 'warning');
+    }
+  } finally {
+    if (btnEl) { btnEl.disabled = false; btnEl.innerHTML = oldHtml; }
   }
 }
 
@@ -23080,13 +23101,26 @@ async function shareGeneratedImageFileDirectly(recipientName = '') {
   const statusEl = document.getElementById('wa-pdf-status-box');
   const msgText = buildWhatsAppReportMessageText(recipientName, 'image');
 
-  // Fast synchronous path if image is already cached (preserves mobile user gesture activation!)
+  // Fast synchronous path if image is already cached (preserves mobile user gesture & avoids desktop popup-blocking!)
   if (_cachedGeneratedImageFile && _cachedGeneratedImageForDocTitle === _lastPrintDocumentTitle) {
-    const fastShare = await tryNativeShareFile(_cachedGeneratedImageFile, _cachedGeneratedImageSafeName, msgText);
-    if (fastShare.aborted) return;
-    if (fastShare.shared) {
+    const canNative = Boolean(typeof navigator !== 'undefined' && navigator.share && navigator.canShare && navigator.canShare({ files: [_cachedGeneratedImageFile] }));
+    if (canNative) {
+      const fastShare = await tryNativeShareFile(_cachedGeneratedImageFile, _cachedGeneratedImageSafeName, msgText);
+      if (fastShare.aborted) return;
+      if (fastShare.shared) {
+        if (statusEl) {
+          statusEl.innerHTML = `✅ تم إرفاق ومشاركة التقرير كـ <strong>صورة عالية الدقة (${_cachedGeneratedImageSafeName})</strong> مباشرة عبر تطبيق الواتساب بنجاح!`;
+        }
+        return;
+      }
+    } else if (_cachedGeneratedImageBlob) {
+      triggerBlobDownload(_cachedGeneratedImageBlob, _cachedGeneratedImageSafeName);
+      window.open(`https://wa.me/?text=${encodeURIComponent(msgText)}`, '_blank');
+      const copied = await tryCopyImageBlobToClipboard(_cachedGeneratedImageBlob);
       if (statusEl) {
-        statusEl.innerHTML = `✅ تم إرفاق ومشاركة التقرير كـ <strong>صورة عالية الدقة (${_cachedGeneratedImageSafeName})</strong> مباشرة عبر تطبيق الواتساب بنجاح!`;
+        statusEl.innerHTML = copied
+          ? `✅ تم <strong>نسخ صورة التقرير للحافظة تلقائياً</strong> وتحميلها (<strong>${_cachedGeneratedImageSafeName}</strong>) — داخل محادثة الواتساب المفتوحة اضغط فقط <strong>(Ctrl + V / لصق)</strong> لإرسال الصورة فوراً!`
+          : `✅ تم تحميل صورة التقرير (<strong>${_cachedGeneratedImageSafeName}</strong>) على جهازك وفتح الواتساب — قم بإرفاق الصورة في المحادثة.`;
       }
       return;
     }
@@ -23126,13 +23160,29 @@ async function sendImageToWhatsAppNumber(rawPhone = '', recipientName = '') {
   const statusEl = document.getElementById('wa-pdf-status-box');
   const msgText = buildWhatsAppReportMessageText(recipientName, 'image');
 
-  // Fast synchronous path if image is already cached (preserves mobile user gesture activation!)
+  // Fast synchronous path if image is already cached (preserves mobile user gesture & avoids desktop popup-blocking!)
   if (_cachedGeneratedImageFile && _cachedGeneratedImageForDocTitle === _lastPrintDocumentTitle) {
-    const fastShare = await tryNativeShareFile(_cachedGeneratedImageFile, _cachedGeneratedImageSafeName, msgText);
-    if (fastShare.aborted) return;
-    if (fastShare.shared) {
+    const canNative = Boolean(typeof navigator !== 'undefined' && navigator.share && navigator.canShare && navigator.canShare({ files: [_cachedGeneratedImageFile] }));
+    if (canNative) {
+      const fastShare = await tryNativeShareFile(_cachedGeneratedImageFile, _cachedGeneratedImageSafeName, msgText);
+      if (fastShare.aborted) return;
+      if (fastShare.shared) {
+        if (statusEl) {
+          statusEl.innerHTML = `✅ تم إرفاق صورة التقرير (<strong>${_cachedGeneratedImageSafeName}</strong>) مباشرة في الواتساب ${recipientName ? 'لإرسالها إلى <strong>' + recipientName + '</strong>' : ''} بدون أي تداخل!`;
+        }
+        return;
+      }
+    } else if (_cachedGeneratedImageBlob) {
+      triggerBlobDownload(_cachedGeneratedImageBlob, _cachedGeneratedImageSafeName);
+      const waUrlFast = formattedPhone
+        ? `https://wa.me/${formattedPhone}?text=${encodeURIComponent(msgText)}`
+        : `https://wa.me/?text=${encodeURIComponent(msgText)}`;
+      window.open(waUrlFast, '_blank');
+      const copied = await tryCopyImageBlobToClipboard(_cachedGeneratedImageBlob);
       if (statusEl) {
-        statusEl.innerHTML = `✅ تم إرفاق صورة التقرير (<strong>${_cachedGeneratedImageSafeName}</strong>) مباشرة في الواتساب ${recipientName ? 'لإرسالها إلى <strong>' + recipientName + '</strong>' : ''} بدون أي تداخل!`;
+        statusEl.innerHTML = copied
+          ? `✅ تم <strong>نسخ صورة التقرير للحافظة تلقائياً</strong> وتحميلها (<strong>${_cachedGeneratedImageSafeName}</strong>) وفتح محادثة الواتساب ${recipientName ? 'مع <strong>' + recipientName + '</strong>' : ''} — اضغط فقط <strong>(Ctrl + V / لصق)</strong> لإرسال الصورة فوراً!`
+          : `✅ تم تحميل صورة التقرير (<strong>${_cachedGeneratedImageSafeName}</strong>) وفتح محادثة الواتساب ${recipientName ? 'مع <strong>' + recipientName + '</strong>' : ''}.`;
       }
       return;
     }
@@ -23234,11 +23284,21 @@ async function shareGeneratedPdfFileDirectly(recipientName = '') {
   const msgText = buildWhatsAppReportMessageText(recipientName, 'pdf');
 
   if (_cachedGeneratedPdfFile && _cachedGeneratedForDocTitle === _lastPrintDocumentTitle) {
-    const fastShare = await tryNativeShareFile(_cachedGeneratedPdfFile, _cachedGeneratedPdfSafeName, msgText);
-    if (fastShare.aborted) return;
-    if (fastShare.shared) {
+    const canNative = Boolean(typeof navigator !== 'undefined' && navigator.share && navigator.canShare && navigator.canShare({ files: [_cachedGeneratedPdfFile] }));
+    if (canNative) {
+      const fastShare = await tryNativeShareFile(_cachedGeneratedPdfFile, _cachedGeneratedPdfSafeName, msgText);
+      if (fastShare.aborted) return;
+      if (fastShare.shared) {
+        if (statusEl) {
+          statusEl.innerHTML = `✅ تم إرفاق ومشاركة ملف الـ PDF (<strong>${_cachedGeneratedPdfSafeName}</strong>) مباشرة عبر تطبيق الواتساب بنجاح!`;
+        }
+        return;
+      }
+    } else if (_cachedGeneratedPdfBlob) {
+      triggerBlobDownload(_cachedGeneratedPdfBlob, _cachedGeneratedPdfSafeName);
+      window.open(`https://wa.me/?text=${encodeURIComponent(msgText)}`, '_blank');
       if (statusEl) {
-        statusEl.innerHTML = `✅ تم إرفاق ومشاركة ملف الـ PDF (<strong>${_cachedGeneratedPdfSafeName}</strong>) مباشرة عبر تطبيق الواتساب بنجاح!`;
+        statusEl.innerHTML = `✅ تم تحميل ملف الـ PDF (<strong>${_cachedGeneratedPdfSafeName}</strong>) وفتح الواتساب — قم بإرفاق الملف المحمل داخل المحادثة.`;
       }
       return;
     }
@@ -23274,11 +23334,24 @@ async function sendPdfToWhatsAppNumber(rawPhone = '', recipientName = '') {
   const msgText = buildWhatsAppReportMessageText(recipientName, 'pdf');
 
   if (_cachedGeneratedPdfFile && _cachedGeneratedForDocTitle === _lastPrintDocumentTitle) {
-    const fastShare = await tryNativeShareFile(_cachedGeneratedPdfFile, _cachedGeneratedPdfSafeName, msgText);
-    if (fastShare.aborted) return;
-    if (fastShare.shared) {
+    const canNative = Boolean(typeof navigator !== 'undefined' && navigator.share && navigator.canShare && navigator.canShare({ files: [_cachedGeneratedPdfFile] }));
+    if (canNative) {
+      const fastShare = await tryNativeShareFile(_cachedGeneratedPdfFile, _cachedGeneratedPdfSafeName, msgText);
+      if (fastShare.aborted) return;
+      if (fastShare.shared) {
+        if (statusEl) {
+          statusEl.innerHTML = `✅ تم إرفاق ملف الـ PDF (<strong>${_cachedGeneratedPdfSafeName}</strong>) مباشرة في الواتساب ${recipientName ? 'لإرساله إلى <strong>' + recipientName + '</strong>' : ''} بدون أي روابط!`;
+        }
+        return;
+      }
+    } else if (_cachedGeneratedPdfBlob) {
+      triggerBlobDownload(_cachedGeneratedPdfBlob, _cachedGeneratedPdfSafeName);
+      const waUrlFast = formattedPhone
+        ? `https://wa.me/${formattedPhone}?text=${encodeURIComponent(msgText)}`
+        : `https://wa.me/?text=${encodeURIComponent(msgText)}`;
+      window.open(waUrlFast, '_blank');
       if (statusEl) {
-        statusEl.innerHTML = `✅ تم إرفاق ملف الـ PDF (<strong>${_cachedGeneratedPdfSafeName}</strong>) مباشرة في الواتساب ${recipientName ? 'لإرساله إلى <strong>' + recipientName + '</strong>' : ''} بدون أي روابط!`;
+        statusEl.innerHTML = `✅ تم تحميل ملف الـ PDF (<strong>${_cachedGeneratedPdfSafeName}</strong>) وفتح محادثة الواتساب ${recipientName ? 'مع <strong>' + recipientName + '</strong>' : ''} — يمكنك سحب وإرفاق الملف المحمل مباشرة في المحادثة.`;
       }
       return;
     }
@@ -23408,10 +23481,10 @@ function openWhatsAppPdfShareModal(presetPhone = '', presetRecipientName = '', d
             <button type="button" onclick="copyCurrentReportImageToClipboard()" style="background:#0f766e;color:#fff;border:none;padding:5px 11px;border-radius:6px;font-weight:800;font-size:0.76rem;cursor:pointer;font-family:'Cairo',sans-serif;">
               📋 نسخ الصورة للحافظة (لصق مباشر Ctrl+V في واتساب)
             </button>
-            <button type="button" onclick="downloadInPageImageFile()" style="background:#0284c7;color:#fff;border:none;padding:5px 11px;border-radius:6px;font-weight:800;font-size:0.76rem;cursor:pointer;font-family:'Cairo',sans-serif;">
+            <button type="button" onclick="downloadInPageImageFile(this)" style="background:#0284c7;color:#fff;border:none;padding:5px 11px;border-radius:6px;font-weight:800;font-size:0.76rem;cursor:pointer;font-family:'Cairo',sans-serif;">
               📥 تحميل الصورة (PNG)
             </button>
-            <button type="button" onclick="downloadInPagePdfFile()" style="background:#7c3aed;color:#fff;border:none;padding:5px 11px;border-radius:6px;font-weight:800;font-size:0.76rem;cursor:pointer;font-family:'Cairo',sans-serif;">
+            <button type="button" onclick="downloadInPagePdfFile(this)" style="background:#7c3aed;color:#fff;border:none;padding:5px 11px;border-radius:6px;font-weight:800;font-size:0.76rem;cursor:pointer;font-family:'Cairo',sans-serif;">
               📥 تحميل ملف PDF
             </button>
           </div>
@@ -23596,7 +23669,7 @@ function sliceCanvasToRasterPrintPageUrls(centeredCanvas, contentEl, isLandscape
   if (!centeredCanvas || !centeredCanvas.width || !centeredCanvas.height) return [];
   const pageW = isLandscape ? 297 : 210;
   const pageH = isLandscape ? 210 : 297;
-  const marginMm = 4;
+  const marginMm = 6;
   const availW = pageW - marginMm * 2;
   const availH = pageH - marginMm * 2;
   const imgW = centeredCanvas.width;
@@ -23694,11 +23767,12 @@ async function triggerCleanDirectPrint(btnEl = null) {
       dynPageStyle.id = 'al-asimah-dynamic-page-style';
       document.head.appendChild(dynPageStyle);
     }
-    // Lock exact printable A4 physical width (200mm portrait / 287mm landscape) so Chrome NEVER auto-shrinks 2x HiDPI bitmaps to 50%!
-    const sheetWmm = isLand ? 287 : 200;
+    // v214: Center print pages cleanly inside A4 safe margins (6mm) so physical printers (RICOH, HP, Canon...) & Save as PDF always center perfectly!
+    const sheetWmm = isLand ? 285 : 198;
+    const sheetHmm = isLand ? 198 : 285;
     dynPageStyle.textContent = isLand
-      ? `@page { size: landscape; margin: 4mm; } @media print { html, body.raster-print-active, #al-asimah-raster-print-sheet { width: ${sheetWmm}mm !important; max-width: ${sheetWmm}mm !important; min-width: 0 !important; margin: 0 !important; padding: 0 !important; zoom: 1 !important; } }`
-      : `@page { margin: 4mm; } @media print { html, body.raster-print-active, #al-asimah-raster-print-sheet { width: ${sheetWmm}mm !important; max-width: ${sheetWmm}mm !important; min-width: 0 !important; margin: 0 !important; padding: 0 !important; zoom: 1 !important; } }`;
+      ? `@page { size: A4 landscape; margin: 6mm; } @media print { html, body.raster-print-active, #al-asimah-raster-print-sheet { width: 100% !important; max-width: ${sheetWmm}mm !important; min-width: 0 !important; margin: 0 auto !important; padding: 0 !important; zoom: 1 !important; } }`
+      : `@page { size: A4 portrait; margin: 6mm; } @media print { html, body.raster-print-active, #al-asimah-raster-print-sheet { width: 100% !important; max-width: ${sheetWmm}mm !important; min-width: 0 !important; margin: 0 auto !important; padding: 0 !important; zoom: 1 !important; } }`;
 
     const contentEl = document.getElementById('print-document-content');
     let pageEntries = [];
@@ -23714,13 +23788,14 @@ async function triggerCleanDirectPrint(btnEl = null) {
     }
 
     if (pageEntries.length > 0) {
+      const isSinglePage = pageEntries.length === 1;
       const sheet = document.createElement('div');
       sheet.id = 'al-asimah-raster-print-sheet';
       sheet.setAttribute('dir', 'ltr');
-      sheet.style.cssText = `width:${sheetWmm}mm;max-width:${sheetWmm}mm;margin:0;padding:0;background:#ffffff;direction:ltr;`;
+      sheet.style.cssText = `width:100%;max-width:${sheetWmm}mm;margin:0 auto;padding:0;background:#ffffff;direction:ltr;text-align:center;`;
       sheet.innerHTML = pageEntries.map((pg, idx) => `
-        <div class="raster-print-page" style="display:block;width:${sheetWmm}mm;max-width:${sheetWmm}mm;margin:0 auto;padding:0;text-align:center;background:#ffffff;${idx < pageEntries.length - 1 ? 'page-break-after:always;break-after:page;' : 'page-break-after:auto;break-after:auto;'}">
-          <img src="${pg.src}" alt="Page ${idx + 1}" style="display:block !important;width:${pg.drawW}mm !important;height:${pg.drawH}mm !important;max-width:${sheetWmm}mm !important;margin:0 auto !important;" />
+        <div class="raster-print-page" style="display:flex;justify-content:center;align-items:${isSinglePage ? 'center' : 'flex-start'};width:100%;${isSinglePage ? `min-height:${sheetHmm - 4}mm;` : ''}margin:0 auto;padding:0;text-align:center;background:#ffffff;box-sizing:border-box;${idx < pageEntries.length - 1 ? 'page-break-after:always;break-after:page;' : 'page-break-after:auto;break-after:auto;'}">
+          <img src="${pg.src}" alt="Page ${idx + 1}" style="display:block !important;width:${pg.drawW}mm !important;height:${pg.drawH}mm !important;max-width:100% !important;max-height:${sheetHmm}mm !important;object-fit:contain !important;margin:0 auto !important;" />
         </div>
       `).join('');
       document.body.appendChild(sheet);
@@ -23810,13 +23885,20 @@ async function openGeneratedPdfForDirectPrint(btnEl = null) {
   }
 }
 
-async function downloadInPagePdfFile() {
-  const res = await generateCurrentReportPdfBlobAndUpload();
-  if (res && res.blob) {
-    triggerBlobDownload(res.blob, res.safeName);
-    return;
+async function downloadInPagePdfFile(btnEl = null) {
+  const oldHtml = btnEl ? btnEl.innerHTML : '';
+  if (btnEl) { btnEl.disabled = true; btnEl.innerHTML = '⏳ جاري تجهيز الـ PDF...'; }
+  try {
+    const res = await generateCurrentReportPdfBlobAndUpload();
+    if (res && res.blob) {
+      triggerBlobDownload(res.blob, res.safeName);
+      if (typeof showToast === 'function') showToast(`✅ تم تحميل ملف PDF (${res.safeName}) بنجاح!`, 'success');
+      return;
+    }
+    triggerCleanDirectPrint();
+  } finally {
+    if (btnEl) { btnEl.disabled = false; btnEl.innerHTML = oldHtml; }
   }
-  triggerCleanDirectPrint();
 }
 
 function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null) {
@@ -23862,9 +23944,9 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=213', window.location.href);
+  const urlObj = new URL('./print.html?v=214', window.location.href);
   urlObj.searchParams.set('job', jobId);
-  urlObj.searchParams.set('v', '213');
+  urlObj.searchParams.set('v', '214');
   if (landscape) urlObj.searchParams.set('l', '1');
   if (extraOptions && extraOptions.orderId) {
     urlObj.searchParams.set('orderId', extraOptions.orderId);
@@ -23991,7 +24073,8 @@ function openUniversalPrintDocument(docHtml, docTitle = 'طباعة مستند �
         border: 1.5px solid #0f172a;
         border-radius: 6px;
         padding: 6px 9px;
-        font-family: 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif;
+        font-family: Tahoma, Arial, 'Segoe UI', sans-serif;
+        font-variant-ligatures: none;
         direction: rtl;
         color: #0f172a;
         background: #fff;
@@ -24094,10 +24177,10 @@ function openUniversalPrintDocument(docHtml, docTitle = 'طباعة مستند �
         <button type="button" onclick="openGeneratedPdfForDirectPrint(this)" style="background:#0ea5e9;color:#fff;border:none;padding:8px 14px;border-radius:8px;font-weight:800;font-size:13px;cursor:pointer;font-family:'Cairo',sans-serif;" title="فتح ملف PDF قياسي جاهز للطباعة على أي طابعة بدون أخطاء">
           📄 فتح PDF للطباعة
         </button>
-        <button type="button" onclick="downloadInPageImageFile()" style="background:#0d9488;color:#fff;border:none;padding:8px 14px;border-radius:8px;font-weight:800;font-size:13px;cursor:pointer;font-family:'Cairo',sans-serif;">
+        <button type="button" onclick="downloadInPageImageFile(this)" style="background:#0d9488;color:#fff;border:none;padding:8px 14px;border-radius:8px;font-weight:800;font-size:13px;cursor:pointer;font-family:'Cairo',sans-serif;">
           🖼️ تحميل كصورة PNG
         </button>
-        <button type="button" onclick="downloadInPagePdfFile()" style="background:#7c3aed;color:#fff;border:none;padding:8px 14px;border-radius:8px;font-weight:800;font-size:13px;cursor:pointer;font-family:'Cairo',sans-serif;">
+        <button type="button" onclick="downloadInPagePdfFile(this)" style="background:#7c3aed;color:#fff;border:none;padding:8px 14px;border-radius:8px;font-weight:800;font-size:13px;cursor:pointer;font-family:'Cairo',sans-serif;">
           📥 تحميل كملف PDF
         </button>
         <button type="button" onclick="openStandalonePrintPopup()" style="background:#2563eb;color:#fff;border:none;padding:8px 12px;border-radius:8px;font-weight:800;font-size:13px;cursor:pointer;font-family:'Cairo',sans-serif;">
@@ -25160,7 +25243,14 @@ function printFinancialInvoice(txId) {
 // ============================================================================
 function triggerOfficialReportPdf(title, subtitle, bodyHtml, landscape = false) {
   const factoryName = state.factoryInfo?.name || 'مصنع العاصمة للصناعات المتخصصة';
-  const userLabel = currentUser ? `${currentUser.name} (${currentUser.roleTitle})` : 'إدارة المصنع';
+  const userLabel = (() => {
+    if (!currentUser) return 'إدارة المصنع';
+    const nm = String(currentUser.name || '').trim();
+    const rt = String(currentUser.roleTitle || '').trim();
+    if (!rt) return nm || 'إدارة المصنع';
+    if (nm && rt.startsWith(nm)) return rt;
+    return nm ? `${nm} (${rt})` : rt;
+  })();
   const docHtml = `
     <div class="pdf-report-wrap">
       <div class="pdf-report-header">
@@ -35064,13 +35154,17 @@ function computePartnersDailyActivityByUser(dateStr) {
         : mv.warehouseType === 'raw_materials' ? 'مخزن الخامات'
         : mv.warehouseType === 'scrap' ? 'مخزن الهوالك'
         : mv.warehouseType === 'spare_parts' ? 'قطع الغيار' : 'المخازن';
-      const dirTxt = mv.direction === 'in' ? 'وارد/إضافة' : 'صرف/خصم';
+      const dirTxt = mv.directionLabel || (mv.direction === 'in' ? 'وارد/إضافة' : 'صرف/خصم');
+      const mvDetails = mv.itemSummary || mv.notes || mv.description || mv.itemName || `${dirTxt} في ${whLabel}`;
+      const mvMetric = mv.quantitySummary
+        || (Number(mv.sheetsCount || 0) > 0 ? `${fmtNum(mv.sheetsCount, 0)} قطعة${Number(mv.volumeM3 || 0) > 0 ? ` (${fmtNum(mv.volumeM3, 4)} م³)` : ''}` : '')
+        || (mv.quantity ? `${fmtNum(mv.quantity, 2)} ${mv.unit || ''}` : '—');
       pushStructured(mv.performedById, mv.performedBy || mv.createdBy, 'warehouse_keeper', {
         sortIso: mv.updatedAt || mv.createdAt || mvDate,
         category: `📦 ${whLabel} (${dirTxt})`,
         color: mv.direction === 'in' ? '#059669' : '#ea580c',
-        details: mv.notes || mv.description || mv.itemName || `${dirTxt} في ${whLabel}`,
-        metric: mv.quantity ? `${fmtNum(mv.quantity, 2)} ${mv.unit || ''}` : '—'
+        details: mvDetails,
+        metric: mvMetric
       });
     }
   }
@@ -35554,7 +35648,7 @@ function printPartnersDailyUserActivityReportPdf(dateStr = '', filterUserId = 'a
         </table>
       ` : ''}
       ${b.auditItems.length > 0 ? `
-        <table class="pdf-report-table">
+        <table class="pdf-report-table" data-no-auto-total="1">
           <thead>
             <tr><th>#</th><th>الساعة</th><th>سجل التنفيذ الزمني الكامل</th></tr>
           </thead>

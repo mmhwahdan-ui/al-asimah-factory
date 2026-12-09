@@ -8,15 +8,16 @@
   <meta http-equiv="Expires" content="0" />
   <title>طباعة مستند رسمي - مصنع العاصمة للصناعات المتخصصة</title>
   <link rel="icon" type="image/svg+xml" href="./icons/logo.svg" />
-  <link rel="stylesheet" media="all" href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap" />
   <style id="page-orientation-style">
-    @page { margin: 5mm; }
+    @page { size: A4 portrait; margin: 6mm; }
   </style>
   <style>
     * {
       box-sizing: border-box;
-      font-family: 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif;
-      letter-spacing: normal !important;
+      font-family: Tahoma, Arial, 'Segoe UI', sans-serif !important;
+      font-variant-ligatures: none !important;
+      font-feature-settings: normal !important;
+      letter-spacing: 0px !important;
       word-spacing: normal !important;
       overflow-wrap: normal !important;
       word-wrap: normal !important;
@@ -407,7 +408,7 @@
       if (!centeredCanvas || !centeredCanvas.width || !centeredCanvas.height) return [];
       const pageW = isLandscape ? 297 : 210;
       const pageH = isLandscape ? 210 : 297;
-      const marginMm = 4;
+      const marginMm = 6;
       const availW = pageW - marginMm * 2;
       const availH = pageH - marginMm * 2;
       const isSinglePageStmt = Boolean(containerEl && containerEl.querySelector('[data-single-page-statement="1"]'));
@@ -500,12 +501,13 @@
         document.title = safeTitle;
 
         const isLand = Boolean(window._isLandscapeDoc);
-        const sheetWmm = isLand ? 287 : 200;
+        const sheetWmm = isLand ? 285 : 198;
+        const sheetHmm = isLand ? 198 : 285;
         const styleEl = document.getElementById('page-orientation-style');
         if (styleEl) {
           styleEl.textContent = isLand
-            ? `@page { size: landscape; margin: 4mm; } @media print { html, body.raster-print-active, #al-asimah-raster-print-sheet { width: ${sheetWmm}mm !important; max-width: ${sheetWmm}mm !important; margin: 0 !important; padding: 0 !important; zoom: 1 !important; } }`
-            : `@page { margin: 4mm; } @media print { html, body.raster-print-active, #al-asimah-raster-print-sheet { width: ${sheetWmm}mm !important; max-width: ${sheetWmm}mm !important; margin: 0 !important; padding: 0 !important; zoom: 1 !important; } }`;
+            ? `@page { size: A4 landscape; margin: 6mm; } @media print { html, body.raster-print-active, #al-asimah-raster-print-sheet { width: 100% !important; max-width: ${sheetWmm}mm !important; margin: 0 auto !important; padding: 0 !important; zoom: 1 !important; } }`
+            : `@page { size: A4 portrait; margin: 6mm; } @media print { html, body.raster-print-active, #al-asimah-raster-print-sheet { width: 100% !important; max-width: ${sheetWmm}mm !important; margin: 0 auto !important; padding: 0 !important; zoom: 1 !important; } }`;
         }
 
         const container = document.getElementById('standalone-print-body');
@@ -520,13 +522,14 @@
         }
 
         if (pageEntries.length > 0) {
+          const isSinglePage = pageEntries.length === 1;
           const sheet = document.createElement('div');
           sheet.id = 'al-asimah-raster-print-sheet';
           sheet.setAttribute('dir', 'ltr');
-          sheet.style.cssText = `width:${sheetWmm}mm;max-width:${sheetWmm}mm;margin:0;padding:0;background:#ffffff;direction:ltr;`;
+          sheet.style.cssText = `width:100%;max-width:${sheetWmm}mm;margin:0 auto;padding:0;background:#ffffff;direction:ltr;text-align:center;`;
           sheet.innerHTML = pageEntries.map((pg, idx) => `
-            <div class="raster-print-page" style="display:block;width:${sheetWmm}mm;max-width:${sheetWmm}mm;margin:0 auto;padding:0;text-align:center;background:#ffffff;${idx < pageEntries.length - 1 ? 'page-break-after:always;break-after:page;' : 'page-break-after:auto;break-after:auto;'}">
-              <img src="${pg.src}" alt="Page ${idx + 1}" style="display:block !important;width:${pg.drawW}mm !important;height:${pg.drawH}mm !important;max-width:${sheetWmm}mm !important;margin:0 auto !important;" />
+            <div class="raster-print-page" style="display:flex;justify-content:center;align-items:${isSinglePage ? 'center' : 'flex-start'};width:100%;${isSinglePage ? `min-height:${sheetHmm - 4}mm;` : ''}margin:0 auto;padding:0;text-align:center;background:#ffffff;box-sizing:border-box;${idx < pageEntries.length - 1 ? 'page-break-after:always;break-after:page;' : 'page-break-after:auto;break-after:auto;'}">
+              <img src="${pg.src}" alt="Page ${idx + 1}" style="display:block !important;width:${pg.drawW}mm !important;height:${pg.drawH}mm !important;max-width:100% !important;max-height:${sheetHmm}mm !important;object-fit:contain !important;margin:0 auto !important;" />
             </div>
           `).join('');
           document.body.appendChild(sheet);
@@ -597,10 +600,13 @@
         });
         rootEl.querySelectorAll('*').forEach(el => {
           el.style.boxSizing = 'border-box';
+          el.style.fontFamily = "Tahoma, Arial, 'Segoe UI', sans-serif";
+          el.style.fontVariantLigatures = 'none';
+          el.style.fontFeatureSettings = 'normal';
           el.style.overflowWrap = 'normal';
           el.style.wordWrap = 'normal';
           el.style.wordBreak = 'normal';
-          el.style.letterSpacing = 'normal';
+          el.style.letterSpacing = '0px';
           el.style.wordSpacing = 'normal';
         });
 
@@ -646,14 +652,15 @@
           const parts = txt.trim().split(/\s+/).filter(Boolean);
           const frag = document.createDocumentFragment();
           for (let pi = 0; pi < parts.length; pi++) {
+            if (pi > 0) frag.appendChild(document.createTextNode(' '));
             const part = parts[pi];
             const span = document.createElement('span');
             span.setAttribute('data-bidi-fixed', '1');
             if (isPureLtrTokenRegex.test(part)) {
               span.setAttribute('dir', 'ltr');
-              span.style.cssText = 'display:inline-block;direction:ltr;unicode-bidi:isolate;white-space:nowrap;margin:0 2.5px;';
+              span.style.cssText = "display:inline-block;direction:ltr;unicode-bidi:isolate;white-space:nowrap;margin:0 2px;padding:0 1.5px;font-family:Tahoma,Arial,'Segoe UI',sans-serif;";
             } else {
-              span.style.cssText = 'display:inline-block;white-space:nowrap;margin:0 2.2px;';
+              span.style.cssText = "display:inline-block;white-space:nowrap;margin:0 1.5px;padding:0 1px;font-family:Tahoma,Arial,'Segoe UI',sans-serif;";
             }
             span.textContent = part;
             frag.appendChild(span);
@@ -702,14 +709,18 @@
 
     async function ensureHtml2CanvasLoaded() {
       if (typeof window.html2canvas === 'function') return window.html2canvas;
-      return new Promise((resolve) => {
+      const loadSrc = (src) => new Promise((resolve) => {
         const s = document.createElement('script');
-        s.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js';
+        s.src = src;
         s.async = true;
         s.onload = () => resolve(window.html2canvas || null);
         s.onerror = () => resolve(null);
         document.head.appendChild(s);
+        setTimeout(() => resolve(window.html2canvas || null), 5000);
       });
+      let fn = await loadSrc('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js');
+      if (!fn) fn = await loadSrc('https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js');
+      return fn;
     }
 
     function prepareRtlElementForFullA4Capture(container, isLandscape = false, extraPaddingPx = 0) {
@@ -855,6 +866,16 @@
         el.style.boxSizing = 'border-box';
       });
 
+      const stageFontStyle = document.createElement('style');
+      stageFontStyle.textContent = `
+        #__asimah_standalone_img_stage__, #__asimah_standalone_img_stage__ * {
+          font-family: Tahoma, Arial, 'Segoe UI', sans-serif !important;
+          font-variant-ligatures: none !important;
+          font-feature-settings: normal !important;
+          letter-spacing: 0px !important;
+        }
+      `;
+      stageOuter.appendChild(stageFontStyle);
       stageOuter.appendChild(cloneEl);
 
       let rawCanvas = null;
@@ -895,6 +916,9 @@
                 clonedDoc.body.setAttribute('dir', 'ltr');
                 clonedDoc.body.style.cssText += `;direction:ltr !important;margin:0 !important;padding:0 !important;width:${stageW}px !important;overflow:visible !important;background:#ffffff !important;`;
               }
+              const fixSt = clonedDoc.createElement('style');
+              fixSt.textContent = `*, *::before, *::after { font-family: Tahoma, Arial, 'Segoe UI', sans-serif !important; font-variant-ligatures: none !important; font-feature-settings: normal !important; letter-spacing: 0px !important; }`;
+              if (clonedDoc.head) clonedDoc.head.appendChild(fixSt);
             } catch (_) {}
           }
         };
@@ -956,7 +980,7 @@
 
       const pageW = isLandscape ? 297 : 210;
       const pageH = isLandscape ? 210 : 297;
-      const marginMm = 4.5;
+      const marginMm = 6;
       const availW = pageW - marginMm * 2;
       const availH = pageH - marginMm * 2;
 
