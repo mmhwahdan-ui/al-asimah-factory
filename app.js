@@ -9572,6 +9572,8 @@ function renderScrapWarehouse() {
         ` : ''}
       </div>
 
+      ${typeof renderScrapSalesAnalyticsSectionHtml === 'function' ? renderScrapSalesAnalyticsSectionHtml(false) : ''}
+
       <!-- Per-Shipment Actual Scrap Percentage Table -->
       ${actualSales.allShipments.length > 0 ? `
         <div style="margin-bottom:16px;">
@@ -24017,9 +24019,9 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=215', window.location.href);
+  const urlObj = new URL('./print.html?v=216', window.location.href);
   urlObj.searchParams.set('job', jobId);
-  urlObj.searchParams.set('v', '215');
+  urlObj.searchParams.set('v', '216');
   if (landscape) urlObj.searchParams.set('l', '1');
   if (extraOptions && extraOptions.orderId) {
     urlObj.searchParams.set('orderId', extraOptions.orderId);
@@ -39566,9 +39568,18 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                 <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;align-items:end;">
                   <div class="form-group" style="margin:0;">
                     <label style="font-weight:800;">نوع العملية</label>
-                    <select id="adm-scr-type" class="form-control" style="font-weight:900;border-color:#16a34a;">
+                    <select id="adm-scr-type" class="form-control" style="font-weight:900;border-color:#16a34a;" onchange="if(typeof onAdminScrapOpTypeChanged==='function') onAdminScrapOpTypeChanged()">
                       <option value="scrap_sale">♻️ بيع هوالك وقصاقيص قشرة (إيراد يدخل العهدة ويُخصم من المصروفات)</option>
                       <option value="firewood_buy">🔥 شراء خشب حريق للمصنع (مصروف يُخصم من العهدة)</option>
+                    </select>
+                  </div>
+                  <div id="adm-scr-cat-wrap" class="form-group" style="margin:0;grid-column:span 2;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+                      <label style="font-weight:900;color:#b45309;margin:0;">🏷️ نوع الهالك المباع (إجباري — يحدد السعر الافتراضي تلقائياً) *</label>
+                      ${isPartnerFullControl ? `<button type="button" class="btn btn-sm btn-outline" style="padding:1px 7px;font-size:0.72rem;border-color:#d97706;color:#b45309;font-weight:900;" onclick="if(typeof openEditScrapDefaultPricesModal==='function') openEditScrapDefaultPricesModal()">⚙️ تعديل الأسعار</button>` : ''}
+                    </div>
+                    <select id="adm-scr-cat" class="form-control" required style="font-weight:900;border:2px solid #d97706;margin-top:3px;" onchange="if(typeof onAdminScrapCategoryOrUnitChanged==='function') onAdminScrapCategoryOrUnitChanged(true)">
+                      ${typeof renderScrapCategoryOptionsHtml === 'function' ? renderScrapCategoryOptionsHtml('', true) : ''}
                     </select>
                   </div>
                   <div class="form-group" style="margin:0;">
@@ -39587,15 +39598,16 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                     <label style="font-weight:800;">⚖️ الوزن / الكمية والوحدة</label>
                     <div style="display:flex;gap:5px;">
                       <input id="adm-scr-qty" type="number" step="0.001" min="0" class="form-control" placeholder="مثال: 1020" oninput="recalcAdminScrapSaleTotalLive()" style="font-weight:800;flex:1;" />
-                      <select id="adm-scr-unit" class="form-control" style="width:92px;font-weight:900;" onchange="recalcAdminScrapSaleTotalLive()">
+                      <select id="adm-scr-unit" class="form-control" style="width:92px;font-weight:900;" onchange="if(typeof onAdminScrapCategoryOrUnitChanged==='function') onAdminScrapCategoryOrUnitChanged(true); else recalcAdminScrapSaleTotalLive();">
                         <option value="kg" selected>كجم (كيلو)</option>
                         <option value="ton">طن</option>
                       </select>
                     </div>
                   </div>
                   <div class="form-group" style="margin:0;">
-                    <label style="font-weight:800;">💲 سعر الكيلو / الطن (اختياري)</label>
-                    <input id="adm-scr-price" type="number" step="0.01" min="0" class="form-control" placeholder="سعر الوحدة..." oninput="recalcAdminScrapSaleTotalLive()" style="font-weight:800;" />
+                    <label style="font-weight:800;">💲 سعر الكيلو / الطن (افتراضي وقابل للتعديل)</label>
+                    <input id="adm-scr-price" type="number" step="0.01" min="0" class="form-control" placeholder="ينزل تلقائياً..." oninput="recalcAdminScrapSaleTotalLive()" style="font-weight:900;border-color:#0284c7;" />
+                    <small id="adm-scr-price-hint" style="display:block;font-size:0.7rem;color:#0369a1;font-weight:700;margin-top:2px;">اختر نوع الهالك لتنزيل السعر الافتراضي تلقائياً</small>
                   </div>
                   <div class="form-group" style="margin:0;">
                     <label style="font-weight:900;color:#16a34a;">💰 إجمالي المبلغ (ج.م)</label>
@@ -39642,7 +39654,7 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                   <tr>
                     <td>${idx + 1}</td>
                     <td><strong>${tx.date}</strong></td>
-                    <td><strong>${tx.categoryLabel}</strong></td>
+                    <td><strong>${tx.categoryLabel}</strong>${tx.categoryKey === 'scrap_sale' && typeof resolveScrapCategoryForTx === 'function' ? (() => { const sc = resolveScrapCategoryForTx(tx); return `<br/><span class="badge" style="background:${sc.color};color:#fff;font-size:0.7rem;">${sc.icon} ${sc.label}</span>`; })() : ''}</td>
                     <td>${wInfo.kg > 0 ? `<strong>${fmtNum(wInfo.kg, 0)} كجم</strong> <small style="color:var(--text-muted);">(${fmtNum(wInfo.ton, 3)} طن)</small>` : '—'}</td>
                     <td><strong style="color:${tx.direction === 'in' ? '#16a34a' : '#dc2626'};">${fmtMoney(tx.amount)}</strong></td>
                     <td>
@@ -39662,6 +39674,7 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
               </tbody>
             </table>
           </div>
+          ${typeof renderScrapSalesAnalyticsSectionHtml === 'function' ? renderScrapSalesAnalyticsSectionHtml(true) : ''}
         ` : _adminCustodyModalSubTab === 'timesheet' ? `
           <!-- Tab 3: Full-Screen Edge-to-Edge Paper-Replica Batch Daily Timesheet (Zero Horizontal or Inner Scrollbars!) -->
           <div style="background:rgba(2,132,199,0.06);border:2px solid #0284c7;border-radius:10px;padding:6px 8px;margin-bottom:8px;">
@@ -41021,6 +41034,19 @@ function submitAdminScrapOrFirewoodForm(e) {
   if (totalAmount <= 0) return;
 
   const isBuy = opType === 'firewood_buy';
+  let scrapCategoryKey = '';
+  let scrapCategoryLabel = '';
+  if (!isBuy) {
+    scrapCategoryKey = (document.getElementById('adm-scr-cat')?.value || '').trim();
+    if (!scrapCategoryKey) {
+      alert('⚠️ يرجى اختيار نوع الهالك المباع أولاً (هوالك قُرم / هوالك بلّر / هوالك حشو / هوالك شرائط بلّر).');
+      return;
+    }
+    if (typeof getScrapCategoryMeta === 'function') {
+      const scMeta = getScrapCategoryMeta(scrapCategoryKey);
+      scrapCategoryLabel = `${scMeta.icon} ${scMeta.label}`;
+    }
+  }
   const direction = isBuy ? 'out' : 'in';
   const categoryLabel = opType === 'scrap_sale'
     ? '♻️ إيراد بيع هوالك وقصاقيص قشرة'
@@ -41034,6 +41060,8 @@ function submitAdminScrapOrFirewoodForm(e) {
     direction,
     categoryKey: opType,
     categoryLabel,
+    scrapCategoryKey,
+    scrapCategoryLabel,
     shipmentKey,
     shipmentLabel,
     weightUnit,
@@ -41049,7 +41077,7 @@ function submitAdminScrapOrFirewoodForm(e) {
     updatedAt: now
   });
 
-  saveState(`${categoryLabel} بمبلغ ${fmtMoney(totalAmount)}${qtyKg > 0 ? ' (الوزن: ' + fmtNum(qtyKg, 0) + ' كجم / ' + fmtNum(qtyTon, 3) + ' طن)' : ''}${shipmentLabel ? ' — ' + shipmentLabel : ''} بواسطة ${currentUser?.name}`);
+  saveState(`${categoryLabel}${scrapCategoryLabel ? ' [' + scrapCategoryLabel + ']' : ''} بمبلغ ${fmtMoney(totalAmount)}${qtyKg > 0 ? ' (الوزن: ' + fmtNum(qtyKg, 0) + ' كجم / ' + fmtNum(qtyTon, 3) + ' طن)' : ''}${shipmentLabel ? ' — ' + shipmentLabel : ''} بواسطة ${currentUser?.name}`);
   openAdminCustodyAndTimesheetWindowModal('scrap_sale', date.slice(0, 7));
 }
 
@@ -43594,6 +43622,7 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
               </button>
             </div>
           </div>
+          ${typeof renderScrapSalesAnalyticsSectionHtml === 'function' ? renderScrapSalesAnalyticsSectionHtml(true) : ''}
 
           ${(() => {
             const admSets = Array.isArray(state?.adminCustodySettlements) ? state.adminCustodySettlements : [];
@@ -43654,7 +43683,7 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
                     <td>${idx + 1}</td>
                     <td><strong>${tx.date}</strong></td>
                     <td><span class="badge ${tx.direction === 'in' ? 'badge-success' : 'badge-danger'}">${tx.direction === 'in' ? 'وارد للعهدة' : 'منصرف عهدة'}</span></td>
-                    <td><strong>${tx.categoryLabel}</strong></td>
+                    <td><strong>${tx.categoryLabel}</strong>${tx.categoryKey === 'scrap_sale' && typeof resolveScrapCategoryForTx === 'function' ? (() => { const sc = resolveScrapCategoryForTx(tx); return `<br/><span class="badge" style="background:${sc.color};color:#fff;font-size:0.7rem;">${sc.icon} ${sc.label}</span>`; })() : ''}</td>
                     <td>${tx.notes || '-'}</td>
                     <td style="color:#16a34a;font-weight:800;">${tx.direction === 'in' ? '+ ' + fmtMoney(tx.amount) : '-'}</td>
                     <td style="color:#dc2626;font-weight:800;">${tx.direction === 'out' ? '- ' + fmtMoney(tx.amount) : '-'}</td>
