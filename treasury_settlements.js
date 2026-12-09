@@ -46,6 +46,8 @@ const TREASURY_ANALYSIS_CATEGORIES = [
   { key: 'clients', label: 'عملاء', icon: '👤', color: '#0284c7', hitsBreakEven: false },
   { key: 'bank', label: 'بنك', icon: '🏦', color: '#0f766e', hitsBreakEven: false },
   { key: 'fx_vault', label: 'الخزينة عملة', icon: '💶', color: '#059669', hitsBreakEven: false },
+  { key: 'fx_buy', label: 'شراء عملة', icon: '💱', color: '#dc2626', hitsBreakEven: false },
+  { key: 'fx_sell', label: 'بيع عملة', icon: '💱', color: '#16a34a', hitsBreakEven: false },
   { key: 'partners_current', label: 'جاري', icon: '🤝', color: '#b45309', hitsBreakEven: false },
   { key: 'worker_loans', label: 'قروض', icon: '💳', color: '#ea580c', hitsBreakEven: false },
   { key: 'assets', label: 'أصول', icon: '🪵', color: '#4f46e5', hitsBreakEven: false },
@@ -1255,7 +1257,7 @@ function computeIndependentFollowUpLedgers() {
   const totalLoansRemaining = +workerLoans.reduce((s, l) => s + l.remaining, 0).toFixed(2);
 
   // 3) Foreign Currency Vault Ledger (EUR / USD)
-  const fxTxs = allTreasuryTxs.filter(t => t.analysisKey === 'fx_vault');
+  const fxTxs = allTreasuryTxs.filter(t => t.analysisKey === 'fx_vault' || t.analysisKey === 'fx_buy' || t.analysisKey === 'fx_sell');
   const fxByCurrency = {};
   for (const tx of fxTxs) {
     const curr = (tx.fxCurrency || 'EUR').toUpperCase();
@@ -1519,7 +1521,10 @@ function onTreasuryAnalysisKeyChanged() {
   if (expBox) expBox.style.display = aKey === 'expenses' ? 'block' : 'none';
   if (custBox) custBox.style.display = aKey === 'custody' ? 'block' : 'none';
   if (bankBox) bankBox.style.display = aKey === 'bank' ? 'block' : 'none';
-  if (fxBox) fxBox.style.display = aKey === 'fx_vault' ? 'block' : 'none';
+  const dirEl = document.getElementById('at-direction');
+  if (dirEl && aKey === 'fx_buy') dirEl.value = 'out';
+  if (dirEl && aKey === 'fx_sell') dirEl.value = 'in';
+  if (fxBox) fxBox.style.display = (aKey === 'fx_vault' || aKey === 'fx_buy' || aKey === 'fx_sell') ? 'block' : 'none';
   if (loanBox) loanBox.style.display = aKey === 'worker_loans' ? 'block' : 'none';
   if (partnerCurBox) partnerCurBox.style.display = aKey === 'partners_current' ? 'block' : 'none';
 
@@ -1788,9 +1793,10 @@ function submitAccountsTreasuryTxForm(e) {
       return;
     }
   }
-  const fxCurrency = analysisKey === 'fx_vault' ? (document.getElementById('at-fx-curr')?.value || 'EUR') : '';
-  const fxAmount = analysisKey === 'fx_vault' ? +Math.max(0, Number(document.getElementById('at-fx-amount')?.value || 0)).toFixed(2) : 0;
-  const fxRate = analysisKey === 'fx_vault' ? +Math.max(0, Number(document.getElementById('at-fx-rate')?.value || 0)).toFixed(2) : 0;
+  const isFxKey = analysisKey === 'fx_vault' || analysisKey === 'fx_buy' || analysisKey === 'fx_sell';
+  const fxCurrency = isFxKey ? (document.getElementById('at-fx-curr')?.value || 'EUR') : '';
+  const fxAmount = isFxKey ? +Math.max(0, Number(document.getElementById('at-fx-amount')?.value || 0)).toFixed(2) : 0;
+  const fxRate = isFxKey ? +Math.max(0, Number(document.getElementById('at-fx-rate')?.value || 0)).toFixed(2) : 0;
   const workerName = analysisKey === 'worker_loans' ? (document.getElementById('at-loan-worker')?.value || '').trim() : '';
   const loanMonths = analysisKey === 'worker_loans' ? Math.max(1, Math.round(Number(document.getElementById('at-loan-months')?.value || 3))) : 0;
 
@@ -2273,6 +2279,10 @@ function deleteAccountsTreasuryTx(txId) {
   if (tx.linkedPartnerCustodyTxId) {
     state.deletedIds.push(tx.linkedPartnerCustodyTxId);
     state.partnerCustodyTransactions = (state.partnerCustodyTransactions || []).filter(p => p && p.id !== tx.linkedPartnerCustodyTxId);
+  }
+  if (tx.linkedFxVaultTxId) {
+    state.deletedIds.push(tx.linkedFxVaultTxId);
+    state.fxVaultTransactions = (state.fxVaultTransactions || []).filter(fx => fx && fx.id !== tx.linkedFxVaultTxId);
   }
 
   recalculateAccountsTreasurySettlementChain();
@@ -5222,9 +5232,15 @@ function renderFollowUpLedgersTabHtml() {
         <button type="button" class="btn btn-sm ${_followUpLedgerSubTab === 'worker_loans' ? 'btn-primary' : 'btn-outline'}" style="font-weight:800;" onclick="_followUpLedgerSubTab='worker_loans';openAccountsManagerBreakEvenWindowModal('followup_ledgers')">
           💳 قروض العمال (متبقي: ${fmtMoney(f.totalLoansRemaining)})
         </button>
-        <button type="button" class="btn btn-sm ${_followUpLedgerSubTab === 'fx_vault' ? 'btn-primary' : 'btn-outline'}" style="font-weight:800;" onclick="_followUpLedgerSubTab='fx_vault';openAccountsManagerBreakEvenWindowModal('followup_ledgers')">
-          💶 خزينة العملة (${f.fxSummaryList.map(x => `${fmtNum(x.netFx, 2)} ${x.currency}`).join(' | ') || '0'})
-        </button>
+        ${(typeof canAccessFxCurrencyVault === 'function' && canAccessFxCurrencyVault(currentUser)) ? (() => {
+          const fxM = typeof computeFxCurrencyVaultMetrics === 'function' ? computeFxCurrencyVaultMetrics() : null;
+          const fxBadgeTxt = fxM ? fxM.summaries.filter(x => x.code === 'USD' || x.code === 'EUR' || x.liveBalance !== 0).map(x => `${fmtNum(x.liveBalance, 2)} ${x.code}`).join(' | ') : (f.fxSummaryList.map(x => `${fmtNum(x.netFx, 2)} ${x.currency}`).join(' | ') || '0');
+          return `
+            <button type="button" class="btn btn-sm ${_followUpLedgerSubTab === 'fx_vault' ? 'btn-primary' : 'btn-outline'}" style="font-weight:800;${_followUpLedgerSubTab === 'fx_vault' ? 'background:#059669;border-color:#059669;' : 'border-color:#059669;color:#047857;'}" onclick="_followUpLedgerSubTab='fx_vault';openAccountsManagerBreakEvenWindowModal('followup_ledgers')">
+              💶 خزنة العملات (${fxBadgeTxt || '0'})
+            </button>
+          `;
+        })() : ''}
         <button type="button" class="btn btn-sm ${_followUpLedgerSubTab === 'sister_companies' ? 'btn-primary' : 'btn-outline'}" style="font-weight:800;" onclick="_followUpLedgerSubTab='sister_companies';openAccountsManagerBreakEvenWindowModal('followup_ledgers')">
           🏢 الشركات الشقيقة (${fmtMoney(f.sisterNet)})
         </button>
@@ -5446,33 +5462,7 @@ function renderFollowUpLedgersTabHtml() {
           </table>
         </div>
       ` : _followUpLedgerSubTab === 'fx_vault' ? `
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:10px;">
-          ${f.fxSummaryList.map(x => `
-            <div style="background:var(--bg-card);padding:10px 12px;border-radius:10px;border-right:4px solid #059669;">
-              <small style="font-weight:800;color:var(--text-muted);">💶 صافي رصيد خزينة (${x.currency})</small>
-              <div style="font-weight:900;font-size:1.18rem;color:#047857;">${fmtNum(x.netFx, 2)} ${x.currency}</div>
-              <small style="font-weight:700;">إجمالي مدفوع شراء: ${fmtMoney(x.totalEgpSpent)}${x.boughtFx > 0 ? ` (متوسط ${fmtNum(x.totalEgpSpent / x.boughtFx, 2)} ج)` : ''}</small>
-            </div>
-          `).join('')}
-        </div>
-        <div class="table-responsive">
-          <table>
-            <thead><tr><th>التاريخ</th><th>البيان</th><th>العملة</th><th>الكمية</th><th>سعر الصرف</th><th>المقابل (ج.م)</th><th>المستند</th></tr></thead>
-            <tbody>
-              ${f.fxTxs.map(tx => `
-                <tr>
-                  <td><strong>${tx.date}</strong></td>
-                  <td>${tx.description}</td>
-                  <td><strong>${tx.fxCurrency || 'EUR'}</strong></td>
-                  <td style="font-weight:900;color:#047857;">${fmtNum(tx.fxAmount || 0, 2)}</td>
-                  <td>${tx.fxRate ? fmtNum(tx.fxRate, 2) + ' ج' : '—'}</td>
-                  <td><strong>${fmtMoney(tx.amount)}</strong></td>
-                  <td>${tx.voucherNo || 'بدون'}</td>
-                </tr>
-              `).join('') || '<tr><td colspan="7" style="text-align:center;padding:14px;">لا توجد حركات عملة أجنبية بعد.</td></tr>'}
-            </tbody>
-          </table>
-        </div>
+        ${typeof renderFxCurrencyVaultTabHtml === 'function' ? renderFxCurrencyVaultTabHtml() : '<div style="padding:14px;text-align:center;">خزنة العملات الأجنبية غير مفعلة.</div>'}
       ` : _followUpLedgerSubTab === 'sister_companies' ? `
         <div class="table-responsive">
           <table>
@@ -5571,6 +5561,14 @@ function printFollowUpLedgerPdf(ledgerKey = 'partners_custody') {
       </table>
     `, false);
   } else if (ledgerKey === 'fx_vault') {
+    if (typeof canAccessFxCurrencyVault === 'function' && !canAccessFxCurrencyVault(currentUser)) {
+      alert('⛔ خزنة العملات الأجنبية متاحة للشركاء ومدير الحسابات فقط!');
+      return;
+    }
+    if (typeof printFxCurrencyVaultPdf === 'function') {
+      printFxCurrencyVaultPdf(typeof _fxVaultCurrencyFilter !== 'undefined' ? _fxVaultCurrencyFilter : 'ALL');
+      return;
+    }
     triggerOfficialReportPdf('💶 كشف متابعة خزينة العملة الأجنبية', f.fxSummaryList.map(x => `${fmtNum(x.netFx, 2)} ${x.currency}`).join(' | '), `
       <table class="pdf-report-table">
         <thead><tr><th>التاريخ</th><th>البيان</th><th>العملة</th><th>الكمية</th><th>السعر</th><th>المقابل (ج.م)</th><th>المستند</th></tr></thead>

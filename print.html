@@ -643,22 +643,20 @@
             continue;
           }
 
-          const parts = txt.split(/(\s+)/);
+          const parts = txt.trim().split(/\s+/).filter(Boolean);
           const frag = document.createDocumentFragment();
-          for (const part of parts) {
-            if (!part) continue;
-            if (/^\s+$/.test(part)) {
-              frag.appendChild(document.createTextNode(' '));
-            } else if (isPureLtrTokenRegex.test(part)) {
-              const span = document.createElement('span');
-              span.setAttribute('data-bidi-fixed', '1');
+          for (let pi = 0; pi < parts.length; pi++) {
+            const part = parts[pi];
+            const span = document.createElement('span');
+            span.setAttribute('data-bidi-fixed', '1');
+            if (isPureLtrTokenRegex.test(part)) {
               span.setAttribute('dir', 'ltr');
               span.style.cssText = 'display:inline-block;direction:ltr;unicode-bidi:isolate;white-space:nowrap;margin:0 2.5px;';
-              span.textContent = part;
-              frag.appendChild(span);
             } else {
-              frag.appendChild(document.createTextNode(part));
+              span.style.cssText = 'display:inline-block;white-space:nowrap;margin:0 2.2px;';
             }
+            span.textContent = part;
+            frag.appendChild(span);
           }
           if (tNode.parentNode) {
             tNode.parentNode.replaceChild(frag, tNode);

@@ -2075,7 +2075,7 @@ function normalizeState(s) {
     'users', 'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
     'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
     'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
-    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'companyBankDirectTransactions', 'customsAgencies', 'customsClearanceInvoices', 'priceQuotations', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
+    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'companyBankDirectTransactions', 'fxVaultTransactions', 'customsAgencies', 'customsClearanceInvoices', 'priceQuotations', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
     'auditLogs', 'chatMessages', 'deletedIds', 'undoHistory'
   ];
   for (const k of arrayKeys) {
@@ -2916,7 +2916,7 @@ function smartMergeClientState(current, incoming) {
       'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
       'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
       'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
-      'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'companyBankDirectTransactions', 'customsAgencies', 'customsClearanceInvoices', 'priceQuotations', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
+      'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'companyBankDirectTransactions', 'fxVaultTransactions', 'customsAgencies', 'customsClearanceInvoices', 'priceQuotations', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
       'auditLogs', 'chatMessages', 'undoHistory'
     ];
     const cleanedIncoming = {
@@ -2937,7 +2937,7 @@ function smartMergeClientState(current, incoming) {
     'users', 'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
     'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
     'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
-    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'companyBankDirectTransactions', 'customsAgencies', 'customsClearanceInvoices', 'priceQuotations', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
+    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'companyBankDirectTransactions', 'fxVaultTransactions', 'customsAgencies', 'customsClearanceInvoices', 'priceQuotations', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
     'auditLogs', 'chatMessages', 'undoHistory'
   ];
 
@@ -3055,7 +3055,7 @@ function getDefaultInitialState() {
     ],
     pallets: [], rawMaterials: [], logContainers: [], logItems: [], scrapItems: [], spareParts: [], productionOrders: [],
     approvalRequests: [], warehouseMovements: [], salesReturns: [], partners: [], palletMovements: [], financialTransactions: [], checksUnderCollection: [],
-    adminCustodyTransactions: [], adminCustodySettlements: [], accountsManagerExpenses: [], accountsTreasuryTransactions: [], accountsTreasurySettlements: [], partnerCustodyTransactions: [], partnerCustodySettlements: [], deletedSettlementsArchive: [], customExpenseCategories: [], companyBankAccounts: [], companyBankDirectTransactions: [], customsAgencies: [], customsClearanceInvoices: [], priceQuotations: [], workerRoster: [], managementStaffRoster: [], workerTimesheetEntries: [],
+    adminCustodyTransactions: [], adminCustodySettlements: [], accountsManagerExpenses: [], accountsTreasuryTransactions: [], accountsTreasurySettlements: [], partnerCustodyTransactions: [], partnerCustodySettlements: [], deletedSettlementsArchive: [], customExpenseCategories: [], companyBankAccounts: [], companyBankDirectTransactions: [], fxVaultTransactions: [], customsAgencies: [], customsClearanceInvoices: [], priceQuotations: [], workerRoster: [], managementStaffRoster: [], workerTimesheetEntries: [],
     treasuryBalances: { cashVault: 0, bankAccount: 0, checksUnderCollection: 0 },
     auditLogs: [], chatMessages: [], deletedIds: []
   };
@@ -21901,28 +21901,25 @@ function normalizeDomForHtml2CanvasArabic(rootEl) {
         continue;
       }
 
-      // CRITICAL HTML2CANVAS RTL FIX:
-      // html2canvas's LineBreaker splits a text node after each ASCII space ("كود العميل" -> ["كود ", "العميل"]).
-      // In RTL DOM, the trailing space of "كود " sits to the LEFT of "كود", shifting range("كود ").getBoundingClientRect().left
-      // to the left by 1 space width, so ctx.fillText("كود ", rect.left, y) draws "كود" on top of "العميل" ("كودالعميل")!
-      // By splitting every word into its own DOM Text node with NO trailing space inside the word node,
-      // and putting each space ' ' in its own separate DOM Text node, html2canvas measures each word's true rect.left with zero overlap!
-      const parts = txt.split(/(\s+)/);
+      // CRITICAL HTML2CANVAS RTL FIX (v213):
+      // Adjacent bare TextNodes collapse back into one string when html2canvas clones the DOM, causing
+      // html2canvas's RTL LineBreaker to draw Arabic words on top of each other ("صرفلمصروفات").
+      // Wrapping EVERY word in its own isolated inline-block <span> with explicit physical margin (0 2px)
+      // guarantees crisp, non-overlapping Arabic word spacing in direct print, WhatsApp images, and PDFs!
+      const parts = txt.trim().split(/\s+/).filter(Boolean);
       const frag = document.createDocumentFragment();
-      for (const part of parts) {
-        if (!part) continue;
-        if (/^\s+$/.test(part)) {
-          frag.appendChild(document.createTextNode(' '));
-        } else if (isPureLtrTokenRegex.test(part)) {
-          const span = document.createElement('span');
-          span.setAttribute('data-bidi-fixed', '1');
+      for (let pi = 0; pi < parts.length; pi++) {
+        const part = parts[pi];
+        const span = document.createElement('span');
+        span.setAttribute('data-bidi-fixed', '1');
+        if (isPureLtrTokenRegex.test(part)) {
           span.setAttribute('dir', 'ltr');
           span.style.cssText = 'display:inline-block;direction:ltr;unicode-bidi:isolate;white-space:nowrap;margin:0 2.5px;';
-          span.textContent = part;
-          frag.appendChild(span);
         } else {
-          frag.appendChild(document.createTextNode(part));
+          span.style.cssText = 'display:inline-block;white-space:nowrap;margin:0 2.2px;';
         }
+        span.textContent = part;
+        frag.appendChild(span);
       }
       if (tNode.parentNode) {
         tNode.parentNode.replaceChild(frag, tNode);
@@ -23865,9 +23862,9 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=194', window.location.href);
+  const urlObj = new URL('./print.html?v=213', window.location.href);
   urlObj.searchParams.set('job', jobId);
-  urlObj.searchParams.set('v', '170');
+  urlObj.searchParams.set('v', '213');
   if (landscape) urlObj.searchParams.set('l', '1');
   if (extraOptions && extraOptions.orderId) {
     urlObj.searchParams.set('orderId', extraOptions.orderId);
@@ -42874,6 +42871,11 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
           <button type="button" class="btn ${_acctExpModalSubTab === 'followup_ledgers' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;border-color:#0284c7;" onclick="openAccountsManagerBreakEvenWindowModal('followup_ledgers')">
             📊 8️⃣ كشوف المتابعة المستقلة (البنوك / القروض / العملة / الأصول)
           </button>
+          ${(typeof canAccessFxCurrencyVault === 'function' && canAccessFxCurrencyVault(currentUser)) ? `
+            <button type="button" class="btn ${_acctExpModalSubTab === 'fx_vault' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;${_acctExpModalSubTab === 'fx_vault' ? 'background:#059669;border-color:#059669;' : 'border-color:#059669;color:#047857;'}" onclick="openAccountsManagerBreakEvenWindowModal('fx_vault')">
+              💶 9️⃣ خزنة العملات (دولار / يورو)
+            </button>
+          ` : ''}
         </div>
 
         ${_acctExpModalSubTab === 'breakeven' ? `
@@ -43399,6 +43401,8 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
           ${typeof renderPartnerCustodyTabHtml === 'function' ? renderPartnerCustodyTabHtml() : ''}
         ` : _acctExpModalSubTab === 'followup_ledgers' ? `
           ${typeof renderFollowUpLedgersTabHtml === 'function' ? renderFollowUpLedgersTabHtml() : ''}
+        ` : _acctExpModalSubTab === 'fx_vault' ? `
+          ${typeof renderFxCurrencyVaultTabHtml === 'function' ? renderFxCurrencyVaultTabHtml() : ''}
         ` : `
           <!-- Tab 5: Full Oversight on Admin Manager's Custody, Settlements & Scrap Sales -->
           <div style="background:rgba(124,58,237,0.08);border:1.5px solid #7c3aed;border-radius:12px;padding:12px 14px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
