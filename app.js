@@ -9960,17 +9960,44 @@ function extractProductionEntryDetails(m) {
 
 let prodLogShowDetailedVouchers = false;
 
+function extractReworkProductionDeductionDetails(m) {
+  if (!m || m.movementCategory !== 'rework') return null;
+  const pulled = Math.max(0, Number(m.sheetsCount || 0));
+  const goodReturned = Math.max(0, Number(m.reworkGoodSheets || 0));
+  const netDeduct = Math.max(0, pulled - goodReturned);
+  if (netDeduct <= 0) return null;
+  const base = extractProductionEntryDetails({ ...m, sheetsCount: netDeduct });
+  if (!base) return null;
+  const len = Number(base.lengthCm || m.lengthCm || 250);
+  const wid = Number(base.widthCm || m.widthCm || 125);
+  const thk = Number(base.thkMm || m.thicknessMm || 1.5);
+  const calc = calculateVeneerMetrics(len, wid, thk, netDeduct);
+  const unitPrice = Number(base.unitSheetPrice || m.unitSheetPrice || 0);
+  return {
+    ...base,
+    isReworkDeduction: true,
+    sheetsCount: -netDeduct,
+    areaM2: -Number(calc.totalAreaM2 || 0),
+    volumeM3: -Number(calc.totalVolumeM3 || 0),
+    totalAmount: -+(netDeduct * unitPrice).toFixed(2)
+  };
+}
+
 function getFilteredProductionLogData() {
   const allInMovements = (state?.warehouseMovements || [])
-    .filter(m => {
-      if (!m || m.direction !== 'in') return false;
-      if (Number(m.sheetsCount || 0) <= 0) return false;
-      if (!prodLogIncludeOtherIn) {
-        return m.movementCategory === 'production_in' || String(m.voucherNumber || '').startsWith('IN-') || String(m.voucherNumber || '').startsWith('COV-');
+    .map(m => {
+      if (!m) return null;
+      if (m.movementCategory === 'rework') {
+        return extractReworkProductionDeductionDetails(m);
       }
-      return true;
+      if (m.direction !== 'in') return null;
+      if (Number(m.sheetsCount || 0) <= 0) return null;
+      if (!prodLogIncludeOtherIn) {
+        const isProd = m.movementCategory === 'production_in' || String(m.voucherNumber || '').startsWith('IN-') || String(m.voucherNumber || '').startsWith('COV-');
+        if (!isProd) return null;
+      }
+      return extractProductionEntryDetails(m);
     })
-    .map(m => extractProductionEntryDetails(m))
     .filter(Boolean);
 
   // Discover all distinct production dates & months for quick selection
@@ -10443,13 +10470,15 @@ function renderProductionLogTableSection() {
                   </td>
                   ${thkCols.map(col => {
                     const cell = gRow.cellsByThkKey.get(col.colKey);
-                    if (!cell || cell.sheets <= 0) {
+                    if (!cell || cell.sheets === 0) {
                       return `<td style="text-align:center;color:var(--text-muted);font-size:0.84rem;vertical-align:middle;">-</td>`;
                     }
+                    const isNeg = cell.sheets < 0;
                     const usersArr = Array.from(cell.usersSet);
                     return `
-                      <td style="text-align:center;vertical-align:middle;background:rgba(16,185,129,0.07);padding:5px 4px;">
-                        <div class="cell-main-qty" style="color:var(--success);">${fmtNum(cell.sheets, 0)}</div>
+                      <td style="text-align:center;vertical-align:middle;background:${isNeg ? 'rgba(220,38,38,0.08)' : 'rgba(16,185,129,0.07)'};padding:5px 4px;">
+                        <div class="cell-main-qty" style="color:${isNeg ? '#dc2626' : 'var(--success)'};direction:ltr;">${fmtNum(cell.sheets, 0)}</div>
+                        ${isNeg ? `<div style="font-size:0.62rem;color:#dc2626;font-weight:800;">♻️ خصم إعادة تشغيل</div>` : ''}
                         <div style="font-size:0.65rem;color:#6d28d9;font-weight:800;margin-top:2px;">👤 ${usersArr.join(' ، ')}</div>
                       </td>
                     `;
@@ -10478,8 +10507,8 @@ function renderProductionLogTableSection() {
                 </td>
                 ${thkCols.map(col => `
                   <td class="matrix-total-cell" style="text-align:center;">
-                    ${col.totalSheets > 0 ? `
-                      <div class="cell-main-qty" style="color:var(--primary);">${fmtNum(col.totalSheets, 0)}</div>
+                    ${col.totalSheets !== 0 ? `
+                      <div class="cell-main-qty" style="color:${col.totalSheets < 0 ? '#dc2626' : 'var(--primary)'};direction:ltr;">${fmtNum(col.totalSheets, 0)}</div>
                     ` : `<span style="color:var(--text-muted);">-</span>`}
                   </td>
                 `).join('')}
@@ -10527,7 +10556,7 @@ function renderProductionLogTableSection() {
                   <td>${getVeneerDimensionBadgeHtml(r.lengthCm, r.widthCm)}</td>
                   <td><strong>${r.thkMm} مم (${r.direction === 'sada' ? 'سدا' : 'قص'})</strong></td>
                   <td><strong>${r.gradeCode}</strong></td>
-                  <td><strong style="color:var(--success);">+${fmtNum(r.sheetsCount, 0)} قطعة</strong></td>
+                  <td>${r.sheetsCount < 0 ? `<strong style="color:#dc2626;">${fmtNum(r.sheetsCount, 0)} قطعة (♻️ خصم إعادة تشغيل)</strong>` : `<strong style="color:var(--success);">+${fmtNum(r.sheetsCount, 0)} قطعة</strong>`}</td>
                   <td><strong>👤 ${r.performedBy}</strong></td>
                   <td>
                     <div style="display:flex;gap:4px;">
@@ -10605,11 +10634,13 @@ function printProductionLogReportPdf() {
                 <td style="font-weight:900;background:#f8fafc;font-size:12.5px;">${gRow.gradeCode}</td>
                 ${thkCols.map(col => {
                   const cell = gRow.cellsByThkKey.get(col.colKey);
-                  if (!cell || cell.sheets <= 0) return `<td style="font-size:13px;color:#94a3b8;">-</td>`;
+                  if (!cell || cell.sheets === 0) return `<td style="font-size:13px;color:#94a3b8;">-</td>`;
+                  const isNeg = cell.sheets < 0;
                   return `
-                    <td>
-                      <div style="font-weight:900;font-size:14.5px;color:#0f172a;direction:ltr;">${fmtNum(cell.sheets, 0)}</div>
-                      ${showM3 ? `<div style="font-size:10px;">${fmtNum(cell.volumeM3, 3)} م³</div>` : ''}
+                    <td style="${isNeg ? 'background:#fef2f2;' : ''}">
+                      <div style="font-weight:900;font-size:14.5px;color:${isNeg ? '#dc2626' : '#0f172a'};direction:ltr;">${fmtNum(cell.sheets, 0)}</div>
+                      ${isNeg ? `<div style="font-size:9px;color:#dc2626;">إعادة تشغيل</div>` : ''}
+                      ${showM3 ? `<div style="font-size:10px;color:${isNeg ? '#dc2626' : '#0f172a'};">${fmtNum(cell.volumeM3, 3)} م³</div>` : ''}
                       ${showM2 ? `<div style="font-size:9.5px;color:#475569;">${fmtNum(cell.areaM2, 1)} م²</div>` : ''}
                       <div style="font-size:9.5px;color:#334155;">${Array.from(cell.usersSet).join('، ')}</div>
                     </td>
@@ -10630,7 +10661,7 @@ function printProductionLogReportPdf() {
             <td colspan="2" style="font-size:12.5px;">إجمالي التخانة</td>
             ${thkCols.map(col => `
               <td>
-                ${col.totalSheets > 0 ? `<div style="font-size:14.5px;color:#0f172a;direction:ltr;">${fmtNum(col.totalSheets, 0)}</div>${showM3 ? `<div style="font-size:10px;">${fmtNum(col.totalVolumeM3, 3)} م³</div>` : ''}${showM2 ? `<div style="font-size:9.5px;">${fmtNum(col.totalAreaM2, 1)} م²</div>` : ''}` : '-'}
+                ${col.totalSheets !== 0 ? `<div style="font-size:14.5px;color:${col.totalSheets < 0 ? '#dc2626' : '#0f172a'};direction:ltr;">${fmtNum(col.totalSheets, 0)}</div>${showM3 ? `<div style="font-size:10px;">${fmtNum(col.totalVolumeM3, 3)} م³</div>` : ''}${showM2 ? `<div style="font-size:9.5px;">${fmtNum(col.totalAreaM2, 1)} م²</div>` : ''}` : '-'}
               </td>
             `).join('')}
             <td style="background:#dcfce7;"><div style="font-size:15.5px;color:#15803d;direction:ltr;">${fmtNum(data.totalSheets, 0)}</div>${showM3 ? `<div style="font-size:10.5px;">${fmtNum(data.totalVolumeM3, 4)} م³</div>` : ''}${showM2 ? `<div style="font-size:9.5px;">${fmtNum(data.totalAreaM2, 2)} م²</div>` : ''}</td>
@@ -20772,29 +20803,41 @@ function renderMatrixCellModalUI(selectedWoodId, defaultSheets = 400) {
           </div>
 
           ${ctx.op === 'rework' ? `
-            <div class="card" style="margin-top:14px;background:var(--bg-elevated);padding:14px;">
-              <div style="font-weight:800;margin-bottom:10px;color:var(--primary);">♻️ تفاصيل ناتج إعادة التشغيل (تحويل لخلية أخرى / مقاس جديد / هالك):</div>
-              <div class="form-grid">
-                <div class="form-group">
-                  <label>التخانة والاتجاه الجديد بعد إعادة التشغيل</label>
-                  <select id="rework-target-thk" class="form-control">
-                    ${state.catalog.thicknesses.map(t => `<option value="${t.id}" ${t.id === ctx.thkId ? 'selected' : ''}>${t.mm} مم — ${t.direction === 'sada' ? 'اتجاه سدا' : 'اتجاه قص'} (${t.label})</option>`).join('')}
-                  </select>
-                </div>
-                <div class="form-group">
-                  <label>درجة الجودة الجديدة بعد الفرز/التشغيل</label>
-                  <select id="rework-target-grade" class="form-control">
-                    ${state.catalog.grades.map(g => `<option value="${g.id}" ${g.id === ctx.gradeId ? 'selected' : ''}>${g.name}</option>`).join('')}
-                  </select>
-                </div>
-                <div class="form-group">
-                  <label>عدد القطع الصافية السليمة بعد التشغيل (بحد أقصى الكمية المسحوبة)</label>
-                  <input id="rework-good-sheets" type="number" min="0" max="${defaultSheets}" class="form-control" value="${Math.floor(defaultSheets * 0.9)}" oninput="this.dataset.manualEdit='1'; updateMatrixCellModalPreview()" />
-                </div>
+            <div class="card" style="margin-top:14px;background:var(--bg-elevated);padding:14px;border:1.5px solid #d97706;">
+              <div style="font-weight:900;margin-bottom:8px;color:#b45309;">♻️ نظام خروج إعادة التشغيل (مربوط مباشرة بالمخزن وجدول الإنتاج):</div>
+              <div class="form-group" style="margin-bottom:10px;">
+                <label style="font-weight:800;">اختر طريقة التنفيذ:</label>
+                <select id="rework-mode" class="form-control" style="font-weight:900;border-color:#d97706;" onchange="const b=document.getElementById('rework-instant-box');if(b)b.style.display=this.value==='instant_convert'?'block':'none'; updateMatrixCellModalPreview();">
+                  <option value="out_only" selected>📤 خروج فقط لإعادة التشغيل الآن (خصم كامل الكمية من المخزن ومن الإنتاج — ثم تدخل الكمية الفعلية بعد التشغيل بإضافة إنتاج)</option>
+                  <option value="instant_convert">♻️ إعادة تشغيل وفرز فوري (خصم الكمية + إدخال الناتج السليم والهالك الآن في نفس الخطوة)</option>
+                </select>
               </div>
-              <small style="display:block;margin-top:6px;color:var(--text-muted);">
-                * الفرق بين الكمية المسحوبة والقطع السليمة الناتجة يتم ترحيله تلقائياً إلى <strong>مخزن الهالك والقصاقيص</strong>.
-              </small>
+              <div id="rework-out-only-note" style="background:rgba(217,119,6,0.08);border:1px solid rgba(217,119,6,0.35);border-radius:8px;padding:8px 10px;font-size:0.8rem;font-weight:700;color:#92400e;">
+                ✅ في الوضع الافتراضي: سيتم <strong>خصم كامل الكمية المسحوبة</strong> من رصيد المخزن ومن جدول الإنتاج ونقطة التعادل فوراً (بدون إرجاع 90% تلقائياً)، ولما يخلص الشغل تدخل الكمية الفعلية السليمة عبر «📥 إضافة كميات إنتاج» فتتضاف للمخزن وللإنتاج بدقة بدون أي تكرار.
+              </div>
+              <div id="rework-instant-box" style="display:none;margin-top:10px;padding-top:10px;border-top:1px dashed var(--border-color);">
+                <div class="form-grid">
+                  <div class="form-group">
+                    <label>التخانة والاتجاه الجديد بعد إعادة التشغيل</label>
+                    <select id="rework-target-thk" class="form-control">
+                      ${state.catalog.thicknesses.map(t => `<option value="${t.id}" ${t.id === ctx.thkId ? 'selected' : ''}>${t.mm} مم — ${t.direction === 'sada' ? 'اتجاه سدا' : 'اتجاه قص'} (${t.label})</option>`).join('')}
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label>درجة الجودة الجديدة بعد الفرز/التشغيل</label>
+                    <select id="rework-target-grade" class="form-control">
+                      ${state.catalog.grades.map(g => `<option value="${g.id}" ${g.id === ctx.gradeId ? 'selected' : ''}>${g.name}</option>`).join('')}
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label style="color:#dc2626;font-weight:800;">عدد القطع الصافية السليمة الراجعة الآن (اكتب الرقم الفعلي يدوياً — 0 لو كله هالك)</label>
+                    <input id="rework-good-sheets" type="number" min="0" max="${defaultSheets}" class="form-control" value="" placeholder="اكتب عدد القطع السليمة الفعلي..." oninput="this.dataset.manualEdit='1'; updateMatrixCellModalPreview()" />
+                  </div>
+                </div>
+                <small style="display:block;margin-top:6px;color:var(--text-muted);">
+                  * الفرق بين الكمية المسحوبة والقطع السليمة الناتجة يتم ترحيله إلى <strong>مخزن الهالك</strong> ويُخصم صافي الفرق من الإنتاج.
+                </small>
+              </div>
             </div>
           ` : ''}
 
@@ -20872,29 +20915,40 @@ function updateMatrixCellModalPreview(updateM3Box = true) {
   else if (ctx.op === 'out' || ctx.op === 'rework') afterSheets = Math.max(0, ctx.currentSheets - sheets);
   else if (ctx.op === 'set') afterSheets = sheets;
 
-  // v182: Keep rework good-output input strictly synced & bounded (<= sheets withdrawn!)
+  // v215: Clear rework preview — NEVER auto-fill 90%! Default mode (out_only) deducts 100% from stock & production!
   let reworkGoodPreviewHtml = '';
   if (ctx.op === 'rework') {
-    const rwInput = document.getElementById('rework-good-sheets');
-    if (rwInput) {
-      rwInput.max = String(Math.max(0, sheets));
-      const isEditingGood = typeof document !== 'undefined' && document.activeElement === rwInput;
-      if (!isEditingGood && rwInput.dataset.manualEdit !== '1') {
-        rwInput.value = String(Math.max(0, Math.floor(sheets * 0.9)));
-      } else if (!isEditingGood && Number(rwInput.value || 0) > sheets) {
-        rwInput.value = String(Math.max(0, sheets));
-      }
-      const gVal = Number(rwInput.value || 0);
-      const scrapCnt = Math.max(0, sheets - gVal);
-      const isOver = gVal > sheets || gVal < 0;
+    const rwMode = document.getElementById('rework-mode')?.value || 'out_only';
+    const noteEl = document.getElementById('rework-out-only-note');
+    if (noteEl) noteEl.style.display = rwMode === 'out_only' ? 'block' : 'none';
+    if (rwMode === 'out_only') {
+      afterSheets = Math.max(0, ctx.currentSheets - sheets);
       reworkGoodPreviewHtml = `
-        <div class="calc-preview-item" style="${isOver ? 'border:1.5px solid var(--danger);background:rgba(220,38,38,0.08);' : ''}">
-          <span>♻️ ناتج إعادة التشغيل (سليم / هالك)</span>
-          <strong style="color:${isOver ? 'var(--danger)' : 'var(--success)'};">
-            ${isOver ? `⛔ خطأ: الناتج السليم (${fmtNum(gVal, 0)}) أكبر من المسحوب (${fmtNum(sheets, 0)})!` : `سليم: ${fmtNum(gVal, 0)} قطعة | هالك: ${fmtNum(scrapCnt, 0)} قطعة`}
-          </strong>
+        <div class="calc-preview-item" style="border:1.5px solid #d97706;background:rgba(217,119,6,0.08);">
+          <span>♻️ أثر خروج إعادة التشغيل (خصم كامل)</span>
+          <strong style="color:#dc2626;">خصم -${fmtNum(sheets, 0)} قطعة من المخزن ومن الإنتاج (يُضاف الناتج الفعلي لاحقاً عند إرجاعه)</strong>
         </div>
       `;
+    } else {
+      const rwInput = document.getElementById('rework-good-sheets');
+      if (rwInput) {
+        rwInput.max = String(Math.max(0, sheets));
+        const rawGoodStr = String(rwInput.value || '').trim();
+        const gVal = rawGoodStr === '' ? 0 : Number(rawGoodStr);
+        const scrapCnt = Math.max(0, sheets - gVal);
+        const isOver = gVal > sheets || gVal < 0 || isNaN(gVal);
+        const sameTargetCell = (document.getElementById('rework-target-thk')?.value || ctx.thkId) === ctx.thkId
+          && (document.getElementById('rework-target-grade')?.value || ctx.gradeId) === ctx.gradeId;
+        afterSheets = sameTargetCell ? Math.max(0, ctx.currentSheets - sheets + (isOver ? 0 : gVal)) : Math.max(0, ctx.currentSheets - sheets);
+        reworkGoodPreviewHtml = `
+          <div class="calc-preview-item" style="${isOver ? 'border:1.5px solid var(--danger);background:rgba(220,38,38,0.08);' : ''}">
+            <span>♻️ ناتج إعادة التشغيل الفوري (سليم / هالك)</span>
+            <strong style="color:${isOver ? 'var(--danger)' : 'var(--success)'};">
+              ${isOver ? `⛔ خطأ: الناتج السليم أكبر من المسحوب (${fmtNum(sheets, 0)})!` : (rawGoodStr === '' ? `⚠️ اكتب عدد القطع السليمة الفعلي (0 إلى ${fmtNum(sheets, 0)})` : `سليم راجع: +${fmtNum(gVal, 0)} | هالك وخصم من الإنتاج: -${fmtNum(scrapCnt, 0)} قطعة`)}
+            </strong>
+          </div>
+        `;
+      }
     }
   }
 
@@ -21406,37 +21460,46 @@ function submitMatrixCellOperation(e) {
     return;
   }
 
-  // 4) REWORK OUT (خروج الكميات لإعادة التشغيل)
+  // 4) REWORK OUT (خروج الكميات لإعادة التشغيل — الوضع الافتراضي: خصم كامل من المخزن والإنتاج بدون إرجاع 90% تلقائي!)
   if (ctx.op === 'rework') {
     if (sheets <= 0 || sheets > ctx.currentSheets) {
       alert(`الكمية المطلوبة لإعادة التشغيل (${sheets} قطعة) أكبر من الرصيد المتاح في الخلية (${ctx.currentSheets} قطعة)!`);
       return;
     }
-    const targetThkId = document.getElementById('rework-target-thk').value || ctx.thkId;
+    const reworkMode = document.getElementById('rework-mode')?.value || 'out_only';
+    const isOutOnly = reworkMode === 'out_only';
+    const targetThkId = isOutOnly ? ctx.thkId : (document.getElementById('rework-target-thk')?.value || ctx.thkId);
     const targetThkObj = state.catalog.thicknesses.find(t => t.id === targetThkId) || { id: targetThkId, mm: ctx.thkMm, direction: ctx.direction };
-    const targetGradeId = document.getElementById('rework-target-grade').value || ctx.gradeId;
-    const goodSheets = Number(document.getElementById('rework-good-sheets').value || 0);
+    const targetGradeId = isOutOnly ? ctx.gradeId : (document.getElementById('rework-target-grade')?.value || ctx.gradeId);
+    const rawGoodVal = isOutOnly ? '0' : String(document.getElementById('rework-good-sheets')?.value ?? '').trim();
+    if (!isOutOnly && rawGoodVal === '') {
+      alert('⚠️ يرجى كتابة عدد القطع الصافية السليمة الفعلي بعد الفرز (أو اكتب 0 إذا لم يرجع سليم، أو اختر وضع "خروج فقط لإعادة التشغيل الآن").');
+      return;
+    }
+    const goodSheets = isOutOnly ? 0 : Number(rawGoodVal);
     if (isNaN(goodSheets) || goodSheets < 0 || goodSheets > sheets) {
       alert(`⛔ خطأ في ناتج إعادة التشغيل!\nعدد القطع الصافية السليمة (${fmtNum(goodSheets, 0)} قطعة) لا يمكن أن يكون بالسالب أو أكبر من الكمية المسحوبة لإعادة التشغيل (${fmtNum(sheets, 0)} قطعة).\nيرجى مراجعة الرقم قبل التأكيد.`);
       return;
     }
     const targetGradeObj = state.catalog.grades.find(g => g.id === targetGradeId) || state.catalog.grades[0] || { id: targetGradeId, code: 'A', name: 'عام' };
+    const srcGradeObj = state.catalog.grades.find(g => g.id === ctx.gradeId) || { code: ctx.gradeName || 'عام', name: ctx.gradeName || 'عام' };
 
-    // 1. Deduct from source cell
+    // 1. Deduct full requested sheets from source cell
     deductSheetsFromCellPallets(ctx.thkId, ctx.gradeId, woodId, sheets, unitPrice, len, wid);
 
-    // 2. Add good output sheets to target cell
-    if (goodSheets > 0) {
-      const targetUnitPrice = getCellUnitPrice(targetThkObj.id, targetGradeId) || unitPrice;
-      addSheetsToCellPallets(targetThkObj.id, targetGradeId, woodId, goodSheets, `ناتج إعادة تشغيل (${notes || ''})`, opDate, targetUnitPrice, len, wid);
-    }
-
-    // 3. Calculate scrap/waste difference and add to Scrap Warehouse
-    const scrapSheets = Math.max(0, sheets - goodSheets);
-    const scrapMetrics = calculateVeneerMetrics(len, wid, ctx.thkMm, scrapSheets);
-    if (scrapMetrics.totalVolumeM3 > 0 && state.scrapItems?.length > 0) {
-      state.scrapItems[0].quantity = +(Number(state.scrapItems[0].quantity) + scrapMetrics.totalVolumeM3).toFixed(3);
-      state.scrapItems[0].updatedAt = now;
+    // 2. Only in instant_convert mode: add good output sheets & record scrap immediately
+    let scrapMetrics = { totalVolumeM3: 0 };
+    if (!isOutOnly) {
+      if (goodSheets > 0) {
+        const targetUnitPrice = getCellUnitPrice(targetThkObj.id, targetGradeId) || unitPrice;
+        addSheetsToCellPallets(targetThkObj.id, targetGradeId, woodId, goodSheets, `ناتج إعادة تشغيل (${notes || ''})`, opDate, targetUnitPrice, len, wid);
+      }
+      const scrapSheets = Math.max(0, sheets - goodSheets);
+      scrapMetrics = calculateVeneerMetrics(len, wid, ctx.thkMm, scrapSheets);
+      if (scrapMetrics.totalVolumeM3 > 0 && state.scrapItems?.length > 0) {
+        state.scrapItems[0].quantity = +(Number(state.scrapItems[0].quantity) + scrapMetrics.totalVolumeM3).toFixed(3);
+        state.scrapItems[0].updatedAt = now;
+      }
     }
 
     state.warehouseMovements.unshift({
@@ -21448,30 +21511,40 @@ function submitMatrixCellOperation(e) {
       direction: 'out',
       directionLabel: 'خروج لإعادة التشغيل',
       movementCategory: 'rework',
+      reworkMode,
       cellKey,
       thicknessId: ctx.thkId,
       thicknessMm: ctx.thkMm,
       thkDirection: ctx.direction,
       gradeId: ctx.gradeId,
+      gradeCode: srcGradeObj.code || ctx.gradeName,
+      gradeName: srcGradeObj.name || ctx.gradeName,
       reworkTargetThkId: targetThkObj.id,
       reworkTargetGradeId: targetGradeObj.id,
       reworkGoodSheets: goodSheets,
-      reworkScrapM3: scrapMetrics.totalVolumeM3,
+      reworkScrapM3: isOutOnly ? 0 : scrapMetrics.totalVolumeM3,
       lengthCm: len,
       widthCm: wid,
       sheetsCount: sheets,
+      areaM2: m.totalAreaM2,
+      volumeM3: m.totalVolumeM3,
       unitSheetPrice: unitPrice,
       totalSaleAmount: 0,
-      itemSummary: `خروج لإعادة التشغيل: سحب ${sheets} قطعة مقاس (${dimLabel}) (${ctx.thkMm}مم ${ctx.directionLabel}) ⬅ ناتج سليم ${goodSheets} قطعة (${targetThkObj.mm}مم ${targetGradeObj.code}) + هالك ${scrapMetrics.totalVolumeM3} م³`,
+      itemSummary: isOutOnly
+        ? `خروج لإعادة التشغيل (خصم كامل من المخزن والإنتاج): سحب ${sheets} قطعة مقاس (${dimLabel}) (${ctx.thkMm}مم ${ctx.directionLabel} × ${srcGradeObj.code})${notes ? ' — ' + notes : ''}`
+        : `خروج لإعادة التشغيل: سحب ${sheets} قطعة مقاس (${dimLabel}) (${ctx.thkMm}مم ${ctx.directionLabel}) ⬅ ناتج سليم ${goodSheets} قطعة (${targetThkObj.mm}مم ${targetGradeObj.code}) + هالك ${scrapMetrics.totalVolumeM3} م³`,
       referenceCode: `REWORK-${ctx.thkMm}mm`,
       quantitySummary: `${sheets} قطعة (${formatVeneerDimensions(len, wid, false)}) (${m.totalVolumeM3} م³)`,
       performedBy: currentUser.name,
+      performedByRole: currentUser.roleTitle || '',
       approvedBy: currentUser.name,
       updatedAt: now
     });
 
     closeModal();
-    saveState(`♻️ خروج كميات لإعادة التشغيل (${sheets} قطعة ⬅ ناتج سليم ${goodSheets} قطعة — مقاس ${dimLabel}) بتاريخ ${opDate} من خلية (${ctx.thkMm} مم ${ctx.directionLabel} × ${ctx.gradeName})`);
+    saveState(isOutOnly
+      ? `♻️ خروج كميات لإعادة التشغيل (خصم كامل ${sheets} قطعة — مقاس ${dimLabel} — ${m.totalVolumeM3} م³ من المخزن والإنتاج) بتاريخ ${opDate} من خلية (${ctx.thkMm} مم ${ctx.directionLabel} × ${ctx.gradeName})`
+      : `♻️ خروج كميات لإعادة التشغيل (${sheets} قطعة ⬅ ناتج سليم ${goodSheets} قطعة — مقاس ${dimLabel}) بتاريخ ${opDate} من خلية (${ctx.thkMm} مم ${ctx.directionLabel} × ${ctx.gradeName})`);
     return;
   }
 
@@ -23944,9 +24017,9 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=214', window.location.href);
+  const urlObj = new URL('./print.html?v=215', window.location.href);
   urlObj.searchParams.set('job', jobId);
-  urlObj.searchParams.set('v', '214');
+  urlObj.searchParams.set('v', '215');
   if (landscape) urlObj.searchParams.set('l', '1');
   if (extraOptions && extraOptions.orderId) {
     urlObj.searchParams.set('orderId', extraOptions.orderId);
@@ -35697,17 +35770,19 @@ function computeDailyFactorySummaryMetrics(dateStr) {
   );
   const processedLogsVolM3 = +processedLogs.reduce((s, l) => s + Number(l.volumeM3 || 0), 0).toFixed(4);
 
-  // 2. Production added to finished veneer warehouse on date d
+  // 2. Production added to finished veneer warehouse on date d (minus rework pulls so returned reworked output is NEVER double-counted!)
   const prodMovs = (state?.warehouseMovements || []).filter(m =>
-    m && m.warehouseType === 'finished_veneers' && m.direction === 'in' &&
-    m.movementCategory !== 'sales_return_in' &&
+    m && m.warehouseType === 'finished_veneers' &&
+    ((m.direction === 'in' && m.movementCategory !== 'sales_return_in') || m.movementCategory === 'rework') &&
     String(m.operationDate || m.date || m.updatedAt || '').slice(0, 10) === d
   );
   let producedSheets = 0;
   let producedVolM3 = 0;
   const prodDetails = [];
   for (const m of prodMovs) {
-    const det = extractProductionEntryDetails(m);
+    const det = m.movementCategory === 'rework'
+      ? extractReworkProductionDeductionDetails(m)
+      : extractProductionEntryDetails(m);
     if (det) {
       producedSheets += Number(det.sheetsCount || 0);
       producedVolM3 += Number(det.volumeM3 || 0);
@@ -38910,17 +38985,21 @@ function computeAccountsManagerAndBreakEvenMetrics(monthFilter = '') {
   const operatedLogsM3 = +operatedLogsInMonth.reduce((s, l) => s + Number(l.volumeM3 || 0), 0).toFixed(4);
   const expectedVeneerFromLogsAt60PctM3 = +(operatedLogsM3 * (cfg.standardConversionYieldPct / 100)).toFixed(4);
 
-  // Actual Veneer Produced in the selected month
+  // Actual Veneer Produced in the selected month (net of rework pulls so reworked output is NEVER double-counted!)
   const prodMovsInMonth = (state?.warehouseMovements || []).filter(m => {
-    if (!m || m.warehouseType !== 'finished_veneers' || m.direction !== 'in') return false;
-    if (m.movementCategory === 'sales_return_in') return false;
+    if (!m || m.warehouseType !== 'finished_veneers') return false;
+    const isProdIn = m.direction === 'in' && m.movementCategory !== 'sales_return_in';
+    const isReworkOut = m.movementCategory === 'rework';
+    if (!isProdIn && !isReworkOut) return false;
     if (mStr === 'all') return true;
     return String(m.operationDate || m.date || m.updatedAt || '').slice(0, 7) === mStr;
   });
   let actualProducedVeneerM3 = 0;
   let actualProducedSheets = 0;
   for (const m of prodMovsInMonth) {
-    const det = extractProductionEntryDetails(m);
+    const det = m.movementCategory === 'rework'
+      ? extractReworkProductionDeductionDetails(m)
+      : extractProductionEntryDetails(m);
     if (det) {
       actualProducedVeneerM3 += Number(det.volumeM3 || 0);
       actualProducedSheets += Number(det.sheetsCount || 0);
@@ -44142,9 +44221,10 @@ function getLogicalLogShipmentsList() {
     return String(a.arrivalDate || '').localeCompare(String(b.arrivalDate || ''));
   });
 
-  // Match all veneer production movements (finished_veneers IN excluding sales returns)
+  // Match all veneer production movements (finished_veneers IN excluding sales returns, PLUS rework pulls as negative deductions)
   const allProdMovs = (state?.warehouseMovements || []).filter(m =>
-    m && m.warehouseType === 'finished_veneers' && m.direction === 'in' && m.movementCategory !== 'sales_return_in'
+    m && m.warehouseType === 'finished_veneers' &&
+    ((m.direction === 'in' && m.movementCategory !== 'sales_return_in') || m.movementCategory === 'rework')
   );
 
   // Initialize matched production arrays on each shipment
@@ -44216,7 +44296,9 @@ function getLogicalLogShipmentsList() {
     const prodDates = [];
 
     for (const mov of movs) {
-      const det = extractProductionEntryDetails(mov);
+      const det = mov.movementCategory === 'rework'
+        ? extractReworkProductionDeductionDetails(mov)
+        : extractProductionEntryDetails(mov);
       if (!det) continue;
       const vol = Number(det.volumeM3 || 0);
       const sh = Number(det.sheetsCount || 0);
