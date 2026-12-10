@@ -2950,7 +2950,91 @@ function smartMergeClientState(current, incoming) {
     factoryInfo: (() => {
       const cf = current.factoryInfo || {};
       const inf = incoming.factoryInfo || {};
+      const pickNewerObj = (a, b, tsKeys = ['updatedAt', 'entryCostUpdatedAt', 'configuredAt', 'startedAt']) => {
+        if (!a && !b) return undefined;
+        if (!a) return b;
+        if (!b) return a;
+        const getTs = (o) => {
+          for (const k of tsKeys) {
+            if (o && o[k]) return String(o[k]);
+          }
+          return '';
+        };
+        const tA = getTs(a);
+        const tB = getTs(b);
+        if (tA && (!tB || tA > tB)) return a;
+        if (tB) return b;
+        return { ...a, ...b };
+      };
       const mergedFactory = { ...cf, ...inf };
+      // Preserve newer scalar factoryInfo updatedAt
+      const cfTs = String(cf.updatedAt || '');
+      const infTs = String(inf.updatedAt || '');
+      if (cfTs && (!infTs || cfTs > infTs)) mergedFactory.updatedAt = cfTs;
+
+      // Deep-merge per-shipment cost metadata by latest entryCostUpdatedAt / updatedAt
+      // Prevents any stale device from reverting approved CIF / customs / unit cost updates!
+      const curShpMeta = cf.shipmentCostMeta || {};
+      const incShpMeta = inf.shipmentCostMeta || {};
+      const allShpKeys = new Set([...Object.keys(curShpMeta), ...Object.keys(incShpMeta)]);
+      if (allShpKeys.size > 0) {
+        const mergedShpMeta = {};
+        for (const sk of allShpKeys) {
+          const cObj = curShpMeta[sk];
+          const iObj = incShpMeta[sk];
+          mergedShpMeta[sk] = pickNewerObj(cObj, iObj, ['entryCostUpdatedAt', 'updatedAt']);
+        }
+        mergedFactory.shipmentCostMeta = mergedShpMeta;
+      }
+
+      // Preserve Wahdan Reset Password Security (never wipe or downgrade to older config)
+      if (cf.wahdanResetSecurity || inf.wahdanResetSecurity) {
+        mergedFactory.wahdanResetSecurity = pickNewerObj(cf.wahdanResetSecurity, inf.wahdanResetSecurity, ['updatedAt', 'configuredAt']);
+      }
+
+      // Preserve newer Scrap 4-Category default prices
+      if (cf.scrapCategoryPricesPerTon || inf.scrapCategoryPricesPerTon) {
+        const cScTs = String(cf.scrapCategoryPricesUpdatedAt || '');
+        const iScTs = String(inf.scrapCategoryPricesUpdatedAt || '');
+        if (cScTs && (!iScTs || cScTs > iScTs)) {
+          mergedFactory.scrapCategoryPricesPerTon = cf.scrapCategoryPricesPerTon;
+          mergedFactory.scrapCategoryPricesUpdatedAt = cScTs;
+        } else if (iScTs) {
+          mergedFactory.scrapCategoryPricesPerTon = inf.scrapCategoryPricesPerTon;
+          mergedFactory.scrapCategoryPricesUpdatedAt = iScTs;
+        } else {
+          mergedFactory.scrapCategoryPricesPerTon = { ...(cf.scrapCategoryPricesPerTon || {}), ...(inf.scrapCategoryPricesPerTon || {}) };
+        }
+      }
+
+      // Preserve newer activeShipmentBatch, breakEvenConfig, activeOpenTreasurySettlementMeta
+      if (cf.activeShipmentBatch || inf.activeShipmentBatch) {
+        mergedFactory.activeShipmentBatch = pickNewerObj(cf.activeShipmentBatch, inf.activeShipmentBatch, ['updatedAt', 'selectedAt']);
+      }
+      if (cf.breakEvenConfig || inf.breakEvenConfig) {
+        mergedFactory.breakEvenConfig = pickNewerObj(cf.breakEvenConfig, inf.breakEvenConfig, ['updatedAt']);
+      }
+      if (cf.activeOpenTreasurySettlementMeta || inf.activeOpenTreasurySettlementMeta) {
+        mergedFactory.activeOpenTreasurySettlementMeta = pickNewerObj(cf.activeOpenTreasurySettlementMeta, inf.activeOpenTreasurySettlementMeta, ['updatedAt', 'startedAt']);
+      }
+      if (cf.activeOpenPartnerCustodyMeta || inf.activeOpenPartnerCustodyMeta) {
+        const cP = cf.activeOpenPartnerCustodyMeta || {};
+        const iP = inf.activeOpenPartnerCustodyMeta || {};
+        const mP = { ...cP, ...iP };
+        for (const pk of new Set([...Object.keys(cP), ...Object.keys(iP)])) {
+          mP[pk] = pickNewerObj(cP[pk], iP[pk], ['updatedAt', 'startedAt']);
+        }
+        mergedFactory.activeOpenPartnerCustodyMeta = mP;
+      }
+
+      // Preserve newer Pallet Deposit Vault Opening Balance
+      const cPdTs = String(cf.palletDepositVaultOpeningUpdatedAt || '');
+      const iPdTs = String(inf.palletDepositVaultOpeningUpdatedAt || '');
+      if (cPdTs && (!iPdTs || cPdTs > iPdTs)) {
+        if (cf.palletDepositVaultOpeningBalance !== undefined) mergedFactory.palletDepositVaultOpeningBalance = cf.palletDepositVaultOpeningBalance;
+        mergedFactory.palletDepositVaultOpeningUpdatedAt = cPdTs;
+      }
+
       // Deep-merge per-partner opening custody balances & metadata by latest updatedAt
       const curMeta = cf.partnerCustodyOpeningMeta || {};
       const incMeta = inf.partnerCustodyOpeningMeta || {};

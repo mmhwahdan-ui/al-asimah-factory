@@ -129,7 +129,7 @@ function buildMasterBackupSectionHtml(sectionKey, ctx) {
   const logoSrc = typeof getFactoryLogoSrc === 'function' ? getFactoryLogoSrc() : '';
 
   const wrapSection = (secTitle, secSub, innerHtml) => `
-    <div class="pdf-report-wrap" dir="rtl" style="direction:rtl;text-align:right;font-family:'Cairo','Segoe UI',Tahoma,Arial,sans-serif;background:#fff;color:#000;border:2px solid #0f172a;border-radius:8px;padding:10px 12px;">
+    <div class="pdf-report-wrap" dir="rtl" style="direction:rtl;text-align:right;font-family:'Tahoma',Arial,'Segoe UI',sans-serif;font-variant-ligatures:none;letter-spacing:0;background:#fff;color:#000;border:2px solid #0f172a;border-radius:8px;padding:10px 12px;">
       <style>
         .pdf-report-wrap h3 { margin: 8px 0 4px 0; font-size: 12px; font-weight: 900; color: #0f172a; }
         .pdf-report-table { width: 100%; border-collapse: collapse; font-size: 10px; margin-bottom: 6px; }
