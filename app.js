@@ -409,10 +409,10 @@ function canSeeLogPurchaseCosts(user = currentUser) {
   return isFullAdmin(user) || isAccountsManagerRole(user) || isAccountantTempDelegatedAccountsManager(user);
 }
 
-// صلاحية إدخال واعتماد تكلفة دخول رسائل الجذوع بالجنيه المصري (CIF + تخليص جمركي + مصاريف أخرى) — للشركاء ومدير الحسابات + المحاسب أثناء التفويض المؤقت
+// صلاحية إدخال واعتماد تكلفة دخول رسائل الجذوع بالجنيه المصري (CIF + تخليص جمركي + مصاريف أخرى) — حصرياً للشركاء ومدير الحسابات فقط
 function canEditShipmentEntryCosts(user = currentUser) {
   if (!user) return false;
-  return isFullAdmin(user) || isAccountsManagerRole(user) || isAccountantTempDelegatedAccountsManager(user);
+  return isFullAdmin(user) || isAccountsManagerRole(user);
 }
 
 // 1) صلاحية إصدار أوامر التجهيز الجديدة (ممنوعة عن أمين المخزن ومدير الحسابات - مدير الحسابات مشاهدة فقط بدون تشغيل)
@@ -9400,6 +9400,9 @@ function renderRawMaterialsWarehouse() {
           <tbody>
             ${(state.rawMaterials || []).filter(rm => Number(rm.quantity || 0) !== 0).map(rm => {
               const isLow = Number(rm.quantity) <= Number(rm.minThreshold);
+              const isLogShipmentRow = Boolean(rm.shipmentKey || String(rm.code || '').startsWith('RAW-LOG-'));
+              const rmUnitCost = Number(rm.costPerUnit ?? rm.unitCost ?? 0);
+              const isPendingCostApproval = isLogShipmentRow && !rm.isEntryCostApprovedEgp && rmUnitCost <= 0;
               return `
                 <tr>
                   <td><strong>${rm.code}</strong></td>
@@ -9412,10 +9415,15 @@ function renderRawMaterialsWarehouse() {
                     ${isLow ? `<span class="badge badge-danger">نقص رصيد!</span>` : ''}
                   </td>
                   <td>${rm.minThreshold} ${rm.unit}</td>
-                  ${canSeeLogPurchaseCosts(currentUser) ? `<td>${fmtMoney(rm.costPerUnit)}</td><td><strong>${fmtMoney(Number(rm.quantity) * Number(rm.costPerUnit))}</strong></td>` : ''}
+                  ${canSeeLogPurchaseCosts(currentUser) ? (isPendingCostApproval
+                    ? `<td><span class="badge badge-warning" style="font-weight:800;">⏳ 0 ج.م — بانتظار اعتماد التكلفة</span></td><td><strong style="color:var(--text-muted);">0 ج.م</strong></td>`
+                    : `<td>${fmtMoney(rmUnitCost)}</td><td><strong>${fmtMoney(Number(rm.quantity) * rmUnitCost)}</strong></td>`) : ''}
                   <td>${rm.supplierName || ''}<br/><small style="color:var(--text-muted);">${rm.location || ''}</small></td>
                   <td>
                     <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                      ${isLogShipmentRow && canEditShipmentEntryCosts(currentUser) ? `
+                        <button class="btn btn-sm" style="background:#059669;color:#fff;font-weight:800;" onclick="openShipmentEntryCostEgpModal('${rm.shipmentKey || ''}')">${isPendingCostApproval ? '💰 اعتماد التكلفة (ج.م)' : '💰 تعديل التكلفة (ج.م)'}</button>
+                      ` : ''}
                       ${hasPerm('warehouseIssueReceive') ? `
                         <button class="btn btn-sm btn-outline" onclick="adjustRawMaterialStock('${rm.id}', 'in')">➕ توريد</button>
                         <button class="btn btn-sm btn-outline" onclick="adjustRawMaterialStock('${rm.id}', 'out')">➖ صرف للتشغيل</button>
@@ -25777,17 +25785,24 @@ function printRawMaterialsReportPdf() {
         </tr>
       </thead>
       <tbody>
-        ${items.map(rm => `
+        ${items.map(rm => {
+          const isLogShp = Boolean(rm.shipmentKey || String(rm.code || '').startsWith('RAW-LOG-'));
+          const uc = Number(rm.unitCost ?? rm.costPerUnit ?? 0);
+          const isPending = isLogShp && !rm.isEntryCostApprovedEgp && uc <= 0;
+          return `
           <tr>
             <td><strong>${rm.code}</strong></td>
             <td><strong>${rm.name}</strong></td>
             <td>${rm.category}</td>
             <td><strong>${fmtNum(rm.quantity, 2)}</strong></td>
             <td>${rm.unit}</td>
-            ${showPrices ? `<td>${fmtMoney(rm.unitCost || rm.costPerUnit)}</td><td><strong>${fmtMoney(Number(rm.quantity || 0) * Number(rm.unitCost || rm.costPerUnit || 0))}</strong></td>` : ''}
+            ${showPrices ? (isPending
+              ? `<td>0 ج.م (بانتظار اعتماد التكلفة)</td><td><strong>0 ج.م</strong></td>`
+              : `<td>${fmtMoney(uc)}</td><td><strong>${fmtMoney(Number(rm.quantity || 0) * uc)}</strong></td>`) : ''}
             <td>${rm.supplierName || '-'}</td>
           </tr>
-        `).join('')}
+        `;
+        }).join('')}
       </tbody>
     </table>
   `;
@@ -31946,7 +31961,6 @@ function syncRawMaterialsWithLogContainers(nowIso) {
     const logs2110Count = allLogs.filter(l => ship2110Nums.has(l.containerNumber)).length;
     let rm2110 = state.rawMaterials.find(rm => rm.code === 'RAW-LOG-2110' || rm.id === 'rm-poplar-2110');
     if (!rm2110) {
-      const refCost = Number(state.rawMaterials.find(rm => rm.code === 'RAW-LOG-5559')?.unitCost || 13130);
       state.rawMaterials.push({
         id: 'rm-poplar-2110',
         code: 'RAW-LOG-2110',
@@ -31955,9 +31969,10 @@ function syncRawMaterialsWithLogContainers(nowIso) {
         unit: 'م³',
         quantity: logs2110InStockVol,
         minThreshold: 15,
-        costPerUnit: refCost,
-        unitCost: refCost,
-        totalValue: +(logs2110InStockVol * refCost).toFixed(2),
+        costPerUnit: 0,
+        unitCost: 0,
+        totalValue: 0,
+        isEntryCostApprovedEgp: false,
         supplierName: 'DEDONCKER P&G BV',
         location: `ساحة الجذوع (${cont2110.length} حاويات - ACID: 7192731531029410019)`,
         entryDate: '2026-10-21',
@@ -31967,15 +31982,14 @@ function syncRawMaterialsWithLogContainers(nowIso) {
       rm2110.quantity = logs2110InStockVol;
       rm2110.name = `جذوع خشب حور بلجيكي — رسالة نوفمبر 21/10/2026 (${cont2110.length} حاويات بالسيريال - ${logs2110Count} جذع)`;
       rm2110.location = `ساحة الجذوع (${cont2110.length} حاويات - ACID: 7192731531029410019)`;
-      if (rm2110.unitCost || rm2110.costPerUnit) {
-        const uc = Number(rm2110.unitCost || rm2110.costPerUnit || 13130);
-        rm2110.totalValue = +(logs2110InStockVol * uc).toFixed(2);
-      }
+      const uc = Number(rm2110.unitCost || rm2110.costPerUnit || 0);
+      rm2110.totalValue = +(logs2110InStockVol * uc).toFixed(2);
       rm2110.updatedAt = now;
     }
   }
 
-  // v218 Dynamic Raw Materials Sync for ALL new / future shipments beyond 5559 & 2110!
+  // v220 Dynamic Raw Materials Sync for ALL new / future shipments beyond 5559 & 2110!
+  // New unapproved shipments ALWAYS start at 0 EGP until officially approved by Partners or Accounts Manager.
   const otherContainers = allContainers.filter(c => c && !ship5559Nums.has(c.containerNumber) && !ship2110Nums.has(c.containerNumber));
   const dynGroups = new Map();
   for (const c of otherContainers) {
@@ -31991,15 +32005,26 @@ function syncRawMaterialsWithLogContainers(nowIso) {
     if (!g.acidCode && c.acidCode) g.acidCode = c.acidCode;
   }
 
-  const refUnitCost = Number(state.rawMaterials.find(rm => rm.code === 'RAW-LOG-2110' || rm.code === 'RAW-LOG-5559')?.unitCost || 11135);
+  const costMetaMap = state?.factoryInfo?.shipmentCostMeta || {};
   for (const g of dynGroups.values()) {
     const cIds = new Set(g.containers.map(c => c.id));
     const gLogs = allLogs.filter(l => l && cIds.has(l.containerId));
     const inStockVol = +gLogs.filter(l => l.status !== 'processed').reduce((s, l) => s + Number(l.volumeM3 || 0), 0).toFixed(4);
+    const totalVolAll = +gLogs.reduce((s, l) => s + Number(l.volumeM3 || 0), 0).toFixed(4);
     const rmId = `rm-${g.shpKey}`;
     const rmCode = `RAW-LOG-${String(g.arrivalDate || '').replace(/[^0-9]/g, '').slice(-4) || g.shpKey.slice(-4).toUpperCase()}`;
     const rmName = `جذوع خشب حور بلجيكي — ${g.supplierName} (${g.containers.length} حاويات بالسيريال - ${gLogs.length} جذع)`;
     const rmLoc = `ساحة الجذوع (${g.containers.length} حاويات${g.acidCode ? ' - ACID: ' + g.acidCode : ''})`;
+
+    const meta = costMetaMap[g.shpKey] || {};
+    const approvedTotal = +Math.max(0, Number(meta.approvedTotalEntryCostEgp || 0)).toFixed(2);
+    const hasApprovedMeta = approvedTotal > 0;
+    const metaUnitCost = hasApprovedMeta
+      ? (Number(meta.rawWoodUnitCost || 0) > 0
+          ? +Number(meta.rawWoodUnitCost).toFixed(2)
+          : (totalVolAll > 0 ? +(approvedTotal / totalVolAll).toFixed(2) : 0))
+      : 0;
+
     let rmRow = state.rawMaterials.find(rm => rm && (rm.id === rmId || rm.shipmentKey === g.shpKey));
     if (!rmRow) {
       state.rawMaterials.push({
@@ -32011,9 +32036,17 @@ function syncRawMaterialsWithLogContainers(nowIso) {
         unit: 'م³',
         quantity: inStockVol,
         minThreshold: 15,
-        costPerUnit: refUnitCost,
-        unitCost: refUnitCost,
-        totalValue: +(inStockVol * refUnitCost).toFixed(2),
+        costPerUnit: hasApprovedMeta ? metaUnitCost : 0,
+        unitCost: hasApprovedMeta ? metaUnitCost : 0,
+        totalValue: hasApprovedMeta ? +(inStockVol * metaUnitCost).toFixed(2) : 0,
+        isEntryCostApprovedEgp: hasApprovedMeta,
+        ...(hasApprovedMeta ? {
+          approvedTotalEntryCostEgp: approvedTotal,
+          cifPurchaseEgp: +Number(meta.cifPurchaseEgp || 0).toFixed(2),
+          customsClearanceEgp: +Number(meta.customsClearanceEgp || 0).toFixed(2),
+          otherExpensesEgp: +Number(meta.otherExpensesEgp || 0).toFixed(2),
+          otherExpensesNotes: String(meta.otherExpensesNotes || '').trim()
+        } : {}),
         supplierName: g.supplierName,
         location: rmLoc,
         entryDate: g.arrivalDate || todayStr(),
@@ -32024,8 +32057,25 @@ function syncRawMaterialsWithLogContainers(nowIso) {
       rmRow.name = rmName;
       rmRow.location = rmLoc;
       rmRow.shipmentKey = g.shpKey;
-      const uc = Number(rmRow.unitCost || rmRow.costPerUnit || refUnitCost);
-      rmRow.totalValue = +(inStockVol * uc).toFixed(2);
+      if (hasApprovedMeta) {
+        rmRow.isEntryCostApprovedEgp = true;
+        rmRow.costPerUnit = metaUnitCost;
+        rmRow.unitCost = metaUnitCost;
+        rmRow.approvedTotalEntryCostEgp = approvedTotal;
+        rmRow.cifPurchaseEgp = +Number(meta.cifPurchaseEgp || 0).toFixed(2);
+        rmRow.customsClearanceEgp = +Number(meta.customsClearanceEgp || 0).toFixed(2);
+        rmRow.otherExpensesEgp = +Number(meta.otherExpensesEgp || 0).toFixed(2);
+        rmRow.otherExpensesNotes = String(meta.otherExpensesNotes || '').trim();
+        rmRow.totalValue = +(inStockVol * metaUnitCost).toFixed(2);
+      } else if (!rmRow.isEntryCostApprovedEgp) {
+        rmRow.isEntryCostApprovedEgp = false;
+        rmRow.costPerUnit = 0;
+        rmRow.unitCost = 0;
+        rmRow.totalValue = 0;
+      } else {
+        const uc = Number(rmRow.unitCost || rmRow.costPerUnit || 0);
+        rmRow.totalValue = +(inStockVol * uc).toFixed(2);
+      }
       rmRow.updatedAt = now;
     }
   }
@@ -43216,9 +43266,11 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
             ` : isAccountantTempDelegatedAccountsManager(currentUser) ? `
               <span class="badge badge-success" style="padding:5px 10px;font-size:0.78rem;">🔑 تفويض مؤقت مفعّل لك من الشركاء</span>
             ` : ''}
-            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#059669,#047857);color:#fff;font-weight:900;border:2px solid #6ee7b7;" onclick="openShipmentEntryCostEgpModal('', 'accounts')">
-              💰🚢 اعتماد تكلفة دخول الرسائل (ج.م)
-            </button>
+            ${canEditShipmentEntryCosts(currentUser) ? `
+              <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#059669,#047857);color:#fff;font-weight:900;border:2px solid #6ee7b7;" onclick="openShipmentEntryCostEgpModal('', 'accounts')">
+                💰🚢 اعتماد تكلفة دخول الرسائل (ج.م)
+              </button>
+            ` : ''}
             <button type="button" class="btn btn-sm" style="background:#7c3aed;color:#fff;font-weight:800;" onclick="openAdminCustodyAndTimesheetWindowModal('custody', '${_acctExpSelectedMonth}')">
               💼 فتح دفتر عهدة المدير الإداري
             </button>
@@ -44411,16 +44463,19 @@ function getLogicalLogShipmentsList() {
       rawPurchaseCostPerM3Egp = +(rawWoodUnitCost * fx).toFixed(2);
       totalRawPurchaseCostEgp = +(totalLogsM3 * rawPurchaseCostPerM3Egp).toFixed(2);
     } else {
+      // Only use explicitly approved rawMaterials row belonging to THIS exact shipment — NEVER inherit another shipment's price!
       const matchedRm = rawMats.find(rm =>
-        rm && Number(rm.costPerUnit || rm.unitCost || 0) > 0 && (
+        rm && rm.isEntryCostApprovedEgp === true && Number(rm.costPerUnit || rm.unitCost || 0) > 0 && (
           (rm.shipmentKey && rm.shipmentKey === shp.shipmentKey) ||
-          (rm.entryDate && shp.arrivalDate && rm.entryDate === shp.arrivalDate) ||
-          (rm.location && rm.location.includes(String(shp.containers.length)))
+          (rm.entryDate && shp.arrivalDate && rm.entryDate === shp.arrivalDate)
         )
-      ) || rawMats.find(rm => rm && rm.unit === 'م³' && Number(rm.costPerUnit || rm.unitCost || 0) > 0);
+      );
       if (matchedRm) {
         rawPurchaseCostPerM3Egp = Number(matchedRm.costPerUnit || matchedRm.unitCost || 0);
         totalRawPurchaseCostEgp = +(totalLogsM3 * rawPurchaseCostPerM3Egp).toFixed(2);
+      } else {
+        rawPurchaseCostPerM3Egp = 0;
+        totalRawPurchaseCostEgp = 0;
       }
     }
     const processedRawPurchaseCostEgp = +(processedLogsM3 * rawPurchaseCostPerM3Egp).toFixed(2);
