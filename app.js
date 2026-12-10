@@ -24019,9 +24019,9 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=218', window.location.href);
+  const urlObj = new URL('./print.html?v=219', window.location.href);
   urlObj.searchParams.set('job', jobId);
-  urlObj.searchParams.set('v', '218');
+  urlObj.searchParams.set('v', '219');
   if (landscape) urlObj.searchParams.set('l', '1');
   if (extraOptions && extraOptions.orderId) {
     urlObj.searchParams.set('orderId', extraOptions.orderId);
@@ -31460,6 +31460,10 @@ function parseSupplierLogsRawText(rawText) {
 
   for (const line of lines) {
     if (!/\d/.test(line)) continue;
+    // Stop parsing log rows as soon as we hit the page table footer ("logs Total CBM" or "VGM:")
+    if (parsedRows.length > 0 && (/logs\s+total\s*cbm/i.test(line) || /^total\s*cbm/i.test(line) || /^vg[hm]*\s*:/i.test(line))) {
+      break;
+    }
     // Skip summary/metadata/footer/header lines in European Packing Lists (Dedoncker etc.)
     if (/^(container|vgm|tarre|tare|net|gross|total\s*cbm|logs\s+total|in\s+total|hs\s*code|egyptian|foreign|acid|btw|iban|bic|www\.|info@|erkend|poplar|dedoncker|blijkheerstraat|1755|1987|fsc|pefc|packing\s*list|number\s+length|no\.?\s*\d+\s*(and|=))/i.test(line)) {
       continue;
@@ -31518,8 +31522,12 @@ function parseSupplierLogsRawText(rawText) {
     }
     if (!serialCandidate) continue;
 
-    // Skip footer line like "12 29.772" (logs count + total CBM)
-    if (numTokens.length === 1 && Number(serialCandidate) <= 30 && numTokens[0] > 15) {
+    // Skip footer lines like "12 29.772" OR "9 29.938 4" (logs count + total CBM + page number on same Y line!)
+    if (/^\d{1,2}$/.test(serialCandidate) && Number(serialCandidate) <= 40 && numTokens.length >= 1 && numTokens[0] > 15 && numTokens[0] < 80) {
+      continue;
+    }
+    // If we already matched standard 5-column European packing list rows on this page, reject short/non-serial garbage lines
+    if (parsedRows.length > 0 && /^\d{1,2}$/.test(serialCandidate)) {
       continue;
     }
 
@@ -31609,8 +31617,8 @@ function parsePackingListPageContainer(pageText, pageNum = 1, sharedMeta = null)
   const netWeightKg = netMatch ? Number(netMatch[1]) : (vgmKg > 0 && tareKg > 0 ? Math.max(0, vgmKg - tareKg) : 0);
   const totalVol = +logs.reduce((s, r) => s + Number(r.volumeM3 || 0), 0).toFixed(4);
   const densityTonPerM3 = netWeightKg > 0 && totalVol > 0 ? +((netWeightKg / 1000) / totalVol).toFixed(3) : 0.90;
-  const isPoplar = /poplar|populier|dedoncker/i.test(txt) || Boolean(sharedMeta?.isPoplar);
-  const isDedoncker = /dedoncker/i.test(txt) || Boolean(sharedMeta?.isDedoncker);
+  const isPoplar = /poplar|populier|dedoncker|BE0430846284|0430\.846\.284/i.test(txt) || Boolean(sharedMeta?.isPoplar);
+  const isDedoncker = /dedoncker|populier|BE0430846284|0430\.846\.284/i.test(txt) || Boolean(sharedMeta?.isDedoncker);
   const acidCode = sharedMeta?.acidCode || '';
   const supplierName = sharedMeta?.supplierName
     || (isDedoncker
@@ -31727,8 +31735,8 @@ async function extractMultiContainerPackingListFromPdf(file, onProgress = null) 
     const rawDateDisplay = dm ? `${dm[1]}/${dm[2]}/${dm[3]}` : '';
     const acidM = joined.match(/acid\s*[:\-]?\s*(\d{10,25})/i);
     const acidCode = acidM ? acidM[1].trim() : '';
-    const isDedoncker = /dedoncker|populier\.be/i.test(joined);
-    const isPoplar = /poplar|populier|dedoncker/i.test(joined);
+    const isDedoncker = /dedoncker|populier\.be|BE0430846284|0430\.846\.284/i.test(joined);
+    const isPoplar = /poplar|populier|dedoncker|BE0430846284|0430\.846\.284/i.test(joined);
     const supplierName = isDedoncker
       ? `DEDONCKER P&G BV (بلجيكا${rawDateDisplay ? ' - رسالة ' + rawDateDisplay : ''})`
       : 'مورد أخشاب مستوردة';
@@ -32158,10 +32166,10 @@ async function handleAiPackingListPdfUpload(event) {
   }
 }
 
-function selectDraftContainerTab(idx) {
+function selectDraftContainerTab(idx, skipSavePrev = false) {
   if (!draftImportedContainers[idx]) return;
-  // Save current edits back to previous active tab before switching
-  if (draftImportedContainers[activeDraftContainerIdx]) {
+  // Save current edits back to previous active tab before switching (NEVER when freshly loading a new PDF batch!)
+  if (!skipSavePrev && draftImportedContainers[activeDraftContainerIdx]) {
     draftImportedContainers[activeDraftContainerIdx].containerNumber = document.getElementById('imp-cnt-number')?.value || draftImportedContainers[activeDraftContainerIdx].containerNumber;
     draftImportedContainers[activeDraftContainerIdx].supplierName = document.getElementById('imp-cnt-supplier')?.value || draftImportedContainers[activeDraftContainerIdx].supplierName;
     draftImportedContainers[activeDraftContainerIdx].woodTypeName = document.getElementById('imp-cnt-wood')?.value || draftImportedContainers[activeDraftContainerIdx].woodTypeName;
@@ -32276,16 +32284,13 @@ function openImportLogContainerPdfModal(prefilledContainersBatch = null) {
     activeDraftContainerIdx = 0;
     draftImportedLogs = draftImportedContainers[0].logs;
   } else {
-    draftImportedContainers = DEDONCKER_PACKING_LIST_2110_5CNT.map(c => ({
-      ...c,
-      logs: (c.logs || []).map(l => ({ ...l, id: l.id || uid('dlog') }))
-    }));
+    draftImportedContainers = [];
     activeDraftContainerIdx = 0;
-    draftImportedLogs = draftImportedContainers[0].logs;
+    draftImportedLogs = [];
   }
 
   const firstCont = draftImportedContainers[0] || null;
-  const nextContainerNum = firstCont?.containerNumber || `KKFU 783646-0`;
+  const nextContainerNum = firstCont?.containerNumber || '';
 
   modalRoot.innerHTML = `
     <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
@@ -32429,7 +32434,7 @@ async function handleSupplierPdfUpload(event) {
         logs: (c.logs || []).map(l => ({ ...l, id: l.id || uid('dlog') }))
       }));
       activeDraftContainerIdx = 0;
-      selectDraftContainerTab(0);
+      selectDraftContainerTab(0, true);
 
       const totalLogs = draftImportedContainers.reduce((s, c) => s + c.logs.length, 0);
       const totalCbm = draftImportedContainers.reduce((s, c) => s + c.logs.reduce((a, l) => a + Number(l.volumeM3 || 0), 0), 0);
