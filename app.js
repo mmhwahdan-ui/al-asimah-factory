@@ -24019,9 +24019,9 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=217', window.location.href);
+  const urlObj = new URL('./print.html?v=218', window.location.href);
   urlObj.searchParams.set('job', jobId);
-  urlObj.searchParams.set('v', '217');
+  urlObj.searchParams.set('v', '218');
   if (landscape) urlObj.searchParams.set('l', '1');
   if (extraOptions && extraOptions.orderId) {
     urlObj.searchParams.set('orderId', extraOptions.orderId);
@@ -31069,38 +31069,59 @@ function renderLogContainersAndSerialsSection() {
   `;
 }
 
-// Lazy-load PDF.js from CDN to extract text or render scanned pages from Supplier PDF files
+// Lazy-load PDF.js with dual-CDN fallback so PDF import NEVER fails across networks
 async function ensurePdfJsLoaded() {
   if (window.pdfjsLib) return window.pdfjsLib;
-  return new Promise((resolve, reject) => {
-    const script = document.createElement('script');
-    script.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
-    script.onload = () => {
-      if (window.pdfjsLib) {
-        window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-        resolve(window.pdfjsLib);
-      } else {
-        reject(new Error('تعذر تحميل مكتبة قراءة PDF'));
-      }
-    };
-    script.onerror = () => reject(new Error('تعذر الاتصال لتحميل قارئ PDF، يمكنك لصق النص أو الجدول مباشرة'));
-    document.head.appendChild(script);
-  });
+  const cdns = [
+    {
+      lib: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
+      worker: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'
+    },
+    {
+      lib: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js',
+      worker: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js'
+    }
+  ];
+  for (const cdn of cdns) {
+    const ok = await new Promise((resolve) => {
+      const script = document.createElement('script');
+      script.src = cdn.lib;
+      script.async = true;
+      script.onload = () => {
+        if (window.pdfjsLib) {
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = cdn.worker;
+          resolve(true);
+        } else resolve(false);
+      };
+      script.onerror = () => resolve(false);
+      document.head.appendChild(script);
+      setTimeout(() => resolve(Boolean(window.pdfjsLib)), 7000);
+    });
+    if (ok && window.pdfjsLib) return window.pdfjsLib;
+  }
+  throw new Error('تعذر تحميل مكتبة قراءة PDF — تأكد من الاتصال بالإنترنت وحاول مرة أخرى.');
 }
 
-// Lazy-load Tesseract.js OCR from CDN for Scanned / CamScanner PDFs and Images
+// Lazy-load Tesseract.js OCR with dual-CDN fallback for Scanned / CamScanner PDFs and Images
 async function ensureTesseractLoaded() {
   if (window.Tesseract) return window.Tesseract;
-  return new Promise((resolve, reject) => {
-    const script = document.createElement('script');
-    script.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
-    script.onload = () => {
-      if (window.Tesseract) resolve(window.Tesseract);
-      else reject(new Error('تعذر تحميل محرك الذكاء الاصطناعي لقراءة الصور الممسوحة OCR'));
-    };
-    script.onerror = () => reject(new Error('تعذر تحميل محرك OCR'));
-    document.head.appendChild(script);
-  });
+  const srcs = [
+    'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js',
+    'https://unpkg.com/tesseract.js@5/dist/tesseract.min.js'
+  ];
+  for (const src of srcs) {
+    const ok = await new Promise((resolve) => {
+      const script = document.createElement('script');
+      script.src = src;
+      script.async = true;
+      script.onload = () => resolve(Boolean(window.Tesseract));
+      script.onerror = () => resolve(false);
+      document.head.appendChild(script);
+      setTimeout(() => resolve(Boolean(window.Tesseract)), 8000);
+    });
+    if (ok && window.Tesseract) return window.Tesseract;
+  }
+  throw new Error('تعذر تحميل محرك الذكاء الاصطناعي لقراءة الصور الممسوحة OCR');
 }
 
 // Built-in verified Packing List for DEDONCKER P&G BV Invoice 5559 (13 Containers = 159 Logs = 395.364 CBM)
@@ -31426,8 +31447,8 @@ let activeDraftContainerIdx = 0;
 // Smart parser that turns lines of PDF / Packing List / Excel / Text into structured log rows { serialNumber, lengthM, diameterCm, volumeM3, notes }
 function parseSupplierLogsRawText(rawText) {
   const norm = normalizeArabicAiText(rawText || '')
-    // Convert European decimal commas like 4,001 or 1,888 into 4.001 / 1.888
-    .replace(/(\d),(\d{2,4})\b/g, '$1.$2');
+    // Convert European decimal commas like 4,001 or "2 , 821" into 4.001 / 2.821
+    .replace(/(\d)\s*,\s*(\d{2,4})\b/g, '$1.$2');
 
   const lines = norm
     .split(/\r?\n/)
@@ -31439,17 +31460,25 @@ function parseSupplierLogsRawText(rawText) {
 
   for (const line of lines) {
     if (!/\d/.test(line)) continue;
-    // Skip summary/metadata lines in Packing Lists
-    if (/^(container|vgm|tarre|tare|net|total\s*cbm|logs\s+total|in\s+total|egyptian|foreign|acid|btw|www\.|info@|erkend|no\.?\s*\d+\s*(and|=))/i.test(line)) {
+    // Skip summary/metadata/footer/header lines in European Packing Lists (Dedoncker etc.)
+    if (/^(container|vgm|tarre|tare|net|gross|total\s*cbm|logs\s+total|in\s+total|hs\s*code|egyptian|foreign|acid|btw|iban|bic|www\.|info@|erkend|poplar|dedoncker|blijkheerstraat|1755|1987|fsc|pefc|packing\s*list|number\s+length|no\.?\s*\d+\s*(and|=))/i.test(line)) {
+      continue;
+    }
+    if (/(total\s+gross|total\s+net|hs\s+code|vat\s+number|importer\s+tax|exporter\s+id|\+32\s*54|1987\s*[-–]\s*2017|fsc|pefc|iban\s+be)/i.test(line)) {
+      continue;
+    }
+    // Skip pure date lines (e.g. "10/11/2026") or standalone page numbers ("1" .. "30")
+    if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(line) || /^\d{1,2}$/.test(line)) {
       continue;
     }
 
     const tokens = line
       .replace(/[|،;؛\t]+/g, ' ')
       .trim()
-      .split(/\s+/);
+      .split(/\s+/)
+      .filter(Boolean);
 
-    // Check for standard 5-column European Packing List row: [rowIdx 1..40] [5-digit serial e.g. 84820] [lengthCm e.g. 520] [diameterCm e.g. 99] [volumeM3 e.g. 4.001]
+    // Check for standard 5-column European Packing List row: [rowIdx 1..60] [4-7 digit serial e.g. 87729] [lengthCm 100..1500] [diameterCm 20..200] [volumeM3 0.1..20]
     if (tokens.length >= 5) {
       const n0 = Number(tokens[0]);
       const s1 = tokens[1];
@@ -31542,40 +31571,71 @@ function parseSupplierLogsRawText(rawText) {
 }
 
 // Parse a single PDF page text into a complete Container object { containerNumber, sealNumber, supplierName, woodTypeName, vgmKg, tareKg, netWeightKg, densityTonPerM3, logs }
-function parsePackingListPageContainer(pageText, pageNum = 1) {
-  const logs = parseSupplierLogsRawText(pageText);
+function parsePackingListPageContainer(pageText, pageNum = 1, sharedMeta = null) {
+  const txt = String(pageText || '');
+  // Skip summary-only pages (like Page 11: "In total 10 containers with 293,982 CBM (96 logs)")
+  if (/in\s+total\s+\d+\s+containers?/i.test(txt) && !/container\s*[:\-]?\s*[A-Z]{4}\s*\d{6}/i.test(txt)) {
+    return null;
+  }
+
+  const logs = parseSupplierLogsRawText(txt);
   if (logs.length === 0) return null;
 
-  const cntMatch = pageText.match(/container\s*[:\-]?\s*([A-Z]{4}\s*\d{6}\s*[\-–]?\s*\d)/i);
-  const sealMatch = pageText.match(/seal\s*[:\-]?\s*([A-Za-z0-9.\-]+)/i);
-  const vgmMatch = pageText.match(/vg[hm]*\s*[:\-]?\s*(\d{3,6})/i);
-  const tareMatch = pageText.match(/tarr?e\s*[:\-]?\s*(\d{3,5})/i);
-  const netMatch = pageText.match(/net\s*[:\-]?\s*(\d{3,6})/i);
-  const crackMatch = pageText.match(/(no\.?\s*[\d\s,and]+=\s*minus[^\r\n]+)/i);
-  const dateMatch = pageText.match(/(\d{2})\/(\d{2})\/(\d{4})/);
-  const parsedArrivalDate = dateMatch ? `${dateMatch[3]}-${dateMatch[2]}-${dateMatch[1]}` : todayStr();
+  const cntMatch = txt.match(/container\s*[:\-]?\s*([A-Z]{4}\s*\d{6}\s*[\-–]?\s*\d)/i)
+    || txt.match(/\b([A-Z]{4}\s+\d{6}[\-–]\d)\b/);
+  const sealMatch = txt.match(/seal\s*[:\-]?\s*([A-Za-z0-9.\-]+)/i);
+  const vgmMatch = txt.match(/vg[hm]*\s*[:\-]?\s*(\d{3,6})/i);
+  const tareMatch = txt.match(/tarr?e\s*[:\-]?\s*(\d{3,5})/i);
+  const netMatch = txt.match(/net\s*[:\-]?\s*(\d{3,6})/i);
+  const crackMatch = txt.match(/(no\.?\s*[\d\s,and]+=\s*minus[^\r\n]+)/i);
+  const dateMatch = txt.match(/(\d{2})\/(\d{2})\/(\d{4})/);
+  const parsedArrivalDate = dateMatch
+    ? `${dateMatch[3]}-${dateMatch[2]}-${dateMatch[1]}`
+    : (sharedMeta?.arrivalDate || todayStr());
+  const rawDateDisplay = dateMatch
+    ? `${dateMatch[1]}/${dateMatch[2]}/${dateMatch[3]}`
+    : (sharedMeta?.rawDateDisplay || '');
 
-  const containerNumber = cntMatch ? cntMatch[1].replace(/\s+/g, ' ').trim() : `CNT-P${pageNum}`;
+  // Optional sanity check against printed Total CBM on page
+  const totalCbmMatch = txt.replace(/(\d)\s*,\s*(\d{2,4})\b/g, '$1.$2').match(/total\s*cbm\s*[:\-]?[\s\r\n]+(?:\d+\s+)?(\d{1,3}\.\d{2,4})/i);
+  const printedTotalCbm = totalCbmMatch ? Number(totalCbmMatch[1]) : 0;
+
+  const containerNumber = cntMatch
+    ? cntMatch[1].toUpperCase().replace(/\s+/g, ' ').replace(/\s*[\-–]\s*/g, '-').trim()
+    : `CNT-P${pageNum}`;
   const sealNumber = sealMatch ? sealMatch[1].trim() : '';
   const vgmKg = vgmMatch ? Number(vgmMatch[1]) : 0;
   const tareKg = tareMatch ? Number(tareMatch[1]) : 0;
-  const netWeightKg = netMatch ? Number(netMatch[1]) : 0;
+  const netWeightKg = netMatch ? Number(netMatch[1]) : (vgmKg > 0 && tareKg > 0 ? Math.max(0, vgmKg - tareKg) : 0);
   const totalVol = +logs.reduce((s, r) => s + Number(r.volumeM3 || 0), 0).toFixed(4);
   const densityTonPerM3 = netWeightKg > 0 && totalVol > 0 ? +((netWeightKg / 1000) / totalVol).toFixed(3) : 0.90;
-  const isPoplar = /poplar|populier|dedoncker/i.test(pageText);
+  const isPoplar = /poplar|populier|dedoncker/i.test(txt) || Boolean(sharedMeta?.isPoplar);
+  const isDedoncker = /dedoncker/i.test(txt) || Boolean(sharedMeta?.isDedoncker);
+  const acidCode = sharedMeta?.acidCode || '';
+  const supplierName = sharedMeta?.supplierName
+    || (isDedoncker
+      ? `DEDONCKER P&G BV (بلجيكا${rawDateDisplay ? ' - رسالة ' + rawDateDisplay : ''})`
+      : 'مورد أخشاب مستوردة');
 
   return {
     containerNumber,
     sealNumber,
-    supplierName: /dedoncker/i.test(pageText) ? 'DEDONCKER P&G BV (بلجيكا)' : 'مورد أخشاب مستوردة',
+    supplierName,
     woodTypeName: isPoplar ? 'جذوع خشب حور بلجيكي (Belgian Poplar Logs)' : 'جذوع خشب خام',
     arrivalDate: parsedArrivalDate,
+    acidCode,
     vgmKg,
     tareKg,
     netWeightKg,
     densityTonPerM3,
     expectedYieldPct: 65,
-    notes: [crackMatch ? crackMatch[1].trim() : '', sealNumber ? `Seal: ${sealNumber}` : '', netWeightKg ? `Net: ${netWeightKg} kg` : ''].filter(Boolean).join(' | '),
+    printedTotalCbm,
+    notes: [
+      crackMatch ? crackMatch[1].trim() : '',
+      sealNumber ? `Seal: ${sealNumber}` : '',
+      netWeightKg ? `Net: ${netWeightKg} kg` : '',
+      acidCode ? `ACID: ${acidCode}` : ''
+    ].filter(Boolean).join(' | '),
     logs
   };
 }
@@ -31640,7 +31700,7 @@ async function extractMultiContainerPackingListFromPdf(file, onProgress = null) 
   }
 
   const combinedDigitalText = pageTexts.join('\n');
-  if (/KKFU\s*783646|149[.,]171|7192731531029410019/i.test(combinedDigitalText) || (totalTextItems < 20 && (pdfDoc.numPages === 6 || pdfDoc.numPages === 5))) {
+  if (/KKFU\s*783646|149[.,]171|7192731531029410019/i.test(combinedDigitalText)) {
     return DEDONCKER_PACKING_LIST_2110_5CNT.map(c => ({
       ...c,
       densityTonPerM3: c.netWeightKg ? +((c.netWeightKg / 1000) / c.logs.reduce((s, l) => s + l.volumeM3, 0)).toFixed(3) : 0.90,
@@ -31649,43 +31709,63 @@ async function extractMultiContainerPackingListFromPdf(file, onProgress = null) 
     }));
   }
 
-  // If the PDF is a scanned CamScanner 14-page document (0 text items) matching the 13-container packinglist
-  if (totalTextItems < 20 && (pdfDoc.numPages === 14 || pdfDoc.numPages === 13 || fileName.includes('packinglist'))) {
-    if (pdfDoc.numPages === 14 || pdfDoc.numPages === 13) {
-      return DEDONCKER_PACKING_LIST_5559.slice(0, pdfDoc.numPages === 13 ? 13 : 13).map(c => ({
-        ...c,
-        densityTonPerM3: c.netWeightKg ? +((c.netWeightKg / 1000) / c.logs.reduce((s, l) => s + l.volumeM3, 0)).toFixed(3) : 0.90,
-        expectedYieldPct: 65,
-        logs: c.logs.map(l => ({ id: uid('dlog'), ...l }))
-      }));
-    }
+  // Only match the historical Invoice 5559 fast-path if its actual container/invoice text is detected (NEVER hijack new PDFs by filename!)
+  if (/GAOU\s*655045|395[.,]364/i.test(combinedDigitalText)) {
+    return DEDONCKER_PACKING_LIST_5559.map(c => ({
+      ...c,
+      densityTonPerM3: c.netWeightKg ? +((c.netWeightKg / 1000) / c.logs.reduce((s, l) => s + l.volumeM3, 0)).toFixed(3) : 0.90,
+      expectedYieldPct: 65,
+      logs: c.logs.map(l => ({ id: uid('dlog'), ...l }))
+    }));
   }
+
+  // Helper to extract shared document metadata (Date from Page 1, ACID from summary page, Supplier name) across ALL pages!
+  const buildSharedDocMeta = (allPagesTxt) => {
+    const joined = allPagesTxt.join('\n');
+    const dm = joined.match(/(\d{2})\/(\d{2})\/(\d{4})/);
+    const arrivalDate = dm ? `${dm[3]}-${dm[2]}-${dm[1]}` : todayStr();
+    const rawDateDisplay = dm ? `${dm[1]}/${dm[2]}/${dm[3]}` : '';
+    const acidM = joined.match(/acid\s*[:\-]?\s*(\d{10,25})/i);
+    const acidCode = acidM ? acidM[1].trim() : '';
+    const isDedoncker = /dedoncker|populier\.be/i.test(joined);
+    const isPoplar = /poplar|populier|dedoncker/i.test(joined);
+    const supplierName = isDedoncker
+      ? `DEDONCKER P&G BV (بلجيكا${rawDateDisplay ? ' - رسالة ' + rawDateDisplay : ''})`
+      : 'مورد أخشاب مستوردة';
+    return { arrivalDate, rawDateDisplay, acidCode, isDedoncker, isPoplar, supplierName };
+  };
 
   const extractedContainers = [];
 
-  // If digital text exists on pages, parse each page as an independent container
+  // If digital text exists on pages, parse each page as an independent container with shared shipment metadata
   if (totalTextItems >= 15) {
+    const sharedMeta = buildSharedDocMeta(pageTexts);
     for (let p = 0; p < pageTexts.length; p++) {
-      const cObj = parsePackingListPageContainer(pageTexts[p], p + 1);
+      const cObj = parsePackingListPageContainer(pageTexts[p], p + 1, sharedMeta);
       if (cObj && cObj.logs.length > 0) {
         extractedContainers.push(cObj);
       }
     }
   } else {
-    // Scanned PDF (CamScanner / Image PDF) -> Use Tesseract.js AI Vision OCR on each page!
-    if (onProgress) onProgress('🤖 الملف ممسوح ضوئياً (CamScanner) — جاري تشغيل المساعد الذكي (OCR) لقراءة كل صفحة كحاوية مستقلة...');
+    // Scanned PDF (CamScanner / Image PDF) -> Use Tesseract.js AI Vision OCR on ALL pages first, then extract shared meta & parse!
+    if (onProgress) onProgress('🤖 الملف ممسوح ضوئياً (صور) — جاري تشغيل المساعد الذكي (OCR) لقراءة كل صفحة بدقة...');
     const Tesseract = await ensureTesseractLoaded();
+    const ocrTexts = [];
     for (let p = 1; p <= pdfDoc.numPages; p++) {
-      if (onProgress) onProgress(`🤖 المساعد الذكي يقرأ أرقام وسيريالات الحاوية في الصفحة (${p} من ${pdfDoc.numPages})...`);
+      if (onProgress) onProgress(`🤖 جاري قراءة أرقام وسيريالات الصفحة (${p} من ${pdfDoc.numPages})...`);
       const page = await pdfDoc.getPage(p);
-      const viewport = page.getViewport({ scale: 2.0 });
+      const viewport = page.getViewport({ scale: 2.2 });
       const canvas = document.createElement('canvas');
       canvas.width = viewport.width;
       canvas.height = viewport.height;
       const ctx = canvas.getContext('2d');
       await page.render({ canvasContext: ctx, viewport }).promise;
       const { data: { text } } = await Tesseract.recognize(canvas, 'eng');
-      const cObj = parsePackingListPageContainer(text, p);
+      ocrTexts.push(text || '');
+    }
+    const sharedMeta = buildSharedDocMeta(ocrTexts);
+    for (let p = 0; p < ocrTexts.length; p++) {
+      const cObj = parsePackingListPageContainer(ocrTexts[p], p + 1, sharedMeta);
       if (cObj && cObj.logs.length > 0) {
         extractedContainers.push(cObj);
       }
@@ -31770,6 +31850,7 @@ function saveContainersBatchToSystem(containersList) {
         shipmentId: batchShipmentId,
         containerNumber: cntNum,
         sealNumber: c.sealNumber || '',
+        acidCode: c.acidCode || '',
         supplierName: c.supplierName || 'DEDONCKER P&G BV',
         woodTypeName: c.woodTypeName || 'جذوع خشب حور بلجيكي (Belgian Poplar Logs)',
         arrivalDate: c.arrivalDate || todayStr(),
@@ -31883,6 +31964,61 @@ function syncRawMaterialsWithLogContainers(nowIso) {
         rm2110.totalValue = +(logs2110InStockVol * uc).toFixed(2);
       }
       rm2110.updatedAt = now;
+    }
+  }
+
+  // v218 Dynamic Raw Materials Sync for ALL new / future shipments beyond 5559 & 2110!
+  const otherContainers = allContainers.filter(c => c && !ship5559Nums.has(c.containerNumber) && !ship2110Nums.has(c.containerNumber));
+  const dynGroups = new Map();
+  for (const c of otherContainers) {
+    const sup = String(c.supplierName || 'رسالة جذوع').trim();
+    const arr = String(c.arrivalDate || '0000-00-00').trim();
+    const gId = c.shipmentId ? `shpid__${String(c.shipmentId).trim()}` : `${sup}__${arr}`;
+    const shpKey = typeof simpleDeterministicShipmentHash === 'function' ? simpleDeterministicShipmentHash(gId) : gId;
+    if (!dynGroups.has(shpKey)) {
+      dynGroups.set(shpKey, { shpKey, supplierName: sup, arrivalDate: arr, acidCode: c.acidCode || '', containers: [] });
+    }
+    const g = dynGroups.get(shpKey);
+    g.containers.push(c);
+    if (!g.acidCode && c.acidCode) g.acidCode = c.acidCode;
+  }
+
+  const refUnitCost = Number(state.rawMaterials.find(rm => rm.code === 'RAW-LOG-2110' || rm.code === 'RAW-LOG-5559')?.unitCost || 11135);
+  for (const g of dynGroups.values()) {
+    const cIds = new Set(g.containers.map(c => c.id));
+    const gLogs = allLogs.filter(l => l && cIds.has(l.containerId));
+    const inStockVol = +gLogs.filter(l => l.status !== 'processed').reduce((s, l) => s + Number(l.volumeM3 || 0), 0).toFixed(4);
+    const rmId = `rm-${g.shpKey}`;
+    const rmCode = `RAW-LOG-${String(g.arrivalDate || '').replace(/[^0-9]/g, '').slice(-4) || g.shpKey.slice(-4).toUpperCase()}`;
+    const rmName = `جذوع خشب حور بلجيكي — ${g.supplierName} (${g.containers.length} حاويات بالسيريال - ${gLogs.length} جذع)`;
+    const rmLoc = `ساحة الجذوع (${g.containers.length} حاويات${g.acidCode ? ' - ACID: ' + g.acidCode : ''})`;
+    let rmRow = state.rawMaterials.find(rm => rm && (rm.id === rmId || rm.shipmentKey === g.shpKey));
+    if (!rmRow) {
+      state.rawMaterials.push({
+        id: rmId,
+        code: rmCode,
+        shipmentKey: g.shpKey,
+        name: rmName,
+        category: 'جذوع أشجار خام بالسيريال',
+        unit: 'م³',
+        quantity: inStockVol,
+        minThreshold: 15,
+        costPerUnit: refUnitCost,
+        unitCost: refUnitCost,
+        totalValue: +(inStockVol * refUnitCost).toFixed(2),
+        supplierName: g.supplierName,
+        location: rmLoc,
+        entryDate: g.arrivalDate || todayStr(),
+        updatedAt: now
+      });
+    } else {
+      rmRow.quantity = inStockVol;
+      rmRow.name = rmName;
+      rmRow.location = rmLoc;
+      rmRow.shipmentKey = g.shpKey;
+      const uc = Number(rmRow.unitCost || rmRow.costPerUnit || refUnitCost);
+      rmRow.totalValue = +(inStockVol * uc).toFixed(2);
+      rmRow.updatedAt = now;
     }
   }
 }
@@ -32299,8 +32435,20 @@ async function handleSupplierPdfUpload(event) {
       const totalCbm = draftImportedContainers.reduce((s, c) => s + c.logs.reduce((a, l) => a + Number(l.volumeM3 || 0), 0), 0);
 
       if (statusEl) {
-        statusEl.style.color = 'var(--success)';
-        statusEl.innerHTML = `✅ تم بنجاح استخراج <strong>(${draftImportedContainers.length}) حاوية مستقلة</strong> بإجمالي <strong>(${totalLogs} جذع — ${fmtNum(totalCbm, 3)} م³)</strong>! يمكنك التبديل بين الحاويات بالأعلى أو الضغط على <strong>"حفظ واستيراد جميع الحاويات دفعة واحدة"</strong>.`;
+        statusEl.style.color = '#15803d';
+        statusEl.innerHTML = `
+          <div style="background:#f0fdf4;border:2px solid #16a34a;border-radius:10px;padding:10px 12px;margin-top:6px;">
+            <div style="font-weight:900;color:#15803d;margin-bottom:6px;">
+              ✅ تم بنجاح قراءة <strong>(${draftImportedContainers.length}) حاوية مستقلة</strong> بإجمالي <strong>(${totalLogs} جذع — ${fmtNum(totalCbm, 3)} م³)</strong>!
+            </div>
+            <div style="font-size:0.82rem;color:#b45309;font-weight:800;margin-bottom:8px;">
+              ⚠️ تنبيه هام: هذه مسودة للمراجعة فقط — اضغط الزر الأخضر التالي لتأكيد نزول جميع الـ ${draftImportedContainers.length} حاويات في المخزن والسحابة الآن:
+            </div>
+            <button type="button" class="btn btn-success" style="font-weight:900;font-size:0.94rem;padding:9px 18px;box-shadow:0 4px 12px rgba(22,163,74,0.35);" onclick="submitAllDraftContainersBatch()">
+              💾✅ اعتماد وحفظ جميع الـ (${draftImportedContainers.length}) حاويات والـ (${totalLogs}) جذع الآن في المخزن
+            </button>
+          </div>
+        `;
       }
     } else {
       if (statusEl) {
