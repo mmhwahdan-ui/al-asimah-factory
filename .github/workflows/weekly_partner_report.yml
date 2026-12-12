@@ -1,0 +1,32 @@
+name: Weekly Partner Executive Email (Thursday 4PM Cairo)
+
+on:
+  schedule:
+    # Runs at 13:00 UTC and 14:00 UTC every Thursday; the script checks Africa/Cairo clock === 16:00
+    # so it ALWAYS sends at exact 4:00 PM Cairo time in both Winter (UTC+2) and Summer DST (UTC+3)!
+    - cron: '0 13 * * 4'
+    - cron: '0 14 * * 4'
+  workflow_dispatch:
+    # Allows manual test run anytime from GitHub Actions tab
+
+jobs:
+  send-weekly-report:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install nodemailer
+        run: npm install --no-save nodemailer
+
+      - name: Generate & Send Weekly Executive Email to Partners
+        env:
+          GMAIL_SENDER: ${{ secrets.GMAIL_SENDER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+        run: node scripts/send_weekly_partner_report.js

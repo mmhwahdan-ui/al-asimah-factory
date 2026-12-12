@@ -3027,6 +3027,11 @@ function smartMergeClientState(current, incoming) {
         mergedFactory.activeOpenPartnerCustodyMeta = mP;
       }
 
+      // Preserve newer Weekly Automated Email Report config (recipients & enabled flag)
+      if (cf.weeklyEmailReportConfig || inf.weeklyEmailReportConfig) {
+        mergedFactory.weeklyEmailReportConfig = pickNewerObj(cf.weeklyEmailReportConfig, inf.weeklyEmailReportConfig, ['updatedAt']);
+      }
+
       // Preserve newer Pallet Deposit Vault Opening Balance
       const cPdTs = String(cf.palletDepositVaultOpeningUpdatedAt || '');
       const iPdTs = String(inf.palletDepositVaultOpeningUpdatedAt || '');
@@ -12834,6 +12839,7 @@ function renderBackupSettings() {
         <button class="btn btn-primary" onclick="downloadBackupJson()">⬇️ تحميل نسخة احتياطية كاملة (JSON)</button>
         <button class="btn btn-accent" onclick="exportPalletsCsv()">📊 تصدير جرد القشرة لملف إكسيل (CSV)</button>
         ${isExec ? `<button class="btn btn-success" style="font-weight:900;" onclick="openDailyCloudBackupsModal()">🛡️📸 النسخ اليومية السحابية (آخر 30 يوم)</button>` : ''}
+        ${isExec ? `<button class="btn" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:900;" onclick="openWeeklyEmailReportConfigModal()">📧⏰ إدارة إيميلات التقرير الأسبوعي (الخميس 4 عصراً)</button>` : ''}
         ${typeof isEngWahdanOnly === 'function' && isEngWahdanOnly(currentUser) ? `<button class="btn btn-outline" style="border-color:#d97706;color:#b45309;font-weight:900;" onclick="openWahdanResetSecurityGateModal('change_password')">🔐 إدارة / تغيير باسورد التصفير (م. وهدان)</button>` : ''}
         ${isExec ? `<button class="btn btn-danger" onclick="resetAllFactoryData()">🗑️ تصفير وتفريغ النظام بالكامل (محمي بباسورد م. وهدان)</button>` : ''}
       </div>

@@ -1549,3 +1549,241 @@ function notifyPartnerSalaryParityAfterTxSave() {
     showToast(`👑⚖️ تذكير تعادل جاري الشركاء: يستحق ${p.owedPartnerName} صرف مبلغ ${fmtMoney(p.absDiff)} لتحقيق التعادل!`, 'warning');
   }
 }
+
+
+// ============================================================================
+// 5) WEEKLY AUTOMATED EMAIL REPORT CONFIG UI (إدارة إيميلات التقرير الأسبوعي — v226)
+// - Exclusively editable by Partners (م. عبد المنعم و م. محمد وهدان) ONLY.
+// - Reads/writes factoryInfo.weeklyEmailReportConfig directly to Firebase so
+//   GitHub Actions Cloud Scheduler automatically picks up any added/edited/removed
+//   emails every Thursday at 4:00 PM Cairo time (even when all devices are OFF!).
+// ============================================================================
+const DEFAULT_WEEKLY_EMAIL_CONFIG = {
+  enabled: true,
+  senderEmail: 'm.m.h.wahdan@gmail.com',
+  scheduleLabel: 'كل يوم خميس الساعة 4:00 عصراً بتوقيت القاهرة (أوتوماتيك من السحابة حتى لو الأجهزة مغلقة)',
+  recipients: [
+    { id: 'wmail-abdelmonem', name: 'م. عبد المنعم', email: 'abdulmoneim.sobeh@gmail.com', active: true },
+    { id: 'wmail-wahdan', name: 'م. محمد وهدان', email: 'm.m.h.wahdan@gmail.com', active: true }
+  ]
+};
+
+function getWeeklyEmailReportConfigSafe() {
+  const raw = state?.factoryInfo?.weeklyEmailReportConfig;
+  if (!raw || typeof raw !== 'object') {
+    return JSON.parse(JSON.stringify(DEFAULT_WEEKLY_EMAIL_CONFIG));
+  }
+  const recs = Array.isArray(raw.recipients) && raw.recipients.length > 0
+    ? raw.recipients.filter(Boolean).map((r, i) => ({
+        id: r.id || `wmail-${i + 1}`,
+        name: String(r.name || '').trim() || 'مستلم',
+        email: String(r.email || '').trim(),
+        active: r.active !== false
+      }))
+    : JSON.parse(JSON.stringify(DEFAULT_WEEKLY_EMAIL_CONFIG.recipients));
+  return {
+    enabled: raw.enabled !== false,
+    senderEmail: String(raw.senderEmail || DEFAULT_WEEKLY_EMAIL_CONFIG.senderEmail).trim(),
+    scheduleLabel: raw.scheduleLabel || DEFAULT_WEEKLY_EMAIL_CONFIG.scheduleLabel,
+    recipients: recs,
+    updatedAt: raw.updatedAt || '',
+    updatedBy: raw.updatedBy || ''
+  };
+}
+
+function _saveWeeklyEmailConfig(cfg, auditMsg) {
+  const now = typeof getMonotonicIso === 'function' ? getMonotonicIso() : new Date().toISOString();
+  state.factoryInfo = state.factoryInfo || {};
+  state.factoryInfo.weeklyEmailReportConfig = {
+    ...cfg,
+    updatedAt: now,
+    updatedBy: currentUser?.name || 'الشركاء'
+  };
+  state.factoryInfo.updatedAt = now;
+  saveState(auditMsg);
+}
+
+function openWeeklyEmailReportConfigModal() {
+  if (!(typeof isFullAdmin === 'function' && isFullAdmin(currentUser))) {
+    alert('⛔ إدارة إيميلات التقرير الأسبوعي التلقائي حصرية للشركاء (م. عبد المنعم و م. محمد وهدان) فقط.');
+    return;
+  }
+  const cfg = getWeeklyEmailReportConfigSafe();
+  const activeCount = cfg.recipients.filter(r => r.active).length;
+  const modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) return;
+
+  modalRoot.innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+      <div class="modal-box" style="max-width:780px;max-height:92vh;overflow-y:auto;">
+        <div class="card-header" style="border-bottom:2.5px solid #0284c7;padding-bottom:10px;margin-bottom:12px;">
+          <div>
+            <div class="card-title" style="color:#0369a1;font-size:1.1rem;">
+              📧⏰ إعدادات التقرير الأسبوعي التلقائي بالإيميل (كل خميس 4:00 عصراً)
+            </div>
+            <small style="color:var(--text-muted);font-weight:700;">
+              يعمل أوتوماتيكياً من السحابة حتى لو جميع أجهزة الكمبيوتر والموبايلات مغلقة — يمكنك إضافة أو تعديل أو حذف أي إيميل في أي وقت
+            </small>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕ إغلاق</button>
+        </div>
+
+        <div style="background:${cfg.enabled ? 'rgba(5,150,105,0.09)' : 'rgba(220,38,38,0.09)'};border:1.5px solid ${cfg.enabled ? '#059669' : '#dc2626'};border-radius:10px;padding:10px 12px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <div>
+            <div style="font-weight:900;color:${cfg.enabled ? '#047857' : '#991b1b'};font-size:0.9rem;">
+              ${cfg.enabled ? '✅ الإرسال الأسبوعي التلقائي مفعّل — كل يوم خميس الساعة 4:00 عصراً بتوقيت القاهرة' : '⏸️ الإرسال الأسبوعي التلقائي متوقف مؤقتاً'}
+            </div>
+            <small style="color:var(--text-muted);font-weight:700;">
+              إيميل الإرسال: <strong dir="ltr">${cfg.senderEmail}</strong> | عدد المستلمين المفعّلين: <strong>${activeCount}</strong>
+            </small>
+          </div>
+          <button type="button" class="btn btn-sm ${cfg.enabled ? 'btn-danger' : 'btn-success'}" style="font-weight:900;" onclick="toggleWeeklyEmailReportEnabled()">
+            ${cfg.enabled ? '⏸️ إيقاف مؤقت' : '▶️ تفعيل الإرسال'}
+          </button>
+        </div>
+
+        <!-- Recipients List -->
+        <div style="margin-bottom:14px;">
+          <div style="font-weight:900;font-size:0.9rem;color:var(--text-main);margin-bottom:6px;">
+            👥 قائمة الإيميلات المستلمة للتقرير الأسبوعي (${cfg.recipients.length}):
+          </div>
+          <div class="table-responsive">
+            <table style="font-size:0.84rem;" data-no-auto-total="1">
+              <thead>
+                <tr><th>الاسم / الصفة</th><th>البريد الإلكتروني</th><th>الحالة</th><th>إجراءات</th></tr>
+              </thead>
+              <tbody>
+                ${cfg.recipients.map(r => `
+                  <tr>
+                    <td><strong>${r.name}</strong></td>
+                    <td dir="ltr" style="font-weight:800;color:#0369a1;">${r.email}</td>
+                    <td>${r.active ? '<span class="badge badge-success">✅ مفعّل</span>' : '<span class="badge badge-warning">⏸️ موقوف</span>'}</td>
+                    <td style="white-space:nowrap;">
+                      <button type="button" class="btn btn-sm btn-outline" onclick="toggleWeeklyEmailRecipient('${r.id}')">${r.active ? 'إيقاف' : 'تفعيل'}</button>
+                      <button type="button" class="btn btn-sm btn-accent" onclick="editWeeklyEmailRecipient('${r.id}')">✏️ تعديل</button>
+                      <button type="button" class="btn btn-sm btn-danger" onclick="deleteWeeklyEmailRecipient('${r.id}')">🗑️ حذف</button>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Add New Recipient Form -->
+        <form onsubmit="submitAddWeeklyEmailRecipient(event)" style="background:var(--bg-elevated);border:1.5px solid var(--border-color);border-radius:10px;padding:10px 12px;margin-bottom:12px;">
+          <div style="font-weight:900;font-size:0.86rem;color:#0369a1;margin-bottom:8px;">➕ إضافة إيميل جديد لاستلام التقرير الأسبوعي:</div>
+          <div style="display:grid;grid-template-columns:1fr 1.3fr auto;gap:8px;align-items:end;">
+            <div class="form-group" style="margin:0;">
+              <label style="font-size:0.75rem;font-weight:800;">الاسم (مثال: مدير الحسابات)</label>
+              <input id="wmail-new-name" type="text" class="form-control" placeholder="اسم المستلم..." required />
+            </div>
+            <div class="form-group" style="margin:0;">
+              <label style="font-size:0.75rem;font-weight:800;">البريد الإلكتروني (Email)</label>
+              <input id="wmail-new-email" type="email" dir="ltr" class="form-control" placeholder="example@gmail.com" required />
+            </div>
+            <button type="submit" class="btn btn-primary" style="font-weight:900;">➕ إضافة</button>
+          </div>
+        </form>
+
+        <!-- Sender Email Update -->
+        <form onsubmit="submitUpdateWeeklyEmailSender(event)" style="background:var(--bg-card);border:1px dashed #64748b;border-radius:10px;padding:10px 12px;">
+          <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;">
+            <div class="form-group" style="margin:0;flex:1;min-width:240px;">
+              <label style="font-size:0.75rem;font-weight:800;">📤 إيميل الإرسال الرئيسي (Gmail Sender):</label>
+              <input id="wmail-sender-input" type="email" dir="ltr" class="form-control" value="${cfg.senderEmail}" required />
+            </div>
+            <button type="submit" class="btn btn-sm btn-outline" style="font-weight:900;">💾 تحديث إيميل الإرسال</button>
+          </div>
+          <small style="color:var(--text-muted);display:block;margin-top:5px;">
+            ملاحظة: عند تغيير إيميل الإرسال نفسه، يجب تحديث كلمة مرور التطبيقات (GMAIL_APP_PASSWORD) في إعدادات GitHub Secrets. أما إضافة/تعديل المستلمين أعلاه فيعمل تلقائياً فوراً بدون أي إعداد إضافي!
+          </small>
+        </form>
+      </div>
+    </div>
+  `;
+}
+
+function toggleWeeklyEmailReportEnabled() {
+  if (!(typeof isFullAdmin === 'function' && isFullAdmin(currentUser))) return;
+  const cfg = getWeeklyEmailReportConfigSafe();
+  cfg.enabled = !cfg.enabled;
+  _saveWeeklyEmailConfig(cfg, `📧 ${cfg.enabled ? 'تفعيل' : 'إيقاف'} التقرير الأسبوعي التلقائي بالإيميل بواسطة ${currentUser?.name}`);
+  openWeeklyEmailReportConfigModal();
+}
+
+function submitAddWeeklyEmailRecipient(e) {
+  if (e && e.preventDefault) e.preventDefault();
+  if (!(typeof isFullAdmin === 'function' && isFullAdmin(currentUser))) return;
+  const name = (document.getElementById('wmail-new-name')?.value || '').trim();
+  const email = (document.getElementById('wmail-new-email')?.value || '').trim().toLowerCase();
+  if (!name || !email || !email.includes('@')) {
+    alert('⚠️ يرجى إدخال اسم وبريد إلكتروني صحيح.');
+    return;
+  }
+  const cfg = getWeeklyEmailReportConfigSafe();
+  if (cfg.recipients.some(r => r.email.toLowerCase() === email)) {
+    alert('⚠️ هذا البريد الإلكتروني مضاف بالفعل في القائمة.');
+    return;
+  }
+  cfg.recipients.push({ id: typeof uid === 'function' ? uid('wmail') : `wmail-${Date.now()}`, name, email, active: true });
+  _saveWeeklyEmailConfig(cfg, `📧➕ إضافة مستلم جديد للتقرير الأسبوعي (${name} — ${email}) بواسطة ${currentUser?.name}`);
+  if (typeof showToast === 'function') showToast(`✅ تمت إضافة ${name} (${email}) لقائمة التقرير الأسبوعي!`, 'success');
+  openWeeklyEmailReportConfigModal();
+}
+
+function toggleWeeklyEmailRecipient(recId) {
+  if (!(typeof isFullAdmin === 'function' && isFullAdmin(currentUser))) return;
+  const cfg = getWeeklyEmailReportConfigSafe();
+  const r = cfg.recipients.find(x => x.id === recId);
+  if (!r) return;
+  r.active = !r.active;
+  _saveWeeklyEmailConfig(cfg, `📧 ${r.active ? 'تفعيل' : 'إيقاف'} استلام التقرير الأسبوعي لـ (${r.name} — ${r.email})`);
+  openWeeklyEmailReportConfigModal();
+}
+
+function editWeeklyEmailRecipient(recId) {
+  if (!(typeof isFullAdmin === 'function' && isFullAdmin(currentUser))) return;
+  const cfg = getWeeklyEmailReportConfigSafe();
+  const r = cfg.recipients.find(x => x.id === recId);
+  if (!r) return;
+  const newName = prompt('✏️ تعديل اسم المستلم:', r.name);
+  if (newName === null) return;
+  const newEmail = prompt('📧 تعديل البريد الإلكتروني:', r.email);
+  if (newEmail === null) return;
+  const cleanEmail = String(newEmail).trim().toLowerCase();
+  if (!cleanEmail.includes('@')) {
+    alert('⚠️ بريد إلكتروني غير صالح.');
+    return;
+  }
+  r.name = String(newName).trim() || r.name;
+  r.email = cleanEmail;
+  _saveWeeklyEmailConfig(cfg, `📧✏️ تعديل بيانات مستلم التقرير الأسبوعي (${r.name} — ${r.email})`);
+  openWeeklyEmailReportConfigModal();
+}
+
+function deleteWeeklyEmailRecipient(recId) {
+  if (!(typeof isFullAdmin === 'function' && isFullAdmin(currentUser))) return;
+  const cfg = getWeeklyEmailReportConfigSafe();
+  const r = cfg.recipients.find(x => x.id === recId);
+  if (!r) return;
+  if (!confirm(`🗑️ هل تريد حذف (${r.name} — ${r.email}) من قائمة التقرير الأسبوعي؟`)) return;
+  cfg.recipients = cfg.recipients.filter(x => x.id !== recId);
+  _saveWeeklyEmailConfig(cfg, `📧🗑️ حذف (${r.name} — ${r.email}) من قائمة التقرير الأسبوعي`);
+  openWeeklyEmailReportConfigModal();
+}
+
+function submitUpdateWeeklyEmailSender(e) {
+  if (e && e.preventDefault) e.preventDefault();
+  if (!(typeof isFullAdmin === 'function' && isFullAdmin(currentUser))) return;
+  const email = (document.getElementById('wmail-sender-input')?.value || '').trim().toLowerCase();
+  if (!email.includes('@')) {
+    alert('⚠️ يرجى إدخال بريد إلكتروني صحيح.');
+    return;
+  }
+  const cfg = getWeeklyEmailReportConfigSafe();
+  cfg.senderEmail = email;
+  _saveWeeklyEmailConfig(cfg, `📧 تحديث إيميل الإرسال الرئيسي للتقرير الأسبوعي إلى (${email})`);
+  if (typeof showToast === 'function') showToast(`✅ تم حفظ إيميل الإرسال (${email})`, 'success');
+  openWeeklyEmailReportConfigModal();
+}
