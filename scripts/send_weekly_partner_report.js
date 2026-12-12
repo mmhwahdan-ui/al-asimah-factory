@@ -125,11 +125,22 @@ function computeWeeklyReportData(d, endYmd) {
   const logs = (d.logItems || []).filter(Boolean);
   const rawMats = (d.rawMaterials || []).filter(Boolean);
 
+  // Always resolve authoritative approved unitCost from shipmentCostMeta first
+  const shpMetaMap = d.factoryInfo?.shipmentCostMeta || {};
+  const resolvedRawMats = rawMats.map(rm => {
+    const m = rm.shipmentKey ? shpMetaMap[rm.shipmentKey] : null;
+    if (m && Number(m.rawWoodUnitCost || 0) > 0) {
+      const uc = Number(m.rawWoodUnitCost);
+      return { ...rm, unitCost: uc, costPerUnit: uc, isEntryCostApprovedEgp: true, totalValue: +(Number(rm.quantity || 0) * uc).toFixed(2) };
+    }
+    return rm;
+  });
+
   const contUnitCost = new Map();
   for (const c of conts) {
     const sup = String(c.supplierName || '');
     let uc = 0;
-    const matchedRm = rawMats.find(rm =>
+    const matchedRm = resolvedRawMats.find(rm =>
       rm && rm.isEntryCostApprovedEgp && Number(rm.unitCost || rm.costPerUnit || 0) > 0 && (
         (sup.includes('5559') && rm.code === 'RAW-LOG-5559') ||
         (sup.includes('21/10') && rm.code === 'RAW-LOG-2110') ||
@@ -315,7 +326,7 @@ function computeWeeklyReportData(d, endYmd) {
     inStockLogsCount: inStockLogs.length,
     inStockLogsVolM3,
     containersCount: conts.length,
-    rawMats,
+    rawMats: resolvedRawMats,
     mtdLogsM3,
     targetMonthlyLogsM3,
     mtdBreakEvenPct,

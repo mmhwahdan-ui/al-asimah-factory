@@ -32048,14 +32048,25 @@ function syncRawMaterialsWithLogContainers(nowIso) {
     .reduce((s, l) => s + Number(l.volumeM3 || 0), 0)
     .toFixed(4);
 
+  const costMetaMapAll = state?.factoryInfo?.shipmentCostMeta || {};
+
   if (cont5559.length > 0) {
     let rm5559 = state.rawMaterials.find(rm => rm.code === 'RAW-LOG-5559' || rm.id === 'rm-poplar-5559');
     if (rm5559) {
       rm5559.quantity = logs5559InStockVol;
       rm5559.name = `جذوع خشب حور بلجيكي (${cont5559.length} حاوية - فاتورة 5559)`;
       rm5559.location = `ساحة الجذوع (${cont5559.length} حاوية - فاتورة 5559)`;
+      const meta5559 = costMetaMapAll[rm5559.shipmentKey || 'shp_8qllrj'];
+      if (meta5559 && Number(meta5559.rawWoodUnitCost || 0) > 0) {
+        rm5559.unitCost = Number(meta5559.rawWoodUnitCost);
+        rm5559.costPerUnit = Number(meta5559.rawWoodUnitCost);
+        rm5559.approvedTotalEntryCostEgp = Number(meta5559.approvedTotalEntryCostEgp || rm5559.approvedTotalEntryCostEgp || 0);
+        rm5559.cifPurchaseEgp = Number(meta5559.cifPurchaseEgp || rm5559.cifPurchaseEgp || 0);
+        rm5559.customsClearanceEgp = Number(meta5559.customsClearanceEgp || rm5559.customsClearanceEgp || 0);
+        rm5559.isEntryCostApprovedEgp = true;
+      }
       if (rm5559.unitCost || rm5559.costPerUnit) {
-        const uc = Number(rm5559.unitCost || rm5559.costPerUnit || 13130);
+        const uc = Number(rm5559.unitCost || rm5559.costPerUnit || 0);
         rm5559.totalValue = +(logs5559InStockVol * uc).toFixed(2);
       }
       rm5559.updatedAt = now;
@@ -32065,19 +32076,22 @@ function syncRawMaterialsWithLogContainers(nowIso) {
   if (cont2110.length > 0) {
     const logs2110Count = allLogs.filter(l => ship2110Nums.has(l.containerNumber)).length;
     let rm2110 = state.rawMaterials.find(rm => rm.code === 'RAW-LOG-2110' || rm.id === 'rm-poplar-2110');
+    const meta2110 = costMetaMapAll[(rm2110 && rm2110.shipmentKey) || 'shp_hs88kr'];
     if (!rm2110) {
+      const uc2110 = (meta2110 && Number(meta2110.rawWoodUnitCost || 0) > 0) ? Number(meta2110.rawWoodUnitCost) : 0;
       state.rawMaterials.push({
         id: 'rm-poplar-2110',
         code: 'RAW-LOG-2110',
+        shipmentKey: 'shp_hs88kr',
         name: `جذوع خشب حور بلجيكي — رسالة نوفمبر 21/10/2026 (${cont2110.length} حاويات بالسيريال - ${logs2110Count} جذع)`,
         category: 'جذوع أشجار خام بالسيريال',
         unit: 'م³',
         quantity: logs2110InStockVol,
         minThreshold: 15,
-        costPerUnit: 0,
-        unitCost: 0,
-        totalValue: 0,
-        isEntryCostApprovedEgp: false,
+        costPerUnit: uc2110,
+        unitCost: uc2110,
+        totalValue: +(logs2110InStockVol * uc2110).toFixed(2),
+        isEntryCostApprovedEgp: uc2110 > 0,
         supplierName: 'DEDONCKER P&G BV',
         location: `ساحة الجذوع (${cont2110.length} حاويات - ACID: 7192731531029410019)`,
         entryDate: '2026-10-21',
@@ -32087,6 +32101,14 @@ function syncRawMaterialsWithLogContainers(nowIso) {
       rm2110.quantity = logs2110InStockVol;
       rm2110.name = `جذوع خشب حور بلجيكي — رسالة نوفمبر 21/10/2026 (${cont2110.length} حاويات بالسيريال - ${logs2110Count} جذع)`;
       rm2110.location = `ساحة الجذوع (${cont2110.length} حاويات - ACID: 7192731531029410019)`;
+      if (meta2110 && Number(meta2110.rawWoodUnitCost || 0) > 0) {
+        rm2110.unitCost = Number(meta2110.rawWoodUnitCost);
+        rm2110.costPerUnit = Number(meta2110.rawWoodUnitCost);
+        rm2110.approvedTotalEntryCostEgp = Number(meta2110.approvedTotalEntryCostEgp || rm2110.approvedTotalEntryCostEgp || 0);
+        rm2110.cifPurchaseEgp = Number(meta2110.cifPurchaseEgp || rm2110.cifPurchaseEgp || 0);
+        rm2110.customsClearanceEgp = Number(meta2110.customsClearanceEgp || rm2110.customsClearanceEgp || 0);
+        rm2110.isEntryCostApprovedEgp = true;
+      }
       const uc = Number(rm2110.unitCost || rm2110.costPerUnit || 0);
       rm2110.totalValue = +(logs2110InStockVol * uc).toFixed(2);
       rm2110.updatedAt = now;
