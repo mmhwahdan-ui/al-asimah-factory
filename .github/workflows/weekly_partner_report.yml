@@ -21,10 +21,16 @@ jobs:
         with:
           node-version: '20'
 
+      - name: Install crisp Arabic fonts for PDF generation
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fonts-noto-core fonts-dejavu-core
+          fc-cache -f
+
       - name: Install nodemailer
         run: npm install --no-save nodemailer
 
-      - name: Generate & Send Weekly Executive Email to Partners
+      - name: Generate Official A4 PDF & Send Weekly Executive Email to Partners
         env:
           GMAIL_SENDER: ${{ secrets.GMAIL_SENDER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}

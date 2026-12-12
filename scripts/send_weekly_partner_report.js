@@ -1,14 +1,18 @@
 #!/usr/bin/env node
 // ============================================================================
-// AL-ASIMAH FACTORY — AUTOMATED WEEKLY PARTNER EMAIL REPORT (v226)
+// AL-ASIMAH FACTORY — AUTOMATED WEEKLY PARTNER EMAIL + OFFICIAL A4 PDF (v227)
 // Runs on GitHub Actions every Thursday at 4:00 PM Africa/Cairo time
 // EVEN WHEN ALL COMPUTERS AND PHONES ARE COMPLETELY OFF!
-// Reads live data & live recipient list directly from Firebase Realtime DB.
+// - Reads live data & live recipient list directly from Firebase Realtime DB.
+// - Generates a crisp vector A4 Arabic PDF report (via headless Chrome/Edge)
+//   and attaches it to the executive summary email!
 // ============================================================================
 
 const https = require('https');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
+const { execFileSync } = require('child_process');
 
 const FIREBASE_URL = process.env.FIREBASE_URL || 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean.json';
 const DEFAULT_SENDER = process.env.GMAIL_SENDER || 'm.m.h.wahdan@gmail.com';
@@ -37,7 +41,7 @@ function getCairoParts(dateObj = new Date()) {
     ymd: `${parts.year}-${parts.month}-${parts.day}`,
     hour: Number(parts.hour),
     minute: Number(parts.minute),
-    weekday: parts.weekday // 'Thu', 'Sat', etc.
+    weekday: parts.weekday
   };
 }
 
@@ -89,8 +93,26 @@ function getOrderMetrics(o) {
   return { sheets: Math.round(sheets), volM3, amount: +amt.toFixed(2) };
 }
 
+function resolveLogoDataUrl(d) {
+  if (d?.factoryInfo?.logoDataUrl && String(d.factoryInfo.logoDataUrl).startsWith('data:image/')) {
+    return d.factoryInfo.logoDataUrl;
+  }
+  try {
+    const svgPath = path.join(__dirname, '..', 'icons', 'logo.svg');
+    if (fs.existsSync(svgPath)) {
+      const b64 = fs.readFileSync(svgPath).toString('base64');
+      return `data:image/svg+xml;base64,${b64}`;
+    }
+    const pngPath = path.join(__dirname, '..', 'icons', 'icon-192.png');
+    if (fs.existsSync(pngPath)) {
+      const b64 = fs.readFileSync(pngPath).toString('base64');
+      return `data:image/png;base64,${b64}`;
+    }
+  } catch (_) {}
+  return '';
+}
+
 function computeWeeklyReportData(d, endYmd) {
-  // Factory week: Saturday -> Thursday (6 days ending on Thursday, or last 6 days ending on endYmd)
   const startYmd = shiftYmd(endYmd, -5);
   const inRange = (rawDate) => {
     const y = String(rawDate || '').slice(0, 10);
@@ -102,9 +124,7 @@ function computeWeeklyReportData(d, endYmd) {
   const conts = (d.logContainers || []).filter(Boolean);
   const logs = (d.logItems || []).filter(Boolean);
   const rawMats = (d.rawMaterials || []).filter(Boolean);
-  const shpMeta = d.factoryInfo?.shipmentCostMeta || {};
 
-  // Map containerId -> unitCostPerM3
   const contUnitCost = new Map();
   for (const c of conts) {
     const sup = String(c.supplierName || '');
@@ -174,7 +194,6 @@ function computeWeeklyReportData(d, endYmd) {
   const weekCollections = finTxs.filter(t => inRange(t.date) && Number(t.paidAmount || 0) > 0 && t.type !== 'pallet_deposit_payment' && t.type !== 'pallet_deposit_refund');
   const weekCollectionsEgp = +weekCollections.reduce((s, t) => s + Number(t.paidAmount || 0), 0).toFixed(2);
 
-  // Pallet Deposit Vault Live Balance
   const pdOpening = Number(d.factoryInfo?.palletDepositVaultOpeningBalance || 0);
   const pdIn = finTxs.filter(t => t.type === 'pallet_deposit_payment').reduce((s, t) => s + Number(t.paidAmount || t.totalAmount || 0), 0);
   const pdOut = finTxs.filter(t => t.type === 'pallet_deposit_refund').reduce((s, t) => s + Number(t.paidAmount || t.totalAmount || 0), 0);
@@ -184,10 +203,10 @@ function computeWeeklyReportData(d, endYmd) {
   const admTxs = (d.adminCustodyTransactions || []).filter(Boolean);
   const weekScrapTxs = admTxs.filter(t => t.categoryKey === 'scrap_sale' && inRange(t.date));
   const scrapMap = {
-    qorm: { label: '🪵 هوالك قُرم', kg: 0, egp: 0, count: 0 },
-    peeler: { label: '⚙️ هوالك بلّر', kg: 0, egp: 0, count: 0 },
-    filler: { label: '📦 هوالك حشو', kg: 0, egp: 0, count: 0 },
-    peeler_strips: { label: '🎗️ هوالك شرائط بلّر', kg: 0, egp: 0, count: 0 }
+    qorm: { label: 'هوالك قُرم', kg: 0, egp: 0, count: 0 },
+    peeler: { label: 'هوالك بلّر', kg: 0, egp: 0, count: 0 },
+    filler: { label: 'هوالك حشو', kg: 0, egp: 0, count: 0 },
+    peeler_strips: { label: 'هوالك شرائط بلّر', kg: 0, egp: 0, count: 0 }
   };
   for (const t of weekScrapTxs) {
     const key = scrapMap[t.scrapCategoryKey] ? t.scrapCategoryKey : 'peeler';
@@ -209,19 +228,16 @@ function computeWeeklyReportData(d, endYmd) {
   const weekBankVisaExpEgp = +bankDirectTxs.filter(t => t.direction === 'out' && inRange(t.date) && !t.customsAgencyId && t.targetType !== 'customs_agency').reduce((s, t) => s + Number(t.amount || 0), 0).toFixed(2);
   const weekTotalExpensesEgp = +(weekAcctExpEgp + weekAdminExpEgp + weekPartnerExpEgp + weekBankVisaExpEgp).toFixed(2);
 
-  // 8) Live Financial Balances (End of Week Snapshot)
-  // Accounts Manager Treasury live balance
+  // 8) Live Financial Balances
   const acctSets = (d.accountsTreasurySettlements || []).filter(Boolean);
   const lastAcctSet = acctSets[acctSets.length - 1];
   const openAcctTxs = acctTxs.filter(t => !t.isSettled && !t.settlementId);
   const acctOpenBase = lastAcctSet ? Number(lastAcctSet.closingBalance || 0) : Number(d.factoryInfo?.accountsTreasuryInitialOpeningBalance || 0);
   const acctLiveEgp = +(acctOpenBase + openAcctTxs.reduce((s, t) => s + (t.direction === 'in' ? Number(t.amount || 0) : -Number(t.amount || 0)), 0)).toFixed(2);
 
-  // Admin Custody live balance
   const openAdmTxs = admTxs.filter(t => !t.isSettled && !t.settlementId);
   const adminCustLiveEgp = +openAdmTxs.reduce((s, t) => s + (t.direction === 'in' ? Number(t.amount || 0) : -Number(t.amount || 0)), 0).toFixed(2);
 
-  // Partners Custody live balances
   const calcPartnerLive = (pk) => {
     const openBal = Number(d.factoryInfo?.partnerCustodyInitialOpeningBalances?.[pk] || 0);
     const pAll = partTxs.filter(t => t.partnerKey === pk);
@@ -246,7 +262,6 @@ function computeWeeklyReportData(d, endYmd) {
     if (Math.abs(bal) > 0.001) fxBalances.push({ currency: cur, balance: +bal.toFixed(2) });
   }
 
-  // Banks summary (using treasuryBalances.bankAccount + per-bank opening balances)
   const bankAccounts = (d.companyBankAccounts || []).filter(Boolean);
   const totalBanksEgp = +Number(d.treasuryBalances?.bankAccount || bankAccounts.reduce((s, b) => s + Number(b.openingBalance || 0), 0)).toFixed(2);
 
@@ -256,13 +271,13 @@ function computeWeeklyReportData(d, endYmd) {
   const targetMonthlyLogsM3 = Number(d.factoryInfo?.breakEvenConfig?.targetMonthlyRawLogsM3 || 120);
   const mtdBreakEvenPct = targetMonthlyLogsM3 > 0 ? +Math.min(100, (mtdLogsM3 / targetMonthlyLogsM3) * 100).toFixed(1) : 0;
 
-  // Clients total debt snapshot
   const partners = (d.partners || []).filter(p => p && p.type !== 'supplier');
   const clientsCount = partners.length;
   const totalPalletsAtClients = partners.reduce((s, p) => s + Number(p.finalNetPallets || 0), 0);
 
   return {
     factoryName: d.factoryInfo?.name || 'مصنع العاصمة للصناعات المتخصصة',
+    logoDataUrl: resolveLogoDataUrl(d),
     startYmd,
     endYmd,
     monthStr,
@@ -309,9 +324,9 @@ function computeWeeklyReportData(d, endYmd) {
   };
 }
 
-function buildWeeklyEmailHtml(r) {
+function buildWeeklyPdfHtml(r) {
   const fxStr = r.fxBalances.length > 0
-    ? r.fxBalances.map(x => `${fmtNum(x.balance, 2)} ${x.currency}`).join(' | ')
+    ? r.fxBalances.map(x => `<span dir="ltr" style="display:inline-block;">${fmtNum(x.balance, 2)} ${x.currency}</span>`).join(' &nbsp;|&nbsp; ')
     : '0';
   const totalEgpLiquidity = +(r.totalBanksEgp + r.acctLiveEgp + r.adminCustLiveEgp + r.abdelmonemCustEgp + r.wahdanCustEgp).toFixed(2);
 
@@ -319,131 +334,327 @@ function buildWeeklyEmailHtml(r) {
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1.0" />
   <title>التقرير الأسبوعي التنفيذي — ${r.factoryName}</title>
+  <style>
+    @page { size: A4 portrait; margin: 9mm; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      direction: rtl;
+      text-align: right;
+      font-family: 'Noto Sans Arabic', 'Tahoma', 'DejaVu Sans', Arial, sans-serif;
+      color: #0f172a;
+      background: #ffffff;
+      font-size: 11px;
+      line-height: 1.45;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .page-frame {
+      border: 2px solid #0f172a;
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
+    }
+    .page-break {
+      page-break-before: always;
+      break-before: page;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 2.5px solid #0f766e;
+      padding-bottom: 8px;
+      margin-bottom: 12px;
+    }
+    .header-title { font-size: 17px; font-weight: 900; color: #0f172a; }
+    .header-sub { font-size: 12.5px; font-weight: 800; color: #0369a1; margin-top: 2px; }
+    .header-meta { font-size: 10px; font-weight: 700; color: #334155; margin-top: 2px; }
+    .meta-box {
+      border: 1px solid #cbd5e1;
+      border-radius: 7px;
+      padding: 5px 9px;
+      background: #f8fafc;
+      font-size: 10px;
+      font-weight: 800;
+      color: #334155;
+      text-align: left;
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .kpi {
+      border-radius: 8px;
+      padding: 8px 10px;
+      border: 1.5px solid #cbd5e1;
+    }
+    .kpi-lbl { font-size: 10px; font-weight: 800; }
+    .kpi-val { font-size: 14px; font-weight: 900; margin-top: 2px; }
+    .kpi-sub { font-size: 9.5px; color: #475569; margin-top: 2px; }
+    h3 {
+      font-size: 12.5px;
+      font-weight: 900;
+      color: #0f766e;
+      margin: 10px 0 6px 0;
+      padding-bottom: 3px;
+      border-bottom: 1.5px solid #e2e8f0;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 10.5px;
+      margin-bottom: 8px;
+    }
+    th, td {
+      border: 1px solid #475569;
+      padding: 4.5px 6px;
+      text-align: center;
+      vertical-align: middle;
+    }
+    th { background: #e2e8f0; font-weight: 900; color: #0f172a; }
+    tfoot td { background: #f1f5f9; font-weight: 900; }
+    .right { text-align: right; }
+    .footer {
+      display: flex;
+      justify-content: space-between;
+      margin-top: 10px;
+      padding-top: 6px;
+      border-top: 1px dashed #64748b;
+      font-size: 9.5px;
+      font-weight: 800;
+      color: #475569;
+    }
+  </style>
 </head>
-<body style="margin:0;padding:16px;background:#f1f5f9;font-family:Tahoma,Arial,'Segoe UI',sans-serif;direction:rtl;text-align:right;color:#0f172a;">
-  <div style="max-width:760px;margin:0 auto;background:#ffffff;border:2px solid #0f766e;border-radius:14px;overflow:hidden;box-shadow:0 4px 16px rgba(15,23,42,0.08);">
-    <!-- Header -->
-    <div style="background:linear-gradient(135deg,#0f766e,#0369a1);color:#ffffff;padding:18px 22px;">
-      <div style="font-size:20px;font-weight:900;">🏭 ${r.factoryName}</div>
-      <div style="font-size:15px;font-weight:800;margin-top:4px;color:#e0f2fe;">
-        📊 الملخص الأسبوعي التنفيذي للشركاء (تقرير الخميس التلقائي — 4:00 عصراً)
+<body>
+  <!-- PAGE 1: WEEKLY EXECUTIVE SUMMARY & FINANCIAL POSITION -->
+  <div class="page-frame">
+    <div class="header">
+      <div>
+        <div class="header-title">${r.factoryName}</div>
+        <div class="header-sub">التقرير الأسبوعي التنفيذي التلقائي للشركاء (كل خميس 4:00 عصراً)</div>
+        <div class="header-meta">الفترة الأسبوعية: من <strong>${r.startYmd}</strong> إلى <strong>${r.endYmd}</strong></div>
       </div>
-      <div style="font-size:12px;margin-top:4px;color:#bae6fd;">
-        الفترة المغطاة: من <strong>${r.startYmd}</strong> حتى <strong>${r.endYmd}</strong> | تحديث لحظي مباشر من السحابة
+      <div style="display:flex;align-items:center;gap:8px;">
+        <div class="meta-box">
+          <div>تاريخ الإصدار: ${r.endYmd}</div>
+          <div>التوقيت: الخميس 4:00 عصراً</div>
+          <div>المصدر: النظام السحابي المباشر</div>
+        </div>
+        ${r.logoDataUrl ? `<img src="${r.logoDataUrl}" alt="Logo" style="height:48px;width:auto;object-fit:contain;" />` : ''}
       </div>
     </div>
 
-    <div style="padding:18px 20px;">
-      <!-- 1. Weekly Activity KPIs -->
-      <h2 style="font-size:14px;color:#0f766e;margin:0 0 10px 0;border-bottom:2px solid #e2e8f0;padding-bottom:5px;">
-        1️⃣ ملخص نشاط الأسبوع (${r.startYmd} ⬅ ${r.endYmd})
-      </h2>
-      <table width="100%" cellpadding="6" cellspacing="6" style="border-collapse:separate;margin-bottom:12px;">
-        <tr>
-          <td width="33%" style="background:#fefce8;border:1.5px solid #ca8a04;border-radius:8px;padding:10px;vertical-align:top;">
-            <div style="font-size:11px;font-weight:700;color:#854d0e;">🌲 تشغيل الجذوع بالأسبوع</div>
-            <div style="font-size:16px;font-weight:900;color:#854d0e;margin-top:3px;">${r.weekLogsCount} جذع (${fmtNum(r.weekLogsVolM3, 2)} م³)</div>
-            <div style="font-size:11px;color:#64748b;margin-top:2px;">التكلفة: ${fmtMoney(r.weekLogsCostEgp)}</div>
-          </td>
-          <td width="33%" style="background:#f0fdf4;border:1.5px solid #16a34a;border-radius:8px;padding:10px;vertical-align:top;">
-            <div style="font-size:11px;font-weight:700;color:#166534;">🪵 صافي إنتاج القشرة بالأسبوع</div>
-            <div style="font-size:16px;font-weight:900;color:#15803d;margin-top:3px;">${fmtNum(r.weekProdSheets, 0)} قطعة</div>
-            <div style="font-size:11px;color:#64748b;margin-top:2px;">الحجم: ${fmtNum(r.weekProdVolM3, 3)} م³</div>
-          </td>
-          <td width="33%" style="background:#eff6ff;border:1.5px solid #2563eb;border-radius:8px;padding:10px;vertical-align:top;">
-            <div style="font-size:11px;font-weight:700;color:#1e40af;">🚚 مبيعات وطلبيات الأسبوع</div>
-            <div style="font-size:16px;font-weight:900;color:#1d4ed8;margin-top:3px;">${fmtMoney(r.weekSalesEgp)}</div>
-            <div style="font-size:11px;color:#64748b;margin-top:2px;">${r.weekOrdersCount} طلبية | ${fmtNum(r.weekSalesSheets, 0)} قطعة (${fmtNum(r.weekSalesVolM3, 2)} م³)</div>
-          </td>
-        </tr>
-        <tr>
-          <td style="background:#ecfdf5;border:1.5px solid #059669;border-radius:8px;padding:10px;vertical-align:top;">
-            <div style="font-size:11px;font-weight:700;color:#065f46;">💵 تحصيلات العملاء بالأسبوع</div>
-            <div style="font-size:16px;font-weight:900;color:#047857;margin-top:3px;">${fmtMoney(r.weekCollectionsEgp)}</div>
-            <div style="font-size:11px;color:#64748b;margin-top:2px;">${r.weekCollectionsCount} دفعة تحصيل</div>
-          </td>
-          <td style="background:#f0fdfa;border:1.5px solid #0d9488;border-radius:8px;padding:10px;vertical-align:top;">
-            <div style="font-size:11px;font-weight:700;color:#115e59;">♻️ مبيعات الهوالك بالأسبوع</div>
-            <div style="font-size:16px;font-weight:900;color:#0f766e;margin-top:3px;">${fmtMoney(r.weekScrapEgp)}</div>
-            <div style="font-size:11px;color:#64748b;margin-top:2px;">الوزن: ${fmtNum(r.weekScrapTon, 3)} طن</div>
-          </td>
-          <td style="background:#fef2f2;border:1.5px solid #dc2626;border-radius:8px;padding:10px;vertical-align:top;">
-            <div style="font-size:11px;font-weight:700;color:#991b1b;">💸 مصروفات الأسبوع الكلية</div>
-            <div style="font-size:16px;font-weight:900;color:#dc2626;margin-top:3px;">${fmtMoney(r.weekTotalExpensesEgp)}</div>
-            <div style="font-size:11px;color:#64748b;margin-top:2px;">خزينة: ${fmtMoney(r.weekAcctExpEgp)} | إداري: ${fmtMoney(r.weekAdminExpEgp)}</div>
-          </td>
-        </tr>
-      </table>
+    <h3>1) ملخص مؤشرات النشاط الأسبوعي (${r.startYmd} إلى ${r.endYmd})</h3>
+    <div class="kpi-grid">
+      <div class="kpi" style="background:#fefce8;border-color:#ca8a04;">
+        <div class="kpi-lbl" style="color:#854d0e;">تشغيل الجذوع بالأسبوع</div>
+        <div class="kpi-val" style="color:#854d0e;">${r.weekLogsCount} جذع (${fmtNum(r.weekLogsVolM3, 2)} م³)</div>
+        <div class="kpi-sub">التكلفة: ${fmtMoney(r.weekLogsCostEgp)}</div>
+      </div>
+      <div class="kpi" style="background:#f0fdf4;border-color:#16a34a;">
+        <div class="kpi-lbl" style="color:#166534;">صافي إنتاج القشرة بالأسبوع</div>
+        <div class="kpi-val" style="color:#15803d;">${fmtNum(r.weekProdSheets, 0)} قطعة</div>
+        <div class="kpi-sub">الحجم: ${fmtNum(r.weekProdVolM3, 3)} م³</div>
+      </div>
+      <div class="kpi" style="background:#eff6ff;border-color:#2563eb;">
+        <div class="kpi-lbl" style="color:#1e40af;">مبيعات وطلبيات الأسبوع</div>
+        <div class="kpi-val" style="color:#1d4ed8;">${fmtMoney(r.weekSalesEgp)}</div>
+        <div class="kpi-sub">${r.weekOrdersCount} طلبية | ${fmtNum(r.weekSalesSheets, 0)} قطعة (${fmtNum(r.weekSalesVolM3, 2)} م³)</div>
+      </div>
+      <div class="kpi" style="background:#ecfdf5;border-color:#059669;">
+        <div class="kpi-lbl" style="color:#065f46;">تحصيلات العملاء بالأسبوع</div>
+        <div class="kpi-val" style="color:#047857;">${fmtMoney(r.weekCollectionsEgp)}</div>
+        <div class="kpi-sub">${r.weekCollectionsCount} دفعة تحصيل</div>
+      </div>
+      <div class="kpi" style="background:#f0fdfa;border-color:#0d9488;">
+        <div class="kpi-lbl" style="color:#115e59;">مبيعات الهوالك بالأسبوع</div>
+        <div class="kpi-val" style="color:#0f766e;">${fmtMoney(r.weekScrapEgp)}</div>
+        <div class="kpi-sub">الوزن: ${fmtNum(r.weekScrapTon, 3)} طن</div>
+      </div>
+      <div class="kpi" style="background:#fef2f2;border-color:#dc2626;">
+        <div class="kpi-lbl" style="color:#991b1b;">إجمالي مصروفات الأسبوع</div>
+        <div class="kpi-val" style="color:#dc2626;">${fmtMoney(r.weekTotalExpensesEgp)}</div>
+        <div class="kpi-sub">خزينة: ${fmtMoney(r.weekAcctExpEgp)} | إداري: ${fmtMoney(r.weekAdminExpEgp)}</div>
+      </div>
+    </div>
 
-      <!-- 2. Live Financial Balances -->
-      <h2 style="font-size:14px;color:#0369a1;margin:14px 0 8px 0;border-bottom:2px solid #e2e8f0;padding-bottom:5px;">
-        2️⃣ الموقف المالي وأرصدة الخزن والبنوك (حتى ${r.endYmd})
-      </h2>
-      <table width="100%" cellpadding="7" cellspacing="0" style="border-collapse:collapse;font-size:12px;margin-bottom:12px;">
-        <thead>
-          <tr style="background:#e2e8f0;color:#0f172a;">
-            <th style="border:1px solid #cbd5e1;text-align:right;">الحساب / الخزنة</th>
-            <th style="border:1px solid #cbd5e1;text-align:center;">الرصيد الحالي</th>
+    <h3>2) الموقف المالي وأرصدة الخزن والبنوك بنهاية الأسبوع (${r.endYmd})</h3>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:55%;">الحساب / الخزنة</th>
+          <th>الرصيد الفعلي الحالي</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td class="right"><strong>إجمالي أرصدة البنوك المعتمدة (${r.bankAccountsCount} حساب)</strong></td><td style="font-weight:900;color:#0f766e;">${fmtMoney(r.totalBanksEgp)}</td></tr>
+        <tr><td class="right">خزينة مدير الحسابات</td><td style="font-weight:900;color:#b45309;">${fmtMoney(r.acctLiveEgp)}</td></tr>
+        <tr><td class="right">عهدة المدير الإداري</td><td style="font-weight:900;color:#6d28d9;">${fmtMoney(r.adminCustLiveEgp)}</td></tr>
+        <tr><td class="right">عهدة م. عبد المنعم</td><td style="font-weight:900;">${fmtMoney(r.abdelmonemCustEgp)}</td></tr>
+        <tr><td class="right">عهدة م. محمد وهدان</td><td style="font-weight:900;">${fmtMoney(r.wahdanCustEgp)}</td></tr>
+        <tr style="background:#dcfce7;"><td class="right"><strong>إجمالي السيولة النقدية والبنكية (ج.م)</strong></td><td style="font-weight:900;color:#047857;font-size:12px;">${fmtMoney(totalEgpLiquidity)}</td></tr>
+        <tr><td class="right">خزنة تأمين الطبالي المستقلة</td><td style="font-weight:900;color:#0369a1;">${fmtMoney(r.palletVaultLiveEgp)}</td></tr>
+        <tr><td class="right">خزنة العملات الأجنبية (EUR / USD)</td><td style="font-weight:900;color:#0369a1;">${fxStr}</td></tr>
+      </tbody>
+    </table>
+
+    <h3>3) موقف المخازن ونقطة التعادل لشهر ${r.monthStr}</h3>
+    <table>
+      <tbody>
+        <tr><td class="right" style="width:45%;"><strong>مخزن القشرة التامة المتاح (غير مباع)</strong></td><td><strong>${fmtNum(r.stockSheets, 0)} قطعة</strong> | <strong>${fmtNum(r.stockVolM3, 3)} م³</strong> | القيمة: <strong>${fmtMoney(r.stockValueEgp)}</strong></td></tr>
+        <tr><td class="right"><strong>مخزن الجذوع الخام المتاح</strong></td><td><strong>${r.containersCount} حاوية</strong> | <strong>${r.inStockLogsCount} جذع متاح</strong> (<strong>${fmtNum(r.inStockLogsVolM3, 2)} م³</strong>)</td></tr>
+        <tr><td class="right"><strong>العملاء والطبالي الخشبية</strong></td><td><strong>${r.clientsCount} عميل</strong> | إجمالي الطبالي طرف العملاء: <strong>${fmtNum(r.totalPalletsAtClients, 0)} طبلية</strong></td></tr>
+        <tr style="background:#fffbeb;"><td class="right"><strong>تقدم تشغيل الجذوع نحو تعادل شهر ${r.monthStr}</strong></td><td style="font-weight:900;color:#b45309;">${fmtNum(r.mtdLogsM3, 2)} م³ من أصل ${r.targetMonthlyLogsM3} م³ (${r.mtdBreakEvenPct}%)</td></tr>
+      </tbody>
+    </table>
+
+    <div class="footer">
+      <span>${r.factoryName} — تقرير أسبوعي رسمي للشركاء</span>
+      <span>صفحة 1 — الملخص التنفيذي والموقف المالي</span>
+      <span>تاريخ الإصدار: ${r.endYmd}</span>
+    </div>
+  </div>
+
+  <!-- PAGE 2: WEEKLY ORDERS, SCRAP BREAKDOWN & RAW SHIPMENTS -->
+  <div class="page-frame page-break">
+    <div class="header">
+      <div>
+        <div class="header-title">${r.factoryName}</div>
+        <div class="header-sub">تفاصيل طلبيات الأسبوع والهوالك ورسائل الخام</div>
+        <div class="header-meta">الفترة الأسبوعية: من <strong>${r.startYmd}</strong> إلى <strong>${r.endYmd}</strong></div>
+      </div>
+      ${r.logoDataUrl ? `<img src="${r.logoDataUrl}" alt="Logo" style="height:44px;width:auto;object-fit:contain;" />` : ''}
+    </div>
+
+    <h3>4) كشف طلبيات ومبيعات الأسبوع (${r.weekOrdersRows.length} طلبية)</h3>
+    <table>
+      <thead>
+        <tr><th>#</th><th>رقم الطلبية</th><th>التاريخ</th><th>العميل</th><th>الأفرخ</th><th>الحجم (م³)</th><th>القيمة</th></tr>
+      </thead>
+      <tbody>
+        ${r.weekOrdersRows.map((o, i) => `
+          <tr>
+            <td>${i + 1}</td>
+            <td><strong>${o.orderNumber}</strong></td>
+            <td>${o.date}</td>
+            <td class="right"><strong>${o.clientName}</strong></td>
+            <td>${fmtNum(o.sheets, 0)}</td>
+            <td>${fmtNum(o.volM3, 3)}</td>
+            <td><strong>${fmtMoney(o.amount)}</strong></td>
           </tr>
-        </thead>
-        <tbody>
-          <tr><td style="border:1px solid #cbd5e1;">🏦 إجمالي أرصدة البنوك (${r.bankAccountsCount} حساب)</td><td style="border:1px solid #cbd5e1;text-align:center;font-weight:900;color:#0f766e;">${fmtMoney(r.totalBanksEgp)}</td></tr>
-          <tr><td style="border:1px solid #cbd5e1;">💰 خزينة مدير الحسابات</td><td style="border:1px solid #cbd5e1;text-align:center;font-weight:900;color:#b45309;">${fmtMoney(r.acctLiveEgp)}</td></tr>
-          <tr><td style="border:1px solid #cbd5e1;">💼 عهدة المدير الإداري</td><td style="border:1px solid #cbd5e1;text-align:center;font-weight:900;color:#6d28d9;">${fmtMoney(r.adminCustLiveEgp)}</td></tr>
-          <tr><td style="border:1px solid #cbd5e1;">👑 عهدة م. عبد المنعم</td><td style="border:1px solid #cbd5e1;text-align:center;font-weight:900;">${fmtMoney(r.abdelmonemCustEgp)}</td></tr>
-          <tr><td style="border:1px solid #cbd5e1;">👑 عهدة م. محمد وهدان</td><td style="border:1px solid #cbd5e1;text-align:center;font-weight:900;">${fmtMoney(r.wahdanCustEgp)}</td></tr>
-          <tr style="background:#ecfdf5;"><td style="border:1px solid #cbd5e1;font-weight:900;">💎 إجمالي السيولة النقدية والبنكية (ج.م)</td><td style="border:1px solid #cbd5e1;text-align:center;font-weight:900;color:#047857;font-size:13px;">${fmtMoney(totalEgpLiquidity)}</td></tr>
-          <tr><td style="border:1px solid #cbd5e1;">🛡️ خزنة تأمين الطبالي المستقلة</td><td style="border:1px solid #cbd5e1;text-align:center;font-weight:900;color:#0369a1;">${fmtMoney(r.palletVaultLiveEgp)}</td></tr>
-          <tr><td style="border:1px solid #cbd5e1;">💶 خزنة العملات الأجنبية (EUR / USD)</td><td style="border:1px solid #cbd5e1;text-align:center;font-weight:900;color:#0369a1;">${fxStr}</td></tr>
-        </tbody>
-      </table>
-
-      <!-- 3. Warehouses & Break-Even Progress -->
-      <h2 style="font-size:14px;color:#047857;margin:14px 0 8px 0;border-bottom:2px solid #e2e8f0;padding-bottom:5px;">
-        3️⃣ موقف المخازن ونقطة التعادل الشهرية (شهر ${r.monthStr})
-      </h2>
-      <table width="100%" cellpadding="7" cellspacing="0" style="border-collapse:collapse;font-size:12px;margin-bottom:12px;">
-        <tbody>
-          <tr><td style="border:1px solid #cbd5e1;">🪵 مخزن القشرة التامة المتاح (غير مباع)</td><td style="border:1px solid #cbd5e1;text-align:center;font-weight:900;">${fmtNum(r.stockSheets, 0)} قطعة | ${fmtNum(r.stockVolM3, 3)} م³ | القيمة: ${fmtMoney(r.stockValueEgp)}</td></tr>
-          <tr><td style="border:1px solid #cbd5e1;">🌲 مخزن الجذوع الخام المتاح</td><td style="border:1px solid #cbd5e1;text-align:center;font-weight:900;">${r.containersCount} حاوية | ${r.inStockLogsCount} جذع متاح (${fmtNum(r.inStockLogsVolM3, 2)} م³)</td></tr>
-          <tr><td style="border:1px solid #cbd5e1;">👤 العملاء والطبالي</td><td style="border:1px solid #cbd5e1;text-align:center;font-weight:900;">${r.clientsCount} عميل | ${fmtNum(r.totalPalletsAtClients, 0)} طبلية طرف العملاء</td></tr>
-          <tr style="background:#fffbeb;"><td style="border:1px solid #cbd5e1;font-weight:900;">⚖️ تقدم تشغيل الجذوع نحو تعادل شهر ${r.monthStr}</td><td style="border:1px solid #cbd5e1;text-align:center;font-weight:900;color:#b45309;">${fmtNum(r.mtdLogsM3, 2)} م³ من أصل ${r.targetMonthlyLogsM3} م³ (${r.mtdBreakEvenPct}%)</td></tr>
-        </tbody>
-      </table>
-
+        `).join('') || '<tr><td colspan="7">لا توجد طلبيات مسجلة خلال هذه الفترة</td></tr>'}
+      </tbody>
       ${r.weekOrdersRows.length > 0 ? `
-        <h2 style="font-size:14px;color:#b45309;margin:14px 0 8px 0;border-bottom:2px solid #e2e8f0;padding-bottom:5px;">
-          4️⃣ طلبيات ومبيعات الأسبوع (${r.weekOrdersRows.length} طلبية)
-        </h2>
-        <table width="100%" cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-size:11.5px;margin-bottom:12px;">
-          <thead>
-            <tr style="background:#fef3c7;">
-              <th style="border:1px solid #cbd5e1;">رقم الطلبية</th>
-              <th style="border:1px solid #cbd5e1;">التاريخ</th>
-              <th style="border:1px solid #cbd5e1;text-align:right;">العميل</th>
-              <th style="border:1px solid #cbd5e1;">الأفرخ</th>
-              <th style="border:1px solid #cbd5e1;">القيمة</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${r.weekOrdersRows.map(o => `
-              <tr>
-                <td style="border:1px solid #cbd5e1;text-align:center;font-weight:800;">${o.orderNumber}</td>
-                <td style="border:1px solid #cbd5e1;text-align:center;">${o.date}</td>
-                <td style="border:1px solid #cbd5e1;">${o.clientName}</td>
-                <td style="border:1px solid #cbd5e1;text-align:center;">${fmtNum(o.sheets, 0)}</td>
-                <td style="border:1px solid #cbd5e1;text-align:center;font-weight:800;">${fmtMoney(o.amount)}</td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>
+        <tfoot>
+          <tr>
+            <td colspan="4">الإجمالي (${r.weekOrdersRows.length} طلبية)</td>
+            <td>${fmtNum(r.weekSalesSheets, 0)}</td>
+            <td>${fmtNum(r.weekSalesVolM3, 3)} م³</td>
+            <td>${fmtMoney(r.weekSalesEgp)}</td>
+          </tr>
+        </tfoot>
       ` : ''}
+    </table>
 
-      <div style="margin-top:16px;padding:10px 14px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;font-size:11px;color:#475569;text-align:center;">
-        🤖 رسالة تلقائية من <strong>نظام إدارة ${r.factoryName}</strong> — تُرسل أوتوماتيكياً كل يوم خميس الساعة 4:00 عصراً بتوقيت القاهرة.<br/>
-        لإضافة أو تعديل الإيميلات المستلمة: من داخل البرنامج ⬅ الإعدادات ⬅ <strong>📧 إعدادات التقرير الأسبوعي بالإيميل</strong>.
+    <h3>5) تفصيل مبيعات الهوالك الـ 4 أصناف خلال الأسبوع</h3>
+    <table>
+      <thead>
+        <tr><th>صنف الهالك</th><th>عدد العمليات</th><th>الكمية (كجم)</th><th>الكمية (طن)</th><th>إجمالي الإيراد</th></tr>
+      </thead>
+      <tbody>
+        ${r.scrapCategories.map(c => `
+          <tr>
+            <td class="right"><strong>${c.label}</strong></td>
+            <td>${c.count}</td>
+            <td>${fmtNum(c.kg, 0)} كجم</td>
+            <td>${fmtNum(c.kg / 1000, 3)} طن</td>
+            <td style="color:#047857;"><strong>${fmtMoney(c.egp)}</strong></td>
+          </tr>
+        `).join('')}
+      </tbody>
+      <tfoot>
+        <tr>
+          <td colspan="2">الإجمالي الأسبوعي</td>
+          <td>${fmtNum(r.weekScrapTon * 1000, 0)} كجم</td>
+          <td>${fmtNum(r.weekScrapTon, 3)} طن</td>
+          <td style="color:#047857;">${fmtMoney(r.weekScrapEgp)}</td>
+        </tr>
+      </tfoot>
+    </table>
+
+    <h3>6) رصيد وتكلفة رسائل الجذوع الخام بالمخزن (${r.rawMats.length} رسالة)</h3>
+    <table>
+      <thead>
+        <tr><th>الكود</th><th>الرسالة / الصنف</th><th>المتاح (م³)</th><th>تكلفة 1 م³ المعتمدة</th><th>إجمالي القيمة</th></tr>
+      </thead>
+      <tbody>
+        ${r.rawMats.map(rm => {
+          const uc = Number(rm.unitCost ?? rm.costPerUnit ?? 0);
+          const pending = !rm.isEntryCostApprovedEgp && uc <= 0;
+          return `
+            <tr>
+              <td><strong>${rm.code}</strong></td>
+              <td class="right">${rm.name}</td>
+              <td><strong>${fmtNum(rm.quantity || 0, 3)} م³</strong></td>
+              <td>${pending ? '0 ج.م (بانتظار الاعتماد)' : fmtMoney(uc)}</td>
+              <td><strong>${pending ? '0 ج.م' : fmtMoney(Number(rm.quantity || 0) * uc)}</strong></td>
+            </tr>
+          `;
+        }).join('') || '<tr><td colspan="5">لا توجد رسائل مسجلة</td></tr>'}
+      </tbody>
+    </table>
+
+    <div class="footer">
+      <span>${r.factoryName} — تقرير أسبوعي رسمي للشركاء</span>
+      <span>صفحة 2 — تفاصيل الطلبيات والهوالك ورسائل الخام</span>
+      <span>تاريخ الإصدار: ${r.endYmd}</span>
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
+function buildWeeklyEmailBodyHtml(r, hasPdfAttached) {
+  const totalEgpLiquidity = +(r.totalBanksEgp + r.acctLiveEgp + r.adminCustLiveEgp + r.abdelmonemCustEgp + r.wahdanCustEgp).toFixed(2);
+  const fxStr = r.fxBalances.length > 0
+    ? r.fxBalances.map(x => `<span dir="ltr" style="display:inline-block;">${fmtNum(x.balance, 2)} ${x.currency}</span>`).join(' &nbsp;|&nbsp; ')
+    : '0';
+
+  return `<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head><meta charset="UTF-8" /></head>
+<body style="margin:0;padding:14px;background:#f1f5f9;font-family:Tahoma,Arial,'Segoe UI',sans-serif;direction:rtl;text-align:right;color:#0f172a;">
+  <div style="max-width:680px;margin:0 auto;background:#ffffff;border:2px solid #0f766e;border-radius:12px;overflow:hidden;">
+    <div style="background:linear-gradient(135deg,#0f766e,#0369a1);color:#fff;padding:16px 20px;">
+      <div style="font-size:18px;font-weight:900;">🏭 ${r.factoryName}</div>
+      <div style="font-size:14px;font-weight:800;margin-top:3px;color:#e0f2fe;">📊 الملخص الأسبوعي التنفيذي للشركاء (${r.startYmd} إلى ${r.endYmd})</div>
+    </div>
+    <div style="padding:16px 18px;">
+      ${hasPdfAttached ? `
+        <div style="background:#ecfdf5;border:1.5px solid #059669;border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:13px;font-weight:800;color:#065f46;">
+          📎 <strong>مرفق مع هذه الرسالة ملف الـ PDF الرسمي الكامل</strong> (صفحتان A4 جاهزتان للطباعة والحفظ والمشاركة).
+        </div>
+      ` : ''}
+      <table width="100%" cellpadding="7" cellspacing="0" style="border-collapse:collapse;font-size:12.5px;margin-bottom:10px;">
+        <tbody>
+          <tr><td style="border:1px solid #cbd5e1;background:#f8fafc;font-weight:800;">🌲 تشغيل الجذوع بالأسبوع</td><td style="border:1px solid #cbd5e1;font-weight:900;">${r.weekLogsCount} جذع (${fmtNum(r.weekLogsVolM3, 2)} م³)</td></tr>
+          <tr><td style="border:1px solid #cbd5e1;background:#f8fafc;font-weight:800;">🪵 صافي الإنتاج بالأسبوع</td><td style="border:1px solid #cbd5e1;font-weight:900;color:#15803d;">${fmtNum(r.weekProdSheets, 0)} قطعة (${fmtNum(r.weekProdVolM3, 3)} م³)</td></tr>
+          <tr><td style="border:1px solid #cbd5e1;background:#f8fafc;font-weight:800;">🚚 مبيعات وطلبيات الأسبوع</td><td style="border:1px solid #cbd5e1;font-weight:900;color:#1d4ed8;">${fmtMoney(r.weekSalesEgp)} (${r.weekOrdersCount} طلبية)</td></tr>
+          <tr><td style="border:1px solid #cbd5e1;background:#f8fafc;font-weight:800;">💵 التحصيلات + الهوالك</td><td style="border:1px solid #cbd5e1;font-weight:900;color:#047857;">تحصيلات: ${fmtMoney(r.weekCollectionsEgp)} | هوالك: ${fmtMoney(r.weekScrapEgp)}</td></tr>
+          <tr><td style="border:1px solid #cbd5e1;background:#f8fafc;font-weight:800;">💸 مصروفات الأسبوع الكلية</td><td style="border:1px solid #cbd5e1;font-weight:900;color:#dc2626;">${fmtMoney(r.weekTotalExpensesEgp)}</td></tr>
+          <tr style="background:#f0fdfa;"><td style="border:1px solid #cbd5e1;font-weight:900;">💎 إجمالي السيولة الآن</td><td style="border:1px solid #cbd5e1;font-weight:900;color:#0f766e;">${fmtMoney(totalEgpLiquidity)} | طبالي: ${fmtMoney(r.palletVaultLiveEgp)} | عملات: ${fxStr}</td></tr>
+          <tr><td style="border:1px solid #cbd5e1;background:#f8fafc;font-weight:800;">🪵 مخزن القشرة التامة الآن</td><td style="border:1px solid #cbd5e1;font-weight:900;">${fmtNum(r.stockSheets, 0)} قطعة (${fmtNum(r.stockVolM3, 3)} م³) — القيمة: ${fmtMoney(r.stockValueEgp)}</td></tr>
+        </tbody>
+      </table>
+      <div style="font-size:11px;color:#64748b;text-align:center;margin-top:10px;">
+        🤖 رسالة تلقائية كل يوم خميس الساعة 4:00 عصراً بتوقيت القاهرة من نظام <strong>${r.factoryName}</strong>.<br/>
+        لتعديل قائمة الإيميلات المستلمة: من داخل البرنامج ⬅ الإعدادات ⬅ إدارة إيميلات التقرير الأسبوعي.
       </div>
     </div>
   </div>
@@ -451,12 +662,59 @@ function buildWeeklyEmailHtml(r) {
 </html>`;
 }
 
+function findHeadlessBrowserExecutable() {
+  const candidates = [
+    process.env.CHROME_PATH,
+    '/usr/bin/google-chrome',
+    '/usr/bin/google-chrome-stable',
+    '/usr/bin/chromium-browser',
+    '/usr/bin/chromium',
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe'
+  ].filter(Boolean);
+  for (const p of candidates) {
+    try {
+      if (fs.existsSync(p)) return p;
+    } catch (_) {}
+  }
+  return '';
+}
+
+function renderHtmlToPdfFile(htmlStr, outPdfPath) {
+  const browserPath = findHeadlessBrowserExecutable();
+  if (!browserPath) {
+    console.warn('[WEEKLY_EMAIL] No headless Chrome/Edge binary found; skipping PDF attachment.');
+    return false;
+  }
+  const tmpHtml = path.join(os.tmpdir(), `al_asimah_weekly_${Date.now()}.html`);
+  fs.writeFileSync(tmpHtml, htmlStr, 'utf8');
+  const fileUrl = 'file:///' + tmpHtml.replace(/\\/g, '/').replace(/^\/+/, '');
+  try {
+    const args = [
+      '--headless=new',
+      '--disable-gpu',
+      '--no-sandbox',
+      '--disable-dev-shm-usage',
+      '--no-pdf-header-footer',
+      `--print-to-pdf=${outPdfPath}`,
+      fileUrl
+    ];
+    execFileSync(browserPath, args, { stdio: 'pipe', timeout: 45000 });
+    return fs.existsSync(outPdfPath) && fs.statSync(outPdfPath).size > 5000;
+  } catch (err) {
+    console.warn('[WEEKLY_EMAIL] PDF generation failed, falling back to HTML only:', err?.message || err);
+    return false;
+  } finally {
+    try { fs.unlinkSync(tmpHtml); } catch (_) {}
+  }
+}
+
 async function main() {
   const cairo = getCairoParts();
   console.log(`[WEEKLY_EMAIL] Cairo now: ${cairo.ymd} (${cairo.weekday}) ${String(cairo.hour).padStart(2, '0')}:${String(cairo.minute).padStart(2, '0')} | force=${IS_FORCE_RUN} | dryRun=${IS_DRY_RUN}`);
 
-  // Dual-cron DST guard (handles both Cairo Winter UTC+2 and Summer DST UTC+3 cleanly!)
-  // Scheduled runs trigger at 13:00 UTC and 14:00 UTC on Thursdays; ONLY proceed when Cairo hour === 16 (4 PM)!
   if (!IS_DRY_RUN && !IS_FORCE_RUN) {
     if (cairo.weekday !== 'Thu' || cairo.hour !== 16) {
       console.log(`[WEEKLY_EMAIL] Skipping scheduled run because Cairo time is ${cairo.weekday} ${cairo.hour}:xx (not Thu 16:xx).`);
@@ -469,11 +727,10 @@ async function main() {
   const cfg = data?.factoryInfo?.weeklyEmailReportConfig || {};
 
   if (!IS_DRY_RUN && !IS_FORCE_RUN && cfg.enabled === false) {
-    console.log('[WEEKLY_EMAIL] Weekly email report is paused/disabled in factoryInfo.weeklyEmailReportConfig. Skipping.');
+    console.log('[WEEKLY_EMAIL] Weekly email report is paused in factoryInfo.weeklyEmailReportConfig. Skipping.');
     return;
   }
 
-  // Resolve active recipients from live Firebase config (so Partners can add/edit/remove emails inside the app anytime!)
   const configuredRecipients = Array.isArray(cfg.recipients) && cfg.recipients.length > 0
     ? cfg.recipients.filter(r => r && r.active !== false && String(r.email || '').includes('@'))
     : DEFAULT_RECIPIENTS;
@@ -485,26 +742,29 @@ async function main() {
   }
 
   const report = computeWeeklyReportData(data, cairo.ymd);
-  const html = buildWeeklyEmailHtml(report);
-  const subject = `📊 التقرير الأسبوعي التنفيذي — ${report.factoryName} (${report.startYmd} إلى ${report.endYmd})`;
+  const pdfFileName = `Al-Asimah_Weekly_Report_${report.endYmd}.pdf`;
+  const pdfOutPath = IS_DRY_RUN
+    ? path.join(os.tmpdir(), pdfFileName)
+    : path.join(os.tmpdir(), pdfFileName);
 
-  console.log('[WEEKLY_EMAIL] Report built successfully:', {
+  const pdfHtml = buildWeeklyPdfHtml(report);
+  const pdfCreated = renderHtmlToPdfFile(pdfHtml, pdfOutPath);
+  const pdfSizeKb = pdfCreated ? +(fs.statSync(pdfOutPath).size / 1024).toFixed(1) : 0;
+
+  const emailBodyHtml = buildWeeklyEmailBodyHtml(report, pdfCreated);
+  const subject = `📊 التقرير الأسبوعي التنفيذي (PDF) — ${report.factoryName} (${report.startYmd} إلى ${report.endYmd})`;
+
+  console.log('[WEEKLY_EMAIL] Report ready:', {
     period: `${report.startYmd} -> ${report.endYmd}`,
     recipients: recipientEmails,
-    weekLogs: `${report.weekLogsCount} (${report.weekLogsVolM3} m3)`,
-    weekProd: `${report.weekProdSheets} sheets (${report.weekProdVolM3} m3)`,
-    weekSales: report.weekSalesEgp,
-    weekCollections: report.weekCollectionsEgp,
-    weekScrap: report.weekScrapEgp,
-    weekExpenses: report.weekTotalExpensesEgp,
-    htmlLength: html.length,
-    containsNaN: html.includes('NaN')
+    pdfCreated,
+    pdfPath: pdfCreated ? pdfOutPath : 'none',
+    pdfSizeKb,
+    containsNaN: pdfHtml.includes('NaN')
   });
 
   if (IS_DRY_RUN) {
-    const outPath = path.join(__dirname, '..', 'weekly_report_preview.tmp.html');
-    fs.writeFileSync(outPath, html, 'utf8');
-    console.log('[WEEKLY_EMAIL] Dry run complete — preview saved to', outPath);
+    console.log('[WEEKLY_EMAIL] Dry run complete.');
     return;
   }
 
@@ -525,14 +785,23 @@ async function main() {
     }
   });
 
-  const info = await transporter.sendMail({
+  const mailOptions = {
     from: `"${report.factoryName} — التقارير التلقائية" <${senderEmail}>`,
     to: recipientEmails.join(', '),
     subject,
-    html
-  });
+    html: emailBodyHtml,
+    attachments: pdfCreated ? [{
+      filename: pdfFileName,
+      path: pdfOutPath,
+      contentType: 'application/pdf'
+    }] : []
+  };
 
-  console.log('[WEEKLY_EMAIL] Email sent successfully! MessageId:', info.messageId, 'To:', recipientEmails.join(', '));
+  const info = await transporter.sendMail(mailOptions);
+  console.log('[WEEKLY_EMAIL] Email + PDF sent successfully! MessageId:', info.messageId, 'To:', recipientEmails.join(', '), 'PDF:', pdfCreated ? `${pdfFileName} (${pdfSizeKb} KB)` : 'HTML-only');
+  if (pdfCreated) {
+    try { fs.unlinkSync(pdfOutPath); } catch (_) {}
+  }
 }
 
 main().catch((err) => {
