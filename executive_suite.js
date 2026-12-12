@@ -1,0 +1,1264 @@
+// ============================================================================
+// EXECUTIVE INTELLIGENCE SUITE (v223)
+// 1) Monthly Profit & Loss Statement (قائمة الدخل وصافي الربح الشهري الحقيقي — P&L)
+// 2) Global Smart Search + Instant Unsold Finished Veneer Stock & Piece Price (البحث الشامل الذكي)
+// 3) Executive 1-Minute Complete Daily Briefing (ملخص اليوم الشامل في دقيقة واحدة)
+// ============================================================================
+
+let _pnlSelectedMonth = '';
+let _execDailyBriefingDate = '';
+let _globalSearchQuery = '';
+let _globalSearchIncludeZeroStock = false;
+
+function canAccessExecutivePnlAndBriefing(user = currentUser) {
+  if (!user) return false;
+  if (typeof isFullAdmin === 'function' && isFullAdmin(user)) return true;
+  if (typeof isAccountsManagerRole === 'function' && isAccountsManagerRole(user)) return true;
+  return false;
+}
+
+function _execShiftMonthStr(monthStr, deltaMonths) {
+  const parts = String(monthStr || todayStr().slice(0, 7)).split('-');
+  const y = Number(parts[0]) || new Date().getFullYear();
+  const m = Number(parts[1]) || (new Date().getMonth() + 1);
+  const dt = new Date(Date.UTC(y, m - 1 + deltaMonths, 1));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+function _execShiftDateStr(dateStr, deltaDays) {
+  const base = String(dateStr || todayStr()).slice(0, 10);
+  const dt = new Date(`${base}T12:00:00Z`);
+  if (Number.isNaN(dt.getTime())) return todayStr();
+  dt.setUTCDate(dt.getUTCDate() + deltaDays);
+  return dt.toISOString().slice(0, 10);
+}
+
+function _execCollectAvailableMonths() {
+  const set = new Set([todayStr().slice(0, 7)]);
+  const pushDate = (d) => {
+    const s = String(d || '').slice(0, 7);
+    if (/^\d{4}-\d{2}$/.test(s)) set.add(s);
+  };
+  (state?.logItems || []).forEach(l => l && l.processedAt && pushDate(l.processedAt));
+  (state?.productionOrders || []).forEach(o => o && pushDate(o.date || o.createdAt));
+  (state?.accountsTreasuryTransactions || []).forEach(t => t && pushDate(t.date));
+  (state?.adminCustodyTransactions || []).forEach(t => t && pushDate(t.date));
+  (state?.financialTransactions || []).forEach(t => t && pushDate(t.date));
+  (state?.warehouseMovements || []).forEach(m => m && pushDate(m.operationDate || m.date));
+  return Array.from(set).sort().reverse();
+}
+
+function _execGetOrderSheetsAndAmount(o) {
+  if (!o) return { sheets: 0, amount: 0, volumeM3: 0 };
+  const items = Array.isArray(o.items) ? o.items : [];
+  const itemsSheets = items.reduce((s, it) => s + Number(it?.sheetsCount || 0), 0);
+  const itemsVol = items.reduce((s, it) => s + Number(it?.volumeM3 || 0), 0);
+  const itemsGross = items.reduce((s, it) => s + Number(it?.totalItemAmount ?? (Number(it?.sheetsCount || 0) * Number(it?.unitPrice || 0))), 0);
+  const sheets = Number(o.totalSheetsCount ?? o.totalSheets ?? itemsSheets) || itemsSheets;
+  const volumeM3 = +(Number(o.totalVolumeM3 ?? itemsVol) || itemsVol).toFixed(4);
+  const rawAmt = o.netTotalAmount ?? o.finalAmount ?? o.totalAmount ?? o.subtotalAmount;
+  let amount = Number(rawAmt);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    amount = Math.max(0, itemsGross - Number(o.discountAmount || 0) + Number(o.deliveryCost || 0));
+  }
+  return { sheets: Math.round(sheets), amount: +amount.toFixed(2), volumeM3 };
+}
+
+function _execOrderStageAr(stage) {
+  if (typeof getMasterBackupOrderStageLabelAr === 'function') {
+    return getMasterBackupOrderStageLabelAr(stage);
+  }
+  const map = {
+    pending_executive_approval: 'بانتظار موافقة الشركاء',
+    pending_warehouse_prep: 'بانتظار تجهيز المخزن',
+    warehouse_prep: 'جاري التجهيز بالمخزن',
+    in_progress: 'قيد التنفيذ والتجهيز',
+    pending_accountant_release: 'بانتظار اعتماد المحاسب',
+    ready_for_car_dispatch: 'جاهز لصرف وتحميل السيارة',
+    partially_dispatched: 'منصرف جزئياً للسيارة',
+    completed: 'مكتملة ومنصرفة'
+  };
+  return map[String(stage || '').trim()] || String(stage || '—');
+}
+
+function _execGetLiveLiquiditySnapshot() {
+  const followup = typeof computeIndependentFollowUpLedgers === 'function'
+    ? computeIndependentFollowUpLedgers()
+    : { bankAccountsSummary: [], totalLoansRemaining: 0 };
+  const egpBanks = (followup.bankAccountsSummary || []).filter(a => (a.currency || 'EGP') === 'EGP');
+  const totalBanksEgp = +egpBanks.reduce((s, a) => s + Number(a.currentBalance || 0), 0).toFixed(2);
+  const acctTreasury = typeof computeAccountsTreasurySettlementMetrics === 'function'
+    ? computeAccountsTreasurySettlementMetrics('unsettled')
+    : { closingBalance: 0 };
+  const adminCust = typeof computeAdminCustodyAndTimesheetMetrics === 'function'
+    ? computeAdminCustodyAndTimesheetMetrics(todayStr().slice(0, 7), 'unsettled')
+    : { currentCustodyBalance: 0 };
+  const abCust = typeof computePartnerCustodyMetrics === 'function'
+    ? computePartnerCustodyMetrics('abdelmonem', 'unsettled')
+    : { liveBalance: 0 };
+  const whCust = typeof computePartnerCustodyMetrics === 'function'
+    ? computePartnerCustodyMetrics('wahdan', 'unsettled')
+    : { liveBalance: 0 };
+  const pdv = typeof computePalletDepositVaultMetrics === 'function'
+    ? computePalletDepositVaultMetrics()
+    : { liveVaultBalance: 0, activeDepositClientsCount: 0 };
+  const fx = typeof computeFxCurrencyVaultMetrics === 'function'
+    ? computeFxCurrencyVaultMetrics()
+    : { summaries: [] };
+
+  const totalEgpLiquidity = +(
+    totalBanksEgp +
+    Number(acctTreasury.closingBalance || 0) +
+    Number(adminCust.currentCustodyBalance || 0) +
+    Number(abCust.liveBalance || 0) +
+    Number(whCust.liveBalance || 0)
+  ).toFixed(2);
+
+  return {
+    banksCount: egpBanks.length,
+    totalBanksEgp,
+    acctTreasuryEgp: +Number(acctTreasury.closingBalance || 0).toFixed(2),
+    adminCustodyEgp: +Number(adminCust.currentCustodyBalance || 0).toFixed(2),
+    abdelmonemCustodyEgp: +Number(abCust.liveBalance || 0).toFixed(2),
+    wahdanCustodyEgp: +Number(whCust.liveBalance || 0).toFixed(2),
+    palletVaultEgp: +Number(pdv.liveVaultBalance || 0).toFixed(2),
+    palletVaultClients: Number(pdv.activeDepositClientsCount || 0),
+    fxSummaries: (fx.summaries || []).filter(c => Number(c.liveBalance || 0) !== 0),
+    totalEgpLiquidity
+  };
+}
+
+// ============================================================================
+// 1) MONTHLY PROFIT & LOSS STATEMENT (قائمة الدخل وصافي الربح الشهري الحقيقي)
+// ============================================================================
+function computeMonthlyPnlMetrics(monthStr = '') {
+  const mStr = monthStr || todayStr().slice(0, 7);
+  const be = typeof computeAccountsManagerAndBreakEvenMetrics === 'function'
+    ? computeAccountsManagerAndBreakEvenMetrics(mStr)
+    : {
+        monthStr: mStr,
+        cfg: { targetMonthlyExpenseEgp: 540000, targetMonthlyRawLogsM3: 120, targetMonthlyVeneerM3: 72 },
+        grossMonthlyExpenses: 0,
+        scrapAndFirewoodDeducted: 0,
+        netMonthlyExpensesAfterScrap: 0,
+        totalAcctOperatingExpenses: 0,
+        unpostedTotalPayrollForBreakEven: 0,
+        operatedLogsM3: 0,
+        operatedLogsCount: 0,
+        actualProducedVeneerM3: 0,
+        actualProducedSheets: 0,
+        totalSoldVeneerM3: 0,
+        totalSoldSheets: 0,
+        totalSalesRevenueEgp: 0,
+        logsBreakEvenPct: 0,
+        veneerProdBreakEvenPct: 0,
+        veneerSoldBreakEvenPct: 0
+      };
+
+  // Approved Sales Returns in monthStr (deducted from gross sales)
+  const returnsInMonth = (state?.salesReturns || []).filter(r =>
+    r && r.status === 'approved' && String(r.returnDate || r.date || r.approvedAt || '').slice(0, 7) === mStr
+  );
+  const salesReturnsEgp = +returnsInMonth.reduce((s, r) => s + Number(r.totalReturnAmount || 0), 0).toFixed(2);
+  const grossSalesRevenueEgp = +Number(be.totalSalesRevenueEgp || 0).toFixed(2);
+  const netSalesRevenueEgp = +Math.max(0, grossSalesRevenueEgp - salesReturnsEgp).toFixed(2);
+
+  // Operated Raw Logs Cost (per shipment exact approved EGP/m3!)
+  const shipments = typeof getLogicalLogShipmentsList === 'function' ? getLogicalLogShipmentsList() : [];
+  const contToShp = new Map();
+  for (const shp of shipments) {
+    for (const c of (shp.containers || [])) {
+      if (c && c.id) contToShp.set(c.id, shp);
+      if (c && c.containerNumber) contToShp.set(`num:${c.containerNumber}`, shp);
+    }
+  }
+  const processedLogsInMonth = (state?.logItems || []).filter(l =>
+    l && l.status === 'processed' && String(l.processedAt || l.updatedAt || '').slice(0, 7) === mStr
+  );
+  const shipmentCogsMap = new Map();
+  let totalOperatedLogsM3 = 0;
+  let totalRawLogsCostEgp = 0;
+  let unpricedLogsM3 = 0;
+  for (const log of processedLogsInMonth) {
+    const vol = Number(log.volumeM3 || 0);
+    totalOperatedLogsM3 += vol;
+    const shp = contToShp.get(log.containerId) || contToShp.get(`num:${log.containerNumber}`) || null;
+    const shpKey = shp ? shp.shipmentKey : 'unknown';
+    const shpLabel = shp ? shp.supplierName : (log.supplierName || 'رسالة غير محددة');
+    const unitCost = shp ? Number(shp.rawPurchaseCostPerM3Egp || 0) : 0;
+    const cost = +(vol * unitCost).toFixed(2);
+    totalRawLogsCostEgp += cost;
+    if (unitCost <= 0 && vol > 0) unpricedLogsM3 += vol;
+
+    if (!shipmentCogsMap.has(shpKey)) {
+      shipmentCogsMap.set(shpKey, {
+        shipmentKey: shpKey,
+        label: shpLabel,
+        logsCount: 0,
+        volumeM3: 0,
+        unitCostPerM3: unitCost,
+        totalCostEgp: 0,
+        isApproved: Boolean(shp && shp.isEntryCostApprovedEgp)
+      });
+    }
+    const row = shipmentCogsMap.get(shpKey);
+    row.logsCount++;
+    row.volumeM3 = +(row.volumeM3 + vol).toFixed(4);
+    row.totalCostEgp = +(row.totalCostEgp + cost).toFixed(2);
+  }
+  totalOperatedLogsM3 = +totalOperatedLogsM3.toFixed(4);
+  totalRawLogsCostEgp = +totalRawLogsCostEgp.toFixed(2);
+  unpricedLogsM3 = +unpricedLogsM3.toFixed(4);
+
+  // Scrap Sales Revenue (4-category breakdown in monthStr)
+  const scrapAn = typeof computeScrapSalesAnalytics === 'function'
+    ? computeScrapSalesAnalytics(mStr, 'all')
+    : null;
+  const scrapRevenueEgp = scrapAn ? +Number(scrapAn.grandAmount || 0).toFixed(2) : +Number(be.scrapAndFirewoodDeducted || 0).toFixed(2);
+  const scrapWeightTon = scrapAn ? +Number(scrapAn.grandTon || 0).toFixed(3) : 0;
+
+  // Direct Bank / Visa Operating Expenses in monthStr (excluding customs advances, partner transfers, internal transfers)
+  const directBankExps = (state?.companyBankDirectTransactions || []).filter(t =>
+    t && t.direction === 'out' &&
+    String(t.date || '').slice(0, 7) === mStr &&
+    !t.customsAgencyId &&
+    t.targetType !== 'customs_agency' &&
+    t.targetType !== 'partner_custody' &&
+    t.targetType !== 'internal_transfer'
+  );
+  const directBankVisaExpEgp = +directBankExps.reduce((s, t) => s + Number(t.amount || 0), 0).toFixed(2);
+
+  // Operating Expenses + Payroll (gross from Break-Even engine + direct Visa/Bank operating expenses)
+  const operatingAndPayrollExpEgp = +Number(be.grossMonthlyExpenses || 0).toFixed(2);
+  const totalOperatingExpensesEgp = +(operatingAndPayrollExpEgp + directBankVisaExpEgp).toFixed(2);
+
+  // Cash Collections in monthStr (for Cash Flow comparison alongside accrual P&L)
+  const collectionsInMonth = (state?.financialTransactions || []).filter(t =>
+    t && String(t.date || '').slice(0, 7) === mStr &&
+    Number(t.paidAmount || 0) > 0 &&
+    t.type !== 'pallet_deposit_payment' && t.type !== 'pallet_deposit_refund'
+  );
+  const totalCashCollectionsEgp = +collectionsInMonth.reduce((s, t) => s + Number(t.paidAmount || 0), 0).toFixed(2);
+
+  // Bottom Line P&L Calculations
+  const totalRevenuesEgp = +(netSalesRevenueEgp + scrapRevenueEgp).toFixed(2);
+  const grossProfitBeforeOpexEgp = +(totalRevenuesEgp - totalRawLogsCostEgp).toFixed(2);
+  const netProfitEgp = +(grossProfitBeforeOpexEgp - totalOperatingExpensesEgp).toFixed(2);
+  const netProfitMarginPct = totalRevenuesEgp > 0 ? +((netProfitEgp / totalRevenuesEgp) * 100).toFixed(1) : 0;
+  const totalAllCostsEgp = +(totalRawLogsCostEgp + totalOperatingExpensesEgp).toFixed(2);
+
+  // Per-m3 Unit Economics
+  const soldM3 = Number(be.totalSoldVeneerM3 || 0);
+  const producedM3 = Number(be.actualProducedVeneerM3 || 0);
+  const avgSalePricePerM3 = soldM3 > 0 ? +(netSalesRevenueEgp / soldM3).toFixed(2) : 0;
+  const avgRawCostPerProducedM3 = producedM3 > 0 ? +(totalRawLogsCostEgp / producedM3).toFixed(2) : 0;
+  const avgOpexPerProducedM3 = producedM3 > 0 ? +(Math.max(0, totalOperatingExpensesEgp - scrapRevenueEgp) / producedM3).toFixed(2) : 0;
+  const fullCostPerProducedM3 = +(avgRawCostPerProducedM3 + avgOpexPerProducedM3).toFixed(2);
+  const estMarginPerM3 = avgSalePricePerM3 > 0 && fullCostPerProducedM3 > 0 ? +(avgSalePricePerM3 - fullCostPerProducedM3).toFixed(2) : 0;
+  const actualYieldPct = totalOperatedLogsM3 > 0 && producedM3 > 0 ? +((producedM3 / totalOperatedLogsM3) * 100).toFixed(1) : 0;
+
+  return {
+    monthStr: mStr,
+    be,
+    grossSalesRevenueEgp,
+    salesReturnsEgp,
+    returnsCount: returnsInMonth.length,
+    netSalesRevenueEgp,
+    scrapRevenueEgp,
+    scrapWeightTon,
+    scrapByCategory: scrapAn ? scrapAn.byCategory : [],
+    totalRevenuesEgp,
+    processedLogsCount: processedLogsInMonth.length,
+    totalOperatedLogsM3,
+    totalRawLogsCostEgp,
+    unpricedLogsM3,
+    shipmentCogsRows: Array.from(shipmentCogsMap.values()),
+    operatingAndPayrollExpEgp,
+    directBankVisaExpEgp,
+    directBankVisaCount: directBankExps.length,
+    totalOperatingExpensesEgp,
+    totalAllCostsEgp,
+    grossProfitBeforeOpexEgp,
+    netProfitEgp,
+    netProfitMarginPct,
+    totalCashCollectionsEgp,
+    soldM3,
+    soldSheets: Number(be.totalSoldSheets || 0),
+    producedM3,
+    producedSheets: Number(be.actualProducedSheets || 0),
+    avgSalePricePerM3,
+    avgRawCostPerProducedM3,
+    avgOpexPerProducedM3,
+    fullCostPerProducedM3,
+    estMarginPerM3,
+    actualYieldPct
+  };
+}
+
+function buildMonthlyPnlReportBodyHtml(m, prevM) {
+  const netColor = m.netProfitEgp >= 0 ? '#047857' : '#dc2626';
+  const netLabel = m.netProfitEgp >= 0 ? 'صافي ربح تشغيلي للشهر' : 'صافي خسارة / عجز للشهر';
+  const diffNet = +(m.netProfitEgp - prevM.netProfitEgp).toFixed(2);
+  return `
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin-bottom:10px;">
+      <div style="border:2px solid #0284c7;border-radius:8px;padding:8px;background:#f0f9ff;">
+        <div style="font-size:10px;font-weight:800;color:#0369a1;">📈 إجمالي الإيرادات (مبيعات + هوالك)</div>
+        <div style="font-size:14px;font-weight:900;color:#0369a1;">${fmtMoney(m.totalRevenuesEgp)}</div>
+        <div style="font-size:9.5px;color:#334155;">مبيعات صافية: ${fmtMoney(m.netSalesRevenueEgp)} | هوالك: ${fmtMoney(m.scrapRevenueEgp)}</div>
+      </div>
+      <div style="border:2px solid #b45309;border-radius:8px;padding:8px;background:#fffbeb;">
+        <div style="font-size:10px;font-weight:800;color:#92400e;">🌲 تكلفة الجذوع المشغّلة (${fmtNum(m.totalOperatedLogsM3, 2)} م³)</div>
+        <div style="font-size:14px;font-weight:900;color:#b45309;">${fmtMoney(m.totalRawLogsCostEgp)}</div>
+        <div style="font-size:9.5px;color:#334155;">${m.processedLogsCount} جذع | إنتاج: ${fmtNum(m.producedM3, 2)} م³ (تصافي ${m.actualYieldPct}%)</div>
+      </div>
+      <div style="border:2px solid #7c3aed;border-radius:8px;padding:8px;background:#f5f3ff;">
+        <div style="font-size:10px;font-weight:800;color:#5b21b6;">🧾 مصروفات التشغيل والمرتبات والبنك</div>
+        <div style="font-size:14px;font-weight:900;color:#6d28d9;">${fmtMoney(m.totalOperatingExpensesEgp)}</div>
+        <div style="font-size:9.5px;color:#334155;">تشغيل ومرتبات: ${fmtMoney(m.operatingAndPayrollExpEgp)} | فيزا/بنك: ${fmtMoney(m.directBankVisaExpEgp)}</div>
+      </div>
+      <div style="border:2px solid ${netColor};border-radius:8px;padding:8px;background:${m.netProfitEgp >= 0 ? '#f0fdf4' : '#fef2f2'};">
+        <div style="font-size:10px;font-weight:800;color:${netColor};">💵 ${netLabel}</div>
+        <div style="font-size:15px;font-weight:900;color:${netColor};">${fmtMoney(m.netProfitEgp)}</div>
+        <div style="font-size:9.5px;color:#334155;">هامش الصافي: <strong>${m.netProfitMarginPct}%</strong> | تحصيلات الشهر: ${fmtMoney(m.totalCashCollectionsEgp)}</div>
+      </div>
+    </div>
+
+    ${m.unpricedLogsM3 > 0 ? `
+      <div style="background:#fef3c7;border:1.5px solid #d97706;border-radius:8px;padding:7px 10px;margin-bottom:8px;font-size:11px;font-weight:800;color:#92400e;">
+        ⚠️ تنبيه دقة محاسبية: يوجد <strong>${fmtNum(m.unpricedLogsM3, 3)} م³</strong> جذوع مشغّلة هذا الشهر من رسالة لم تُعتمد تكلفتها بالجنيه بعد — فور اعتماد تكلفة الرسالة ستُحدّث قائمة الدخل لحظياً.
+      </div>
+    ` : ''}
+
+    <h3 style="margin:8px 0 4px 0;">1️⃣ قائمة الدخل المقارنة — شهر ${m.monthStr} مقابل الشهر السابق (${prevM.monthStr}):</h3>
+    <table class="pdf-report-table">
+      <thead>
+        <tr>
+          <th style="width:42%;">البند المحاسبي</th>
+          <th>شهر ${m.monthStr} (الحالي)</th>
+          <th>شهر ${prevM.monthStr} (السابق)</th>
+          <th>الفرق</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td style="text-align:right;">إجمالي مبيعات القشرة التامة (${fmtNum(m.soldSheets, 0)} فرخ / ${fmtNum(m.soldM3, 2)} م³)</td>
+          <td style="color:#0369a1;"><strong>${fmtMoney(m.grossSalesRevenueEgp)}</strong></td>
+          <td>${fmtMoney(prevM.grossSalesRevenueEgp)}</td>
+          <td>${fmtMoney(+(m.grossSalesRevenueEgp - prevM.grossSalesRevenueEgp).toFixed(2))}</td>
+        </tr>
+        <tr>
+          <td style="text-align:right;">(−) مرتجعات المبيعات المعتمدة (${m.returnsCount})</td>
+          <td style="color:#dc2626;">− ${fmtMoney(m.salesReturnsEgp)}</td>
+          <td>− ${fmtMoney(prevM.salesReturnsEgp)}</td>
+          <td>${fmtMoney(+(m.salesReturnsEgp - prevM.salesReturnsEgp).toFixed(2))}</td>
+        </tr>
+        <tr style="background:#f0f9ff;font-weight:900;">
+          <td style="text-align:right;">صافي إيرادات المبيعات</td>
+          <td style="color:#0369a1;">${fmtMoney(m.netSalesRevenueEgp)}</td>
+          <td>${fmtMoney(prevM.netSalesRevenueEgp)}</td>
+          <td>${fmtMoney(+(m.netSalesRevenueEgp - prevM.netSalesRevenueEgp).toFixed(2))}</td>
+        </tr>
+        <tr>
+          <td style="text-align:right;">(+) إيراد مبيعات الهوالك الـ 4 أصناف (${fmtNum(m.scrapWeightTon, 3)} طن)</td>
+          <td style="color:#047857;">+ ${fmtMoney(m.scrapRevenueEgp)}</td>
+          <td>+ ${fmtMoney(prevM.scrapRevenueEgp)}</td>
+          <td>${fmtMoney(+(m.scrapRevenueEgp - prevM.scrapRevenueEgp).toFixed(2))}</td>
+        </tr>
+        <tr style="background:#e0f2fe;font-weight:900;">
+          <td style="text-align:right;">إجمالي الإيرادات الشهرية</td>
+          <td>${fmtMoney(m.totalRevenuesEgp)}</td>
+          <td>${fmtMoney(prevM.totalRevenuesEgp)}</td>
+          <td>${fmtMoney(+(m.totalRevenuesEgp - prevM.totalRevenuesEgp).toFixed(2))}</td>
+        </tr>
+        <tr>
+          <td style="text-align:right;">(−) تكلفة الجذوع الخام المشغّلة فعلياً (${fmtNum(m.totalOperatedLogsM3, 2)} م³)</td>
+          <td style="color:#b45309;">− ${fmtMoney(m.totalRawLogsCostEgp)}</td>
+          <td>− ${fmtMoney(prevM.totalRawLogsCostEgp)}</td>
+          <td>${fmtMoney(+(m.totalRawLogsCostEgp - prevM.totalRawLogsCostEgp).toFixed(2))}</td>
+        </tr>
+        <tr style="background:#fef9c3;font-weight:900;">
+          <td style="text-align:right;">مجمل الربح التشغيلي (قبل المصروفات والمرتبات)</td>
+          <td>${fmtMoney(m.grossProfitBeforeOpexEgp)}</td>
+          <td>${fmtMoney(prevM.grossProfitBeforeOpexEgp)}</td>
+          <td>${fmtMoney(+(m.grossProfitBeforeOpexEgp - prevM.grossProfitBeforeOpexEgp).toFixed(2))}</td>
+        </tr>
+        <tr>
+          <td style="text-align:right;">(−) مصروفات التشغيل والمرتبات والعمالة والإداري</td>
+          <td style="color:#7c3aed;">− ${fmtMoney(m.operatingAndPayrollExpEgp)}</td>
+          <td>− ${fmtMoney(prevM.operatingAndPayrollExpEgp)}</td>
+          <td>${fmtMoney(+(m.operatingAndPayrollExpEgp - prevM.operatingAndPayrollExpEgp).toFixed(2))}</td>
+        </tr>
+        <tr>
+          <td style="text-align:right;">(−) مصروفات البنك المباشرة والفيزا (${m.directBankVisaCount} حركة)</td>
+          <td style="color:#7c3aed;">− ${fmtMoney(m.directBankVisaExpEgp)}</td>
+          <td>− ${fmtMoney(prevM.directBankVisaExpEgp)}</td>
+          <td>${fmtMoney(+(m.directBankVisaExpEgp - prevM.directBankVisaExpEgp).toFixed(2))}</td>
+        </tr>
+      </tbody>
+      <tfoot>
+        <tr style="background:${m.netProfitEgp >= 0 ? '#dcfce7' : '#fee2e2'};font-weight:900;font-size:11.5px;">
+          <td style="text-align:right;color:${netColor};">🏆 ${netLabel} (هامش ${m.netProfitMarginPct}%)</td>
+          <td style="color:${netColor};">${fmtMoney(m.netProfitEgp)}</td>
+          <td>${fmtMoney(prevM.netProfitEgp)}</td>
+          <td style="color:${diffNet >= 0 ? '#047857' : '#dc2626'};">${diffNet >= 0 ? '+' : ''}${fmtMoney(diffNet)}</td>
+        </tr>
+      </tfoot>
+    </table>
+
+    <h3 style="margin:10px 0 4px 0;">2️⃣ اقتصاديات المتر المكعب قشرة (Unit Economics / 1 م³):</h3>
+    <table class="pdf-report-table">
+      <thead>
+        <tr>
+          <th>متوسط سعر بيع 1 م³ قشرة</th>
+          <th>تكلفة الخام / 1 م³ قشرة منتج</th>
+          <th>صافي مصاريف التشغيل / 1 م³ منتج</th>
+          <th>التكلفة الكلية لـ 1 م³ منتج</th>
+          <th>متوسط ربح 1 م³ قشرة</th>
+          <th>نسبة التصافي الفعلية</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td style="color:#0369a1;"><strong>${fmtMoney(m.avgSalePricePerM3)}</strong></td>
+          <td style="color:#b45309;">${fmtMoney(m.avgRawCostPerProducedM3)}</td>
+          <td style="color:#7c3aed;">${fmtMoney(m.avgOpexPerProducedM3)}</td>
+          <td><strong>${fmtMoney(m.fullCostPerProducedM3)}</strong></td>
+          <td style="color:${m.estMarginPerM3 >= 0 ? '#047857' : '#dc2626'};"><strong>${fmtMoney(m.estMarginPerM3)}</strong></td>
+          <td><strong>${m.actualYieldPct}%</strong></td>
+        </tr>
+      </tbody>
+    </table>
+
+    ${m.shipmentCogsRows.length > 0 ? `
+      <h3 style="margin:10px 0 4px 0;">3️⃣ تفصيل تكلفة الجذوع المشغّلة حسب كل رسالة خلال شهر ${m.monthStr}:</h3>
+      <table class="pdf-report-table">
+        <thead><tr><th>الرسالة</th><th>عدد الجذوع</th><th>التكعيب المشغّل (م³)</th><th>سعر 1 م³ المعتمد</th><th>إجمالي تكلفة الخام</th><th>الحالة</th></tr></thead>
+        <tbody>
+          ${m.shipmentCogsRows.map(r => `
+            <tr>
+              <td style="text-align:right;"><strong>${r.label}</strong></td>
+              <td>${r.logsCount}</td>
+              <td><strong>${fmtNum(r.volumeM3, 3)} م³</strong></td>
+              <td>${r.unitCostPerM3 > 0 ? fmtMoney(r.unitCostPerM3) : '0 ج.م'}</td>
+              <td><strong>${fmtMoney(r.totalCostEgp)}</strong></td>
+              <td>${r.isApproved ? '✅ معتمد' : '⏳ بانتظار الاعتماد'}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    ` : ''}
+  `;
+}
+
+function openMonthlyPnlStatementModal(monthOverride = '') {
+  if (!canAccessExecutivePnlAndBriefing(currentUser)) {
+    alert('⛔ قائمة الدخل والأرباح والخسائر الشهرية (P&L) خاصة وسرية للشركاء ومدير الحسابات فقط.');
+    return;
+  }
+  const months = _execCollectAvailableMonths();
+  _pnlSelectedMonth = monthOverride || _pnlSelectedMonth || months[0] || todayStr().slice(0, 7);
+  const prevMonth = _execShiftMonthStr(_pnlSelectedMonth, -1);
+  const m = computeMonthlyPnlMetrics(_pnlSelectedMonth);
+  const prevM = computeMonthlyPnlMetrics(prevMonth);
+
+  const modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) return;
+
+  modalRoot.innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+      <div class="modal-box" style="max-width:1050px;max-height:92vh;overflow-y:auto;">
+        <div class="card-header" style="border-bottom:2.5px solid #047857;padding-bottom:10px;margin-bottom:12px;">
+          <div>
+            <div class="card-title" style="color:#047857;font-size:1.12rem;">
+              📊💵 قائمة الدخل وصافي الربح الشهري الحقيقي (P&L Statement)
+            </div>
+            <small style="color:var(--text-muted);font-weight:700;">
+              تجميع لحظي موحّد للمبيعات + الهوالك − تكلفة الجذوع المشغّلة − مصروفات التشغيل والمرتبات والبنك (للشركاء ومدير الحسابات فقط)
+            </small>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <select class="form-control" style="width:auto;font-weight:900;border-color:#047857;padding:5px 10px;" onchange="openMonthlyPnlStatementModal(this.value)">
+              ${months.map(mo => `<option value="${mo}" ${mo === _pnlSelectedMonth ? 'selected' : ''}>شهر ${mo}</option>`).join('')}
+            </select>
+            <button type="button" class="btn btn-sm btn-primary" onclick="printMonthlyPnlReportPdf('${_pnlSelectedMonth}')">🖨️ طباعة PDF</button>
+            <button type="button" class="btn btn-sm" style="background:#0284c7;color:#fff;font-weight:800;" onclick="sendReportViaWhatsAppImage(() => printMonthlyPnlReportPdf('${_pnlSelectedMonth}'))">🖼️ واتساب صورة</button>
+            <button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;font-weight:800;" onclick="sendReportViaWhatsApp(() => printMonthlyPnlReportPdf('${_pnlSelectedMonth}'))">📄 واتساب PDF</button>
+            <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕ إغلاق</button>
+          </div>
+        </div>
+        <div style="font-size:0.86rem;">
+          ${buildMonthlyPnlReportBodyHtml(m, prevM)}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function printMonthlyPnlReportPdf(monthStr = '') {
+  if (!canAccessExecutivePnlAndBriefing(currentUser)) return;
+  const targetM = monthStr || _pnlSelectedMonth || todayStr().slice(0, 7);
+  const m = computeMonthlyPnlMetrics(targetM);
+  const prevM = computeMonthlyPnlMetrics(_execShiftMonthStr(targetM, -1));
+  if (typeof triggerOfficialReportPdf === 'function') {
+    triggerOfficialReportPdf(
+      `📊 قائمة الدخل وصافي الربح الشهري الحقيقي (P&L) — شهر ${targetM}`,
+      `إجمالي الإيرادات: ${fmtMoney(m.totalRevenuesEgp)} | تكلفة الخام: ${fmtMoney(m.totalRawLogsCostEgp)} | المصروفات: ${fmtMoney(m.totalOperatingExpensesEgp)} | الصافي: ${fmtMoney(m.netProfitEgp)}`,
+      buildMonthlyPnlReportBodyHtml(m, prevM),
+      false
+    );
+  }
+}
+
+// ============================================================================
+// 2) GLOBAL SMART SEARCH + INSTANT UNSOLD FINISHED VENEER STOCK & PIECE PRICE
+// ============================================================================
+function _normalizeSearchText(str) {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/مم/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function queryUnsoldFinishedVeneerStock(rawQuery = '', includeZero = false) {
+  const thks = typeof getSortedThicknesses === 'function' ? getSortedThicknesses() : (state?.catalog?.thicknesses || []);
+  const grades = Array.isArray(state?.catalog?.grades) ? state.catalog.grades : [];
+  const inStockPallets = (state?.pallets || []).filter(p => p && p.status === 'in_stock' && Number(p.sheetsCount || 0) > 0);
+  const qNorm = _normalizeSearchText(rawQuery);
+  const tokens = qNorm ? qNorm.split(' ').filter(Boolean) : [];
+
+  const results = [];
+  for (const t of thks) {
+    if (!t) continue;
+    const dirAr = t.direction === 'sada' ? 'سدا' : 'قص';
+    for (const g of grades) {
+      if (!g) continue;
+      const availSheets = typeof getAvailableSheetsInCell === 'function'
+        ? Number(getAvailableSheetsInCell(t.id, t.mm, t.direction, g.id) || 0)
+        : 0;
+      if (!includeZero && availSheets <= 0) continue;
+
+      const cellPallets = inStockPallets.filter(p =>
+        (typeof matchPalletToThicknessRow === 'function' ? matchPalletToThicknessRow(p, t) : (Number(p.thicknessMm) === Number(t.mm) && p.direction === t.direction)) &&
+        (typeof matchPalletToGrade === 'function' ? matchPalletToGrade(p, g.id) : (p.gradeId === g.id))
+      );
+      const volM3 = +cellPallets.reduce((s, p) => s + Number(p.volumeM3 || 0), 0).toFixed(4);
+      const unitSheetPrice = typeof getCellUnitPrice === 'function'
+        ? Number(getCellUnitPrice(t.id, g.id, t.mm, t.direction) || 0)
+        : 0;
+      const totalVal = +(availSheets * unitSheetPrice).toFixed(2);
+
+      const gCode = String(g.code || g.name || '');
+      const gName = String(g.name || g.code || '');
+      const haystack = _normalizeSearchText(`${t.mm} ${t.mm}مم ${dirAr} ${t.direction || ''} ${gCode} ${gName} قشره تام مخزن`);
+
+      const matched = tokens.length === 0 || tokens.every(tok => {
+        // Exact numeric thickness check if token is pure number like "1" or "1.5" so "1" matches 1mm without false-matching 2.1
+        if (/^\d+(\.\d+)?$/.test(tok)) {
+          return String(t.mm) === tok || String(t.mm).startsWith(tok + '.');
+        }
+        return haystack.includes(tok);
+      });
+
+      if (matched) {
+        results.push({
+          thkId: t.id,
+          mm: t.mm,
+          direction: t.direction,
+          dirAr,
+          gradeId: g.id,
+          gradeCode: gCode,
+          gradeName: gName,
+          sheets: availSheets,
+          volumeM3: volM3 > 0 ? volM3 : +((Number(t.mm || 0) / 1000) * 3.125 * availSheets).toFixed(4),
+          palletsCount: cellPallets.length,
+          unitSheetPrice,
+          totalVal
+        });
+      }
+    }
+  }
+  return results;
+}
+
+function executeGlobalSmartSearch(rawQuery = '') {
+  const q = String(rawQuery || '').trim();
+  const qNorm = _normalizeSearchText(q);
+  const tokens = qNorm ? qNorm.split(' ').filter(Boolean) : [];
+  const matchesText = (txt) => {
+    if (tokens.length === 0) return false;
+    const h = _normalizeSearchText(txt);
+    return tokens.every(tok => h.includes(tok));
+  };
+
+  // 1) Unsold Finished Veneer Stock (ALWAYS prioritized — works even with empty query when opened to show quick stock summary, or filtered live!)
+  const stockRows = queryUnsoldFinishedVeneerStock(q, _globalSearchIncludeZeroStock);
+
+  if (!qNorm) {
+    return { q, stockRows, clients: [], orders: [], logs: [], containers: [], financial: [] };
+  }
+
+  const showFin = typeof canSeeFinancialPrices === 'function' && canSeeFinancialPrices();
+
+  // 2) Clients / Partners
+  const clients = (state?.partners || []).filter(p => p && matchesText(`${p.code || ''} ${p.name || ''} ${p.phone || ''}`)).slice(0, 15).map(pt => {
+    const cm = typeof computeClientMetrics === 'function' ? computeClientMetrics(pt) : { netDebt: 0, netPalletsAtClient: 0 };
+    return { ...pt, netDebt: Number(cm.netDebt || 0), netPallets: Number(cm.netPalletsAtClient || 0) };
+  });
+
+  // 3) Production Orders & Quotes
+  const orders = (state?.productionOrders || []).filter(o => {
+    if (!o) return false;
+    const itemsStr = (o.items || []).map(it => `${it.thicknessMm} ${it.gradeCode || it.gradeName || ''}`).join(' ');
+    return matchesText(`${o.orderNumber || ''} ${o.clientName || ''} ${o.clientCode || ''} ${o.date || ''} ${o.carDispatchVoucher?.internalVoucherNo || ''} ${o.carDispatchVoucher?.carPlateNumber || ''} ${itemsStr}`);
+  }).slice(0, 15).map(o => ({ ...o, _m: _execGetOrderSheetsAndAmount(o) }));
+
+  // 4) Log Items (by serial) & Containers (by container number / seal / ACID / supplier)
+  const containers = (state?.logContainers || []).filter(c =>
+    c && matchesText(`${c.containerNumber || ''} ${c.sealNumber || ''} ${c.acidCode || ''} ${c.supplierName || ''} ${c.arrivalDate || ''}`)
+  ).slice(0, 12);
+
+  const logs = (state?.logItems || []).filter(l =>
+    l && matchesText(`${l.serialNumber || ''} ${l.containerNumber || ''} ${l.supplierName || ''} ${l.processedAt || ''}`)
+  ).slice(0, 20);
+
+  // 5) Financial Records (Checks, Treasury, Admin Custody, Partner Custody, Bank Direct — only for financial users)
+  const financial = [];
+  if (showFin) {
+    const pushFin = (src, date, amount, ref, desc) => {
+      if (financial.length >= 25) return;
+      financial.push({ src, date: String(date || '').slice(0, 10), amount: Number(amount || 0), ref: ref || '—', desc: desc || '—' });
+    };
+    (state?.financialTransactions || []).forEach(t => {
+      if (t && matchesText(`${t.voucherNo || ''} ${t.checkNumber || ''} ${t.partnerName || ''} ${t.description || ''} ${t.paymentMethod || ''} ${t.paidAmount || ''} ${t.totalAmount || ''} ${t.date || ''}`)) {
+        pushFin('💳 سجل عملاء', t.date, t.paidAmount || t.totalAmount, t.checkNumber || t.voucherNo, `${t.partnerName || ''} — ${t.description || t.typeLabel || ''}`);
+      }
+    });
+    if (typeof canAccessAccountsManagerConfidentialWindow === 'function' && canAccessAccountsManagerConfidentialWindow(currentUser)) {
+      (state?.accountsTreasuryTransactions || []).forEach(t => {
+        if (t && matchesText(`${t.voucherNo || ''} ${t.description || ''} ${t.analysisLabel || ''} ${t.amount || ''} ${t.date || ''}`)) {
+          pushFin('💰 خزينة الحسابات', t.date, t.amount, t.voucherNo, `${t.direction === 'in' ? 'وارد' : 'منصرف'}: ${t.description || ''}`);
+        }
+      });
+      (state?.partnerCustodyTransactions || []).forEach(t => {
+        if (t && matchesText(`${t.voucherNo || ''} ${t.partnerName || ''} ${t.description || ''} ${t.amount || ''} ${t.date || ''}`)) {
+          pushFin(`👑 عهدة ${t.partnerName || 'شريك'}`, t.date, t.amount, t.voucherNo, t.description);
+        }
+      });
+      (state?.companyBankDirectTransactions || []).forEach(t => {
+        if (t && matchesText(`${t.referenceNo || ''} ${t.bankName || ''} ${t.targetName || ''} ${t.description || ''} ${t.amount || ''} ${t.date || ''}`)) {
+          pushFin(`🏦 ${t.bankName || 'بنك'}`, t.date, t.amount, t.referenceNo, `${t.targetName || ''} — ${t.description || ''}`);
+        }
+      });
+    }
+    if (typeof canAccessAdminCustodyWindow === 'function' && canAccessAdminCustodyWindow(currentUser)) {
+      (state?.adminCustodyTransactions || []).forEach(t => {
+        if (t && matchesText(`${t.categoryLabel || ''} ${t.notes || ''} ${t.description || ''} ${t.amount || ''} ${t.date || ''} ${t.scrapCategoryLabel || ''}`)) {
+          pushFin('💼 عهدة الإداري', t.date, t.amount, t.checkNumber || '—', `${t.categoryLabel || ''} — ${t.notes || t.description || ''}`);
+        }
+      });
+    }
+  }
+
+  return { q, stockRows, clients, orders, logs, containers, financial };
+}
+
+function renderGlobalSmartSearchResultsHtml(q) {
+  const res = executeGlobalSmartSearch(q);
+  const showVeneerPrices = typeof canSeeVeneerSalePrices === 'function' ? canSeeVeneerSalePrices(currentUser) : canSeeFinancialPrices();
+  const showFullFin = typeof canSeeFinancialPrices === 'function' && canSeeFinancialPrices();
+
+  const totSheets = res.stockRows.reduce((s, r) => s + r.sheets, 0);
+  const totVol = +res.stockRows.reduce((s, r) => s + r.volumeM3, 0).toFixed(4);
+  const totVal = +res.stockRows.reduce((s, r) => s + r.totalVal, 0).toFixed(2);
+  const totPallets = res.stockRows.reduce((s, r) => s + r.palletsCount, 0);
+
+  return `
+    <!-- 1) INSTANT UNSOLD FINISHED VENEER STOCK & PIECE PRICE -->
+    <div style="background:rgba(16,185,129,0.06);border:2px solid #059669;border-radius:12px;padding:10px 12px;margin-bottom:12px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+        <div style="font-weight:900;color:#047857;font-size:0.95rem;">
+          🪵 رصيد المنتج التام غير المباع (مخزن القشرة التامة) + سعر القطعة ${res.q ? `— نتائج «${res.q}»` : '(كل الأرصدة المتاحة حالياً)'}
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <label style="font-size:0.76rem;font-weight:800;display:flex;align-items:center;gap:4px;cursor:pointer;margin:0;">
+            <input type="checkbox" ${_globalSearchIncludeZeroStock ? 'checked' : ''} onchange="_globalSearchIncludeZeroStock=this.checked;updateGlobalSmartSearchLive();" />
+            <span>إظهار الخلايا الصفرية</span>
+          </label>
+          <span class="badge" style="background:#059669;color:#fff;">${res.stockRows.length} صنف | ${fmtNum(totSheets, 0)} قطعة | ${fmtNum(totVol, 3)} م³</span>
+        </div>
+      </div>
+
+      ${res.stockRows.length > 0 ? `
+        <div class="table-responsive">
+          <table style="font-size:0.84rem;" data-no-auto-total="1">
+            <thead>
+              <tr>
+                <th>التخانة والاتجاه</th>
+                <th>الجودة</th>
+                <th>الكمية المتاحة (غير مباعة)</th>
+                <th>الحجم (م³)</th>
+                <th>البالتات</th>
+                ${showVeneerPrices ? '<th>سعر القطعة (ج.م)</th>' : ''}
+                ${showFullFin ? '<th>إجمالي القيمة</th>' : ''}
+              </tr>
+            </thead>
+            <tbody>
+              ${res.stockRows.map(r => `
+                <tr>
+                  <td><strong>${r.mm} مم (${r.dirAr})</strong></td>
+                  <td><span class="badge badge-info" style="font-weight:900;">${r.gradeCode}</span></td>
+                  <td style="font-weight:900;font-size:0.95rem;color:${r.sheets > 0 ? '#047857' : '#94a3b8'};">${fmtNum(r.sheets, 0)} قطعة</td>
+                  <td><strong>${fmtNum(r.volumeM3, 3)} م³</strong></td>
+                  <td>${r.palletsCount}</td>
+                  ${showVeneerPrices ? `<td style="font-weight:900;color:#0369a1;font-size:0.92rem;">${r.unitSheetPrice > 0 ? fmtMoney(r.unitSheetPrice) : 'غير مسعّر'}</td>` : ''}
+                  ${showFullFin ? `<td><strong>${fmtMoney(r.totalVal)}</strong></td>` : ''}
+                </tr>
+              `).join('')}
+            </tbody>
+            <tfoot>
+              <tr style="background:rgba(5,150,105,0.14);font-weight:900;">
+                <td colspan="2">الإجمالي (${res.stockRows.length} صنف)</td>
+                <td style="color:#047857;">${fmtNum(totSheets, 0)} قطعة</td>
+                <td>${fmtNum(totVol, 3)} م³</td>
+                <td>${totPallets}</td>
+                ${showVeneerPrices ? '<td>—</td>' : ''}
+                ${showFullFin ? `<td style="color:#047857;">${fmtMoney(totVal)}</td>` : ''}
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      ` : `<div style="text-align:center;padding:10px;color:var(--text-muted);font-weight:800;">لا يوجد رصيد منتج تام غير مباع مطابق لـ «${res.q}» حالياً.</div>`}
+    </div>
+
+    ${res.q ? `
+      ${res.clients.length > 0 ? `
+        <div class="card" style="padding:10px 12px;margin-bottom:10px;">
+          <div style="font-weight:900;color:#0369a1;margin-bottom:6px;">👤 العملاء والموردين (${res.clients.length}):</div>
+          <div class="table-responsive">
+            <table style="font-size:0.82rem;" data-no-auto-total="1">
+              <thead><tr><th>الكود</th><th>الاسم</th><th>التليفون</th>${showFullFin ? '<th>صافي المديونية</th>' : ''}<th>بالتات طرفه</th><th>إجراء</th></tr></thead>
+              <tbody>
+                ${res.clients.map(c => `
+                  <tr>
+                    <td><strong>${c.code || 'CL'}</strong></td>
+                    <td><strong>${c.name}</strong></td>
+                    <td dir="ltr">${c.phone || '—'}</td>
+                    ${showFullFin ? `<td style="font-weight:900;color:${c.netDebt > 0 ? '#dc2626' : '#047857'};">${c.netDebt > 0 ? 'عليه ' + fmtMoney(c.netDebt) : c.netDebt < 0 ? 'له ' + fmtMoney(Math.abs(c.netDebt)) : 'خالص (0)'}</td>` : ''}
+                    <td><strong>${c.netPallets}</strong></td>
+                    <td>${showFullFin && typeof openClientStatementModal === 'function' ? `<button class="btn btn-sm btn-outline" onclick="closeModal();openClientStatementModal('${c.id}')">📄 كشف حساب</button>` : '—'}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ` : ''}
+
+      ${res.orders.length > 0 ? `
+        <div class="card" style="padding:10px 12px;margin-bottom:10px;">
+          <div style="font-weight:900;color:#b45309;margin-bottom:6px;">📋 الطلبيات وأذون الصرف (${res.orders.length}):</div>
+          <div class="table-responsive">
+            <table style="font-size:0.82rem;" data-no-auto-total="1">
+              <thead><tr><th>رقم الطلبية</th><th>التاريخ</th><th>العميل</th><th>الأفرخ</th>${showFullFin ? '<th>الإجمالي</th>' : ''}<th>إذن داخلي</th><th>المرحلة</th></tr></thead>
+              <tbody>
+                ${res.orders.map(o => `
+                  <tr>
+                    <td><strong>${o.orderNumber}</strong></td>
+                    <td>${String(o.date || '').slice(0, 10)}</td>
+                    <td><strong>${o.clientName || '—'}</strong></td>
+                    <td><strong>${fmtNum(o._m.sheets, 0)}</strong></td>
+                    ${showFullFin ? `<td><strong>${fmtMoney(o._m.amount)}</strong></td>` : ''}
+                    <td>${o.carDispatchVoucher?.internalVoucherNo || '—'}</td>
+                    <td>${_execOrderStageAr(o.stage || o.status)}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ` : ''}
+
+      ${(res.logs.length > 0 || res.containers.length > 0) ? `
+        <div class="card" style="padding:10px 12px;margin-bottom:10px;">
+          <div style="font-weight:900;color:#3f6212;margin-bottom:6px;">🌲 الجذوع بالسيريال (${res.logs.length}) والحاويات (${res.containers.length}):</div>
+          ${res.containers.length > 0 ? `
+            <div style="margin-bottom:6px;display:flex;gap:6px;flex-wrap:wrap;">
+              ${res.containers.map(c => `<span class="badge badge-info" style="padding:4px 8px;">🚢 ${c.containerNumber} — ${c.supplierName || ''} (${fmtNum(c.totalVolumeM3 || 0, 2)} م³)</span>`).join('')}
+            </div>
+          ` : ''}
+          ${res.logs.length > 0 ? `
+            <div class="table-responsive">
+              <table style="font-size:0.82rem;" data-no-auto-total="1">
+                <thead><tr><th>السيريال</th><th>الحاوية</th><th>المقاس (طول×قطر)</th><th>التكعيب</th><th>الحالة</th><th>تاريخ التشغيل</th></tr></thead>
+                <tbody>
+                  ${res.logs.map(l => `
+                    <tr>
+                      <td><strong>${l.serialNumber}</strong></td>
+                      <td dir="ltr">${l.containerNumber || '—'}</td>
+                      <td>${l.lengthM || 0} م × ${l.diameterCm || 0} سم</td>
+                      <td><strong>${fmtNum(l.volumeM3 || 0, 3)} م³</strong></td>
+                      <td>${l.status === 'processed' ? '<span class="badge badge-warning">⚙️ تم تشغيله</span>' : '<span class="badge badge-success">✅ بالمخزن</span>'}</td>
+                      <td>${l.processedAt ? String(l.processedAt).slice(0, 10) : '—'}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          ` : ''}
+        </div>
+      ` : ''}
+
+      ${res.financial.length > 0 ? `
+        <div class="card" style="padding:10px 12px;margin-bottom:6px;">
+          <div style="font-weight:900;color:#6d28d9;margin-bottom:6px;">💰 السجلات المالية والشيكات والعهد (${res.financial.length}):</div>
+          <div class="table-responsive">
+            <table style="font-size:0.82rem;" data-no-auto-total="1">
+              <thead><tr><th>المصدر</th><th>التاريخ</th><th>المستند / الشيك</th><th>البيان</th><th>المبلغ</th></tr></thead>
+              <tbody>
+                ${res.financial.map(f => `
+                  <tr>
+                    <td><strong>${f.src}</strong></td>
+                    <td>${f.date}</td>
+                    <td>${f.ref}</td>
+                    <td style="text-align:right;">${f.desc}</td>
+                    <td><strong>${fmtMoney(f.amount)}</strong></td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ` : ''}
+    ` : ''}
+  `;
+}
+
+function updateGlobalSmartSearchLive() {
+  const inp = document.getElementById('global-smart-search-input');
+  const box = document.getElementById('global-smart-search-results');
+  if (!box) return;
+  _globalSearchQuery = inp ? inp.value : _globalSearchQuery;
+  box.innerHTML = renderGlobalSmartSearchResultsHtml(_globalSearchQuery);
+}
+
+function setGlobalSmartSearchQuickChip(text) {
+  const inp = document.getElementById('global-smart-search-input');
+  if (inp) {
+    inp.value = text;
+    inp.focus();
+  }
+  _globalSearchQuery = text;
+  updateGlobalSmartSearchLive();
+}
+
+function openGlobalSmartSearchModal(initialQuery = '') {
+  if (typeof initialQuery === 'string' && initialQuery.trim()) {
+    _globalSearchQuery = initialQuery.trim();
+  }
+  const modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) return;
+  const quickThks = ['0.7', '1', '1.2', '1.3', '1.5', '1.6', '1.7'];
+  const quickGrades = ['ABC+', 'C+', 'C', 'P-C', 'R', 'B'];
+
+  modalRoot.innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+      <div class="modal-box" style="max-width:1020px;max-height:92vh;overflow-y:auto;">
+        <div class="card-header" style="border-bottom:2.5px solid #0284c7;padding-bottom:10px;margin-bottom:10px;">
+          <div>
+            <div class="card-title" style="color:#0369a1;font-size:1.1rem;">
+              🔍 البحث الشامل الذكي + الاستعلام الفوري عن رصيد المنتج التام وسعر القطعة
+            </div>
+            <small style="color:var(--text-muted);font-weight:700;">
+              اكتب أي تخانة (مثل 1.5 أو 1.3 قص) أو جودة (مثل ABC+ أو C) أو اسم عميل أو سيريال جذع أو رقم طلبية أو شيك أو مبلغ
+            </small>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕ إغلاق</button>
+        </div>
+
+        <div style="display:flex;gap:8px;margin-bottom:8px;">
+          <input id="global-smart-search-input" type="text" class="form-control" style="font-size:1.02rem;font-weight:800;border:2px solid #0284c7;padding:9px 12px;" placeholder="🔍 ابحث هنا... مثال: 1.5 ABC+  أو  1.3  أو  الجيزة  أو  84820  أو  ORD-2026-129" value="${String(_globalSearchQuery || '').replace(/"/g, '&quot;')}" oninput="updateGlobalSmartSearchLive()" autofocus />
+          <button type="button" class="btn btn-outline" style="font-weight:800;" onclick="setGlobalSmartSearchQuickChip('')">🧹 مسح</button>
+        </div>
+
+        <!-- Quick One-Tap Filter Chips for Thicknesses & Grades -->
+        <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-bottom:10px;padding:6px 8px;background:var(--bg-elevated);border-radius:8px;border:1px solid var(--border-color);">
+          <small style="font-weight:900;color:var(--text-muted);margin-left:4px;">⚡ تخانات:</small>
+          ${quickThks.map(th => `<button type="button" class="btn btn-sm btn-outline" style="padding:2px 8px;font-size:0.74rem;font-weight:900;" onclick="setGlobalSmartSearchQuickChip('${th}')">${th} مم</button>`).join('')}
+          <small style="font-weight:900;color:var(--text-muted);margin:0 4px;">| جودات:</small>
+          ${quickGrades.map(gr => `<button type="button" class="btn btn-sm btn-outline" style="padding:2px 8px;font-size:0.74rem;font-weight:900;border-color:#059669;color:#047857;" onclick="setGlobalSmartSearchQuickChip('${gr}')">${gr}</button>`).join('')}
+        </div>
+
+        <div id="global-smart-search-results">
+          ${renderGlobalSmartSearchResultsHtml(_globalSearchQuery)}
+        </div>
+      </div>
+    </div>
+  `;
+  setTimeout(() => {
+    const inp = document.getElementById('global-smart-search-input');
+    if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+  }, 40);
+}
+
+// Keyboard shortcut Ctrl+K to open Global Smart Search from anywhere
+if (typeof window !== 'undefined' && !window._alAsimahGlobalSearchShortcutBound) {
+  window._alAsimahGlobalSearchShortcutBound = true;
+  window.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && String(e.key || '').toLowerCase() === 'k') {
+      if (typeof currentUser !== 'undefined' && currentUser) {
+        e.preventDefault();
+        openGlobalSmartSearchModal();
+      }
+    }
+  });
+}
+
+// ============================================================================
+// 3) EXECUTIVE 1-MINUTE COMPLETE DAILY BRIEFING (ملخص اليوم الشامل للشركاء)
+// ============================================================================
+function computeExecutiveDailyBriefing(dateStr = '') {
+  const d = dateStr || todayStr();
+  const base = typeof computeDailyFactorySummaryMetrics === 'function'
+    ? computeDailyFactorySummaryMetrics(d)
+    : {
+        date: d, processedLogs: [], processedLogsVolM3: 0, prodDetails: [], producedSheets: 0, producedVolM3: 0,
+        ordersOnDate: [], dispatchedCars: [], totalOrderSheets: 0, totalOrdersAmount: 0,
+        palletMovs: [], palletsDelivered: 0, palletsReceived: 0, finTxs: [], totalCollectedMoney: 0,
+        adminCustodyTxs: [], adminCustodyInflowsTotal: 0, adminCustodyOutflowsTotal: 0
+      };
+
+  const liquidity = _execGetLiveLiquiditySnapshot();
+
+  // Accounts Manager Treasury transactions on date d
+  const acctTxs = (state?.accountsTreasuryTransactions || []).filter(t => t && String(t.date || '').slice(0, 10) === d);
+  const acctIn = +acctTxs.filter(t => t.direction === 'in').reduce((s, t) => s + Number(t.amount || 0), 0).toFixed(2);
+  const acctOut = +acctTxs.filter(t => t.direction === 'out').reduce((s, t) => s + Number(t.amount || 0), 0).toFixed(2);
+
+  // Partner Custody transactions on date d
+  const partnerTxs = (state?.partnerCustodyTransactions || []).filter(t => t && String(t.date || '').slice(0, 10) === d);
+  const partnerIn = +partnerTxs.filter(t => t.direction === 'in').reduce((s, t) => s + Number(t.amount || 0), 0).toFixed(2);
+  const partnerOut = +partnerTxs.filter(t => t.direction === 'out').reduce((s, t) => s + Number(t.amount || 0), 0).toFixed(2);
+
+  // Direct Bank / Visa transactions on date d
+  const bankDirectTxs = (state?.companyBankDirectTransactions || []).filter(t => t && String(t.date || '').slice(0, 10) === d);
+  const bankDirectOut = +bankDirectTxs.filter(t => t.direction === 'out').reduce((s, t) => s + Number(t.amount || 0), 0).toFixed(2);
+
+  // Admin custody scrap sales & firewood on date d
+  const adminTxs = (state?.adminCustodyTransactions || []).filter(t => t && String(t.date || '').slice(0, 10) === d && Number(t.amount || 0) > 0 && !t.isCarryover);
+  const adminIn = +adminTxs.filter(t => t.direction === 'in').reduce((s, t) => s + Number(t.amount || 0), 0).toFixed(2);
+  const adminOut = +adminTxs.filter(t => t.direction === 'out').reduce((s, t) => s + Number(t.amount || 0), 0).toFixed(2);
+  const scrapTodayTxs = adminTxs.filter(t => t.categoryKey === 'scrap_sale');
+  const scrapTodayEgp = +scrapTodayTxs.reduce((s, t) => s + Number(t.amount || 0), 0).toFixed(2);
+  const firewoodTodayTxs = adminTxs.filter(t => t.categoryKey === 'firewood' || String(t.categoryLabel || '').includes('خشب حريق'));
+  const firewoodTodayEgp = +firewoodTodayTxs.reduce((s, t) => s + Number(t.amount || 0), 0).toFixed(2);
+
+  // Pallet Deposit Vault movements on date d
+  const palletDepTxs = (state?.financialTransactions || []).filter(t =>
+    t && String(t.date || '').slice(0, 10) === d && (t.type === 'pallet_deposit_payment' || t.type === 'pallet_deposit_refund')
+  );
+  // Client collections (excluding pallet deposits)
+  const clientCollectionTxs = (state?.financialTransactions || []).filter(t =>
+    t && String(t.date || '').slice(0, 10) === d && Number(t.paidAmount || 0) > 0 &&
+    t.type !== 'pallet_deposit_payment' && t.type !== 'pallet_deposit_refund'
+  );
+  const clientCollectionsEgp = +clientCollectionTxs.reduce((s, t) => s + Number(t.paidAmount || 0), 0).toFixed(2);
+
+  // FX Vault transactions on date d
+  const fxTodayTxs = (state?.fxVaultTransactions || []).filter(t => t && String(t.date || '').slice(0, 10) === d);
+
+  // Worker Attendance / Timesheet on date d
+  const tsToday = (state?.workerTimesheetEntries || []).filter(e => e && String(e.date || '').slice(0, 10) === d);
+  const presentWorkers = tsToday.filter(e => e.status === 'present' || Number(e.hoursWorked || e.normalHours || 0) > 0).length;
+  const absentWorkers = tsToday.filter(e => e.status === 'absent').length;
+  const totalOtHoursToday = +tsToday.reduce((s, e) => s + Number(e.overtimeHours || 0), 0).toFixed(1);
+
+  // Orders on date d with real metrics
+  const ordersEnriched = (base.ordersOnDate || []).map(o => ({ ...o, _m: _execGetOrderSheetsAndAmount(o) }));
+  const totalOrdersSheetsToday = ordersEnriched.reduce((s, o) => s + o._m.sheets, 0);
+  const totalOrdersAmountToday = +ordersEnriched.reduce((s, o) => s + o._m.amount, 0).toFixed(2);
+
+  // Total expenses across all vaults on date d
+  const totalAllExpensesToday = +(acctOut + adminOut + partnerOut + bankDirectOut).toFixed(2);
+
+  // Month Break-Even progress
+  const monthBe = typeof computeAccountsManagerAndBreakEvenMetrics === 'function'
+    ? computeAccountsManagerAndBreakEvenMetrics(d.slice(0, 7))
+    : null;
+
+  // Top 5 debtors snapshot
+  const topDebtors = (state?.partners || []).filter(p => p && p.type !== 'supplier').map(pt => {
+    const cm = typeof computeClientMetrics === 'function' ? computeClientMetrics(pt) : { netDebt: 0 };
+    return { name: pt.name, code: pt.code, netDebt: Number(cm.netDebt || 0) };
+  }).filter(c => c.netDebt > 0).sort((a, b) => b.netDebt - a.netDebt).slice(0, 5);
+
+  return {
+    date: d,
+    base,
+    liquidity,
+    ordersEnriched,
+    totalOrdersSheetsToday,
+    totalOrdersAmountToday,
+    clientCollectionTxs,
+    clientCollectionsEgp,
+    acctTxs, acctIn, acctOut,
+    adminTxs, adminIn, adminOut,
+    scrapTodayTxs, scrapTodayEgp,
+    firewoodTodayTxs, firewoodTodayEgp,
+    partnerTxs, partnerIn, partnerOut,
+    bankDirectTxs, bankDirectOut,
+    palletDepTxs,
+    fxTodayTxs,
+    tsToday, presentWorkers, absentWorkers, totalOtHoursToday,
+    totalAllExpensesToday,
+    monthBe,
+    topDebtors
+  };
+}
+
+function buildExecutiveDailyBriefingBodyHtml(b) {
+  const liq = b.liquidity;
+  const fxStr = liq.fxSummaries.map(c => `${fmtNum(c.liveBalance, 2)} ${c.code}`).join(' | ') || '0';
+
+  // Combine all daily expenses into one unified ledger table for ultra-fast executive scan
+  const unifiedExpenses = [];
+  b.acctTxs.filter(t => t.direction === 'out').forEach(t => unifiedExpenses.push({ src: '💰 خزينة الحسابات', cat: t.analysisLabel || 'مصروف', desc: t.description || '—', amt: Number(t.amount || 0), by: t.createdBy || '—' }));
+  b.adminTxs.filter(t => t.direction === 'out').forEach(t => unifiedExpenses.push({ src: '💼 عهدة الإداري', cat: t.categoryLabel || 'مصروف', desc: t.notes || t.description || '—', amt: Number(t.amount || 0), by: t.createdBy || 'المدير الإداري' }));
+  b.partnerTxs.filter(t => t.direction === 'out').forEach(t => unifiedExpenses.push({ src: `👑 عهدة ${t.partnerName || 'شريك'}`, cat: t.txTypeLabel || 'تسوية', desc: t.description || '—', amt: Number(t.amount || 0), by: t.createdBy || '—' }));
+  b.bankDirectTxs.filter(t => t.direction === 'out').forEach(t => unifiedExpenses.push({ src: `🏦 ${t.bankName || 'بنك'}`, cat: t.paymentMethodLabel || 'تحويل/فيزا', desc: `${t.targetName || ''} — ${t.description || ''}`, amt: Number(t.amount || 0), by: t.createdBy || '—' }));
+
+  return `
+    <!-- 1. LIVE LIQUIDITY STRIP -->
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:7px;margin-bottom:10px;">
+      <div style="border:2px solid #0f766e;border-radius:8px;padding:7px;background:#f0fdfa;">
+        <div style="font-size:9.5px;font-weight:800;color:#115e59;">🏦 البنوك (${liq.banksCount})</div>
+        <div style="font-size:13.5px;font-weight:900;color:#0f766e;">${fmtMoney(liq.totalBanksEgp)}</div>
+      </div>
+      <div style="border:2px solid #b45309;border-radius:8px;padding:7px;background:#fffbeb;">
+        <div style="font-size:9.5px;font-weight:800;color:#92400e;">💰 خزينة الحسابات</div>
+        <div style="font-size:13.5px;font-weight:900;color:#b45309;">${fmtMoney(liq.acctTreasuryEgp)}</div>
+      </div>
+      <div style="border:2px solid #6d28d9;border-radius:8px;padding:7px;background:#f5f3ff;">
+        <div style="font-size:9.5px;font-weight:800;color:#5b21b6;">💼 عهدة الإداري</div>
+        <div style="font-size:13.5px;font-weight:900;color:#6d28d9;">${fmtMoney(liq.adminCustodyEgp)}</div>
+      </div>
+      <div style="border:2px solid #0284c7;border-radius:8px;padding:7px;background:#f0f9ff;">
+        <div style="font-size:9.5px;font-weight:800;color:#0369a1;">👑 عهد الشركاء</div>
+        <div style="font-size:13.5px;font-weight:900;color:#0369a1;">${fmtMoney(+(liq.abdelmonemCustodyEgp + liq.wahdanCustodyEgp).toFixed(2))}</div>
+      </div>
+      <div style="border:2px solid #059669;border-radius:8px;padding:7px;background:#ecfdf5;">
+        <div style="font-size:9.5px;font-weight:800;color:#065f46;">🛡️ الطبالي + 💶 العملات</div>
+        <div style="font-size:11.5px;font-weight:900;color:#047857;">${fmtMoney(liq.palletVaultEgp)} | ${fxStr}</div>
+      </div>
+    </div>
+
+    <!-- 2. TODAY'S 6 KEY ACTIVITY COUNTERS -->
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:7px;margin-bottom:10px;">
+      <div style="background:#fefce8;border:1.5px solid #ca8a04;border-radius:8px;padding:7px;">
+        <div style="font-size:9.5px;font-weight:800;color:#854d0e;">🌲 تشغيل الجذوع اليوم</div>
+        <div style="font-size:13px;font-weight:900;color:#854d0e;">${b.base.processedLogs.length} جذع (${fmtNum(b.base.processedLogsVolM3, 3)} م³)</div>
+      </div>
+      <div style="background:#f0fdf4;border:1.5px solid #16a34a;border-radius:8px;padding:7px;">
+        <div style="font-size:9.5px;font-weight:800;color:#166534;">🪵 صافي الإنتاج اليوم</div>
+        <div style="font-size:13px;font-weight:900;color:#15803d;">${fmtNum(b.base.producedSheets, 0)} قطعة (${fmtNum(b.base.producedVolM3, 3)} م³)</div>
+      </div>
+      <div style="background:#eff6ff;border:1.5px solid #2563eb;border-radius:8px;padding:7px;">
+        <div style="font-size:9.5px;font-weight:800;color:#1e40af;">🚚 مبيعات وصرف اليوم</div>
+        <div style="font-size:13px;font-weight:900;color:#1d4ed8;">${b.ordersEnriched.length} طلبية (${fmtMoney(b.totalOrdersAmountToday)})</div>
+      </div>
+      <div style="background:#ecfdf5;border:1.5px solid #059669;border-radius:8px;padding:7px;">
+        <div style="font-size:9.5px;font-weight:800;color:#065f46;">💵 التحصيلات + الهوالك اليوم</div>
+        <div style="font-size:13px;font-weight:900;color:#047857;">${fmtMoney(+(b.clientCollectionsEgp + b.scrapTodayEgp).toFixed(2))}</div>
+      </div>
+      <div style="background:#fef2f2;border:1.5px solid #dc2626;border-radius:8px;padding:7px;">
+        <div style="font-size:9.5px;font-weight:800;color:#991b1b;">💸 كل المصروفات اليوم</div>
+        <div style="font-size:13px;font-weight:900;color:#dc2626;">${fmtMoney(b.totalAllExpensesToday)}</div>
+      </div>
+      <div style="background:#f8fafc;border:1.5px solid #64748b;border-radius:8px;padding:7px;">
+        <div style="font-size:9.5px;font-weight:800;color:#334155;">👷 العمالة اليوم</div>
+        <div style="font-size:13px;font-weight:900;color:#0f172a;">حضور: ${b.presentWorkers} | غياب: ${b.absentWorkers} | إضافي: ${b.totalOtHoursToday} س</div>
+      </div>
+    </div>
+
+    <!-- 3. DETAILED TABLES FOR EVERYTHING THAT HAPPENED ON THIS DAY -->
+    <h3 style="margin:8px 0 4px 0;">🌲 1) التشغيل اليوم — الجذوع المشغّلة (${b.base.processedLogs.length} جذع | ${fmtNum(b.base.processedLogsVolM3, 3)} م³)${b.firewoodTodayEgp > 0 ? ` | 🔥 خشب حريق: ${fmtMoney(b.firewoodTodayEgp)}` : ''}:</h3>
+    <table class="pdf-report-table">
+      <thead><tr><th>السيريال</th><th>الحاوية</th><th>الرسالة / المورد</th><th>المقاس (طول×قطر)</th><th>التكعيب (م³)</th><th>بواسطة</th></tr></thead>
+      <tbody>
+        ${b.base.processedLogs.map(l => `
+          <tr>
+            <td><strong>${l.serialNumber}</strong></td>
+            <td dir="ltr">${l.containerNumber || '—'}</td>
+            <td style="text-align:right;">${l.supplierName || '—'}</td>
+            <td>${l.lengthM || 0} م × ${l.diameterCm || 0} سم</td>
+            <td><strong>${fmtNum(l.volumeM3 || 0, 3)} م³</strong></td>
+            <td>${l.processedBy || '—'}</td>
+          </tr>
+        `).join('') || '<tr><td colspan="6">لم يتم تشغيل جذوع في هذا اليوم</td></tr>'}
+      </tbody>
+    </table>
+
+    <h3 style="margin:8px 0 4px 0;">🪵 2) الإنتاج اليوم — دخول مخزن القشرة التامة (${fmtNum(b.base.producedSheets, 0)} قطعة | ${fmtNum(b.base.producedVolM3, 3)} م³):</h3>
+    <table class="pdf-report-table">
+      <thead><tr><th>التخانة والاتجاه</th><th>الجودة</th><th>المقاس</th><th>الكمية (قطعة)</th><th>الحجم (م³)</th><th>البيان / بواسطة</th></tr></thead>
+      <tbody>
+        ${b.base.prodDetails.map(p => `
+          <tr>
+            <td><strong>${p.thicknessMm || '—'} مم (${p.direction === 'sada' ? 'سدا' : 'قص'})</strong></td>
+            <td><strong>${p.gradeCode || p.gradeName || '—'}</strong></td>
+            <td>${p.lengthCm || 250}×${p.widthCm || 125}</td>
+            <td style="color:${Number(p.sheetsCount) < 0 ? '#dc2626' : '#047857'};"><strong>${fmtNum(p.sheetsCount || 0, 0)}</strong></td>
+            <td><strong>${fmtNum(p.volumeM3 || 0, 4)} م³</strong></td>
+            <td style="text-align:right;">${p.note || p.performedBy || 'إنتاج يومي'}</td>
+          </tr>
+        `).join('') || '<tr><td colspan="6">لم يُسجّل إنتاج قشرة في هذا اليوم</td></tr>'}
+      </tbody>
+    </table>
+
+    <h3 style="margin:8px 0 4px 0;">🚚 3) المبيعات وأذون الصرف والطبالي اليوم (${b.ordersEnriched.length} طلبية | ${fmtNum(b.totalOrdersSheetsToday, 0)} قطعة | ${fmtMoney(b.totalOrdersAmountToday)}):</h3>
+    <table class="pdf-report-table">
+      <thead><tr><th>رقم الطلبية</th><th>العميل</th><th>الأفرخ</th><th>القيمة</th><th>إذن داخلي / سيارة</th><th>المرحلة</th></tr></thead>
+      <tbody>
+        ${b.ordersEnriched.map(o => `
+          <tr>
+            <td><strong>${o.orderNumber}</strong></td>
+            <td style="text-align:right;"><strong>${o.clientName || '—'}</strong></td>
+            <td><strong>${fmtNum(o._m.sheets, 0)}</strong></td>
+            <td><strong>${fmtMoney(o._m.amount)}</strong></td>
+            <td>${o.carDispatchVoucher ? `${o.carDispatchVoucher.internalVoucherNo || '—'} / سيارة ${o.carDispatchVoucher.carPlateNumber || '—'}` : '—'}</td>
+            <td>${_execOrderStageAr(o.stage || o.status)}</td>
+          </tr>
+        `).join('') || '<tr><td colspan="6">لا توجد طلبيات أو أذون صرف في هذا اليوم</td></tr>'}
+      </tbody>
+    </table>
+
+    <h3 style="margin:8px 0 4px 0;">💵 4) التحصيلات وإيرادات الهوالك اليوم (${fmtMoney(+(b.clientCollectionsEgp + b.scrapTodayEgp).toFixed(2))}):</h3>
+    <table class="pdf-report-table">
+      <thead><tr><th>المصدر</th><th>العميل / الصنف</th><th>الطريقة / المستند</th><th>البيان</th><th>المبلغ (+)</th></tr></thead>
+      <tbody>
+        ${[
+          ...b.clientCollectionTxs.map(t => `
+            <tr>
+              <td>💳 تحصيل عميل</td>
+              <td style="text-align:right;"><strong>${t.partnerName || '—'}</strong></td>
+              <td>${t.paymentMethod || '—'} ${t.voucherNo ? `(${t.voucherNo})` : ''}</td>
+              <td style="text-align:right;">${t.description || '—'}</td>
+              <td style="color:#047857;"><strong>${fmtMoney(t.paidAmount || 0)}</strong></td>
+            </tr>
+          `),
+          ...b.scrapTodayTxs.map(t => `
+            <tr>
+              <td>♻️ بيع هوالك</td>
+              <td style="text-align:right;"><strong>${t.scrapCategoryLabel || 'هوالك'}</strong></td>
+              <td>${t.quantityKg ? fmtNum(t.quantityKg, 0) + ' كجم' : '—'}</td>
+              <td style="text-align:right;">${t.notes || t.description || '—'}</td>
+              <td style="color:#047857;"><strong>${fmtMoney(t.amount || 0)}</strong></td>
+            </tr>
+          `),
+          ...b.palletDepTxs.map(t => `
+            <tr>
+              <td>🛡️ تأمين طبالي</td>
+              <td style="text-align:right;"><strong>${t.partnerName || '—'}</strong></td>
+              <td>${t.type === 'pallet_deposit_refund' ? 'رد تأمين (−)' : 'استلام تأمين (+)'}</td>
+              <td style="text-align:right;">${t.description || '—'}</td>
+              <td style="color:${t.type === 'pallet_deposit_refund' ? '#dc2626' : '#0369a1'};"><strong>${fmtMoney(t.paidAmount || t.totalAmount || 0)}</strong></td>
+            </tr>
+          `)
+        ].join('') || '<tr><td colspan="5">لا توجد تحصيلات أو مبيعات هوالك في هذا اليوم</td></tr>'}
+      </tbody>
+    </table>
+
+    <h3 style="margin:8px 0 4px 0;">💸 5) جميع المصروفات اليوم (خزينة + إداري + شركاء + بنك/فيزا — الإجمالي: ${fmtMoney(b.totalAllExpensesToday)}):</h3>
+    <table class="pdf-report-table">
+      <thead><tr><th>المصدر</th><th>البند</th><th>البيان</th><th>بواسطة</th><th>المبلغ (−)</th></tr></thead>
+      <tbody>
+        ${unifiedExpenses.map(e => `
+          <tr>
+            <td><strong>${e.src}</strong></td>
+            <td>${e.cat}</td>
+            <td style="text-align:right;">${e.desc}</td>
+            <td>${e.by}</td>
+            <td style="color:#dc2626;"><strong>${fmtMoney(e.amt)}</strong></td>
+          </tr>
+        `).join('') || '<tr><td colspan="5">لا توجد مصروفات مسجلة في هذا اليوم</td></tr>'}
+      </tbody>
+      ${unifiedExpenses.length > 0 ? `
+        <tfoot>
+          <tr style="background:#fee2e2;font-weight:900;">
+            <td colspan="4">إجمالي مصروفات يوم ${b.date} (${unifiedExpenses.length} حركة)</td>
+            <td style="color:#dc2626;">${fmtMoney(b.totalAllExpensesToday)}</td>
+          </tr>
+        </tfoot>
+      ` : ''}
+    </table>
+
+    ${b.monthBe ? `
+      <div style="margin-top:8px;padding:8px 10px;background:#f8fafc;border:1.5px solid #cbd5e1;border-radius:8px;font-size:10.5px;font-weight:800;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <span>⚖️ تقدم شهر ${b.monthBe.monthStr} نحو التعادل: <strong>جذوع ${fmtNum(b.monthBe.operatedLogsM3, 1)} / ${b.monthBe.cfg?.targetMonthlyRawLogsM3 || 120} م³ (${b.monthBe.logsBreakEvenPct}%)</strong></span>
+        <span>صافي مصاريف الشهر: <strong>${fmtMoney(b.monthBe.netMonthlyExpensesAfterScrap)} / ${fmtMoney(b.monthBe.cfg?.targetMonthlyExpenseEgp || 540000)}</strong></span>
+        <span>أعلى مديونية: <strong>${b.topDebtors[0] ? `${b.topDebtors[0].name} (${fmtMoney(b.topDebtors[0].netDebt)})` : '—'}</strong></span>
+      </div>
+    ` : ''}
+  `;
+}
+
+function openExecutiveDailyBriefingModal(dateOverride = '') {
+  if (!canAccessExecutivePnlAndBriefing(currentUser)) {
+    alert('⛔ شاشة ملخص اليوم الشامل متاحة للشركاء ومدير الحسابات فقط.');
+    return;
+  }
+  _execDailyBriefingDate = dateOverride || _execDailyBriefingDate || todayStr();
+  const b = computeExecutiveDailyBriefing(_execDailyBriefingDate);
+  const prevDay = _execShiftDateStr(_execDailyBriefingDate, -1);
+  const nextDay = _execShiftDateStr(_execDailyBriefingDate, 1);
+
+  const modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) return;
+
+  modalRoot.innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+      <div class="modal-box" style="max-width:1080px;max-height:92vh;overflow-y:auto;">
+        <div class="card-header" style="border-bottom:2.5px solid #0284c7;padding-bottom:10px;margin-bottom:12px;">
+          <div>
+            <div class="card-title" style="color:#0369a1;font-size:1.12rem;">
+              ⚡ ملخص اليوم الشامل في دقيقة واحدة — يوم ${_execDailyBriefingDate}
+            </div>
+            <small style="color:var(--text-muted);font-weight:700;">
+              السيولة الآن + تشغيل الجذوع + الإنتاج + المبيعات والسيارات + التحصيلات والهوالك + كل المصروفات + العمالة
+            </small>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <button type="button" class="btn btn-sm btn-outline" onclick="openExecutiveDailyBriefingModal('${prevDay}')">◀ أمس</button>
+            <input type="date" class="form-control" style="width:auto;font-weight:900;padding:4px 8px;" value="${_execDailyBriefingDate}" onchange="openExecutiveDailyBriefingModal(this.value)" />
+            <button type="button" class="btn btn-sm btn-outline" onclick="openExecutiveDailyBriefingModal('${todayStr()}')">اليوم</button>
+            ${nextDay <= todayStr() ? `<button type="button" class="btn btn-sm btn-outline" onclick="openExecutiveDailyBriefingModal('${nextDay}')">التالي ▶</button>` : ''}
+            <button type="button" class="btn btn-sm btn-primary" onclick="printExecutiveDailyBriefingPdf('${_execDailyBriefingDate}')">🖨️ طباعة PDF</button>
+            <button type="button" class="btn btn-sm" style="background:#0284c7;color:#fff;font-weight:800;" onclick="sendReportViaWhatsAppImage(() => printExecutiveDailyBriefingPdf('${_execDailyBriefingDate}'))">🖼️ واتساب صورة</button>
+            <button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;font-weight:800;" onclick="sendReportViaWhatsApp(() => printExecutiveDailyBriefingPdf('${_execDailyBriefingDate}'))">📄 واتساب PDF</button>
+            <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕ إغلاق</button>
+          </div>
+        </div>
+        <div style="font-size:0.85rem;">
+          ${buildExecutiveDailyBriefingBodyHtml(b)}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function printExecutiveDailyBriefingPdf(dateStr = '') {
+  if (!canAccessExecutivePnlAndBriefing(currentUser)) return;
+  const targetDate = dateStr || _execDailyBriefingDate || todayStr();
+  const b = computeExecutiveDailyBriefing(targetDate);
+  if (typeof triggerOfficialReportPdf === 'function') {
+    triggerOfficialReportPdf(
+      `⚡ ملخص اليوم الشامل للشركاء — يوم ${targetDate}`,
+      `تشغيل: ${b.base.processedLogs.length} جذع (${fmtNum(b.base.processedLogsVolM3, 2)} م³) | إنتاج: ${fmtNum(b.base.producedSheets, 0)} قطعة | مبيعات: ${fmtMoney(b.totalOrdersAmountToday)} | تحصيلات: ${fmtMoney(b.clientCollectionsEgp)} | مصروفات: ${fmtMoney(b.totalAllExpensesToday)}`,
+      buildExecutiveDailyBriefingBodyHtml(b),
+      false
+    );
+  }
+}

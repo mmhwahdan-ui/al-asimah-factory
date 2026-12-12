@@ -5502,6 +5502,13 @@ function render() {
           <button class="nav-item" onclick="closeMobileSidebar(); openShipmentFullCostingReportModal();">
             <span>🔥🚢 تكلفة رسائل الجذوع وخشب الحريق / م³</span>
           </button>` : '',
+              exec_pnl_briefing: (typeof canAccessExecutivePnlAndBriefing === 'function' && canAccessExecutivePnlAndBriefing(currentUser)) ? `
+          <button class="nav-item" style="border:1px solid #047857;background:rgba(4,120,87,0.12);" onclick="closeMobileSidebar(); openMonthlyPnlStatementModal();">
+            <span>📊💵 قائمة الأرباح والخسائر (P&L)</span>
+          </button>
+          <button class="nav-item" style="border:1px solid #0284c7;background:rgba(2,132,199,0.12);" onclick="closeMobileSidebar(); openExecutiveDailyBriefingModal();">
+            <span>⚡ ملخص اليوم الشامل (دقيقة واحدة)</span>
+          </button>` : '',
               chat: `
           <button class="nav-item ${activeTab === 'chat' ? 'active' : ''}" onclick="setTab('chat')">
             <span>💬 الشات والمهام بين الحسابات</span>
@@ -5516,7 +5523,7 @@ function render() {
             <span>🔧 الأصناف والـ 8 مستخدمين</span>
           </button>` : ''
             };
-            return orderedIds.map(id => navMap[id] || '').join('');
+            return orderedIds.map(id => navMap[id] || '').join('') + (navMap.exec_pnl_briefing || '');
           })()}
 
           <button class="nav-item ${activeTab === 'user_guide' ? 'active' : ''}" style="border:1.5px solid #10b981;margin-top:6px;background:${activeTab === 'user_guide' ? '' : 'rgba(16,185,129,0.12)'};" onclick="setTab('user_guide')">
@@ -5546,6 +5553,9 @@ function render() {
             </div>
 
             <div class="topbar-toggle-controls">
+              <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:900;padding:4px 10px;font-size:0.78rem;border:1.5px solid #7dd3fc;" onclick="openGlobalSmartSearchModal()" title="البحث الشامل الذكي (تخانة / جودة / عميل / سيريال / شيك) — اختصار Ctrl+K">
+                🔍 بحث شامل
+              </button>
               ${myDelayedCount > 0 && !topbarExpanded ? `
                 <button type="button" class="btn btn-sm flash-approval-btn" style="background:#dc2626;color:#fff;padding:4px 9px;font-size:0.74rem;" onclick="openDelayedApprovalsWindowModal()" title="موافقات متأخرة">
                   🚨 (${myDelayedCount})
@@ -8136,6 +8146,11 @@ function renderDashboard() {
           <button class="btn" style="background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff;font-weight:900;" onclick="openContainerShipmentYieldWindowModal()">🚢 حاسبة تصافي وهالك الرسائل المجمعة</button>
           ${canSeeLogPurchaseCosts(currentUser) ? `
             <button class="btn" style="background:linear-gradient(135deg,#ea580c,#b45309);color:#fff;font-weight:900;" onclick="openShipmentFullCostingReportModal()">🔥🚢 تكلفة كل رسالة جذوع (خشب الحريق + المصروفات / م³)</button>
+          ` : ''}
+          <button class="btn" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:900;" onclick="openGlobalSmartSearchModal()">🔍 بحث شامل (تخانة / جودة / عميل / سيريال)</button>
+          ${typeof canAccessExecutivePnlAndBriefing === 'function' && canAccessExecutivePnlAndBriefing(currentUser) ? `
+            <button class="btn" style="background:linear-gradient(135deg,#047857,#059669);color:#fff;font-weight:900;" onclick="openMonthlyPnlStatementModal()">📊💵 قائمة الأرباح والخسائر الشهرية (P&L)</button>
+            <button class="btn" style="background:linear-gradient(135deg,#4f46e5,#0284c7);color:#fff;font-weight:900;" onclick="openExecutiveDailyBriefingModal()">⚡ ملخص اليوم الشامل (كل التشغيل والإنتاج والمصروفات)</button>
           ` : ''}
         </div>
       </div>
