@@ -35361,11 +35361,12 @@ function getSmartFinancialAndPalletAlertsData() {
 }
 
 function renderSmartFinancialAndPalletAlertsBannerHtml() {
+  const parityBannerHtml = typeof renderPartnerSalaryParityAlertBannerHtml === 'function' ? renderPartnerSalaryParityAlertBannerHtml() : '';
   const { dueChecks, highPalletClients } = getSmartFinancialAndPalletAlertsData();
-  if (dueChecks.length === 0 && highPalletClients.length === 0) return '';
+  if (dueChecks.length === 0 && highPalletClients.length === 0) return parityBannerHtml;
   const showPrices = canSeeFinancialPrices();
 
-  return `
+  return `${parityBannerHtml}
     <div class="card" style="padding:12px 16px;margin-bottom:14px;border:1.5px solid #d97706;background:linear-gradient(135deg,rgba(245,158,11,0.08),rgba(124,58,237,0.06));">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
         <div style="display:flex;flex-direction:column;gap:6px;flex:1;">

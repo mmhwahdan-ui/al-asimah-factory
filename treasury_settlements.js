@@ -1900,6 +1900,9 @@ function submitAccountsTreasuryTxForm(e) {
   }
 
   saveState(`🏦📒 تسجيل ${direction === 'in' ? 'استلام' : 'صرف'} في ${targetSettlement ? `التسوية (${targetSettlement.code})` : 'تسوية خزينة مدير الحسابات الجارية'} بمبلغ ${fmtMoney(amount)} (${analysisMeta.label} — مستند ${voucherNo}): ${description}`);
+  if (analysisKey === 'partners_current' && direction === 'out' && typeof notifyPartnerSalaryParityAfterTxSave === 'function') {
+    notifyPartnerSalaryParityAfterTxSave();
+  }
   openAccountsManagerBreakEvenWindowModal('treasury_settlement');
 }
 
@@ -2822,6 +2825,9 @@ function submitPartnerCustodyTxForm(e, partnerKey) {
   }
 
   saveState(`👤🤝 تسوية عهدة ${profile.name} (${direction === 'in' ? 'وارد +' : txTypeLabel}): ${fmtMoney(amount)} — ${description}`);
+  if (direction === 'out' && (outType === 'to_partners_current' || /جاري\s*شركاء|راتب\s*الشريك/.test(String(description || ''))) && typeof notifyPartnerSalaryParityAfterTxSave === 'function') {
+    notifyPartnerSalaryParityAfterTxSave();
+  }
   refreshActivePartnerCustodyView();
 }
 
@@ -4249,6 +4255,8 @@ function renderAccountsTreasurySettlementTabHtml() {
         </div>
       </div>
 
+      ${typeof renderPartnerSalaryParityAlertBannerHtml === 'function' ? renderPartnerSalaryParityAlertBannerHtml() : ''}
+
       <!-- Quick Entry Form (Visible on Open Settlement OR Unlocked Closed Settlement) -->
       ${showEntryForm ? `
         <form onsubmit="submitAccountsTreasuryTxForm(event)" style="background:var(--bg-card);padding:12px;border-radius:12px;border:1.5px solid ${isUnlockedClosed ? '#d97706' : '#0f766e'};margin-bottom:12px;">
@@ -4812,6 +4820,8 @@ function renderPartnerCustodyTabHtml() {
           </div>
         </div>
       ` : ''}
+
+      ${typeof renderPartnerSalaryParityAlertBannerHtml === 'function' ? renderPartnerSalaryParityAlertBannerHtml() : ''}
 
       <!-- Partner Custody Entry Form (Open Settlement OR Unlocked Closed Settlement) -->
       ${showEntryForm ? `

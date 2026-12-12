@@ -1389,3 +1389,163 @@ function printExecutiveDailyBriefingPdf(dateStr = '') {
     );
   }
 }
+
+
+// ============================================================================
+// 4) PARTNER SALARY / CURRENT ACCOUNT PARITY ALERT (تنبيه تعادل جاري الشركاء — v225)
+// - Baseline = 2026-12-12T09:30:00.000Z (both partners are 100% equal up to this moment).
+// - Tracks ONLY new partner current/salary withdrawals recorded from Accounts after baseline.
+// - Zero manual reset button: alert clears AUTOMATICALLY only when the matching amount is
+//   officially entered in Accounts for the other partner!
+// - Visible exclusively to Partners & Accounts Manager ONLY.
+// ============================================================================
+const PARTNER_SALARY_PARITY_BASELINE_ISO = '2026-12-12T09:30:00.000Z';
+const PARTNER_SALARY_PARITY_BASELINE_LABEL = '2026-12-12';
+
+function _isRecordAfterPartnerParityBaseline(rec) {
+  if (!rec) return false;
+  const ts = String(rec.createdAt || '').trim();
+  if (ts) return ts >= PARTNER_SALARY_PARITY_BASELINE_ISO;
+  const d = String(rec.date || '').slice(0, 10);
+  return d > PARTNER_SALARY_PARITY_BASELINE_LABEL;
+}
+
+function _detectPartnerKeyFromText(text = '') {
+  const s = String(text || '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه');
+  if (/وهدان/.test(s)) return 'wahdan';
+  if (/عبد\s*المنعم|عبدالمنعم/.test(s)) return 'abdelmonem';
+  return '';
+}
+
+function computePartnerSalaryParityAlert() {
+  let abdelmonemTotal = 0;
+  let wahdanTotal = 0;
+  const abdelmonemRows = [];
+  const wahdanRows = [];
+
+  const pushEntry = (partnerKey, source, date, amount, desc) => {
+    const amt = +Math.max(0, Number(amount || 0)).toFixed(2);
+    if (!(amt > 0)) return;
+    if (partnerKey === 'wahdan') {
+      wahdanTotal = +(wahdanTotal + amt).toFixed(2);
+      wahdanRows.push({ source, date: String(date || '').slice(0, 10), amount: amt, desc: desc || '' });
+    } else if (partnerKey === 'abdelmonem') {
+      abdelmonemTotal = +(abdelmonemTotal + amt).toFixed(2);
+      abdelmonemRows.push({ source, date: String(date || '').slice(0, 10), amount: amt, desc: desc || '' });
+    }
+  };
+
+  // 1) Accounts Manager Treasury outflows marked as جاري شركاء (partners_current)
+  (state?.accountsTreasuryTransactions || []).forEach(tx => {
+    if (!tx || tx.direction !== 'out' || tx.analysisKey !== 'partners_current') return;
+    if (!_isRecordAfterPartnerParityBaseline(tx)) return;
+    const pk = (tx.partnerKey === 'wahdan' || tx.partnerKey === 'abdelmonem')
+      ? tx.partnerKey
+      : _detectPartnerKeyFromText(`${tx.partnerName || ''} ${tx.description || ''}`);
+    if (pk) pushEntry(pk, 'خزينة الحسابات', tx.date, tx.amount, tx.description || 'جاري شركاء');
+  });
+
+  // 2) Partner Custody outflows converted to جاري شركاء (to_partners_current or explicit جاري شركاء / راتب الشريك)
+  const countedPcIds = new Set();
+  (state?.partnerCustodyTransactions || []).forEach(tx => {
+    if (!tx || tx.direction !== 'out') return;
+    if (!_isRecordAfterPartnerParityBaseline(tx)) return;
+    const isPartnerSalary = tx.txType === 'to_partners_current'
+      || /جاري\s*شركاء|راتب\s*الشريك|راتب\s*شهر/.test(String(tx.description || ''));
+    if (!isPartnerSalary) return;
+    const pk = (tx.partnerKey === 'wahdan' || tx.partnerKey === 'abdelmonem')
+      ? tx.partnerKey
+      : _detectPartnerKeyFromText(`${tx.partnerName || ''} ${tx.description || ''}`);
+    if (pk) {
+      if (tx.id) countedPcIds.add(tx.id);
+      pushEntry(pk, 'عهدة الشريك', tx.date, tx.amount, tx.description || tx.txTypeLabel || 'جاري شركاء');
+    }
+  });
+
+  // 3) Accounts Manager direct expenses for partners_current (skip those already linked to partnerCustodyTransactions to prevent double-counting!)
+  (state?.accountsManagerExpenses || []).forEach(e => {
+    if (!e || e.categoryKey !== 'partners_current' || e.partnerTxType === 'deposit') return;
+    if (e.linkedPartnerCustodyTxId && countedPcIds.has(e.linkedPartnerCustodyTxId)) return;
+    if (!_isRecordAfterPartnerParityBaseline(e)) return;
+    const pk = e.partnerRoleKey === 'projects_manager' ? 'wahdan' : (e.partnerRoleKey === 'ceo' ? 'abdelmonem' : _detectPartnerKeyFromText(e.notes || ''));
+    if (pk) pushEntry(pk, 'حسابات الشركاء', e.date, e.amount, e.notes || 'جاري شركاء');
+  });
+
+  // 4) Direct Company Bank transactions explicitly marked as جاري شركاء
+  (state?.companyBankDirectTransactions || []).forEach(tx => {
+    if (!tx || tx.direction !== 'out') return;
+    if (!_isRecordAfterPartnerParityBaseline(tx)) return;
+    const isPartnerSalary = tx.targetType === 'partners_current' || /جاري\s*شركاء/.test(`${tx.description || ''} ${tx.targetName || ''}`);
+    if (!isPartnerSalary) return;
+    const pk = _detectPartnerKeyFromText(`${tx.targetName || ''} ${tx.description || ''}`);
+    if (pk) pushEntry(pk, `بنك (${tx.bankName || 'الشركة'})`, tx.date, tx.amount, tx.description || 'جاري شركاء');
+  });
+
+  const diff = +(abdelmonemTotal - wahdanTotal).toFixed(2);
+  const absDiff = +Math.abs(diff).toFixed(2);
+  const isBalanced = absDiff < 0.01;
+
+  const paidMorePartnerName = diff > 0 ? 'م. عبد المنعم' : (diff < 0 ? 'م. محمد وهدان' : '');
+  const owedPartnerName = diff > 0 ? 'م. محمد وهدان' : (diff < 0 ? 'م. عبد المنعم' : '');
+  const owedPartnerKey = diff > 0 ? 'wahdan' : (diff < 0 ? 'abdelmonem' : '');
+
+  return {
+    baselineIso: PARTNER_SALARY_PARITY_BASELINE_ISO,
+    baselineDate: PARTNER_SALARY_PARITY_BASELINE_LABEL,
+    abdelmonemTotal,
+    wahdanTotal,
+    abdelmonemRows,
+    wahdanRows,
+    diff,
+    absDiff,
+    isBalanced,
+    paidMorePartnerName,
+    owedPartnerName,
+    owedPartnerKey
+  };
+}
+
+function renderPartnerSalaryParityAlertBannerHtml() {
+  if (!canAccessExecutivePnlAndBriefing(currentUser)) return '';
+  const p = computePartnerSalaryParityAlert();
+  if (p.isBalanced) return '';
+
+  return `
+    <div class="card" style="padding:12px 16px;margin-bottom:12px;border:2px solid #dc2626;background:linear-gradient(135deg,rgba(220,38,38,0.10),rgba(245,158,11,0.10));">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+        <div style="flex:1;min-width:260px;">
+          <div style="font-weight:900;color:#991b1b;font-size:0.95rem;">
+            👑⚖️ تنبيه تعادل جاري الشركاء (تذكير لحين صرف المستحق للشريك الآخر):
+          </div>
+          <div style="font-size:0.86rem;font-weight:800;color:var(--text-main);margin-top:4px;line-height:1.55;">
+            تم تسجيل صرف <strong>جاري شركاء</strong> لـ <strong style="color:#0369a1;">${p.paidMorePartnerName}</strong> بمبلغ يزيد بـ <strong style="color:#dc2626;font-size:0.96rem;">${fmtMoney(p.absDiff)}</strong> عن <strong style="color:#047857;">${p.owedPartnerName}</strong> (اعتباراً من ${p.baselineDate}).
+            <br/>
+            🔔 <strong>يستحق ${p.owedPartnerName} صرف مبلغ ${fmtMoney(p.absDiff)} كـ «جاري شركاء» من الحسابات</strong> — وسيختفي هذا التنبيه تلقائياً فور تسجيل نفس المبلغ في الحسابات.
+          </div>
+          <div style="font-size:0.76rem;color:var(--text-muted);font-weight:800;margin-top:4px;">
+            إجمالي المسجل منذ ${p.baselineDate}: م. عبد المنعم = <strong>${fmtMoney(p.abdelmonemTotal)}</strong> | م. محمد وهدان = <strong>${fmtMoney(p.wahdanTotal)}</strong> | الفرق المستحق = <strong style="color:#dc2626;">${fmtMoney(p.absDiff)}</strong>
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm btn-primary" style="background:#b45309;border-color:#b45309;font-weight:900;" onclick="openAccountsManagerBreakEvenWindowModal('treasury_settlement')">
+            💰 فتح خزينة الحسابات
+          </button>
+          <button type="button" class="btn btn-sm btn-outline" style="border-color:#7c3aed;color:#5b21b6;font-weight:900;" onclick="openAccountsManagerBreakEvenWindowModal('partner_custody')">
+            👑 فتح عهد الشركاء
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function notifyPartnerSalaryParityAfterTxSave() {
+  if (!canAccessExecutivePnlAndBriefing(currentUser)) return;
+  const p = computePartnerSalaryParityAlert();
+  if (typeof showToast !== 'function') return;
+  if (p.isBalanced) {
+    showToast('✅⚖️ تم تحقيق تعادل جاري الشركاء (الفرق = 0 ج.م) — تم إيقاف التنبيه تلقائياً!', 'success');
+  } else {
+    showToast(`👑⚖️ تذكير تعادل جاري الشركاء: يستحق ${p.owedPartnerName} صرف مبلغ ${fmtMoney(p.absDiff)} لتحقيق التعادل!`, 'warning');
+  }
+}
