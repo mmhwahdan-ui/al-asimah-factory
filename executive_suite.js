@@ -131,17 +131,60 @@ function _execGetLiveLiquiditySnapshot() {
 // ============================================================================
 // 1) MONTHLY PROFIT & LOSS STATEMENT (قائمة الدخل وصافي الربح الشهري الحقيقي)
 // ============================================================================
+function _detectExplicitAccrualMonthFromText(text = '', txDateStr = '') {
+  const norm = String(text || '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .toLowerCase();
+  if (!norm) return '';
+  // Only apply to salary/payroll/rent/monthly-period labels explicitly referencing a month
+  const isPeriodRef = /(?:عن\s*شهر|لشهر|راتب\s*شهر|مرتبات.*شهر|ايجار.*شهر|مرتب\s*شهر)/.test(norm);
+  if (!isPeriodRef) return '';
+
+  const monthMap = [
+    [1, /يناير|(?:عن|ل|راتب)\s*شهر\s*0?1(?:\b|[^\d])/],
+    [2, /فبراير|(?:عن|ل|راتب)\s*شهر\s*0?2(?:\b|[^\d])/],
+    [3, /مارس|(?:عن|ل|راتب)\s*شهر\s*0?3(?:\b|[^\d])/],
+    [4, /ابريل|(?:عن|ل|راتب)\s*شهر\s*0?4(?:\b|[^\d])/],
+    [5, /مايو|(?:عن|ل|راتب)\s*شهر\s*0?5(?:\b|[^\d])/],
+    [6, /يونيو|يونيه|(?:عن|ل|راتب)\s*شهر\s*0?6(?:\b|[^\d])/],
+    [7, /يوليو|يوليه|(?:عن|ل|راتب)\s*شهر\s*0?7(?:\b|[^\d])/],
+    [8, /اغسطس|(?:عن|ل|راتب)\s*شهر\s*0?8(?:\b|[^\d])/],
+    [9, /سبتمبر|(?:عن|ل|راتب)\s*شهر\s*0?9(?:\b|[^\d])/],
+    [10, /اكتوبر|(?:عن|ل|راتب)\s*شهر\s*10(?:\b|[^\d])/],
+    [11, /نوفمبر|(?:عن|ل|راتب)\s*شهر\s*11(?:\b|[^\d])/],
+    [12, /ديسمبر|(?:عن|ل|راتب)\s*شهر\s*12(?:\b|[^\d])/]
+  ];
+
+  let foundMonth = 0;
+  for (const [mNum, re] of monthMap) {
+    if (re.test(norm)) { foundMonth = mNum; break; }
+  }
+  if (!foundMonth) return '';
+
+  const yearMatch = norm.match(/\b(20\d{2})\b/);
+  const txYear = Number(String(txDateStr || todayStr()).slice(0, 4)) || new Date().getFullYear();
+  const txMonth = Number(String(txDateStr || todayStr()).slice(5, 7)) || (new Date().getMonth() + 1);
+  let targetYear = yearMatch ? Number(yearMatch[1]) : txYear;
+  // Handle January payout for December of previous year
+  if (!yearMatch && txMonth <= 2 && foundMonth >= 11) targetYear = txYear - 1;
+  return `${targetYear}-${String(foundMonth).padStart(2, '0')}`;
+}
+
 function computeMonthlyPnlMetrics(monthStr = '') {
   const mStr = monthStr || todayStr().slice(0, 7);
   const be = typeof computeAccountsManagerAndBreakEvenMetrics === 'function'
     ? computeAccountsManagerAndBreakEvenMetrics(mStr)
     : {
         monthStr: mStr,
-        cfg: { targetMonthlyExpenseEgp: 540000, targetMonthlyRawLogsM3: 120, targetMonthlyVeneerM3: 72 },
+        cfg: { targetMonthlyExpenseEgp: 540000, targetMonthlyRawLogsM3: 120, targetMonthlyVeneerM3: 72, standardConversionYieldPct: 60 },
         grossMonthlyExpenses: 0,
         scrapAndFirewoodDeducted: 0,
         netMonthlyExpensesAfterScrap: 0,
         totalAcctOperatingExpenses: 0,
+        unpostedMgmtSalariesForBreakEven: 0,
+        unpostedLaborSalariesForBreakEven: 0,
         unpostedTotalPayrollForBreakEven: 0,
         operatedLogsM3: 0,
         operatedLogsCount: 0,
@@ -177,6 +220,7 @@ function computeMonthlyPnlMetrics(monthStr = '') {
   );
   const shipmentCogsMap = new Map();
   let totalOperatedLogsM3 = 0;
+  let pricedOperatedLogsM3 = 0;
   let totalRawLogsCostEgp = 0;
   let unpricedLogsM3 = 0;
   for (const log of processedLogsInMonth) {
@@ -188,7 +232,8 @@ function computeMonthlyPnlMetrics(monthStr = '') {
     const unitCost = shp ? Number(shp.rawPurchaseCostPerM3Egp || 0) : 0;
     const cost = +(vol * unitCost).toFixed(2);
     totalRawLogsCostEgp += cost;
-    if (unitCost <= 0 && vol > 0) unpricedLogsM3 += vol;
+    if (unitCost > 0 && vol > 0) pricedOperatedLogsM3 += vol;
+    else if (vol > 0) unpricedLogsM3 += vol;
 
     if (!shipmentCogsMap.has(shpKey)) {
       shipmentCogsMap.set(shpKey, {
@@ -210,12 +255,68 @@ function computeMonthlyPnlMetrics(monthStr = '') {
   totalRawLogsCostEgp = +totalRawLogsCostEgp.toFixed(2);
   unpricedLogsM3 = +unpricedLogsM3.toFixed(4);
 
+  // Weighted average approved raw log cost per m3 (fallback to latest approved shipment if 0 operated logs)
+  const latestApprovedShp = shipments.slice().reverse().find(s => s && s.isEntryCostApprovedEgp && Number(s.rawPurchaseCostPerM3Egp || 0) > 0);
+  const avgRawLogCostPerM3 = pricedOperatedLogsM3 > 0
+    ? +(totalRawLogsCostEgp / pricedOperatedLogsM3).toFixed(2)
+    : Number(latestApprovedShp?.rawPurchaseCostPerM3Egp || 0);
+
+  // Standard Factory Yield % (default 60% = 72m3 veneer / 120m3 logs)
+  const standardYieldPct = Number(be.cfg?.standardConversionYieldPct || 60);
+  const yieldRatio = standardYieldPct > 0 ? (standardYieldPct / 100) : 0.6;
+  const soldM3 = Number(be.totalSoldVeneerM3 || 0);
+  const producedM3 = Number(be.actualProducedVeneerM3 || 0);
+
+  // Matching Principle (مبدأ المقابلة): COGS of Sold Veneer ONLY!
+  // Unsold finished veneer + drying WIP remains as factory inventory asset (NOT expensed as a loss!)
+  const rawWoodCostPerVeneerM3 = avgRawLogCostPerM3 > 0 ? +(avgRawLogCostPerM3 / yieldRatio).toFixed(2) : 0;
+  const cogsSoldRawWoodEgp = soldM3 > 0 && rawWoodCostPerVeneerM3 > 0
+    ? +(soldM3 * rawWoodCostPerVeneerM3).toFixed(2)
+    : totalRawLogsCostEgp;
+  const inventoryAndWipChangeEgp = +(totalRawLogsCostEgp - cogsSoldRawWoodEgp).toFixed(2);
+
   // Scrap Sales Revenue (4-category breakdown in monthStr)
   const scrapAn = typeof computeScrapSalesAnalytics === 'function'
     ? computeScrapSalesAnalytics(mStr, 'all')
     : null;
   const scrapRevenueEgp = scrapAn ? +Number(scrapAn.grandAmount || 0).toFixed(2) : +Number(be.scrapAndFirewoodDeducted || 0).toFixed(2);
   const scrapWeightTon = scrapAn ? +Number(scrapAn.grandTon || 0).toFixed(3) : 0;
+
+  // Exclude Prior-Month Salaries/Payroll Paid in mStr (prevents November payroll paid Dec 3 from double-counting inside December!)
+  const excludedPriorPeriodItems = [];
+  const checkPriorPeriodOutflow = (sourceLabel, dateVal, amountVal, descText) => {
+    const amt = Math.max(0, Number(amountVal || 0));
+    if (amt <= 0) return;
+    const targetMonth = _detectExplicitAccrualMonthFromText(descText, dateVal);
+    if (targetMonth && targetMonth !== mStr) {
+      excludedPriorPeriodItems.push({ source: sourceLabel, date: String(dateVal || '').slice(0, 10), targetMonth, amount: amt, desc: descText });
+    }
+  };
+  (state?.accountsTreasuryTransactions || []).forEach(t => {
+    if (t && t.direction === 'out' && t.analysisKey === 'expenses' && String(t.date || '').slice(0, 7) === mStr) {
+      checkPriorPeriodOutflow('خزينة الحسابات', t.date, t.amount, t.description || '');
+    }
+  });
+  (state?.adminCustodyTransactions || []).forEach(t => {
+    if (t && t.direction === 'out' && !t.isCarryover && String(t.date || '').slice(0, 7) === mStr) {
+      checkPriorPeriodOutflow('عهدة الإداري', t.date, t.amount, `${t.categoryLabel || ''} ${t.notes || ''} ${t.description || ''}`);
+    }
+  });
+  const excludedPriorPeriodEgp = +excludedPriorPeriodItems.reduce((s, x) => s + x.amount, 0).toFixed(2);
+
+  // For the current incomplete month (e.g. Dec 12), prorate unposted fixed monthly management salaries to elapsed days
+  // (labor wages in timesheet are ALREADY cumulative up to today, whereas management salaries are a full 30-day figure!)
+  const todayIso = todayStr();
+  const isCurrentIncompleteMonth = mStr === todayIso.slice(0, 7);
+  const yNum = Number(mStr.slice(0, 4)) || new Date().getFullYear();
+  const moNum = Number(mStr.slice(5, 7)) || (new Date().getMonth() + 1);
+  const daysInMonth = new Date(Date.UTC(yNum, moNum, 0)).getUTCDate() || 30;
+  const elapsedDays = isCurrentIncompleteMonth ? Math.min(daysInMonth, Math.max(1, Number(todayIso.slice(8, 10)) || 1)) : daysInMonth;
+
+  const unpostedMgmtFull = Number(be.unpostedMgmtSalariesForBreakEven || 0);
+  const mgmtProrationSavingsEgp = (isCurrentIncompleteMonth && unpostedMgmtFull > 0 && elapsedDays < daysInMonth)
+    ? +(unpostedMgmtFull * (1 - (elapsedDays / daysInMonth))).toFixed(2)
+    : 0;
 
   // Direct Bank / Visa Operating Expenses in monthStr (excluding customs advances, partner transfers, internal transfers)
   const directBankExps = (state?.companyBankDirectTransactions || []).filter(t =>
@@ -228,11 +329,12 @@ function computeMonthlyPnlMetrics(monthStr = '') {
   );
   const directBankVisaExpEgp = +directBankExps.reduce((s, t) => s + Number(t.amount || 0), 0).toFixed(2);
 
-  // Operating Expenses + Payroll (gross from Break-Even engine + direct Visa/Bank operating expenses)
-  const operatingAndPayrollExpEgp = +Number(be.grossMonthlyExpenses || 0).toFixed(2);
+  // Clean Accrual Operating Expenses for mStr
+  const rawGrossExpensesBeforeAdjust = +Number(be.grossMonthlyExpenses || 0).toFixed(2);
+  const operatingAndPayrollExpEgp = +Math.max(0, rawGrossExpensesBeforeAdjust - excludedPriorPeriodEgp - mgmtProrationSavingsEgp).toFixed(2);
   const totalOperatingExpensesEgp = +(operatingAndPayrollExpEgp + directBankVisaExpEgp).toFixed(2);
 
-  // Cash Collections in monthStr (for Cash Flow comparison alongside accrual P&L)
+  // Cash Collections in monthStr
   const collectionsInMonth = (state?.financialTransactions || []).filter(t =>
     t && String(t.date || '').slice(0, 7) === mStr &&
     Number(t.paidAmount || 0) > 0 &&
@@ -240,25 +342,30 @@ function computeMonthlyPnlMetrics(monthStr = '') {
   );
   const totalCashCollectionsEgp = +collectionsInMonth.reduce((s, t) => s + Number(t.paidAmount || 0), 0).toFixed(2);
 
-  // Bottom Line P&L Calculations
+  // Bottom Line Accrual P&L Calculations (Matched COGS!)
   const totalRevenuesEgp = +(netSalesRevenueEgp + scrapRevenueEgp).toFixed(2);
-  const grossProfitBeforeOpexEgp = +(totalRevenuesEgp - totalRawLogsCostEgp).toFixed(2);
+  const grossProfitBeforeOpexEgp = +(totalRevenuesEgp - cogsSoldRawWoodEgp).toFixed(2);
   const netProfitEgp = +(grossProfitBeforeOpexEgp - totalOperatingExpensesEgp).toFixed(2);
   const netProfitMarginPct = totalRevenuesEgp > 0 ? +((netProfitEgp / totalRevenuesEgp) * 100).toFixed(1) : 0;
-  const totalAllCostsEgp = +(totalRawLogsCostEgp + totalOperatingExpensesEgp).toFixed(2);
+  const totalAllCostsEgp = +(cogsSoldRawWoodEgp + totalOperatingExpensesEgp).toFixed(2);
 
-  // Per-m3 Unit Economics
-  const soldM3 = Number(be.totalSoldVeneerM3 || 0);
-  const producedM3 = Number(be.actualProducedVeneerM3 || 0);
+  // Per-m3 Unit Economics (Accurate matching: Raw cost per m3 at 60% yield + Opex per m3 on effective volume!)
+  const effectiveVolumeForOpexM3 = Math.max(soldM3, producedM3, +(totalOperatedLogsM3 * yieldRatio).toFixed(4));
   const avgSalePricePerM3 = soldM3 > 0 ? +(netSalesRevenueEgp / soldM3).toFixed(2) : 0;
-  const avgRawCostPerProducedM3 = producedM3 > 0 ? +(totalRawLogsCostEgp / producedM3).toFixed(2) : 0;
-  const avgOpexPerProducedM3 = producedM3 > 0 ? +(Math.max(0, totalOperatingExpensesEgp - scrapRevenueEgp) / producedM3).toFixed(2) : 0;
+  const avgRawCostPerProducedM3 = rawWoodCostPerVeneerM3;
+  const avgOpexPerProducedM3 = effectiveVolumeForOpexM3 > 0
+    ? +(Math.max(0, totalOperatingExpensesEgp - scrapRevenueEgp) / effectiveVolumeForOpexM3).toFixed(2)
+    : 0;
   const fullCostPerProducedM3 = +(avgRawCostPerProducedM3 + avgOpexPerProducedM3).toFixed(2);
   const estMarginPerM3 = avgSalePricePerM3 > 0 && fullCostPerProducedM3 > 0 ? +(avgSalePricePerM3 - fullCostPerProducedM3).toFixed(2) : 0;
   const actualYieldPct = totalOperatedLogsM3 > 0 && producedM3 > 0 ? +((producedM3 / totalOperatedLogsM3) * 100).toFixed(1) : 0;
 
   return {
     monthStr: mStr,
+    isCurrentIncompleteMonth,
+    elapsedDays,
+    daysInMonth,
+    standardYieldPct,
     be,
     grossSalesRevenueEgp,
     salesReturnsEgp,
@@ -271,8 +378,16 @@ function computeMonthlyPnlMetrics(monthStr = '') {
     processedLogsCount: processedLogsInMonth.length,
     totalOperatedLogsM3,
     totalRawLogsCostEgp,
+    avgRawLogCostPerM3,
+    rawWoodCostPerVeneerM3,
+    cogsSoldRawWoodEgp,
+    inventoryAndWipChangeEgp,
     unpricedLogsM3,
     shipmentCogsRows: Array.from(shipmentCogsMap.values()),
+    rawGrossExpensesBeforeAdjust,
+    excludedPriorPeriodItems,
+    excludedPriorPeriodEgp,
+    mgmtProrationSavingsEgp,
     operatingAndPayrollExpEgp,
     directBankVisaExpEgp,
     directBankVisaCount: directBankExps.length,
@@ -304,17 +419,17 @@ function buildMonthlyPnlReportBodyHtml(m, prevM) {
       <div style="border:2px solid #0284c7;border-radius:8px;padding:8px;background:#f0f9ff;">
         <div style="font-size:10px;font-weight:800;color:#0369a1;">📈 إجمالي الإيرادات (مبيعات + هوالك)</div>
         <div style="font-size:14px;font-weight:900;color:#0369a1;">${fmtMoney(m.totalRevenuesEgp)}</div>
-        <div style="font-size:9.5px;color:#334155;">مبيعات صافية: ${fmtMoney(m.netSalesRevenueEgp)} | هوالك: ${fmtMoney(m.scrapRevenueEgp)}</div>
+        <div style="font-size:9.5px;color:#334155;">مبيعات صافية (${fmtNum(m.soldM3, 2)} م³): ${fmtMoney(m.netSalesRevenueEgp)} | هوالك: ${fmtMoney(m.scrapRevenueEgp)}</div>
       </div>
       <div style="border:2px solid #b45309;border-radius:8px;padding:8px;background:#fffbeb;">
-        <div style="font-size:10px;font-weight:800;color:#92400e;">🌲 تكلفة الجذوع المشغّلة (${fmtNum(m.totalOperatedLogsM3, 2)} م³)</div>
-        <div style="font-size:14px;font-weight:900;color:#b45309;">${fmtMoney(m.totalRawLogsCostEgp)}</div>
-        <div style="font-size:9.5px;color:#334155;">${m.processedLogsCount} جذع | إنتاج: ${fmtNum(m.producedM3, 2)} م³ (تصافي ${m.actualYieldPct}%)</div>
+        <div style="font-size:10px;font-weight:800;color:#92400e;">🌲 تكلفة خام البضاعة المباعة (${fmtNum(m.soldM3, 2)} م³)</div>
+        <div style="font-size:14px;font-weight:900;color:#b45309;">${fmtMoney(m.cogsSoldRawWoodEgp)}</div>
+        <div style="font-size:9.5px;color:#334155;">إجمالي جذوع مشغّلة: ${fmtMoney(m.totalRawLogsCostEgp)} (${m.inventoryAndWipChangeEgp >= 0 ? 'مخزون وتحت تشغيل +' : 'مسحوب من المخزون '}${fmtMoney(Math.abs(m.inventoryAndWipChangeEgp))})</div>
       </div>
       <div style="border:2px solid #7c3aed;border-radius:8px;padding:8px;background:#f5f3ff;">
-        <div style="font-size:10px;font-weight:800;color:#5b21b6;">🧾 مصروفات التشغيل والمرتبات والبنك</div>
+        <div style="font-size:10px;font-weight:800;color:#5b21b6;">🧾 صافي مصروفات التشغيل والمرتبات والبنك</div>
         <div style="font-size:14px;font-weight:900;color:#6d28d9;">${fmtMoney(m.totalOperatingExpensesEgp)}</div>
-        <div style="font-size:9.5px;color:#334155;">تشغيل ومرتبات: ${fmtMoney(m.operatingAndPayrollExpEgp)} | فيزا/بنك: ${fmtMoney(m.directBankVisaExpEgp)}</div>
+        <div style="font-size:9.5px;color:#334155;">${m.isCurrentIncompleteMonth ? `عن ${m.elapsedDays} يوم من ${m.daysInMonth}` : 'عن الشهر بالكامل'} | فيزا/بنك: ${fmtMoney(m.directBankVisaExpEgp)}</div>
       </div>
       <div style="border:2px solid ${netColor};border-radius:8px;padding:8px;background:${m.netProfitEgp >= 0 ? '#f0fdf4' : '#fef2f2'};">
         <div style="font-size:10px;font-weight:800;color:${netColor};">💵 ${netLabel}</div>
@@ -323,18 +438,30 @@ function buildMonthlyPnlReportBodyHtml(m, prevM) {
       </div>
     </div>
 
+    ${m.excludedPriorPeriodEgp > 0 ? `
+      <div style="background:#ecfeff;border:1.5px solid #0891b2;border-radius:8px;padding:6px 10px;margin-bottom:7px;font-size:10.5px;font-weight:800;color:#155e75;">
+        ✅ <strong>تنقية محاسبية تلقائية (منع ازدواجية المرتبات):</strong> تم استبعاد <strong>${fmtMoney(m.excludedPriorPeriodEgp)}</strong> مصروفات/مرتبات صُرفت نقداً في ${m.monthStr} لكنها تخص شهراً سابقاً (${m.excludedPriorPeriodItems.map(x => `${x.desc.slice(0, 38)}: ${fmtMoney(x.amount)}`).join(' | ')}).
+      </div>
+    ` : ''}
+
+    ${m.inventoryAndWipChangeEgp > 100 ? `
+      <div style="background:#f0fdf4;border:1.5px solid #16a34a;border-radius:8px;padding:6px 10px;margin-bottom:7px;font-size:10.5px;font-weight:800;color:#166534;">
+        📦 <strong>مبدأ المقابلة المحاسبي:</strong> تم تشغيل <strong>${fmtNum(m.totalOperatedLogsM3, 2)} م³</strong> جذوع بتكلفة <strong>${fmtMoney(m.totalRawLogsCostEgp)}</strong>، قوبلت منها <strong>${fmtMoney(m.cogsSoldRawWoodEgp)}</strong> فقط مقابل الكمية المباعة (<strong>${fmtNum(m.soldM3, 2)} م³</strong> قشرة على تصافي ${m.standardYieldPct}%)، والباقي <strong>${fmtMoney(m.inventoryAndWipChangeEgp)}</strong> يُعد أصل مخزون قشرة وتحت التشغيل بالمصنع ولا يُخصم كخسارة.
+      </div>
+    ` : ''}
+
     ${m.unpricedLogsM3 > 0 ? `
-      <div style="background:#fef3c7;border:1.5px solid #d97706;border-radius:8px;padding:7px 10px;margin-bottom:8px;font-size:11px;font-weight:800;color:#92400e;">
+      <div style="background:#fef3c7;border:1.5px solid #d97706;border-radius:8px;padding:6px 10px;margin-bottom:7px;font-size:10.5px;font-weight:800;color:#92400e;">
         ⚠️ تنبيه دقة محاسبية: يوجد <strong>${fmtNum(m.unpricedLogsM3, 3)} م³</strong> جذوع مشغّلة هذا الشهر من رسالة لم تُعتمد تكلفتها بالجنيه بعد — فور اعتماد تكلفة الرسالة ستُحدّث قائمة الدخل لحظياً.
       </div>
     ` : ''}
 
-    <h3 style="margin:8px 0 4px 0;">1️⃣ قائمة الدخل المقارنة — شهر ${m.monthStr} مقابل الشهر السابق (${prevM.monthStr}):</h3>
+    <h3 style="margin:8px 0 4px 0;">1️⃣ قائمة الدخل المقارنة (بمبدأ المقابلة والاستحقاق) — شهر ${m.monthStr} مقابل الشهر السابق (${prevM.monthStr}):</h3>
     <table class="pdf-report-table">
       <thead>
         <tr>
-          <th style="width:42%;">البند المحاسبي</th>
-          <th>شهر ${m.monthStr} (الحالي)</th>
+          <th style="width:44%;">البند المحاسبي</th>
+          <th>شهر ${m.monthStr} ${m.isCurrentIncompleteMonth ? `(حتى يوم ${m.elapsedDays})` : '(كامل)'}</th>
           <th>شهر ${prevM.monthStr} (السابق)</th>
           <th>الفرق</th>
         </tr>
@@ -371,19 +498,19 @@ function buildMonthlyPnlReportBodyHtml(m, prevM) {
           <td>${fmtMoney(+(m.totalRevenuesEgp - prevM.totalRevenuesEgp).toFixed(2))}</td>
         </tr>
         <tr>
-          <td style="text-align:right;">(−) تكلفة الجذوع الخام المشغّلة فعلياً (${fmtNum(m.totalOperatedLogsM3, 2)} م³)</td>
-          <td style="color:#b45309;">− ${fmtMoney(m.totalRawLogsCostEgp)}</td>
-          <td>− ${fmtMoney(prevM.totalRawLogsCostEgp)}</td>
-          <td>${fmtMoney(+(m.totalRawLogsCostEgp - prevM.totalRawLogsCostEgp).toFixed(2))}</td>
+          <td style="text-align:right;">(−) تكلفة خام البضاعة المباعة فقط (${fmtNum(m.soldM3, 2)} م³ على تصافي ${m.standardYieldPct}%)</td>
+          <td style="color:#b45309;">− ${fmtMoney(m.cogsSoldRawWoodEgp)}</td>
+          <td>− ${fmtMoney(prevM.cogsSoldRawWoodEgp)}</td>
+          <td>${fmtMoney(+(m.cogsSoldRawWoodEgp - prevM.cogsSoldRawWoodEgp).toFixed(2))}</td>
         </tr>
         <tr style="background:#fef9c3;font-weight:900;">
-          <td style="text-align:right;">مجمل الربح التشغيلي (قبل المصروفات والمرتبات)</td>
+          <td style="text-align:right;">مجمل الربح التجاري (قبل المصروفات والمرتبات)</td>
           <td>${fmtMoney(m.grossProfitBeforeOpexEgp)}</td>
           <td>${fmtMoney(prevM.grossProfitBeforeOpexEgp)}</td>
           <td>${fmtMoney(+(m.grossProfitBeforeOpexEgp - prevM.grossProfitBeforeOpexEgp).toFixed(2))}</td>
         </tr>
         <tr>
-          <td style="text-align:right;">(−) مصروفات التشغيل والمرتبات والعمالة والإداري</td>
+          <td style="text-align:right;">(−) صافي مصروفات التشغيل والمرتبات والعمالة والإداري (المنسوبة للشهر)</td>
           <td style="color:#7c3aed;">− ${fmtMoney(m.operatingAndPayrollExpEgp)}</td>
           <td>− ${fmtMoney(prevM.operatingAndPayrollExpEgp)}</td>
           <td>${fmtMoney(+(m.operatingAndPayrollExpEgp - prevM.operatingAndPayrollExpEgp).toFixed(2))}</td>
@@ -405,16 +532,16 @@ function buildMonthlyPnlReportBodyHtml(m, prevM) {
       </tfoot>
     </table>
 
-    <h3 style="margin:10px 0 4px 0;">2️⃣ اقتصاديات المتر المكعب قشرة (Unit Economics / 1 م³):</h3>
+    <h3 style="margin:10px 0 4px 0;">2️⃣ اقتصاديات المتر المكعب قشرة (لكل 1 م³ قشرة تامة):</h3>
     <table class="pdf-report-table">
       <thead>
         <tr>
           <th>متوسط سعر بيع 1 م³ قشرة</th>
-          <th>تكلفة الخام / 1 م³ قشرة منتج</th>
-          <th>صافي مصاريف التشغيل / 1 م³ منتج</th>
-          <th>التكلفة الكلية لـ 1 م³ منتج</th>
-          <th>متوسط ربح 1 م³ قشرة</th>
-          <th>نسبة التصافي الفعلية</th>
+          <th>تكلفة الخام في 1 م³ (تصافي ${m.standardYieldPct}%)</th>
+          <th>صافي مصاريف التشغيل / 1 م³</th>
+          <th>التكلفة الكلية لـ 1 م³ قشرة</th>
+          <th>صافي ربح 1 م³ قشرة</th>
+          <th>نسبة التصافي المسجّلة بالمخزن</th>
         </tr>
       </thead>
       <tbody>
@@ -424,15 +551,15 @@ function buildMonthlyPnlReportBodyHtml(m, prevM) {
           <td style="color:#7c3aed;">${fmtMoney(m.avgOpexPerProducedM3)}</td>
           <td><strong>${fmtMoney(m.fullCostPerProducedM3)}</strong></td>
           <td style="color:${m.estMarginPerM3 >= 0 ? '#047857' : '#dc2626'};"><strong>${fmtMoney(m.estMarginPerM3)}</strong></td>
-          <td><strong>${m.actualYieldPct}%</strong></td>
+          <td><strong>${m.actualYieldPct}%</strong>${m.isCurrentIncompleteMonth && m.actualYieldPct < 55 ? '<br/><small style="color:#64748b;">(جزء بالتجفيف)</small>' : ''}</td>
         </tr>
       </tbody>
     </table>
 
     ${m.shipmentCogsRows.length > 0 ? `
-      <h3 style="margin:10px 0 4px 0;">3️⃣ تفصيل تكلفة الجذوع المشغّلة حسب كل رسالة خلال شهر ${m.monthStr}:</h3>
+      <h3 style="margin:10px 0 4px 0;">3️⃣ تفصيل الجذوع المشغّلة حسب كل رسالة خلال شهر ${m.monthStr}:</h3>
       <table class="pdf-report-table">
-        <thead><tr><th>الرسالة</th><th>عدد الجذوع</th><th>التكعيب المشغّل (م³)</th><th>سعر 1 م³ المعتمد</th><th>إجمالي تكلفة الخام</th><th>الحالة</th></tr></thead>
+        <thead><tr><th>الرسالة</th><th>عدد الجذوع</th><th>التكعيب المشغّل (م³)</th><th>سعر 1 م³ المعتمد</th><th>إجمالي تكلفة الجذوع المشغّلة</th><th>الحالة</th></tr></thead>
         <tbody>
           ${m.shipmentCogsRows.map(r => `
             <tr>
@@ -501,8 +628,8 @@ function printMonthlyPnlReportPdf(monthStr = '') {
   const prevM = computeMonthlyPnlMetrics(_execShiftMonthStr(targetM, -1));
   if (typeof triggerOfficialReportPdf === 'function') {
     triggerOfficialReportPdf(
-      `📊 قائمة الدخل وصافي الربح الشهري الحقيقي (P&L) — شهر ${targetM}`,
-      `إجمالي الإيرادات: ${fmtMoney(m.totalRevenuesEgp)} | تكلفة الخام: ${fmtMoney(m.totalRawLogsCostEgp)} | المصروفات: ${fmtMoney(m.totalOperatingExpensesEgp)} | الصافي: ${fmtMoney(m.netProfitEgp)}`,
+      `📊 قائمة الدخل وصافي الربح الشهري الحقيقي — شهر ${targetM}`,
+      `إجمالي الإيرادات: ${fmtMoney(m.totalRevenuesEgp)} | تكلفة خام المباع: ${fmtMoney(m.cogsSoldRawWoodEgp)} | صافي المصروفات: ${fmtMoney(m.totalOperatingExpensesEgp)} | الصافي: ${fmtMoney(m.netProfitEgp)}`,
       buildMonthlyPnlReportBodyHtml(m, prevM),
       false
     );
