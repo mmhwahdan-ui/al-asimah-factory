@@ -3008,6 +3008,24 @@ function smartMergeClientState(current, incoming) {
         mergedFactory.wahdanResetSecurity = pickNewerObj(cf.wahdanResetSecurity, inf.wahdanResetSecurity, ['updatedAt', 'configuredAt']);
       }
 
+      // v232: Preserve Partner-approved Official Holidays across all devices (union by id minus tombstoned deletedIds)
+      if (Array.isArray(cf.officialHolidays) || Array.isArray(inf.officialHolidays)) {
+        const holMap = new Map();
+        for (const h of [...(cf.officialHolidays || []), ...(inf.officialHolidays || [])]) {
+          if (!h || !h.id || delSet.has(h.id)) continue;
+          const prev = holMap.get(h.id);
+          if (!prev || String(h.updatedAt || '') >= String(prev.updatedAt || '')) {
+            holMap.set(h.id, h);
+          }
+        }
+        mergedFactory.officialHolidays = Array.from(holMap.values());
+        const cHolTs = String(cf.officialHolidaysUpdatedAt || '');
+        const iHolTs = String(inf.officialHolidaysUpdatedAt || '');
+        if (cHolTs || iHolTs) {
+          mergedFactory.officialHolidaysUpdatedAt = cHolTs >= iHolTs ? cHolTs : iHolTs;
+        }
+      }
+
       // Preserve newer Scrap 4-Category default prices
       if (cf.scrapCategoryPricesPerTon || inf.scrapCategoryPricesPerTon) {
         const cScTs = String(cf.scrapCategoryPricesUpdatedAt || '');
@@ -5523,13 +5541,20 @@ function render() {
           <button class="nav-item" onclick="closeMobileSidebar(); openShipmentFullCostingReportModal();">
             <span>🔥🚢 تكلفة رسائل الجذوع وخشب الحريق / م³</span>
           </button>` : '',
-              exec_pnl_briefing: (typeof canAccessExecutivePnlAndBriefing === 'function' && canAccessExecutivePnlAndBriefing(currentUser)) ? `
+              exec_pnl_briefing: (typeof canAccessExecutivePnlAndBriefing === 'function' && canAccessExecutivePnlAndBriefing(currentUser)) ? (() => {
+                const marCrit = typeof getMonthlyAuditCriticalBadgeCount === 'function' ? getMonthlyAuditCriticalBadgeCount() : 0;
+                return `
           <button class="nav-item" style="border:1px solid #047857;background:rgba(4,120,87,0.12);" onclick="closeMobileSidebar(); openMonthlyPnlStatementModal();">
             <span>📊💵 قائمة الأرباح والخسائر (P&L)</span>
           </button>
           <button class="nav-item" style="border:1px solid #0284c7;background:rgba(2,132,199,0.12);" onclick="closeMobileSidebar(); openExecutiveDailyBriefingModal();">
             <span>⚡ ملخص اليوم الشامل (دقيقة واحدة)</span>
-          </button>` : '',
+          </button>
+          <button class="nav-item ${marCrit > 0 ? 'flash-approval-nav' : ''}" style="border:1px solid #0f766e;background:rgba(15,118,110,0.12);" onclick="closeMobileSidebar(); openMonthlyAuditRadarModal();">
+            <span>🕵️✅ رادار اكتمال البيانات الشهرية</span>
+            ${marCrit > 0 ? `<span class="nav-badge flash-approval-badge" style="background:#dc2626;">${marCrit}</span>` : ''}
+          </button>`;
+              })() : '',
               cash_handover_nav: (typeof canViewClientCashHandover === 'function' && canViewClientCashHandover(currentUser)) ? (() => {
                 const chM = typeof computeClientCashHandoverMetrics === 'function' ? computeClientCashHandoverMetrics() : { pendingCount: 0 };
                 return `
