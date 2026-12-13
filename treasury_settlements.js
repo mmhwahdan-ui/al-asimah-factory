@@ -5595,7 +5595,7 @@ function renderFollowUpLedgersTabHtml() {
               const br = getCompanyBankBrandTheme(a.bankName);
               const isSelectedCard = _followUpBankAccountFilter === a.id;
               return `
-              <div onclick="_followUpBankAccountFilter='${isSelectedCard ? 'all' : a.id}';openAccountsManagerBreakEvenWindowModal('followup_ledgers')" style="cursor:pointer;background:${br.bgGrad};padding:11px 13px;border-radius:12px;border:${isSelectedCard ? `3px solid ${br.primary}` : `1.5px solid ${br.primary}55`};border-right:6px solid ${br.primary};box-shadow:${isSelectedCard ? `0 4px 14px ${br.primary}33` : '0 2px 6px rgba(15,23,42,0.06)'};transition:transform 0.15s;">
+              <div onclick="window._vpScrollModalToAnchorId='${isSelectedCard ? '' : 'followup-bank-statement-table-anchor'}';_followUpBankAccountFilter='${isSelectedCard ? 'all' : a.id}';openAccountsManagerBreakEvenWindowModal('followup_ledgers')" style="cursor:pointer;background:${br.bgGrad};padding:11px 13px;border-radius:12px;border:${isSelectedCard ? `3px solid ${br.primary}` : `1.5px solid ${br.primary}55`};border-right:6px solid ${br.primary};box-shadow:${isSelectedCard ? `0 4px 14px ${br.primary}33` : '0 2px 6px rgba(15,23,42,0.06)'};transition:transform 0.15s;">
                 <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
                   <div style="display:flex;align-items:center;gap:9px;min-width:0;flex:1;">
                     ${br.logoHtml(42)}
@@ -5629,7 +5629,20 @@ function renderFollowUpLedgersTabHtml() {
           </div>
         `; })() : ''}
 
-        <div class="table-responsive">
+        <div id="followup-bank-statement-table-anchor" class="table-responsive" style="scroll-margin-top:10px;">
+          ${_followUpBankAccountFilter !== 'all' ? (() => {
+            const selAccObj = f.bankAccountsSummary.find(x => x.id === _followUpBankAccountFilter);
+            const selBr = selAccObj ? getCompanyBankBrandTheme(selAccObj.bankName) : null;
+            return selAccObj ? `
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:7px 11px;margin-bottom:6px;border-radius:9px;background:${selBr.bgGrad};border:1.5px solid ${selBr.primary};">
+                <div style="display:flex;align-items:center;gap:8px;">
+                  ${selBr.logoHtml(26)}
+                  <strong style="color:${selBr.primary};font-size:0.88rem;">📋 كشف حساب: ${selAccObj.bankName} — ${selAccObj.accountNumber} (${selAccObj.currency || 'EGP'}) — ${filteredBankRows.length} حركة</strong>
+                </div>
+                <button type="button" class="btn btn-sm btn-outline" style="border-color:${selBr.primary};color:${selBr.primary};font-weight:900;padding:2px 9px;font-size:0.74rem;" onclick="_followUpBankAccountFilter='all';openAccountsManagerBreakEvenWindowModal('followup_ledgers')">↩️ عرض كل البنوك</button>
+              </div>
+            ` : '';
+          })() : ''}
           <table data-no-auto-total="1">
             <thead><tr><th>التاريخ</th><th>المصدر / المستلم</th><th>البنك ورقم الحساب</th><th>رقم الشيك / المرجع</th><th>البيان</th><th>إيداع بالبنك (+)</th><th>سحب / تحويل (−)</th><th>المستند</th>${isPartnerDel ? '<th>حذف</th>' : ''}</tr></thead>
             <tbody>
