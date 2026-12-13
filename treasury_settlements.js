@@ -156,6 +156,127 @@ function formatCompanyBankAccountLabel(acc) {
   return `${acc.bankName || 'بنك'} — حساب: ${acc.accountNumber || '—'}${curTag}${brTag}`;
 }
 
+// v235: Official Egyptian Bank Brand Identity (Crisp inline SVG logos + Signature brand colors — 100% offline & print ready)
+function getCompanyBankBrandTheme(bankName = '') {
+  const n = String(bankName || '').trim().toLowerCase();
+  const makeSvg = (bg, accent, textMain, textSub = '', shapeSvg = '', size = 38) => `
+    <svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 44 44" style="flex-shrink:0;border-radius:10px;box-shadow:0 2px 6px rgba(0,0,0,0.18);display:inline-block;vertical-align:middle;">
+      <rect width="44" height="44" rx="10" fill="${bg}"/>
+      <rect x="0" y="36" width="44" height="8" rx="0" fill="${accent}"/>
+      ${shapeSvg}
+      <text x="22" y="${textSub ? '21' : '25'}" text-anchor="middle" fill="#ffffff" font-family="Arial,Tahoma,sans-serif" font-weight="900" font-size="${textMain.length >= 4 ? '11' : '13.5'}">${textMain}</text>
+      ${textSub ? `<text x="22" y="32" text-anchor="middle" fill="#fef3c7" font-family="Tahoma,Arial,sans-serif" font-weight="800" font-size="7.5">${textSub}</text>` : ''}
+    </svg>
+  `.trim();
+
+  if (n.includes('cib') || n.includes('التجاري الدولي') || n.includes('التجارى الدولى')) {
+    return {
+      key: 'cib',
+      primary: '#004B87',
+      accent: '#F37021',
+      bgGrad: 'linear-gradient(135deg, rgba(0,75,135,0.15) 0%, rgba(0,102,179,0.06) 65%, rgba(243,112,33,0.10) 100%)',
+      logoHtml: (sz = 40) => makeSvg('#004B87', '#F37021', 'CIB', 'التجاري', `<path d="M5 10 Q22 3 39 10" stroke="#F37021" stroke-width="2.6" fill="none" stroke-linecap="round"/>`, sz)
+    };
+  }
+  if (n.includes('بنك مصر') || n.includes('banque misr') || n === 'مصر') {
+    return {
+      key: 'banque_misr',
+      primary: '#8B1538',
+      accent: '#C99700',
+      bgGrad: 'linear-gradient(135deg, rgba(139,21,56,0.16) 0%, rgba(158,27,50,0.06) 65%, rgba(201,151,0,0.11) 100%)',
+      logoHtml: (sz = 40) => makeSvg('#8B1538', '#C99700', 'BM', 'بنك مصر', `<polygon points="22,4 27,9 22,13 17,9" fill="#C99700"/>`, sz)
+    };
+  }
+  if (n.includes('qnb') || n.includes('قطر الوطني') || n.includes('قطر الوطنى')) {
+    return {
+      key: 'qnb',
+      primary: '#5C0F3B',
+      accent: '#C59B27',
+      bgGrad: 'linear-gradient(135deg, rgba(92,15,59,0.16) 0%, rgba(123,22,79,0.07) 65%, rgba(197,155,39,0.10) 100%)',
+      logoHtml: (sz = 40) => makeSvg('#5C0F3B', '#C59B27', 'QNB', 'قطر الوطني', `<polygon points="22,3 26,7 22,11 18,7" fill="#00AEEF"/><polygon points="28,7 31,10 28,13 25,10" fill="#F37021"/><polygon points="16,7 19,10 16,13 13,10" fill="#16A34A"/>`, sz)
+    };
+  }
+  if (n.includes('التعمير') || n.includes('الاسكان') || n.includes('الإسكان') || n.includes('hdb')) {
+    return {
+      key: 'hdb',
+      primary: '#003876',
+      accent: '#F26522',
+      bgGrad: 'linear-gradient(135deg, rgba(0,56,118,0.15) 0%, rgba(0,56,118,0.06) 60%, rgba(242,101,34,0.14) 100%)',
+      logoHtml: (sz = 40) => makeSvg('#003876', '#F26522', 'HDB', 'التعمير', `<polygon points="22,3 35,11 9,11" fill="#F26522"/>`, sz)
+    };
+  }
+  if (n.includes('eg') || n.includes('المصري الخليجي') || n.includes('المصرى الخليجى') || n.includes('خليجي')) {
+    return {
+      key: 'egbank',
+      primary: '#00529B',
+      accent: '#00AEEF',
+      bgGrad: 'linear-gradient(135deg, rgba(0,82,155,0.15) 0%, rgba(0,174,239,0.13) 100%)',
+      logoHtml: (sz = 40) => makeSvg('#00529B', '#00AEEF', 'EG', 'EGBANK', `<path d="M6 10 C15 5, 29 14, 38 7" stroke="#00AEEF" stroke-width="2.5" fill="none" stroke-linecap="round"/>`, sz)
+    };
+  }
+  if (n.includes('الاهلي') || n.includes('الأهلي') || n.includes('الاهلى') || n.includes('الأهلى') || n.includes('nbe')) {
+    return {
+      key: 'nbe',
+      primary: '#006B3F',
+      accent: '#D4AF37',
+      bgGrad: 'linear-gradient(135deg, rgba(0,107,63,0.16) 0%, rgba(0,122,61,0.07) 65%, rgba(212,175,55,0.12) 100%)',
+      logoHtml: (sz = 40) => makeSvg('#006B3F', '#D4AF37', 'NBE', 'الأهلي', `<polygon points="14,11 22,4 30,11" fill="#D4AF37"/>`, sz)
+    };
+  }
+  if (n.includes('القاهرة') || n.includes('القاهره') || n.includes('bdc')) {
+    return {
+      key: 'bdc',
+      primary: '#E86100',
+      accent: '#003366',
+      bgGrad: 'linear-gradient(135deg, rgba(232,97,0,0.15) 0%, rgba(0,51,102,0.09) 100%)',
+      logoHtml: (sz = 40) => makeSvg('#E86100', '#003366', 'BDC', 'القاهرة', '', sz)
+    };
+  }
+  if (n.includes('الاسكندرية') || n.includes('الإسكندرية') || n.includes('alex')) {
+    return {
+      key: 'alexbank',
+      primary: '#007C92',
+      accent: '#D9272E',
+      bgGrad: 'linear-gradient(135deg, rgba(0,124,146,0.15) 0%, rgba(217,39,46,0.09) 100%)',
+      logoHtml: (sz = 40) => makeSvg('#007C92', '#D9272E', 'ALEX', 'الإسكندرية', '', sz)
+    };
+  }
+  if (n.includes('ابوظبي') || n.includes('أبوظبي') || n.includes('fab')) {
+    return {
+      key: 'fab',
+      primary: '#00205B',
+      accent: '#00A3E0',
+      bgGrad: 'linear-gradient(135deg, rgba(0,32,91,0.16) 0%, rgba(0,163,224,0.10) 100%)',
+      logoHtml: (sz = 40) => makeSvg('#00205B', '#00A3E0', 'FAB', 'أبوظبي', '', sz)
+    };
+  }
+  if (n.includes('فيصل') || n.includes('faisal')) {
+    return {
+      key: 'faisal',
+      primary: '#0A5C36',
+      accent: '#B8860B',
+      bgGrad: 'linear-gradient(135deg, rgba(10,92,54,0.15) 0%, rgba(184,134,11,0.10) 100%)',
+      logoHtml: (sz = 40) => makeSvg('#0A5C36', '#B8860B', 'FIB', 'فيصل', '', sz)
+    };
+  }
+  if (n.includes('العربي الافريقي') || n.includes('العربى الافريقى') || n.includes('aaib')) {
+    return {
+      key: 'aaib',
+      primary: '#1F3A5F',
+      accent: '#C5A059',
+      bgGrad: 'linear-gradient(135deg, rgba(31,58,95,0.15) 0%, rgba(197,160,89,0.11) 100%)',
+      logoHtml: (sz = 40) => makeSvg('#1F3A5F', '#C5A059', 'AAIB', 'العربي', '', sz)
+    };
+  }
+  return {
+    key: 'default',
+    primary: '#0f766e',
+    accent: '#0284c7',
+    bgGrad: 'linear-gradient(135deg, rgba(15,118,110,0.12) 0%, rgba(2,132,199,0.07) 100%)',
+    logoHtml: (sz = 40) => makeSvg('#0f766e', '#0284c7', 'BANK', 'بنك', '', sz)
+  };
+}
+
 function renderCompanyBankAccountOptionsHtml(selectedId = '', includeManualOption = true, currencyFilter = '') {
   const curF = String(currencyFilter || '').trim().toUpperCase();
   const list = getCompanyBankAccountsList().filter(a => !curF || String(a.currency || 'EGP').toUpperCase() === curF);
@@ -256,12 +377,14 @@ function openCompanyBankAccountsModal(targetSelectId = '') {
           <tbody>
             ${list.length === 0 ? `
               <tr><td colspan="${isPartner ? 7 : 6}" style="text-align:center;padding:16px;color:var(--text-muted);font-weight:700;">لم يتم تسجيل حسابات بنكية بعد — أضف أول حساب بنكي من النموذج أعلاه.</td></tr>
-            ` : list.map((a, idx) => `
-              <tr>
+            ` : list.map((a, idx) => {
+              const br = getCompanyBankBrandTheme(a.bankName);
+              return `
+              <tr style="border-right:4px solid ${br.primary};">
                 <td><strong>${idx + 1}</strong></td>
-                <td><strong>🏦 ${a.bankName}</strong></td>
+                <td><div style="display:flex;align-items:center;gap:7px;">${br.logoHtml(28)}<strong style="color:${br.primary};">${a.bankName}</strong></div></td>
                 <td><span class="badge badge-info" style="font-size:0.82rem;letter-spacing:0.5px;">${a.accountNumber}</span></td>
-                <td><strong>${a.currency || 'EGP'}</strong></td>
+                <td><span class="badge" style="background:${a.currency === 'USD' ? '#1d4ed8' : a.currency === 'EUR' ? '#7c3aed' : '#0f766e'};color:#fff;font-weight:900;">${a.currency || 'EGP'}</span></td>
                 <td>${a.branch || '—'}</td>
                 <td><strong>${fmtNum(a.openingBalance || 0, 2)} ${a.currency || 'EGP'}</strong></td>
                 ${isPartner ? `
@@ -273,7 +396,7 @@ function openCompanyBankAccountsModal(targetSelectId = '') {
                   </td>
                 ` : ''}
               </tr>
-            `).join('')}
+            `; }).join('')}
           </tbody>
         </table>
       </div>
@@ -5463,30 +5586,43 @@ function renderFollowUpLedgersTabHtml() {
             </div>
             ${isPartnerExec ? `<small style="color:#065f46;font-weight:800;">👑 اضغط «ضبط الرصيد الفعلي» على أي بطاقة بنك لإدخال رصيده الفعلي اليوم</small>` : ''}
           </div>
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(255px,1fr));gap:10px;margin-bottom:12px;">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(275px,1fr));gap:11px;margin-bottom:12px;">
             ${f.bankAccountsSummary.map(a => {
               const cur = String(a.currency || 'EGP').toUpperCase();
               const cSym = cur === 'USD' ? '$' : cur === 'EUR' ? '€' : 'ج.م';
-              const accentCol = cur === 'USD' ? '#1d4ed8' : cur === 'EUR' ? '#7c3aed' : '#0f766e';
+              const curPillBg = cur === 'USD' ? '#1d4ed8' : cur === 'EUR' ? '#7c3aed' : '#0f766e';
+              const curPillLbl = cur === 'USD' ? '💵 USD' : cur === 'EUR' ? '💶 EUR' : '🇪🇬 EGP';
+              const br = getCompanyBankBrandTheme(a.bankName);
+              const isSelectedCard = _followUpBankAccountFilter === a.id;
               return `
-              <div onclick="_followUpBankAccountFilter='${_followUpBankAccountFilter === a.id ? 'all' : a.id}';openAccountsManagerBreakEvenWindowModal('followup_ledgers')" style="cursor:pointer;background:var(--bg-card);padding:10px 12px;border-radius:10px;border:${_followUpBankAccountFilter === a.id ? `2.5px solid ${accentCol}` : '1.5px solid var(--border-color)'};border-right:5px solid ${accentCol};">
-                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;">
-                  <div>
-                    <div style="font-weight:900;color:${accentCol};font-size:0.92rem;">🏦 ${a.bankName} <span class="badge" style="background:${accentCol};color:#fff;font-size:0.68rem;padding:1px 6px;">${cur}</span></div>
-                    <div style="font-size:0.82rem;font-weight:900;color:#1e3a8a;margin:2px 0;">🔢 حساب: ${a.accountNumber}</div>
+              <div onclick="_followUpBankAccountFilter='${isSelectedCard ? 'all' : a.id}';openAccountsManagerBreakEvenWindowModal('followup_ledgers')" style="cursor:pointer;background:${br.bgGrad};padding:11px 13px;border-radius:12px;border:${isSelectedCard ? `3px solid ${br.primary}` : `1.5px solid ${br.primary}55`};border-right:6px solid ${br.primary};box-shadow:${isSelectedCard ? `0 4px 14px ${br.primary}33` : '0 2px 6px rgba(15,23,42,0.06)'};transition:transform 0.15s;">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+                  <div style="display:flex;align-items:center;gap:9px;min-width:0;flex:1;">
+                    ${br.logoHtml(42)}
+                    <div style="min-width:0;">
+                      <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                        <span style="font-weight:900;color:${br.primary};font-size:0.95rem;line-height:1.2;">${a.bankName}</span>
+                        <span class="badge" style="background:${curPillBg};color:#fff;font-size:0.68rem;padding:2px 6px;font-weight:900;">${curPillLbl}</span>
+                      </div>
+                      <div style="font-size:0.79rem;font-weight:900;color:#1e293b;margin-top:3px;direction:ltr;text-align:right;">🔢 ${a.accountNumber}</div>
+                      ${a.branch ? `<div style="font-size:0.7rem;color:var(--text-muted);font-weight:700;">📍 ${a.branch}</div>` : ''}
+                    </div>
                   </div>
                   ${isPartnerExec ? `
-                    <button type="button" class="btn btn-sm btn-success" style="padding:3px 8px;font-size:0.74rem;font-weight:900;white-space:nowrap;" onclick="event.stopPropagation();openPartnerSetBankActualBalanceModal('${a.id}', false)" title="إدخال الرصيد الفعلي الحالي في هذا البنك">
-                      👑💰 ضبط الرصيد
+                    <button type="button" class="btn btn-sm" style="background:${br.primary};border-color:${br.primary};color:#fff;padding:3px 8px;font-size:0.72rem;font-weight:900;white-space:nowrap;" onclick="event.stopPropagation();openPartnerSetBankActualBalanceModal('${a.id}', false)" title="إدخال الرصيد الفعلي الحالي في هذا البنك">
+                      👑💰 ضبط
                     </button>
                   ` : ''}
                 </div>
-                <div style="font-size:0.78rem;display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
-                  <span style="color:#15803d;">إيداع: +${fmtNum(a.totalDeposits, 2)} ${cSym}</span>
-                  <span style="color:#b91c1c;">شيكات/سحب: −${fmtNum(a.totalWithdrawals, 2)} ${cSym}</span>
+                <div style="font-size:0.76rem;display:flex;gap:10px;flex-wrap:wrap;margin-top:7px;padding-top:6px;border-top:1px dashed ${br.primary}44;">
+                  <span style="color:#15803d;font-weight:800;">إيداع: +${fmtNum(a.totalDeposits, 2)} ${cSym}</span>
+                  <span style="color:#b91c1c;font-weight:800;">سحب/شيكات: −${fmtNum(a.totalWithdrawals, 2)} ${cSym}</span>
                 </div>
-                <div style="font-weight:900;font-size:1.02rem;color:${a.currentBalance < 0 ? '#b91c1c' : accentCol};margin-top:4px;">
-                  الرصيد الفعلي: ${fmtNum(a.currentBalance, 2)} ${cSym}
+                <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:5px;">
+                  <small style="color:${br.primary};font-weight:800;font-size:0.76rem;">الرصيد الفعلي:</small>
+                  <div style="font-weight:900;font-size:1.12rem;color:${a.currentBalance < 0 ? '#b91c1c' : br.primary};">
+                    ${fmtNum(a.currentBalance, 2)} ${cSym}
+                  </div>
                 </div>
               </div>
             `; }).join('')}
@@ -5501,11 +5637,12 @@ function renderFollowUpLedgersTabHtml() {
                 const rCur = String(r.currency || 'EGP').toUpperCase();
                 const rSym = rCur === 'USD' ? '$' : rCur === 'EUR' ? '€' : 'ج.م';
                 const fmtRowAmt = (v) => rCur === 'EGP' ? fmtMoney(v) : `${fmtNum(v, 2)} ${rSym}`;
+                const rBr = getCompanyBankBrandTheme(r.bankName);
                 return `
                 <tr>
                   <td style="white-space:nowrap;"><strong>${r.date}</strong></td>
                   <td><span class="badge badge-info">${r.source}</span>${r.recipient ? `<br/><small>👤 ${r.recipient}</small>` : ''}</td>
-                  <td><strong>🏦 ${r.bankName}</strong>${r.bankAccountNumber ? `<br/><small style="color:#1e3a8a;">🔢 ${r.bankAccountNumber} (${rCur})</small>` : ''}</td>
+                  <td><div style="display:flex;align-items:center;gap:6px;justify-content:center;">${rBr.logoHtml(24)}<div style="text-align:right;"><strong style="color:${rBr.primary};">${r.bankName}</strong>${r.bankAccountNumber ? `<br/><small style="color:#1e3a8a;">🔢 ${r.bankAccountNumber} (${rCur})</small>` : ''}</div></div></td>
                   <td>${r.checkNumber ? `<span class="badge badge-warning" style="font-size:0.78rem;">📝 ${r.checkNumber}</span>` : '—'}</td>
                   <td>${r.description}</td>
                   <td style="color:#16a34a;font-weight:900;white-space:nowrap;">${r.depositAmt > 0 ? fmtRowAmt(r.depositAmt) : '—'}</td>
