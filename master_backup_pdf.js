@@ -126,9 +126,16 @@ function openMasterBackupArchiveModal() {
         </div>
 
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;border-top:1.5px solid var(--border-color);padding-top:12px;">
-          <button type="button" class="btn btn-outline" style="border-color:#7c3aed;color:#5b21b6;font-weight:900;" onclick="downloadMasterBackupJsonSafe()" title="ملف بيانات كامل يتيح استرجاع النظام بالكامل أوتوماتيكياً لو حصل طارئ في السحابة">
-            💾 تحميل نسخة استرجاع كاملة (JSON)
-          </button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-outline" style="border-color:#7c3aed;color:#5b21b6;font-weight:900;" onclick="downloadMasterBackupJsonSafe()" title="ملف بيانات كامل يتيح استرجاع النظام بالكامل أوتوماتيكياً لو حصل طارئ في السحابة">
+              💾 تحميل نسخة استرجاع (JSON)
+            </button>
+            ${typeof exportInteractiveFactoryExcelWorkbook === 'function' ? `
+              <button type="button" class="btn btn-outline" style="border-color:#15803d;color:#166534;background:rgba(21,128,61,0.08);font-weight:900;" onclick="exportInteractiveFactoryExcelWorkbook()" title="توليد ملف إكسيل تفاعلي شامل 16 شيت بالمعادلات الحية والقوائم المنسدلة">
+                📊 تصدير إكسيل تفاعلي شامل (.xlsx)
+              </button>
+            ` : ''}
+          </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button type="button" id="mb-btn-preview" class="btn btn-outline" style="font-weight:900;border-color:#0284c7;color:#0369a1;" onclick="previewMasterBackupFullReport()">
               👁️ معاينة / طباعة على الشاشة

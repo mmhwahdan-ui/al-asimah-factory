@@ -6376,13 +6376,15 @@ function openExecutiveToolsWindowModal() {
             </div>
           </button>
 
-          <a href="./Al_Asimah_Factory_Full_System.xlsx" download="Al_Asimah_Factory_Full_System.xlsx" class="hub-option-card" style="text-decoration:none;" onclick="closeModal();">
-            <div class="hub-option-icon" style="background:linear-gradient(135deg,#15803d,#166534);">📊</div>
-            <div class="hub-option-info">
-              <div class="hub-option-title">تحميل شيت الإكسيل الموحد (.xlsx)</div>
-              <div class="hub-option-sub">شيت الإكسيل الكامل للمصنع شامل جميع الجداول والحسابات والدوال الحية</div>
-            </div>
-          </a>
+          ${(typeof canUserExportInteractiveExcel === 'function' ? canUserExportInteractiveExcel(currentUser) : Boolean(currentUser && !['admin_manager', 'warehouse_keeper', 'operations_manager'].includes(currentUser.roleKey))) ? `
+            <button type="button" class="hub-option-card" style="border:2px solid #15803d;background:rgba(21,128,61,0.07);" onclick="closeModal(); exportInteractiveFactoryExcelWorkbook();">
+              <div class="hub-option-icon" style="background:linear-gradient(135deg,#15803d,#166534);">📊</div>
+              <div class="hub-option-info">
+                <div class="hub-option-title" style="color:#166534;">تصدير شيت الإكسيل التفاعلي الشامل (.xlsx)</div>
+                <div class="hub-option-sub">توليد حي لحظي من بيانات اليوم (16 شيت كامل + معادلات حية + قوائم منسدلة + محاكي أسعار وصرف)</div>
+              </div>
+            </button>
+          ` : ''}
 
           <button type="button" class="hub-option-card" onclick="closeModal(); openFactoryStampModal();">
             <div class="hub-option-icon" style="background:linear-gradient(135deg,#7c3aed,#6d28d9);">💮</div>
@@ -6559,13 +6561,13 @@ function openSystemSettingsWindowModal() {
           </button>
 
           ${canDownloadExcel ? `
-            <a href="./Al_Asimah_Factory_Full_System.xlsx" download="Al_Asimah_Factory_Full_System.xlsx" class="hub-option-card" style="text-decoration:none;" onclick="closeModal();">
+            <button type="button" class="hub-option-card" style="border:2px solid #15803d;background:rgba(21,128,61,0.07);" onclick="closeModal(); exportInteractiveFactoryExcelWorkbook();">
               <div class="hub-option-icon" style="background:linear-gradient(135deg,#15803d,#166534);">📊</div>
               <div class="hub-option-info">
-                <div class="hub-option-title">تحميل شيت الإكسيل الكامل (.xlsx)</div>
-                <div class="hub-option-sub">تحميل نسخة شيت الإكسيل الشامل للمصنع</div>
+                <div class="hub-option-title" style="color:#166534;">تصدير شيت الإكسيل التفاعلي الشامل (.xlsx)</div>
+                <div class="hub-option-sub">توليد حي لحظي من بيانات اليوم (16 شيت كامل + معادلات حية + قوائم منسدلة + محاكي أسعار وصرف)</div>
               </div>
-            </a>
+            </button>
           ` : ''}
         </div>
       </div>
