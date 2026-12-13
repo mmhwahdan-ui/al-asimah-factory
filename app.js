@@ -11213,7 +11213,16 @@ function handleOrderModalClientSearch(val) {
 
   const chosen = exactMatch || matchedClients[0] || null;
   if (chosen) {
+    const prevVal = sel.value;
     sel.value = chosen.id;
+    // v239 CRITICAL FIX: Setting sel.value programmatically does NOT trigger onchange!
+    // Always invoke onDraftOrderClientSelectionChange so the chosen client's REAL opening balance,
+    // previous veneer debt, and price memory load immediately (prevents leaking CL-101 debt into another client!).
+    if (prevVal !== chosen.id || document.getElementById('ord-client-open-debit')?.dataset?.boundClientId !== chosen.id) {
+      if (typeof onDraftOrderClientSelectionChange === 'function') {
+        onDraftOrderClientSelectionChange(chosen.id);
+      }
+    }
     if (statusEl) {
       statusEl.innerHTML = `<span class="badge badge-success">✅ تم اختيار العميل: [${chosen.code || 'CL'}] ${chosen.name} (${matchedClients.length} مطابق)</span>`;
     }
@@ -13849,11 +13858,11 @@ function openNewClientOrderPrepModal(preselectedClientId = '', isOldOrderMode = 
               <div class="form-grid" style="grid-template-columns:repeat(auto-fit, minmax(195px, 1fr));gap:10px;margin-bottom:10px;background:var(--bg-surface);padding:10px 12px;border-radius:10px;border:1px solid var(--border-color);">
                 <div class="form-group" style="margin:0;">
                   <label style="color:var(--danger);font-weight:800;font-size:0.78rem;">📒 الرصيد الافتتاحي (مدين عليه - ج.م)</label>
-                  <input id="ord-client-open-debit" type="number" step="0.5" min="0" class="form-control" value="${defOpenDebit}" oninput="onDraftOpeningBalanceEdit()" style="font-weight:900;border-color:var(--danger);" title="يمكنك تعديل الرصيد الافتتاحي للعميل هنا وسيتم ربط حسابات الطلبيات به تلقائياً" />
+                  <input id="ord-client-open-debit" type="number" step="0.5" min="0" class="form-control" value="${defOpenDebit}" data-bound-client-id="${defaultClient?.id || ''}" data-user-edited="0" oninput="onDraftOpeningBalanceEdit()" style="font-weight:900;border-color:var(--danger);" title="يمكنك تعديل الرصيد الافتتاحي للعميل هنا وسيتم ربط حسابات الطلبيات به تلقائياً" />
                 </div>
                 <div class="form-group" style="margin:0;">
                   <label style="color:var(--success);font-weight:800;font-size:0.78rem;">📒 الرصيد الافتتاحي (دائن له - ج.م)</label>
-                  <input id="ord-client-open-credit" type="number" step="0.5" min="0" class="form-control" value="${defOpenCredit}" oninput="onDraftOpeningBalanceEdit()" style="font-weight:900;border-color:var(--success);" />
+                  <input id="ord-client-open-credit" type="number" step="0.5" min="0" class="form-control" value="${defOpenCredit}" data-bound-client-id="${defaultClient?.id || ''}" data-user-edited="0" oninput="onDraftOpeningBalanceEdit()" style="font-weight:900;border-color:var(--success);" />
                 </div>
                 <div class="form-group" style="margin:0;">
                   <label style="color:var(--primary);font-weight:800;font-size:0.78rem;">🔗 الرصيد التراكمي لحساب القشرة قبل هذه الطلبية</label>
@@ -13923,7 +13932,7 @@ function openNewClientOrderPrepModal(preselectedClientId = '', isOldOrderMode = 
 
             <div class="form-group">
               <label style="color:var(--danger);font-weight:800;">📒 الرصيد السابق لحساب القشرة للعميل (مديونية عليه [+] أو له مبلغ مسدد [-])</label>
-              <input id="ord-old-veneer-debt" type="number" step="0.5" class="form-control" value="${defaultVeneerDebt}" oninput="recalcDraftOrderTotals('veneer')" style="font-weight:800;border-color:var(--danger);" title="موجب = مديونية قشرة سابقة على العميل | سالب = رصيد سابق لصالح العميل يُخصم من الطلبية" />
+              <input id="ord-old-veneer-debt" type="number" step="0.5" class="form-control" value="${defaultVeneerDebt}" data-bound-client-id="${defaultClient?.id || ''}" oninput="recalcDraftOrderTotals('veneer')" style="font-weight:800;border-color:var(--danger);" title="موجب = مديونية قشرة سابقة على العميل | سالب = رصيد سابق لصالح العميل يُخصم من الطلبية" />
               <input id="ord-old-pallets-cnt" type="hidden" value="0" />
               <input id="ord-pallet-unit-price" type="hidden" value="500" />
               <input id="ord-ret-pallets-cnt" type="hidden" value="0" />
@@ -14021,8 +14030,18 @@ function onDraftOpeningBalanceEdit() {
   const clientId = document.getElementById('ord-client')?.value || '';
   const clientObj = (state.partners || []).find(c => c.id === clientId);
   if (!clientObj) return;
-  const openDebit = Math.max(0, Number(document.getElementById('ord-client-open-debit')?.value || 0));
-  const openCredit = Math.max(0, Number(document.getElementById('ord-client-open-credit')?.value || 0));
+  const openDebitEl = document.getElementById('ord-client-open-debit');
+  const openCreditEl = document.getElementById('ord-client-open-credit');
+  if (openDebitEl) {
+    openDebitEl.dataset.userEdited = '1';
+    openDebitEl.dataset.boundClientId = clientId;
+  }
+  if (openCreditEl) {
+    openCreditEl.dataset.userEdited = '1';
+    openCreditEl.dataset.boundClientId = clientId;
+  }
+  const openDebit = Math.max(0, Number(openDebitEl?.value || 0));
+  const openCredit = Math.max(0, Number(openCreditEl?.value || 0));
   const tempClient = { ...clientObj, openingDebit: openDebit, openingCredit: openCredit, balance: +(openDebit - openCredit).toFixed(2) };
   const livePrevBal = computeClientLivePreviousBalance(tempClient);
   const chainPreviewEl = document.getElementById('ord-chain-prev-balance-preview');
@@ -14031,7 +14050,10 @@ function onDraftOpeningBalanceEdit() {
   }
   const vDebtEl = document.getElementById('ord-old-veneer-debt');
   const lblDebtEl = document.getElementById('ord-old-debt-label');
-  if (vDebtEl) vDebtEl.value = livePrevBal;
+  if (vDebtEl) {
+    vDebtEl.value = livePrevBal;
+    vDebtEl.dataset.boundClientId = clientId;
+  }
   if (lblDebtEl) delete lblDebtEl.dataset.manual;
   recalcDraftOrderTotals('veneer');
 }
@@ -14048,8 +14070,16 @@ function onDraftOrderClientSelectionChange(clientId) {
     const openPDelEl = document.getElementById('ord-client-open-pdel');
     const openPRecEl = document.getElementById('ord-client-open-prec');
     const chainPreviewEl = document.getElementById('ord-chain-prev-balance-preview');
-    if (openDebitEl) openDebitEl.value = openDebit;
-    if (openCreditEl) openCreditEl.value = openCredit;
+    if (openDebitEl) {
+      openDebitEl.value = openDebit;
+      openDebitEl.dataset.boundClientId = clientId;
+      openDebitEl.dataset.userEdited = '0';
+    }
+    if (openCreditEl) {
+      openCreditEl.value = openCredit;
+      openCreditEl.dataset.boundClientId = clientId;
+      openCreditEl.dataset.userEdited = '0';
+    }
     if (openPDelEl) openPDelEl.value = Number(clientObj.openingPalletsDelivered || 0);
     if (openPRecEl) openPRecEl.value = Number(clientObj.openingPalletsReceived || 0);
     if (chainPreviewEl) {
@@ -14062,7 +14092,10 @@ function onDraftOrderClientSelectionChange(clientId) {
     const retCntEl = document.getElementById('ord-ret-pallets-cnt');
     const lblDebtEl = document.getElementById('ord-old-debt-label');
     const lblRetEl = document.getElementById('ord-ret-pallets-label');
-    if (vDebtEl) vDebtEl.value = livePrevBal;
+    if (vDebtEl) {
+      vDebtEl.value = livePrevBal;
+      vDebtEl.dataset.boundClientId = clientId;
+    }
     if (pCntEl) pCntEl.value = 0;
     if (pPriceEl && Number(m.palletUnitPrice) > 0) pPriceEl.value = Number(m.palletUnitPrice);
     if (retCntEl) retCntEl.value = 0;
@@ -14600,12 +14633,27 @@ function submitNewClientOrderPrep(e, andPrintPdf = false, explicitExitMode = '')
   const createdByExec = isFullAdmin(currentUser);
   const now = getMonotonicIso();
 
-  // If CEO / Projects Manager edited the client's Opening Balance inside the modal, save it first so calculations link to it
+  // v239 3-LAYER PROTECTION: Never overwrite a client's opening balance unless the Partner EXPLICITLY edited
+  // the opening-balance input for THIS exact clientId! Also force-resync if UI fields were bound to a different client.
   const selectedClientId = document.getElementById('ord-client')?.value || '';
   const existingClientObj = (state.partners || []).find(c => c.id === selectedClientId);
-  if (createdByExec && existingClientObj && document.getElementById('ord-client-open-debit')) {
-    const newOpenDebit = Math.max(0, Number(document.getElementById('ord-client-open-debit')?.value || 0));
-    const newOpenCredit = Math.max(0, Number(document.getElementById('ord-client-open-credit')?.value || 0));
+  const openDebitEl = document.getElementById('ord-client-open-debit');
+  const openCreditEl = document.getElementById('ord-client-open-credit');
+  const vDebtBoundEl = document.getElementById('ord-old-veneer-debt');
+  if (existingClientObj && (
+    (openDebitEl && openDebitEl.dataset.boundClientId && openDebitEl.dataset.boundClientId !== selectedClientId) ||
+    (vDebtBoundEl && vDebtBoundEl.dataset.boundClientId && vDebtBoundEl.dataset.boundClientId !== selectedClientId)
+  )) {
+    onDraftOrderClientSelectionChange(selectedClientId);
+  }
+  const userExplicitlyEditedOpening = Boolean(
+    openDebitEl &&
+    openDebitEl.dataset.boundClientId === selectedClientId &&
+    (openDebitEl.dataset.userEdited === '1' || openCreditEl?.dataset.userEdited === '1')
+  );
+  if (createdByExec && existingClientObj && userExplicitlyEditedOpening) {
+    const newOpenDebit = Math.max(0, Number(openDebitEl?.value || 0));
+    const newOpenCredit = Math.max(0, Number(openCreditEl?.value || 0));
     existingClientObj.openingDebit = newOpenDebit;
     existingClientObj.openingCredit = newOpenCredit;
     if (document.getElementById('ord-client-open-pdel')) {
