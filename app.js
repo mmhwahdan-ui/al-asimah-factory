@@ -2097,6 +2097,14 @@ function normalizeState(s) {
       }
     }
   }
+  // v231 Guard: Keep premature duplicate treasury entry attx-mxli3naf-vrc1 (ORD-2026-131 Mostafa Khalaf 50k cash with driver CHND-2026-001) permanently purged
+  if (Array.isArray(s.accountsTreasuryTransactions)) {
+    const beforeLen = s.accountsTreasuryTransactions.length;
+    s.accountsTreasuryTransactions = s.accountsTreasuryTransactions.filter(t => t && t.id !== 'attx-mxli3naf-vrc1');
+    if (s.accountsTreasuryTransactions.length !== beforeLen) {
+      s.deletedIds = Array.from(new Set([...(Array.isArray(s.deletedIds) ? s.deletedIds : []), 'attx-mxli3naf-vrc1']));
+    }
+  }
   if (s.users.length === 0) s.users = def.users;
   s.restoredIds = (s.restoredIds && typeof s.restoredIds === 'object') ? s.restoredIds : {};
   s.forceSnapshotAt = Number(s.forceSnapshotAt || 0);
@@ -16252,7 +16260,8 @@ function openAccountantReleaseModal(orderId) {
             <div class="form-group">
               <label>طريقة الدفع / حساب الاستلام</label>
               <select id="rel-method" class="form-control" onchange="const b=document.getElementById('rel-bank-account-box');if(b)b.style.display=(this.value==='تحويل بنكي')?'block':'none';">
-                <option value="نقدي بالخزينة">💵 نقدي بالخزينة (يدخل عهدة خزينة مدير الحسابات تلقائياً)</option>
+                <option value="نقدي بالخزينة">💵 نقدي بالخزينة (استُلم فعلياً في خزينة مدير الحسابات الآن)</option>
+                <option value="نقدي مع سائق العميل — حافظة تسليم المدير الإداري للخزينة">💼🚚 نقدي مع سائق العميل (يستلمه المدير الإداري عند التحميل — حافظة تسليم للخزينة)</option>
                 <option value="تحويل بنكي">🏦 تحويل بنكي</option>
                 <option value="تحويل لم. عبدالمنعم">👤 تحويل / تسليم لم. عبدالمنعم (يدخل عهدة م. عبدالمنعم)</option>
                 <option value="تحويل لم. محمد وهدان">👤 تحويل / تسليم لم. محمد وهدان (يدخل عهدة م. وهدان)</option>
@@ -16330,19 +16339,25 @@ function submitAccountantRelease(e, orderId) {
   const paymentMethod = document.getElementById('rel-method')?.value || 'نقدي بالخزينة';
   const relNotes = (document.getElementById('rel-notes')?.value || '').trim();
   const netTotal = Number(ord.netTotalAmount || 0);
-  const remainingDebt = +(netTotal - paidAmount).toFixed(2);
+  const isCarDriverCashHandover = paymentMethod.includes('حافظة تسليم') || paymentMethod.includes('مع سائق');
+  const effectiveRelPaidAmount = isCarDriverCashHandover ? 0 : paidAmount;
+  const remainingDebt = +(netTotal - effectiveRelPaidAmount).toFixed(2);
   const now = new Date().toISOString();
 
   ord.stage = 'ready_for_car_dispatch';
   ord.accountantReleaseBy = currentUser.name;
   ord.accountantReleaseAt = now;
+  ord.awaitingAdminCashHandover = Boolean(isCarDriverCashHandover && paidAmount > 0);
+  ord.expectedCarCashHandoverAmount = isCarDriverCashHandover ? paidAmount : 0;
   ord.financialSettlement = {
     date: relDate,
     netTotal,
-    paidAmount,
+    paidAmount: effectiveRelPaidAmount,
     remainingDebt,
     paymentMethod,
-    notes: relNotes,
+    notes: isCarDriverCashHandover && paidAmount > 0
+      ? `${relNotes ? relNotes + ' — ' : ''}بانتظار استلام المدير الإداري لمبلغ ${fmtMoney(paidAmount)} من سائق العميل في حافظة التسليم`
+      : relNotes,
     approvedBy: currentUser.name
   };
   ord.updatedAt = now;
@@ -16352,7 +16367,7 @@ function submitAccountantRelease(e, orderId) {
   const relBankAccId = (paymentMethod === 'تحويل بنكي') ? (document.getElementById('rel-bank-account-id')?.value || '').trim() : '';
   const relBankAccObj = (relBankAccId && typeof getCompanyBankAccountById === 'function') ? getCompanyBankAccountById(relBankAccId) : null;
   const relTransferRef = (paymentMethod === 'تحويل بنكي') ? (document.getElementById('rel-transfer-ref')?.value || '').trim() : '';
-  if (paidAmount > 0 && paymentMethod === 'تحويل بنكي' && typeof getCompanyBankAccountsList === 'function' && getCompanyBankAccountsList().length > 0 && !relBankAccObj) {
+  if (effectiveRelPaidAmount > 0 && paymentMethod === 'تحويل بنكي' && typeof getCompanyBankAccountsList === 'function' && getCompanyBankAccountsList().length > 0 && !relBankAccObj) {
     alert('⚠️ يرجى اختيار حساب البنك الذي تم التحويل إليه من القائمة أولاً.');
     return;
   }
@@ -16373,7 +16388,7 @@ function submitAccountantRelease(e, orderId) {
     partnerName: ord.clientName,
     description: buildCompactOrderInvoiceDescription(ord),
     totalAmount: netTotal,
-    paidAmount,
+    paidAmount: effectiveRelPaidAmount,
     remainingAmount: Math.max(0, remainingDebt),
     paymentMethod: finalRelMethod,
     bankAccountId: relBankAccObj ? relBankAccObj.id : '',
@@ -16386,14 +16401,14 @@ function submitAccountantRelease(e, orderId) {
   };
   state.financialTransactions.unshift(newRelFinTx);
 
-  if (paidAmount > 0) {
+  if (effectiveRelPaidAmount > 0) {
     const isPartnerOrAdminRel = paymentMethod.includes('عبدالمنعم') || paymentMethod.includes('عبد المنعم') || paymentMethod.includes('وهدان') || paymentMethod.includes('إسلام') || paymentMethod.includes('اسلام');
     if (paymentMethod.includes('بنك')) {
-      state.treasuryBalances.bankAccount = Number(state.treasuryBalances.bankAccount || 0) + paidAmount;
+      state.treasuryBalances.bankAccount = Number(state.treasuryBalances.bankAccount || 0) + effectiveRelPaidAmount;
     } else if (paymentMethod.includes('شيك')) {
-      state.treasuryBalances.checksUnderCollection = Number(state.treasuryBalances.checksUnderCollection || 0) + paidAmount;
+      state.treasuryBalances.checksUnderCollection = Number(state.treasuryBalances.checksUnderCollection || 0) + effectiveRelPaidAmount;
     } else if (!paymentMethod.includes('آجل') && !isPartnerOrAdminRel) {
-      state.treasuryBalances.cashVault = Number(state.treasuryBalances.cashVault || 0) + paidAmount;
+      state.treasuryBalances.cashVault = Number(state.treasuryBalances.cashVault || 0) + effectiveRelPaidAmount;
     }
     // v185: Auto-sync cash receipts into Accounts Manager Treasury Settlement (and partner/admin transfers into their respective custody!)
     if (typeof autoSyncClientPaymentToTreasuryAndPartnerCustody === 'function') {
@@ -16656,11 +16671,12 @@ function openVehicleDispatchVoucherModal(orderId) {
             <div style="grid-column: 1 / -1;background:linear-gradient(135deg,rgba(2,132,199,0.08),rgba(217,119,6,0.08));border:2px dashed #0284c7;border-radius:10px;padding:10px 12px;margin-top:4px;">
               <div style="font-weight:900;color:#0369a1;font-size:0.86rem;margin-bottom:6px;">
                 💼💵 هل أحضر سائق العميل مبلغ تحصيل نقدي مع السيارة؟ (اختياري — يُخصم فوراً من مديونية العميل ويدخل حافظة التسليم للخزينة)
+                ${ord.awaitingAdminCashHandover && Number(ord.expectedCarCashHandoverAmount || 0) > 0 ? `<div style="margin-top:4px;color:#b45309;font-size:0.8rem;">🔔 المحاسب أشار إلى أن السائق سيُسلّم مبلغ: <strong>${fmtMoney(ord.expectedCarCashHandoverAmount)}</strong> — راجع المبلغ وعدّله حسب ما استلمته فعلياً.</div>` : ''}
               </div>
               <div style="display:grid;grid-template-columns:1fr 1.6fr;gap:10px;">
                 <div class="form-group" style="margin:0;">
                   <label style="font-weight:800;font-size:0.78rem;color:#0369a1;">💵 المبلغ النقدي المستلم من السائق (ج.م)</label>
-                  <input id="car-cash-handover-amount" type="number" step="0.01" min="0" class="form-control" placeholder="0 (اتركه فارغاً لو لم يحضر نقدية)" style="font-weight:900;border-color:#0284c7;" />
+                  <input id="car-cash-handover-amount" type="number" step="0.01" min="0" class="form-control" value="${ord.awaitingAdminCashHandover && Number(ord.expectedCarCashHandoverAmount || 0) > 0 ? Number(ord.expectedCarCashHandoverAmount) : ''}" placeholder="0 (اتركه فارغاً لو لم يحضر نقدية)" style="font-weight:900;border-color:#0284c7;" />
                 </div>
                 <div class="form-group" style="margin:0;">
                   <label style="font-weight:800;font-size:0.78rem;">📝 ملاحظات التحصيل النقدي (اختياري)</label>

@@ -1338,7 +1338,11 @@ function autoSyncClientPaymentToTreasuryAndPartnerCustody(finTx, clientObj, orde
   // v201: Pallet Deposits (تأمين الطبالي / البالتات) belong EXCLUSIVELY to the independent Pallet Deposit Custody Vault (طرف المدير الإداري)
   // and must NEVER mix with Accounts Manager Cash Treasury or Admin Manager Expense/Scrap Custody!
   const isPalletDepositTx = finTx.accountType === 'pallet_deposit' || txTypeStr === 'pallet_deposit_payment' || txTypeStr === 'pallet_deposit_refund';
-  if (isScrapOrWasteSale || isSupplierTx || isPalletDepositTx) return;
+  const methodPre = String(finTx.paymentMethod || '').trim();
+  // v231: Client cash handovers received from truck driver belong EXCLUSIVELY to the 3-step Cash Handover Custody
+  // and only enter Accounts Manager Treasury when physically confirmed in Step 3!
+  const isCashHandoverTx = Boolean(finTx.linkedCashHandoverId) || methodPre.includes('حافظة تسليم') || methodPre.includes('مع سائق');
+  if (isScrapOrWasteSale || isSupplierTx || isPalletDepositTx || isCashHandoverTx) return;
 
   const method = String(finTx.paymentMethod || '').trim();
   const dateStr = String(finTx.date || todayStr()).slice(0, 10);

@@ -123,6 +123,48 @@ function createClientCashHandoverRecord({
   const finTxId = typeof uid === 'function' ? uid('fin') : `fin-chnd-${Date.now()}`;
   const actorName = currentUser?.name || 'المدير الإداري';
 
+  // v231 ANTI-DUPLICATION GUARD:
+  // If Accountant mistakenly entered this exact same amount as "نقدي بالخزينة" during order release before the truck arrived,
+  // automatically neutralize the premature unsettled treasury inflow & invoice paidAmount so cash enters Treasury ONLY on Step 3!
+  state.financialTransactions = Array.isArray(state.financialTransactions) ? state.financialTransactions : [];
+  state.accountsTreasuryTransactions = Array.isArray(state.accountsTreasuryTransactions) ? state.accountsTreasuryTransactions : [];
+  const prematureInv = state.financialTransactions.find(tx =>
+    tx && tx.type === 'sales_invoice' &&
+    Number(tx.paidAmount || 0) > 0 &&
+    Math.abs(Number(tx.paidAmount || 0) - cleanAmt) < 0.01 &&
+    (tx.partnerId === clientObj.id || (!tx.partnerId && tx.partnerName === clientObj.name)) &&
+    ((orderId && tx.orderId === orderId) || tx.date === hDate)
+  );
+  if (prematureInv) {
+    prematureInv.paidAmount = 0;
+    prematureInv.remainingAmount = Number(prematureInv.totalAmount || 0);
+    prematureInv.updatedAt = now;
+  }
+  const prematureTreasuryTxs = state.accountsTreasuryTransactions.filter(tx =>
+    tx && !tx.isSettled && tx.direction === 'in' &&
+    Math.abs(Number(tx.amount || 0) - cleanAmt) < 0.01 &&
+    Boolean(tx.isAutoLinkedClientPayment || tx.linkedFinancialTxId || tx.linkedOrderId) &&
+    (
+      (prematureInv && tx.linkedFinancialTxId === prematureInv.id) ||
+      (orderId && tx.linkedOrderId === orderId) ||
+      (tx.linkedClientId === clientObj.id && tx.date === hDate)
+    )
+  );
+  if (prematureTreasuryTxs.length > 0) {
+    const premIds = new Set(prematureTreasuryTxs.map(t => t.id));
+    premIds.forEach(id => { if (typeof markRecordIdDeleted === 'function') markRecordIdDeleted(id); });
+    state.accountsTreasuryTransactions = state.accountsTreasuryTransactions.filter(t => t && !premIds.has(t.id));
+  }
+  if (orderId) {
+    const linkedOrd = (state.productionOrders || []).find(o => o && o.id === orderId);
+    if (linkedOrd) {
+      linkedOrd.awaitingAdminCashHandover = false;
+      if (linkedOrd.financialSettlement) {
+        linkedOrd.financialSettlement.paymentMethod = `نقدي عبر المدير الإداري — حافظة ${voucherNo}`;
+      }
+    }
+  }
+
   // 1) IMMEDIATELY deduct client debt in financialTransactions!
   //    (DOES NOT enter Accounts Manager Treasury yet — waits for Step 3 physical confirmation!)
   state.financialTransactions = Array.isArray(state.financialTransactions) ? state.financialTransactions : [];
