@@ -41986,12 +41986,18 @@ function recalcBatchWorkerRowLive(workerId) {
   }
 }
 
-function submitBatchDailyPaperTimesheetForm(e) {
+async function submitBatchDailyPaperTimesheetForm(e) {
   if (e) e.preventDefault();
   if (!canEditWorkerTimesheetAndOvertime(currentUser)) {
     alert('⛔ عفواً، تسجيل التايم شيت والإضافي مسموح للمدير الإداري والمحاسب ومدير الحسابات والشركاء فقط.');
     return;
   }
+  if (window._isSavingTimesheetBatch) return;
+  window._isSavingTimesheetBatch = true;
+  const submitBtns = Array.from(document.querySelectorAll('form[onsubmit*="submitBatchDailyPaperTimesheetForm"] button[type="submit"]'));
+  const origBtnLabels = submitBtns.map(b => b.innerHTML);
+  submitBtns.forEach(b => { b.disabled = true; b.innerHTML = '☁️⏳ جاري الحفظ والرفع للسحابة...'; });
+  try {
 
   const dateStr = document.getElementById('ts-paper-day-date')?.value || _timesheetSelectedDayDate || todayStr();
   const paidFromCustody = Boolean(document.getElementById('ts-batch-paid-from-custody')?.checked);
@@ -42106,9 +42112,18 @@ function submitBatchDailyPaperTimesheetForm(e) {
   }
 
   _timesheetSelectedDayDate = dateStr;
-  saveState(`👷⏱️ حفظ واعتماد كشف التايم شيت الورقي اليومي الكامل ليوم (${getArabicDayNameFromDate(dateStr)} ${dateStr}) لعدد (${savedCount} عامل) — إجمالي إضافي اليوم: ${fmtMoney(totalDayOvertimeAmt)}`);
-  alert(`✅ تم حفظ واعتماد كشف التايم شيت اليومي ليوم (${getArabicDayNameFromDate(dateStr)} ${dateStr}) بنجاح لعدد (${savedCount} عامل)!`);
+  // v233 CRITICAL FIX: ALWAYS await saveState() so the timesheet is GUARANTEED uploaded to Firebase Cloud BEFORE showing alert or letting user print!
+  const saveRes = await saveState(`👷⏱️ حفظ واعتماد كشف التايم شيت الورقي اليومي الكامل ليوم (${getArabicDayNameFromDate(dateStr)} ${dateStr}) لعدد (${savedCount} عامل) — إجمالي إضافي اليوم: ${fmtMoney(totalDayOvertimeAmt)}`);
+  if (saveRes && saveRes.synced) {
+    alert(`☁️✅ تم حفظ واعتماد كشف التايم شيت ليوم (${getArabicDayNameFromDate(dateStr)} ${dateStr}) ورفعه للسحابة بنجاح لعدد (${savedCount} عامل)!\n\nيمكنك الآن الطباعة بأمان.`);
+  } else {
+    alert(`📴⚠️ تم حفظ كشف التايم شيت ليوم (${getArabicDayNameFromDate(dateStr)} ${dateStr}) على جهازك محلياً فقط (لم يصل للسحابة لضعف/انقطاع الإنترنت)!\n\nبياناتك محفوظة ولن تُمسح — فقط أعد فتح البرنامج عند توفر الإنترنت للتأكد من رفعها للسحابة.`);
+  }
   openAdminCustodyAndTimesheetWindowModal('timesheet', dateStr.slice(0, 7));
+  } finally {
+    window._isSavingTimesheetBatch = false;
+    submitBtns.forEach((b, i) => { b.disabled = false; b.innerHTML = origBtnLabels[i]; });
+  }
 }
 
 function deleteWorkerTimesheetEntry(tsId) {
@@ -42247,7 +42262,13 @@ function toggleWorkerActiveStatus(workerId) {
   openAdminCustodyAndTimesheetWindowModal('workers_roster');
 }
 
-function printDailyPaperTimesheetPdf(dateStr = '') {
+async function printDailyPaperTimesheetPdf(dateStr = '') {
+  // v233 Safety: If a cloud save is currently in flight, wait up to 4s for it to finish before entering print mode!
+  let waitMs = 0;
+  while (window._isSavingState && waitMs < 4000) {
+    await new Promise(r => setTimeout(r, 150));
+    waitMs += 150;
+  }
   const dStr = dateStr || _timesheetSelectedDayDate || todayStr();
   _lastActiveReportGeneratorFn = () => printDailyPaperTimesheetPdf(dStr);
   ensureDefaultWorkersAndManagementRosterSeeded();
