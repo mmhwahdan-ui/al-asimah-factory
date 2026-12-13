@@ -142,7 +142,7 @@ function computeFxCurrencyVaultMetrics() {
     });
 
   const normalizedDirect = fxDirect.map(t => {
-    const isIn = t.opMode === 'buy_fx_from_egp' || t.opMode === 'direct_in';
+    const isIn = t.opMode === 'buy_fx_from_egp' || t.opMode === 'direct_in' || t.opMode === 'withdraw_fx_from_bank';
     const fxAmt = +Number(t.fxAmount || 0).toFixed(2);
     return {
       id: t.id,
@@ -157,6 +157,10 @@ function computeFxCurrencyVaultMetrics() {
       egpAmount: +Number(t.egpAmount || 0).toFixed(2),
       egpDirection: t.opMode === 'sell_fx_to_egp' ? 'in' : (t.opMode === 'buy_fx_from_egp' ? 'out' : ''),
       linkedTreasuryTxId: t.linkedTreasuryTxId || '',
+      linkedBankDirectTxId: t.linkedBankDirectTxId || '',
+      bankAccountId: t.bankAccountId || '',
+      bankName: t.bankName || '',
+      bankAccountNumber: t.bankAccountNumber || '',
       voucherNo: t.voucherNo || '—',
       description: t.description || '',
       createdBy: t.createdBy || ''
@@ -198,21 +202,40 @@ function computeFxCurrencyVaultMetrics() {
 function selectFxVaultModeQuickBtn(mode) {
   const sel = document.getElementById('fxv-op-mode');
   if (sel) sel.value = mode;
+  const colorMap = {
+    sell_fx_to_egp: '#16a34a',
+    buy_fx_from_egp: '#dc2626',
+    deposit_fx_to_bank: '#1d4ed8',
+    withdraw_fx_from_bank: '#7c3aed',
+    direct_in: '#0284c7',
+    direct_out: '#d97706'
+  };
   document.querySelectorAll('.fxv-mode-pill').forEach(btn => {
     const isAct = btn.getAttribute('data-mode') === mode;
     btn.classList.toggle('btn-primary', isAct);
     btn.classList.toggle('btn-outline', !isAct);
-    btn.style.background = isAct ? (mode === 'sell_fx_to_egp' ? '#16a34a' : mode === 'buy_fx_from_egp' ? '#dc2626' : mode === 'direct_in' ? '#0284c7' : '#d97706') : '';
+    btn.style.background = isAct ? (colorMap[mode] || '#059669') : '';
     btn.style.color = isAct ? '#fff' : '';
   });
   onFxVaultOpModeChanged();
 }
 
+function refreshFxVaultBankAccountDropdown() {
+  const sel = document.getElementById('fxv-bank-account-id');
+  if (!sel || typeof renderCompanyBankAccountOptionsHtml !== 'function') return;
+  const curr = String(document.getElementById('fxv-currency')?.value || 'USD').trim().toUpperCase();
+  const prev = sel.value;
+  sel.innerHTML = renderCompanyBankAccountOptionsHtml(prev, false, curr);
+}
+
 function onFxVaultOpModeChanged() {
   const mode = document.getElementById('fxv-op-mode')?.value || 'sell_fx_to_egp';
   const isConvert = mode === 'sell_fx_to_egp' || mode === 'buy_fx_from_egp';
+  const isBankFx = mode === 'deposit_fx_to_bank' || mode === 'withdraw_fx_from_bank';
   const rateBox = document.getElementById('fxv-rate-box');
   const egpBox = document.getElementById('fxv-egp-box');
+  const bankBox = document.getElementById('fxv-bank-box');
+  const bankSel = document.getElementById('fxv-bank-account-id');
   const rateInp = document.getElementById('fxv-rate');
   const rateLbl = document.getElementById('fxv-rate-label');
   const hintBox = document.getElementById('fxv-sync-hint');
@@ -220,6 +243,11 @@ function onFxVaultOpModeChanged() {
 
   if (rateBox) rateBox.style.display = isConvert ? 'block' : 'none';
   if (egpBox) egpBox.style.display = isConvert ? 'block' : 'none';
+  if (bankBox) bankBox.style.display = isBankFx ? 'block' : 'none';
+  if (bankSel) {
+    bankSel.required = isBankFx;
+    if (isBankFx) refreshFxVaultBankAccountDropdown();
+  }
   if (rateInp) rateInp.required = isConvert;
   if (rateLbl) rateLbl.textContent = mode === 'sell_fx_to_egp' ? '💱 سعر البيع (ج.م لكل وحدة) *' : '💱 سعر الشراء (ج.م لكل وحدة) *';
   if (hintBox) {
@@ -227,18 +255,26 @@ function onFxVaultOpModeChanged() {
       ? '✅ عند الحفظ: <strong>تخرج العملة من خزنة العملة الأجنبية</strong> وتدخل قيمتها بالمصري <strong>مباشرة في خزنة المصري</strong> تحت بند تحصيل: <strong>«💱 بيع عملة»</strong>.'
       : mode === 'buy_fx_from_egp'
         ? '✅ عند الحفظ: <strong>تخرج القيمة بالمصري مباشرة من خزنة المصري</strong> تحت بند مصروف: <strong>«💱 شراء عملة»</strong> وتدخل العملة فوراً في <strong>خزنة العملة الأجنبية</strong>.'
-        : mode === 'direct_in'
-          ? 'ℹ️ إيداع مباشر بالعملة الأجنبية في خزنة العملات فقط (بدون التأثير على خزنة المصري).'
-          : 'ℹ️ صرف/تحويل مباشر بالعملة الأجنبية من خزنة العملات فقط (بدون التأثير على خزنة المصري).';
+        : mode === 'deposit_fx_to_bank'
+          ? '✅ عند الحفظ: <strong>تخرج العملة من خزنة العملة الأجنبية (كاش)</strong> وتدخل فوراً كـ <strong>إيداع (+) في الحساب البنكي المختار بنفس العملة (دولار/يورو)</strong> في كشف البنوك.'
+          : mode === 'withdraw_fx_from_bank'
+            ? '✅ عند الحفظ: <strong>تُسحب العملة (−) من الحساب البنكي المختار (دولار/يورو)</strong> وتدخل فوراً كـ <strong>وارد (+) في خزنة العملة الأجنبية (كاش)</strong>.'
+            : mode === 'direct_in'
+              ? 'ℹ️ إيداع مباشر بالعملة الأجنبية في خزنة العملات فقط (بدون التأثير على خزنة المصري أو البنوك).'
+              : 'ℹ️ صرف/تحويل مباشر بالعملة الأجنبية من خزنة العملات فقط (بدون التأثير على خزنة المصري أو البنوك).';
   }
   if (submitBtn) {
     submitBtn.textContent = mode === 'sell_fx_to_egp'
       ? '💱📤 حفظ بيع العملة وتحويلها لخزنة المصري فوراً'
       : mode === 'buy_fx_from_egp'
         ? '💱📥 حفظ شراء العملة وخصمها من خزنة المصري فوراً'
-        : mode === 'direct_in'
-          ? '➕ حفظ إيداع العملة الأجنبية'
-          : '➖ حفظ صرف العملة الأجنبية';
+        : mode === 'deposit_fx_to_bank'
+          ? '📤➡️🏦 حفظ إيداع العملة في الحساب البنكي فوراً'
+          : mode === 'withdraw_fx_from_bank'
+            ? '🏦➡️📥 حفظ سحب العملة من البنك لخزنة الشركة فوراً'
+            : mode === 'direct_in'
+              ? '➕ حفظ إيداع العملة الأجنبية'
+              : '➖ حفظ صرف العملة الأجنبية';
   }
   recalcFxVaultFormEgpLive();
 }
@@ -270,25 +306,74 @@ function submitFxCurrencyVaultTxForm(e) {
     return;
   }
   const isConvert = opMode === 'sell_fx_to_egp' || opMode === 'buy_fx_from_egp';
+  const isBankFx = opMode === 'deposit_fx_to_bank' || opMode === 'withdraw_fx_from_bank';
   const egpAmount = isConvert ? (egpManual > 0 ? egpManual : +(fxAmount * rate).toFixed(2)) : 0;
   if (isConvert && (rate <= 0 || egpAmount <= 0)) {
     alert('⚠️ يرجى إدخال سعر البيع أو الشراء لحساب المقابل بالجنيه المصري.');
     return;
   }
 
+  let bankAccObj = null;
+  if (isBankFx) {
+    const bankAccId = (document.getElementById('fxv-bank-account-id')?.value || '').trim();
+    bankAccObj = (bankAccId && typeof getCompanyBankAccountById === 'function') ? getCompanyBankAccountById(bankAccId) : null;
+    if (!bankAccObj) {
+      alert(`⚠️ يرجى اختيار حساب بنكي بعملة (${currency}) أولاً — أو اضغط زر «➕ إضافة حساب بنكي (${currency})» لتكويده.`);
+      return;
+    }
+    const accCur = String(bankAccObj.currency || 'EGP').toUpperCase();
+    if (accCur !== currency) {
+      alert(`⚠️ عملة الحساب البنكي المختار (${accCur}) لا تطابق العملة المختارة (${currency})! يرجى اختيار حساب بنكي بعملة ${currency}.`);
+      return;
+    }
+  }
+
   const now = typeof getMonotonicIso === 'function' ? getMonotonicIso() : new Date().toISOString();
   const fxTxId = typeof uid === 'function' ? uid('fxv') : ('fxv-' + Date.now());
   let linkedTreasuryTxId = '';
+  let linkedBankDirectTxId = '';
 
   const autoDesc = desc || (
     opMode === 'sell_fx_to_egp'
       ? `بيع عملة (${fmtNum(fxAmount, 2)} ${currency} × ${fmtNum(rate, 2)} ج) وتحويلها لخزنة المصري`
       : opMode === 'buy_fx_from_egp'
         ? `شراء عملة (${fmtNum(fxAmount, 2)} ${currency} × ${fmtNum(rate, 2)} ج) من خزنة المصري`
-        : opMode === 'direct_in'
-          ? `وارد / إيداع مباشر بالعملة الأجنبية (${fmtNum(fxAmount, 2)} ${currency})`
-          : `منصرف / تحويل مباشر بالعملة الأجنبية (${fmtNum(fxAmount, 2)} ${currency})`
+        : opMode === 'deposit_fx_to_bank'
+          ? `إيداع نقدي بالعملة (${fmtNum(fxAmount, 2)} ${currency}) من خزنة الشركة في ${bankAccObj.bankName} — حساب ${bankAccObj.accountNumber}`
+          : opMode === 'withdraw_fx_from_bank'
+            ? `سحب نقدي بالعملة (${fmtNum(fxAmount, 2)} ${currency}) من ${bankAccObj.bankName} — حساب ${bankAccObj.accountNumber} إلى خزنة الشركة`
+            : opMode === 'direct_in'
+              ? `وارد / إيداع مباشر بالعملة الأجنبية (${fmtNum(fxAmount, 2)} ${currency})`
+              : `منصرف / تحويل مباشر بالعملة الأجنبية (${fmtNum(fxAmount, 2)} ${currency})`
   );
+
+  // Automatic bi-directional link with USD/EUR Company Bank Accounts!
+  if (isBankFx && bankAccObj) {
+    state.companyBankDirectTransactions = Array.isArray(state.companyBankDirectTransactions) ? state.companyBankDirectTransactions : [];
+    linkedBankDirectTxId = typeof uid === 'function' ? uid('btx') : ('btx-fx-' + Date.now());
+    const isDepositToBank = opMode === 'deposit_fx_to_bank';
+    state.companyBankDirectTransactions.push({
+      id: linkedBankDirectTxId,
+      date,
+      direction: isDepositToBank ? 'in' : 'out',
+      affectsBankBalanceImmediately: true,
+      paymentMethodKey: isDepositToBank ? 'direct_deposit_in' : 'check_out',
+      paymentMethodLabel: isDepositToBank ? `📥 إيداع ${currency} من خزنة الشركة` : `📤 سحب ${currency} لخزنة الشركة`,
+      targetType: 'fx_vault',
+      targetName: `خزنة العملة (${currency})`,
+      bankAccountId: bankAccObj.id,
+      bankName: bankAccObj.bankName,
+      bankAccountNumber: bankAccObj.accountNumber,
+      currency,
+      amount: fxAmount,
+      referenceNo: voucherNo,
+      description: autoDesc,
+      linkedFxVaultTxId: fxTxId,
+      createdBy: currentUser?.name || 'مدير الحسابات',
+      createdAt: now,
+      updatedAt: now
+    });
+  }
 
   // Automatic bi-directional link with EGP Accounts Treasury!
   if (isConvert) {
@@ -328,6 +413,10 @@ function submitFxCurrencyVaultTxForm(e) {
     rate: isConvert ? rate : 0,
     egpAmount,
     linkedTreasuryTxId,
+    linkedBankDirectTxId,
+    bankAccountId: bankAccObj ? bankAccObj.id : '',
+    bankName: bankAccObj ? bankAccObj.bankName : '',
+    bankAccountNumber: bankAccObj ? bankAccObj.accountNumber : '',
     voucherNo,
     description: autoDesc,
     createdBy: currentUser?.name || 'الإدارة',
@@ -337,9 +426,11 @@ function submitFxCurrencyVaultTxForm(e) {
 
   saveState(`💱 ${autoDesc}${isConvert ? ` — المقابل بالمصري: ${fmtMoney(egpAmount)}` : ''} بواسطة ${currentUser?.name}`);
   if (typeof showToast === 'function') {
-    showToast(isConvert
-      ? `✅ تم تحديث خزنة (${currency}) وخزنة المصري (${fmtMoney(egpAmount)}) لحظياً!`
-      : `✅ تم حفظ حركة خزنة (${currency}) بنجاح!`, 'success');
+    showToast(isBankFx
+      ? `✅ تم تحديث خزنة (${currency}) ورصيد ${bankAccObj.bankName} (${fmtNum(fxAmount, 2)} ${currency}) لحظياً!`
+      : isConvert
+        ? `✅ تم تحديث خزنة (${currency}) وخزنة المصري (${fmtMoney(egpAmount)}) لحظياً!`
+        : `✅ تم حفظ حركة خزنة (${currency}) بنجاح!`, 'success');
   }
   refreshActiveFxVaultViews();
 }
@@ -439,8 +530,18 @@ function submitEditFxVaultTxModal(e, fxTxId) {
       linked.updatedAt = now;
     }
   }
+  if (tx.linkedBankDirectTxId) {
+    const linkedBank = (state?.companyBankDirectTransactions || []).find(b => b && b.id === tx.linkedBankDirectTxId);
+    if (linkedBank) {
+      linkedBank.date = tx.date;
+      linkedBank.amount = tx.fxAmount;
+      linkedBank.currency = tx.currency;
+      linkedBank.description = tx.description;
+      linkedBank.updatedAt = now;
+    }
+  }
   document.getElementById('fxv-edit-overlay')?.remove();
-  saveState(`✏️ تعديل حركة خزنة العملة (${tx.currency} — ${fmtNum(tx.fxAmount, 2)}) وتحديث خزنة المصري لحظياً بواسطة ${currentUser?.name}`);
+  saveState(`✏️ تعديل حركة خزنة العملة (${tx.currency} — ${fmtNum(tx.fxAmount, 2)}) وتحديث الحسابات المرتبطة لحظياً بواسطة ${currentUser?.name}`);
   refreshActiveFxVaultViews();
 }
 
@@ -451,12 +552,16 @@ function deleteFxVaultTxEntry(fxTxId) {
     alert('ℹ️ هذه الحركة مسجلة مباشرة في سجل خزنة الحسابات — يمكنك حذفها من هناك.');
     return;
   }
-  if (!confirm(`🗑️ هل تريد حذف حركة العملة (${fmtNum(tx.fxAmount, 2)} ${tx.currency})${tx.linkedTreasuryTxId ? ' وحركتها المربوطة في خزنة المصري (' + fmtMoney(tx.egpAmount) + ')' : ''}؟`)) return;
+  if (!confirm(`🗑️ هل تريد حذف حركة العملة (${fmtNum(tx.fxAmount, 2)} ${tx.currency})${tx.linkedTreasuryTxId ? ' وحركتها المربوطة في خزنة المصري (' + fmtMoney(tx.egpAmount) + ')' : ''}${tx.linkedBankDirectTxId ? ' وحركتها المربوطة في البنك (' + (tx.bankName || 'البنك') + ')' : ''}؟`)) return;
   if (typeof markRecordIdDeleted === 'function') markRecordIdDeleted(tx.id);
   state.fxVaultTransactions = (state.fxVaultTransactions || []).filter(t => t && t.id !== fxTxId);
   if (tx.linkedTreasuryTxId) {
     if (typeof markRecordIdDeleted === 'function') markRecordIdDeleted(tx.linkedTreasuryTxId);
     state.accountsTreasuryTransactions = (state.accountsTreasuryTransactions || []).filter(a => a && a.id !== tx.linkedTreasuryTxId);
+  }
+  if (tx.linkedBankDirectTxId) {
+    if (typeof markRecordIdDeleted === 'function') markRecordIdDeleted(tx.linkedBankDirectTxId);
+    state.companyBankDirectTransactions = (state.companyBankDirectTransactions || []).filter(b => b && b.id !== tx.linkedBankDirectTxId);
   }
   saveState(`🗑️ حذف حركة خزنة عملة (${fmtNum(tx.fxAmount, 2)} ${tx.currency}) بواسطة ${currentUser?.name}`);
   refreshActiveFxVaultViews();
@@ -531,8 +636,10 @@ function renderFxCurrencyVaultTabHtml() {
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
           <button type="button" class="btn btn-sm btn-primary fxv-mode-pill" data-mode="sell_fx_to_egp" style="background:#16a34a;color:#fff;font-weight:900;" onclick="selectFxVaultModeQuickBtn('sell_fx_to_egp')">📤 بيع عملة ← دخول خزنة المصري</button>
           <button type="button" class="btn btn-sm btn-outline fxv-mode-pill" data-mode="buy_fx_from_egp" style="border-color:#dc2626;color:#dc2626;font-weight:900;" onclick="selectFxVaultModeQuickBtn('buy_fx_from_egp')">📥 شراء عملة ← خروج من خزنة المصري</button>
-          <button type="button" class="btn btn-sm btn-outline fxv-mode-pill" data-mode="direct_in" style="border-color:#0284c7;color:#0369a1;font-weight:900;" onclick="selectFxVaultModeQuickBtn('direct_in')">➕ وارد مباشر بالعملة (بدون مصري)</button>
-          <button type="button" class="btn btn-sm btn-outline fxv-mode-pill" data-mode="direct_out" style="border-color:#d97706;color:#b45309;font-weight:900;" onclick="selectFxVaultModeQuickBtn('direct_out')">➖ صرف مباشر بالعملة (بدون مصري)</button>
+          <button type="button" class="btn btn-sm btn-outline fxv-mode-pill" data-mode="deposit_fx_to_bank" style="border-color:#1d4ed8;color:#1d4ed8;font-weight:900;" onclick="selectFxVaultModeQuickBtn('deposit_fx_to_bank')">📤➡️🏦 إيداع في حساب بنكي (دولار/يورو)</button>
+          <button type="button" class="btn btn-sm btn-outline fxv-mode-pill" data-mode="withdraw_fx_from_bank" style="border-color:#7c3aed;color:#7c3aed;font-weight:900;" onclick="selectFxVaultModeQuickBtn('withdraw_fx_from_bank')">🏦➡️📥 سحب من حساب بنكي للخزنة</button>
+          <button type="button" class="btn btn-sm btn-outline fxv-mode-pill" data-mode="direct_in" style="border-color:#0284c7;color:#0369a1;font-weight:900;" onclick="selectFxVaultModeQuickBtn('direct_in')">➕ وارد مباشر بالعملة</button>
+          <button type="button" class="btn btn-sm btn-outline fxv-mode-pill" data-mode="direct_out" style="border-color:#d97706;color:#b45309;font-weight:900;" onclick="selectFxVaultModeQuickBtn('direct_out')">➖ صرف مباشر بالعملة</button>
         </div>
 
         <div class="at-entry-grid">
@@ -545,14 +652,27 @@ function renderFxCurrencyVaultTabHtml() {
             <select id="fxv-op-mode" class="form-control" style="font-weight:900;border-color:#059669;" onchange="selectFxVaultModeQuickBtn(this.value)">
               <option value="sell_fx_to_egp">📤 بيع عملة أجنبية ← خروج من خزنة العملة ودخول خزنة المصري (بند: بيع عملة)</option>
               <option value="buy_fx_from_egp">📥 شراء عملة أجنبية ← خروج من خزنة المصري (بند: شراء عملة) ودخول خزنة العملة</option>
+              <option value="deposit_fx_to_bank">📤➡️🏦 إيداع عملة أجنبية من خزنة الشركة في حساب بنكي (دولار / يورو)</option>
+              <option value="withdraw_fx_from_bank">🏦➡️📥 سحب عملة أجنبية من حساب بنكي (دولار / يورو) إلى خزنة الشركة</option>
               <option value="direct_in">➕ إيداع / وارد مباشر بالعملة الأجنبية (خزنة العملة فقط)</option>
               <option value="direct_out">➖ صرف / تحويل مباشر بالعملة الأجنبية (خزنة العملة فقط)</option>
             </select>
           </div>
           <div class="form-group" style="margin:0;">
             <label style="font-size:0.75rem;font-weight:800;">💱 العملة *</label>
-            <select id="fxv-currency" class="form-control" style="font-weight:900;">
+            <select id="fxv-currency" class="form-control" style="font-weight:900;" onchange="refreshFxVaultBankAccountDropdown()">
               ${m.currencies.map(c => `<option value="${c.code}" ${_fxVaultCurrencyFilter === c.code ? 'selected' : ''}>${c.icon} ${c.code} — ${c.name}</option>`).join('')}
+            </select>
+          </div>
+          <div id="fxv-bank-box" class="form-group" style="margin:0;grid-column:span 2;display:none;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+              <label style="font-size:0.75rem;font-weight:900;color:#1d4ed8;margin:0;">🏦 الحساب البنكي (دولار / يورو) *</label>
+              <button type="button" class="btn btn-sm btn-outline" style="padding:1px 7px;font-size:0.7rem;border-color:#1d4ed8;color:#1d4ed8;font-weight:900;" onclick="openCompanyBankAccountsModal('fxv-bank-account-id')">
+                ➕ إضافة حساب بنكي (USD/EUR)
+              </button>
+            </div>
+            <select id="fxv-bank-account-id" class="form-control" style="font-weight:900;border-color:#1d4ed8;margin-top:3px;">
+              ${typeof renderCompanyBankAccountOptionsHtml === 'function' ? renderCompanyBankAccountOptionsHtml('', false, _fxVaultCurrencyFilter !== 'ALL' ? _fxVaultCurrencyFilter : 'USD') : ''}
             </select>
           </div>
           <div class="form-group" style="margin:0;">
@@ -624,8 +744,8 @@ function renderFxCurrencyVaultTabHtml() {
                 <td style="white-space:nowrap;"><strong>${r.date}</strong></td>
                 <td><span class="badge badge-info" style="font-weight:900;">${r.currency}</span></td>
                 <td>
-                  <span class="badge ${r.opMode === 'sell_fx_to_egp' ? 'badge-success' : r.opMode === 'buy_fx_from_egp' ? 'badge-danger' : 'badge-warning'}">
-                    ${r.opMode === 'sell_fx_to_egp' ? '📤 بيع عملة ← مصري' : r.opMode === 'buy_fx_from_egp' ? '📥 شراء عملة ← من مصري' : r.opMode === 'direct_in' ? '➕ وارد مباشر' : '➖ صرف مباشر'}
+                  <span class="badge ${r.opMode === 'sell_fx_to_egp' ? 'badge-success' : r.opMode === 'buy_fx_from_egp' ? 'badge-danger' : (r.opMode === 'deposit_fx_to_bank' || r.opMode === 'withdraw_fx_from_bank') ? 'badge-info' : 'badge-warning'}">
+                    ${r.opMode === 'sell_fx_to_egp' ? '📤 بيع عملة ← مصري' : r.opMode === 'buy_fx_from_egp' ? '📥 شراء عملة ← من مصري' : r.opMode === 'deposit_fx_to_bank' ? '📤➡️🏦 إيداع بالبنك' : r.opMode === 'withdraw_fx_from_bank' ? '🏦➡️📥 سحب من البنك' : r.opMode === 'direct_in' ? '➕ وارد مباشر' : '➖ صرف مباشر'}
                   </span>
                 </td>
                 <td style="color:#15803d;font-weight:900;white-space:nowrap;">${r.fxIn > 0 ? '+' + fmtNum(r.fxIn, 2) + ' ' + r.currency : '—'}</td>
@@ -723,7 +843,7 @@ function printFxCurrencyVaultPdf(currFilter = 'ALL') {
               <td style="border:1px solid #000;padding:4px;text-align:center;">${i + 1}</td>
               <td style="border:1px solid #000;padding:4px;white-space:nowrap;">${r.date}</td>
               <td style="border:1px solid #000;padding:4px;text-align:center;font-weight:800;">${r.currency}</td>
-              <td style="border:1px solid #000;padding:4px;text-align:center;">${r.opMode === 'sell_fx_to_egp' ? 'بيع عملة' : r.opMode === 'buy_fx_from_egp' ? 'شراء عملة' : r.opMode === 'direct_in' ? 'وارد مباشر' : 'صرف مباشر'}</td>
+              <td style="border:1px solid #000;padding:4px;text-align:center;">${r.opMode === 'sell_fx_to_egp' ? 'بيع عملة' : r.opMode === 'buy_fx_from_egp' ? 'شراء عملة' : r.opMode === 'deposit_fx_to_bank' ? 'إيداع بالبنك' : r.opMode === 'withdraw_fx_from_bank' ? 'سحب من البنك' : r.opMode === 'direct_in' ? 'وارد مباشر' : 'صرف مباشر'}</td>
               <td style="border:1px solid #000;padding:4px;text-align:center;color:#15803d;font-weight:800;">${r.fxIn > 0 ? '+' + fmtNum(r.fxIn, 2) : '—'}</td>
               <td style="border:1px solid #000;padding:4px;text-align:center;color:#b91c1c;font-weight:800;">${r.fxOut > 0 ? '−' + fmtNum(r.fxOut, 2) : '—'}</td>
               <td style="border:1px solid #000;padding:4px;text-align:center;">${r.rate > 0 ? fmtNum(r.rate, 2) : '—'}</td>

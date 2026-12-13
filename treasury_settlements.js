@@ -156,11 +156,12 @@ function formatCompanyBankAccountLabel(acc) {
   return `${acc.bankName || 'بنك'} — حساب: ${acc.accountNumber || '—'}${curTag}${brTag}`;
 }
 
-function renderCompanyBankAccountOptionsHtml(selectedId = '', includeManualOption = true) {
-  const list = getCompanyBankAccountsList();
+function renderCompanyBankAccountOptionsHtml(selectedId = '', includeManualOption = true, currencyFilter = '') {
+  const curF = String(currencyFilter || '').trim().toUpperCase();
+  const list = getCompanyBankAccountsList().filter(a => !curF || String(a.currency || 'EGP').toUpperCase() === curF);
   const opts = [];
   if (list.length === 0) {
-    opts.push(`<option value="">-- لم تُضَف حسابات بنوك بعد (اضغط ➕ حساب بنكي أو اكتب يدوياً) --</option>`);
+    opts.push(`<option value="">${curF ? `-- لا توجد حسابات بنوك بعملة (${curF}) بعد — اضغط ➕ إضافة حساب بنكي --` : '-- لم تُضَف حسابات بنوك بعد (اضغط ➕ حساب بنكي أو اكتب يدوياً) --'}</option>`);
   } else {
     opts.push(`<option value="">-- اختر حساب البنك المسحوب منه / المحول إليه --</option>`);
     for (const a of list) {
@@ -283,16 +284,51 @@ function openCompanyBankAccountsModal(targetSelectId = '') {
 }
 
 function refreshAllBankAccountSelectDropdowns(autoSelectId = '', prioritySelectId = '') {
-  const selectIds = ['at-bank-account-id', 'pc-bank-account-id', 'adm-cust-bank-account-id', 'cpay-bank-account-id', 'rel-bank-account-id', 'pdep-bank-account-id'];
+  const selectIds = ['at-bank-account-id', 'pc-bank-account-id', 'adm-cust-bank-account-id', 'cpay-bank-account-id', 'rel-bank-account-id', 'pdep-bank-account-id', 'fxv-bank-account-id'];
   if (prioritySelectId && !selectIds.includes(prioritySelectId)) selectIds.push(prioritySelectId);
   for (const sid of selectIds) {
     const sel = document.getElementById(sid);
     if (!sel) continue;
     const prev = sel.value;
     const targetVal = (autoSelectId && (sid === prioritySelectId || !prev)) ? autoSelectId : prev;
-    const includeManual = !['cpay-bank-account-id', 'rel-bank-account-id', 'pdep-bank-account-id'].includes(sid);
-    sel.innerHTML = renderCompanyBankAccountOptionsHtml(targetVal, includeManual);
+    const includeManual = !['cpay-bank-account-id', 'rel-bank-account-id', 'pdep-bank-account-id', 'fxv-bank-account-id'].includes(sid);
+    const curFilter = sid === 'fxv-bank-account-id' ? (document.getElementById('fxv-currency')?.value || 'USD') : '';
+    sel.innerHTML = renderCompanyBankAccountOptionsHtml(targetVal, includeManual, curFilter);
     if (targetVal) sel.value = targetVal;
+  }
+  if (typeof onAtBankAccountChanged === 'function') onAtBankAccountChanged();
+}
+
+function onAtBankAccountChanged() {
+  const selVal = document.getElementById('at-bank-account-id')?.value || '';
+  const m = document.getElementById('at-bank-name');
+  if (m) m.style.display = (selVal === '__manual__' || !selVal) ? 'block' : 'none';
+  const accObj = (selVal && selVal !== '__manual__') ? getCompanyBankAccountById(selVal) : null;
+  const cur = String(accObj?.currency || 'EGP').toUpperCase();
+  const fxBox = document.getElementById('at-bank-fx-box');
+  const fxLbl = document.getElementById('at-bank-fx-label');
+  const fxAmtInp = document.getElementById('at-bank-fx-amount');
+  const isFxAcc = Boolean(accObj && cur !== 'EGP');
+  if (fxBox) fxBox.style.display = isFxAcc ? 'block' : 'none';
+  if (fxAmtInp) fxAmtInp.required = isFxAcc;
+  if (fxLbl && isFxAcc) {
+    const sym = cur === 'USD' ? '$' : cur === 'EUR' ? '€' : cur;
+    fxLbl.textContent = `💱 هذا حساب (${cur} ${sym}) — أدخل المبلغ الفعلي بالعملة الأجنبية (${sym}) وسعر الصرف لتغذية البنك بـ ${cur} وخصم المقابل بالجنيه من خزنة المصري:`;
+  }
+}
+
+function recalcAtBankFxLive(changedField = 'fx') {
+  const egpInp = document.getElementById('at-amount');
+  const fxAmtInp = document.getElementById('at-bank-fx-amount');
+  const rateInp = document.getElementById('at-bank-fx-rate');
+  if (!egpInp || !fxAmtInp || !rateInp) return;
+  const fxAmt = Number(fxAmtInp.value || 0);
+  const rate = Number(rateInp.value || 0);
+  const egpAmt = Number(egpInp.value || 0);
+  if (changedField === 'fx' && fxAmt > 0 && rate > 0) {
+    egpInp.value = +(fxAmt * rate).toFixed(2);
+  } else if (changedField === 'egp' && egpAmt > 0 && rate > 0) {
+    fxAmtInp.value = +(egpAmt / rate).toFixed(2);
   }
 }
 
@@ -1108,6 +1144,9 @@ function computeIndependentFollowUpLedgers() {
     if (tx.analysisKey !== 'bank') continue;
     const isDepositToBank = tx.direction === 'out';
     const matchedAcc = tx.bankAccountId ? getCompanyBankAccountById(tx.bankAccountId) : null;
+    const accCurrency = matchedAcc ? String(matchedAcc.currency || 'EGP').toUpperCase() : String(tx.bankCurrency || 'EGP').toUpperCase();
+    const isFxBankTx = accCurrency !== 'EGP' && Number(tx.bankFxAmount || 0) > 0;
+    const bankEffectiveAmt = isFxBankTx ? Number(tx.bankFxAmount || 0) : Number(tx.amount || 0);
     const extractedCheckMatch = !tx.checkNumber ? String(tx.description || '').match(/شيك[^0-9]*([0-9]{4,})/) : null;
     bankRows.push({
       date: tx.date,
@@ -1116,11 +1155,12 @@ function computeIndependentFollowUpLedgers() {
       bankAccountId: matchedAcc ? matchedAcc.id : (tx.bankAccountId || ''),
       bankName: matchedAcc ? matchedAcc.bankName : (tx.bankName || 'البنك'),
       bankAccountNumber: matchedAcc ? matchedAcc.accountNumber : (tx.bankAccountNumber || ''),
+      currency: accCurrency,
       checkNumber: tx.checkNumber || (extractedCheckMatch ? extractedCheckMatch[1] : ''),
       voucherNo: tx.voucherNo || '—',
-      description: tx.description,
-      depositAmt: isDepositToBank ? Number(tx.amount || 0) : 0,
-      withdrawAmt: isDepositToBank ? 0 : Number(tx.amount || 0)
+      description: isFxBankTx ? `${tx.description} (مقابل ${fmtMoney(tx.amount)} بسعر ${tx.bankFxRate || '—'})` : tx.description,
+      depositAmt: isDepositToBank ? bankEffectiveAmt : 0,
+      withdrawAmt: isDepositToBank ? 0 : bankEffectiveAmt
     });
   }
   for (const pc of allPartnerTxs) {
@@ -1200,6 +1240,7 @@ function computeIndependentFollowUpLedgers() {
       bankAccountId: matchedAcc ? matchedAcc.id : (dt.bankAccountId || ''),
       bankName: matchedAcc ? matchedAcc.bankName : (dt.bankName || 'البنك'),
       bankAccountNumber: matchedAcc ? matchedAcc.accountNumber : (dt.bankAccountNumber || ''),
+      currency: matchedAcc ? String(matchedAcc.currency || 'EGP').toUpperCase() : String(dt.currency || 'EGP').toUpperCase(),
       checkNumber: dt.referenceNo || '',
       voucherNo: dt.referenceNo || 'بنكي',
       description: (dt.customsAgencyName ? `[🚢 ${dt.customsAgencyName}] ` : '') + (dt.description || ''),
@@ -1775,6 +1816,9 @@ function submitAccountsTreasuryTxForm(e) {
   let bankAccountId = '';
   let bankName = '';
   let bankAccountNumber = '';
+  let bankCurrency = 'EGP';
+  let bankFxAmount = 0;
+  let bankFxRate = 0;
   let checkNumber = '';
   if (analysisKey === 'bank') {
     const selAccId = (document.getElementById('at-bank-account-id')?.value || '').trim();
@@ -1791,6 +1835,16 @@ function submitAccountsTreasuryTxForm(e) {
       return;
     }
     bankAccountNumber = accObj ? accObj.accountNumber : '';
+    bankCurrency = accObj ? String(accObj.currency || 'EGP').toUpperCase() : 'EGP';
+    if (bankCurrency !== 'EGP') {
+      bankFxAmount = +Math.max(0, Number(document.getElementById('at-bank-fx-amount')?.value || 0)).toFixed(2);
+      bankFxRate = +Math.max(0, Number(document.getElementById('at-bank-fx-rate')?.value || 0)).toFixed(4);
+      if (bankFxAmount <= 0) {
+        alert(`⚠️ الحساب البنكي المختار بعملة (${bankCurrency}) — يرجى إدخال المبلغ الفعلي بعملة ${bankCurrency} ليُقيد في البنك بعملته الصحيحة.`);
+        return;
+      }
+      if (bankFxRate <= 0 && amount > 0) bankFxRate = +(amount / bankFxAmount).toFixed(4);
+    }
     checkNumber = (document.getElementById('at-check-no')?.value || '').trim();
     if (direction === 'in' && !checkNumber) {
       alert('⚠️ عند سحب شيك من البنك للخزينة، يرجى كتابة رقم الشيك في خانة (🔢 رقم الشيك / الإيصال) للتوثيق الدقيق في كشف البنوك.');
@@ -1853,8 +1907,8 @@ function submitAccountsTreasuryTxForm(e) {
     });
   }
 
-  // Auto-link 3: Bank Deposit or Withdrawal updates treasuryBalances.bankAccount
-  if (analysisKey === 'bank') {
+  // Auto-link 3: Bank Deposit or Withdrawal updates treasuryBalances.bankAccount (EGP accounts only)
+  if (analysisKey === 'bank' && bankCurrency === 'EGP') {
     state.treasuryBalances = state.treasuryBalances || { cashVault: 0, bankAccount: 0, checksUnderCollection: 0 };
     if (direction === 'out') {
       state.treasuryBalances.bankAccount = +(Number(state.treasuryBalances.bankAccount || 0) + amount).toFixed(2);
@@ -1878,6 +1932,9 @@ function submitAccountsTreasuryTxForm(e) {
     bankAccountId,
     bankName,
     bankAccountNumber,
+    bankCurrency,
+    bankFxAmount,
+    bankFxRate,
     checkNumber,
     fxCurrency,
     fxAmount,
@@ -4339,10 +4396,17 @@ function renderAccountsTreasurySettlementTabHtml() {
                 ` : ''}
               </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:3px;">
-                <select id="at-bank-account-id" class="form-control" style="flex:1;min-width:200px;font-weight:800;border-color:#0f766e;" onchange="const m=document.getElementById('at-bank-name');if(m)m.style.display=(this.value==='__manual__'||!this.value)?'block':'none';">
+                <select id="at-bank-account-id" class="form-control" style="flex:1;min-width:200px;font-weight:800;border-color:#0f766e;" onchange="onAtBankAccountChanged()">
                   ${renderCompanyBankAccountOptionsHtml('', true)}
                 </select>
                 <input id="at-check-no" type="text" class="form-control" style="width:160px;font-weight:900;border-color:#0f766e;" placeholder="🔢 رقم الشيك / الإيصال..." />
+              </div>
+              <div id="at-bank-fx-box" style="display:none;margin-top:6px;padding:7px 9px;background:rgba(29,78,216,0.08);border:1.5px solid #1d4ed8;border-radius:8px;">
+                <label id="at-bank-fx-label" style="font-weight:900;font-size:0.74rem;color:#1d4ed8;display:block;margin-bottom:4px;">💱 أدخل المبلغ بالعملة الأجنبية وسعر الصرف:</label>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <input id="at-bank-fx-amount" type="number" step="0.01" min="0" class="form-control" style="flex:1;min-width:130px;font-weight:900;border-color:#1d4ed8;" placeholder="المبلغ بالعملة ($ / €)" oninput="recalcAtBankFxLive('fx')" />
+                  <input id="at-bank-fx-rate" type="number" step="0.01" min="0" class="form-control" style="flex:1;min-width:130px;font-weight:900;border-color:#1d4ed8;" placeholder="سعر الصرف بالجنيه" oninput="recalcAtBankFxLive('fx')" />
+                </div>
               </div>
               <input id="at-bank-name" type="text" class="form-control" value="بنك CIB" placeholder="اسم البنك (عند الإدخال اليدوي فقط)..." style="margin-top:4px;font-weight:800;${getCompanyBankAccountsList().length > 0 ? 'display:none;' : ''}" />
               <small id="at-bank-dir-hint" style="color:#0f766e;font-weight:700;display:block;margin-top:2px;">🏦 إيداع بنكي من الخزينة إلى حساب البنك (يُنقص الخزينة ويزيد البنك)</small>
@@ -5401,13 +5465,15 @@ function renderFollowUpLedgersTabHtml() {
           </div>
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(255px,1fr));gap:10px;margin-bottom:12px;">
             ${f.bankAccountsSummary.map(a => {
-              const cSym = a.currency === 'USD' ? '$' : a.currency === 'EUR' ? '€' : 'ج.م';
+              const cur = String(a.currency || 'EGP').toUpperCase();
+              const cSym = cur === 'USD' ? '$' : cur === 'EUR' ? '€' : 'ج.م';
+              const accentCol = cur === 'USD' ? '#1d4ed8' : cur === 'EUR' ? '#7c3aed' : '#0f766e';
               return `
-              <div onclick="_followUpBankAccountFilter='${_followUpBankAccountFilter === a.id ? 'all' : a.id}';openAccountsManagerBreakEvenWindowModal('followup_ledgers')" style="cursor:pointer;background:var(--bg-card);padding:10px 12px;border-radius:10px;border:${_followUpBankAccountFilter === a.id ? '2.5px solid #0f766e' : '1.5px solid var(--border-color)'};border-right:5px solid #0f766e;">
+              <div onclick="_followUpBankAccountFilter='${_followUpBankAccountFilter === a.id ? 'all' : a.id}';openAccountsManagerBreakEvenWindowModal('followup_ledgers')" style="cursor:pointer;background:var(--bg-card);padding:10px 12px;border-radius:10px;border:${_followUpBankAccountFilter === a.id ? `2.5px solid ${accentCol}` : '1.5px solid var(--border-color)'};border-right:5px solid ${accentCol};">
                 <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;">
                   <div>
-                    <div style="font-weight:900;color:#0f766e;font-size:0.92rem;">🏦 ${a.bankName}</div>
-                    <div style="font-size:0.82rem;font-weight:900;color:#1e3a8a;margin:2px 0;">🔢 حساب: ${a.accountNumber} (${a.currency || 'EGP'})</div>
+                    <div style="font-weight:900;color:${accentCol};font-size:0.92rem;">🏦 ${a.bankName} <span class="badge" style="background:${accentCol};color:#fff;font-size:0.68rem;padding:1px 6px;">${cur}</span></div>
+                    <div style="font-size:0.82rem;font-weight:900;color:#1e3a8a;margin:2px 0;">🔢 حساب: ${a.accountNumber}</div>
                   </div>
                   ${isPartnerExec ? `
                     <button type="button" class="btn btn-sm btn-success" style="padding:3px 8px;font-size:0.74rem;font-weight:900;white-space:nowrap;" onclick="event.stopPropagation();openPartnerSetBankActualBalanceModal('${a.id}', false)" title="إدخال الرصيد الفعلي الحالي في هذا البنك">
@@ -5416,10 +5482,10 @@ function renderFollowUpLedgersTabHtml() {
                   ` : ''}
                 </div>
                 <div style="font-size:0.78rem;display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
-                  <span style="color:#15803d;">إيداع: +${fmtNum(a.totalDeposits, 2)}</span>
-                  <span style="color:#b91c1c;">شيكات/سحب: −${fmtNum(a.totalWithdrawals, 2)}</span>
+                  <span style="color:#15803d;">إيداع: +${fmtNum(a.totalDeposits, 2)} ${cSym}</span>
+                  <span style="color:#b91c1c;">شيكات/سحب: −${fmtNum(a.totalWithdrawals, 2)} ${cSym}</span>
                 </div>
-                <div style="font-weight:900;font-size:1.02rem;color:${a.currentBalance < 0 ? '#b91c1c' : '#047857'};margin-top:4px;">
+                <div style="font-weight:900;font-size:1.02rem;color:${a.currentBalance < 0 ? '#b91c1c' : accentCol};margin-top:4px;">
                   الرصيد الفعلي: ${fmtNum(a.currentBalance, 2)} ${cSym}
                 </div>
               </div>
@@ -5428,30 +5494,52 @@ function renderFollowUpLedgersTabHtml() {
         `; })() : ''}
 
         <div class="table-responsive">
-          <table>
+          <table data-no-auto-total="1">
             <thead><tr><th>التاريخ</th><th>المصدر / المستلم</th><th>البنك ورقم الحساب</th><th>رقم الشيك / المرجع</th><th>البيان</th><th>إيداع بالبنك (+)</th><th>سحب / تحويل (−)</th><th>المستند</th>${isPartnerDel ? '<th>حذف</th>' : ''}</tr></thead>
             <tbody>
-              ${filteredBankRows.map(r => `
+              ${filteredBankRows.map(r => {
+                const rCur = String(r.currency || 'EGP').toUpperCase();
+                const rSym = rCur === 'USD' ? '$' : rCur === 'EUR' ? '€' : 'ج.م';
+                const fmtRowAmt = (v) => rCur === 'EGP' ? fmtMoney(v) : `${fmtNum(v, 2)} ${rSym}`;
+                return `
                 <tr>
                   <td style="white-space:nowrap;"><strong>${r.date}</strong></td>
                   <td><span class="badge badge-info">${r.source}</span>${r.recipient ? `<br/><small>👤 ${r.recipient}</small>` : ''}</td>
-                  <td><strong>🏦 ${r.bankName}</strong>${r.bankAccountNumber ? `<br/><small style="color:#1e3a8a;">🔢 ${r.bankAccountNumber}</small>` : ''}</td>
+                  <td><strong>🏦 ${r.bankName}</strong>${r.bankAccountNumber ? `<br/><small style="color:#1e3a8a;">🔢 ${r.bankAccountNumber} (${rCur})</small>` : ''}</td>
                   <td>${r.checkNumber ? `<span class="badge badge-warning" style="font-size:0.78rem;">📝 ${r.checkNumber}</span>` : '—'}</td>
                   <td>${r.description}</td>
-                  <td style="color:#16a34a;font-weight:900;white-space:nowrap;">${r.depositAmt > 0 ? fmtMoney(r.depositAmt) : '—'}</td>
-                  <td style="color:#dc2626;font-weight:900;white-space:nowrap;">${r.withdrawAmt > 0 ? fmtMoney(r.withdrawAmt) : '—'}</td>
+                  <td style="color:#16a34a;font-weight:900;white-space:nowrap;">${r.depositAmt > 0 ? fmtRowAmt(r.depositAmt) : '—'}</td>
+                  <td style="color:#dc2626;font-weight:900;white-space:nowrap;">${r.withdrawAmt > 0 ? fmtRowAmt(r.withdrawAmt) : '—'}</td>
                   <td>${r.voucherNo}</td>
                   ${isPartnerDel ? `<td>${r.directTxId ? `<button type="button" class="btn btn-sm btn-danger" style="padding:2px 6px;" onclick="deleteCompanyBankDirectTxByPartner('${r.directTxId}')" title="حذف الحركة البنكية وأثرها المرتبط">🗑️</button>` : '—'}</td>` : ''}
                 </tr>
-              `).join('') || `<tr><td colspan="${isPartnerDel ? 9 : 8}" style="text-align:center;padding:14px;">لا توجد حركات بنكية مسجلة لهذا الحساب بعد.</td></tr>`}
+              `; }).join('') || `<tr><td colspan="${isPartnerDel ? 9 : 8}" style="text-align:center;padding:14px;">لا توجد حركات بنكية مسجلة لهذا الحساب بعد.</td></tr>`}
             </tbody>
             <tfoot>
-              <tr style="background:rgba(15,118,110,0.12);font-weight:900;">
-                <td colspan="5">الإجمالي (${filteredBankRows.length} حركة)</td>
-                <td style="color:#15803d;">${fmtMoney(filtDeps)}</td>
-                <td style="color:#b91c1c;">${fmtMoney(filtWds)}</td>
-                <td colspan="${isPartnerDel ? 2 : 1}">صافي: ${fmtMoney(+(filtDeps - filtWds).toFixed(2))}</td>
-              </tr>
+              ${(() => {
+                const curGroups = {};
+                filteredBankRows.forEach(r => {
+                  const c = String(r.currency || 'EGP').toUpperCase();
+                  if (!curGroups[c]) curGroups[c] = { dep: 0, wd: 0 };
+                  curGroups[c].dep = +(curGroups[c].dep + Number(r.depositAmt || 0)).toFixed(2);
+                  curGroups[c].wd = +(curGroups[c].wd + Number(r.withdrawAmt || 0)).toFixed(2);
+                });
+                const curKeys = Object.keys(curGroups);
+                if (curKeys.length === 0) curKeys.push('EGP');
+                return curKeys.map(c => {
+                  const sym = c === 'USD' ? '$' : c === 'EUR' ? '€' : 'ج.م';
+                  const fmtC = (v) => c === 'EGP' ? fmtMoney(v) : `${fmtNum(v, 2)} ${sym}`;
+                  const g = curGroups[c] || { dep: 0, wd: 0 };
+                  return `
+                    <tr style="background:rgba(15,118,110,0.12);font-weight:900;">
+                      <td colspan="5">الإجمالي (${c}${curKeys.length === 1 ? ` — ${filteredBankRows.length} حركة` : ''})</td>
+                      <td style="color:#15803d;">${fmtC(g.dep)}</td>
+                      <td style="color:#b91c1c;">${fmtC(g.wd)}</td>
+                      <td colspan="${isPartnerDel ? 2 : 1}">صافي: ${fmtC(+(g.dep - g.wd).toFixed(2))}</td>
+                    </tr>
+                  `;
+                }).join('');
+              })()}
             </tfoot>
           </table>
         </div>

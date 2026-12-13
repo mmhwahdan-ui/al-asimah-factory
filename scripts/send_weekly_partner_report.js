@@ -315,8 +315,9 @@ function computeAllBankAccountsSummary(d) {
     if (tx.analysisKey !== 'bank') continue;
     const acc = findAcc(tx.bankAccountId, tx.bankAccountNumber);
     if (!acc) continue;
-    if (tx.direction === 'out') acc.totalDeposits += Number(tx.amount || 0);
-    else acc.totalWithdrawals += Number(tx.amount || 0);
+    const effAmt = (acc.currency !== 'EGP' && Number(tx.bankFxAmount || 0) > 0) ? Number(tx.bankFxAmount || 0) : Number(tx.amount || 0);
+    if (tx.direction === 'out') acc.totalDeposits += effAmt;
+    else acc.totalWithdrawals += effAmt;
   }
   for (const pc of (d.partnerCustodyTransactions || []).filter(Boolean)) {
     const isDep = pc.txType === 'to_company_bank';
@@ -357,7 +358,9 @@ function computeAllBankAccountsSummary(d) {
     return a;
   });
   const totalEgp = +list.filter(a => a.currency === 'EGP').reduce((s, a) => s + a.currentBalance, 0).toFixed(2);
-  return { list, totalEgp };
+  const totalUsd = +list.filter(a => a.currency === 'USD').reduce((s, a) => s + a.currentBalance, 0).toFixed(2);
+  const totalEur = +list.filter(a => a.currency === 'EUR').reduce((s, a) => s + a.currentBalance, 0).toFixed(2);
+  return { list, totalEgp, totalUsd, totalEur };
 }
 
 function computeAllClientsAndPallets(d) {

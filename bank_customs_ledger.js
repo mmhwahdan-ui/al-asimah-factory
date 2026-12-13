@@ -786,6 +786,10 @@ function deleteCompanyBankDirectTxByPartner(txId) {
     if (typeof markRecordIdDeleted === 'function') markRecordIdDeleted(tx.linkedAccountsTreasuryTxId);
     state.accountsTreasuryTransactions = (state.accountsTreasuryTransactions || []).filter(x => x && x.id !== tx.linkedAccountsTreasuryTxId);
   }
+  if (tx.linkedFxVaultTxId) {
+    if (typeof markRecordIdDeleted === 'function') markRecordIdDeleted(tx.linkedFxVaultTxId);
+    state.fxVaultTransactions = (state.fxVaultTransactions || []).filter(x => x && x.id !== tx.linkedFxVaultTxId);
+  }
 
   saveState(`👑🗑️ حذف حركة بنكية مباشرة (${fmtMoney(tx.amount)} — ${tx.description}) بواسطة ${currentUser?.name}`);
   if (typeof openAccountsManagerBreakEvenWindowModal === 'function') {
