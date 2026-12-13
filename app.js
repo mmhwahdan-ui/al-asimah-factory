@@ -2027,6 +2027,23 @@ function smartMergeListClient(a = [], b = [], deletedSet = new Set(), minResetTs
           }
         }
       }
+      // v237: Forward-only protection for processed log serials (logItems) so a stale device NEVER reverts a processed log back to 'in_stock'!
+      if ((prev.serialNumber && prev.containerId) || (item.serialNumber && item.containerId)) {
+        const aProc = prev.status === 'processed';
+        const bProc = item.status === 'processed';
+        if (aProc !== bProc) {
+          const procRec = aProc ? prev : item;
+          const stockRec = aProc ? item : prev;
+          const procTs = Math.max(Date.parse(procRec.processedAt || '') || 0, getRecordTimeMs(procRec));
+          const revTs = Date.parse(stockRec.revertedToStockAt || '') || 0;
+          if (!(revTs > 0 && revTs >= procTs)) {
+            mergedItem.status = 'processed';
+            if (procRec.processedAt) mergedItem.processedAt = procRec.processedAt;
+            if (procRec.processedBy) mergedItem.processedBy = procRec.processedBy;
+            if (procRec.updatedAt) mergedItem.updatedAt = procRec.updatedAt;
+          }
+        }
+      }
       map.set(item.id, mergedItem);
     }
   }
@@ -4247,105 +4264,167 @@ async function flushPendingOfflineQueueToCloud() {
   return false;
 }
 
-async function saveState(logMessage = '', hiddenFromRoles = [], forceReplaceMode = false) {
-  if (!state) return;
-  window._isSavingState = true;
-  try {
-    let createdUndoEntry = null;
-    if (!window._isPerformingUndoOrRedo && window._undoBaselineState) {
-      createdUndoEntry = recordUndoStepFromBaseline(window._undoBaselineState, state, logMessage);
-    }
-    if (logMessage) {
-      addAuditLog(logMessage, null, null, 'all', hiddenFromRoles, createdUndoEntry ? createdUndoEntry.id : '');
-      addPendingOfflineOperation(logMessage);
-    }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    if (currentUser) {
-      currentUser = state.users.find(u => u.id === currentUser.id) || currentUser;
-    }
-    updateUndoBaselineSnapshot(state);
-    render();
-    let synced = false;
-    const isLocalHost = location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.hostname.startsWith('192.168.') || location.hostname.endsWith('.trycloudflare.com');
+// v237: Serialized Cloud Sync Queue + Live Save Pill + Tab-Close Guard (Zero race conditions when entering multiple logs/entries rapidly!)
+let _saveStateUploadChain = Promise.resolve({ synced: true });
+let _activeCloudUploadCount = 0;
+let _savePillHideTimer = null;
 
-    if (navigator.onLine !== false) {
-      if (isLocalHost) {
+function setLiveCloudSavePillState(mode = 'idle') {
+  try {
+    if (typeof document === 'undefined' || !document.body) return;
+    let pill = document.getElementById('asimah-live-save-pill');
+    if (mode === 'idle') {
+      if (pill) pill.remove();
+      return;
+    }
+    if (!pill) {
+      pill = document.createElement('div');
+      pill.id = 'asimah-live-save-pill';
+      pill.style.cssText = 'position:fixed;bottom:16px;left:16px;z-index:9995;padding:7px 14px;border-radius:999px;font-size:0.8rem;font-weight:900;box-shadow:0 4px 14px rgba(0,0,0,0.22);pointer-events:none;direction:rtl;transition:opacity 0.2s;';
+      document.body.appendChild(pill);
+    }
+    if (_savePillHideTimer) { clearTimeout(_savePillHideTimer); _savePillHideTimer = null; }
+    if (mode === 'saving') {
+      pill.style.background = '#0369a1';
+      pill.style.color = '#ffffff';
+      pill.textContent = '☁️⏳ جاري الحفظ والرفع للسحابة — لا تغلق الصفحة...';
+    } else if (mode === 'saved') {
+      pill.style.background = '#059669';
+      pill.style.color = '#ffffff';
+      pill.textContent = '☁️✅ تم الحفظ على السحابة بنجاح';
+      _savePillHideTimer = setTimeout(() => { try { document.getElementById('asimah-live-save-pill')?.remove(); } catch (_) {} }, 2200);
+    } else if (mode === 'offline') {
+      pill.style.background = '#d97706';
+      pill.style.color = '#ffffff';
+      pill.textContent = '📴⚠️ محفوظ على جهازك محلياً — بانتظار الإنترنت';
+      _savePillHideTimer = setTimeout(() => { try { document.getElementById('asimah-live-save-pill')?.remove(); } catch (_) {} }, 4000);
+    }
+  } catch (_) {}
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function' && !window._saveUnloadGuardAttached) {
+  window._saveUnloadGuardAttached = true;
+  window.addEventListener('beforeunload', (ev) => {
+    if (_activeCloudUploadCount > 0 || window._isSavingState) {
+      ev.preventDefault();
+      ev.returnValue = 'جاري رفع البيانات للسحابة الآن — يرجى الانتظار ثانية واحدة حتى يكتمل الحفظ.';
+      return ev.returnValue;
+    }
+  });
+}
+
+async function saveState(logMessage = '', hiddenFromRoles = [], forceReplaceMode = false) {
+  if (!state) return { synced: false };
+
+  // Step 1 (Synchronous & Immediate): record audit log, persist locally, and render UI right away
+  let createdUndoEntry = null;
+  if (!window._isPerformingUndoOrRedo && window._undoBaselineState) {
+    createdUndoEntry = recordUndoStepFromBaseline(window._undoBaselineState, state, logMessage);
+  }
+  if (logMessage) {
+    addAuditLog(logMessage, null, null, 'all', hiddenFromRoles, createdUndoEntry ? createdUndoEntry.id : '');
+    addPendingOfflineOperation(logMessage);
+  }
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  if (currentUser) {
+    currentUser = state.users.find(u => u.id === currentUser.id) || currentUser;
+  }
+  updateUndoBaselineSnapshot(state);
+  render();
+
+  // Step 2 (Serialized Cloud Upload Queue): never allow overlapping concurrent PUTs to Firebase!
+  _activeCloudUploadCount++;
+  window._isSavingState = true;
+  setLiveCloudSavePillState('saving');
+
+  const runSerializedUpload = async () => {
+    try {
+      let synced = false;
+      const isLocalHost = location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.hostname.startsWith('192.168.') || location.hostname.endsWith('.trycloudflare.com');
+
+      if (navigator.onLine !== false) {
+        if (isLocalHost) {
+          try {
+            const payload = forceReplaceMode ? { ...state, _forceReplace: true } : state;
+            const res = await fetch('/api/sync', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
+            });
+            if (res.ok) {
+              const merged = await res.json();
+              state = merged;
+              localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+              synced = true;
+            }
+          } catch (_) {}
+        }
+
         try {
-          const payload = forceReplaceMode ? { ...state, _forceReplace: true } : state;
-          const res = await fetch('/api/sync', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-          });
-          if (res.ok) {
-            const merged = await res.json();
-            state = merged;
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-            synced = true;
+          for (let fbAttempt = 1; fbAttempt <= 3 && !synced; fbAttempt++) {
+            try {
+              let canSafePutToCloud = Boolean(forceReplaceMode);
+              let liveCloudBaseline = null;
+              if (!forceReplaceMode) {
+                const curFbRes = await fetch(FIREBASE_CLOUD_URL, { cache: 'no-store' });
+                if (curFbRes.ok) {
+                  const curFb = await curFbRes.json();
+                  if (curFb && curFb.users) {
+                    liveCloudBaseline = curFb;
+                    state = smartMergeClientState(curFb, state);
+                    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+                  }
+                  canSafePutToCloud = true;
+                }
+              }
+              if (canSafePutToCloud && !forceReplaceMode && liveCloudBaseline && typeof validateCloudTransitionAntiWipe === 'function') {
+                const checkPush = validateCloudTransitionAntiWipe(liveCloudBaseline, state, 'device_to_cloud', false);
+                if (!checkPush.safe) {
+                  if (typeof notifyAntiWipeShieldTriggered === 'function') notifyAntiWipeShieldTriggered('device_to_cloud', checkPush.reason);
+                  canSafePutToCloud = false;
+                  break;
+                }
+              }
+              if (canSafePutToCloud) {
+                const fbRes = await fetch(FIREBASE_CLOUD_URL, {
+                  method: 'PUT',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(state)
+                });
+                if (fbRes.ok) {
+                  synced = true;
+                  break;
+                }
+              }
+            } catch (_) {}
+            if (!synced && fbAttempt < 3) {
+              await new Promise(resolve => setTimeout(resolve, fbAttempt * 700));
+            }
           }
         } catch (_) {}
       }
 
-      try {
-        // Also sync directly with Firebase Cloud Database so Factory & Administration devices anywhere stay 100% in sync
-        // CRITICAL SAFETY RULE: NEVER execute a blind PUT unless we successfully fetched & merged with live cloud first!
-        // v173: Resilient 3-attempt automatic retry with short backoff so momentary internet blips never drop Vehicle Dispatch Permits or saves!
-        for (let fbAttempt = 1; fbAttempt <= 3 && !synced; fbAttempt++) {
-          try {
-            let canSafePutToCloud = Boolean(forceReplaceMode);
-            let liveCloudBaseline = null;
-            if (!forceReplaceMode) {
-              const curFbRes = await fetch(FIREBASE_CLOUD_URL, { cache: 'no-store' });
-              if (curFbRes.ok) {
-                const curFb = await curFbRes.json();
-                if (curFb && curFb.users) {
-                  liveCloudBaseline = curFb;
-                  state = smartMergeClientState(curFb, state);
-                  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-                }
-                canSafePutToCloud = true;
-              }
-            }
-            if (canSafePutToCloud && !forceReplaceMode && liveCloudBaseline && typeof validateCloudTransitionAntiWipe === 'function') {
-              const checkPush = validateCloudTransitionAntiWipe(liveCloudBaseline, state, 'device_to_cloud', false);
-              if (!checkPush.safe) {
-                if (typeof notifyAntiWipeShieldTriggered === 'function') notifyAntiWipeShieldTriggered('device_to_cloud', checkPush.reason);
-                canSafePutToCloud = false;
-                break;
-              }
-            }
-            if (canSafePutToCloud) {
-              const fbRes = await fetch(FIREBASE_CLOUD_URL, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(state)
-              });
-              if (fbRes.ok) {
-                synced = true;
-                break;
-              }
-            }
-          } catch (_) {}
-          if (!synced && fbAttempt < 3) {
-            await new Promise(resolve => setTimeout(resolve, fbAttempt * 700));
-          }
-        }
-      } catch (_) {}
-    }
+      if (synced) {
+        clearPendingOfflineQueue();
+      } else {
+        await persistPendingOfflineStateForSw(state);
+      }
 
-    if (synced) {
-      clearPendingOfflineQueue();
-    } else {
-      await persistPendingOfflineStateForSw(state);
+      updateUndoBaselineSnapshot(state);
+      isOnline = synced;
+      updateSyncIndicator();
+      return { synced };
+    } finally {
+      _activeCloudUploadCount = Math.max(0, _activeCloudUploadCount - 1);
+      if (_activeCloudUploadCount === 0) {
+        window._isSavingState = false;
+        setLiveCloudSavePillState(isOnline ? 'saved' : 'offline');
+      }
     }
+  };
 
-    updateUndoBaselineSnapshot(state);
-    isOnline = synced;
-    updateSyncIndicator();
-    return { synced };
-  } finally {
-    window._isSavingState = false;
-  }
+  _saveStateUploadChain = _saveStateUploadChain.then(runSerializedUpload, runSerializedUpload);
+  return _saveStateUploadChain;
 }
 
 function renderOfflineOutboxBannerHtml() {
@@ -33052,7 +33131,7 @@ function submitInlineLogSerialProcess(e) {
   input.value = '';
 }
 
-function processLogSerialsBatchByString(serialsStr) {
+async function processLogSerialsBatchByString(serialsStr) {
   const tokens = normalizeArabicAiText(serialsStr)
     .split(/[\s,،;؛\n]+/)
     .map(s => s.trim())
@@ -33120,7 +33199,14 @@ function processLogSerialsBatchByString(serialsStr) {
       });
     }
 
-    saveState(`⚙️ تشغيل (${allDoneNow.length}) جذع بالسيريال [${allDoneNow.map(x => x.serialNumber).join('، ')}] بتاريخ اليوم (${todayDate}) بإجمالي تكعيب (${fmtNum(totalProcessedVol, 4)} م³) بواسطة ${currentUser?.name}`);
+    const saveRes = await saveState(`⚙️ تشغيل (${allDoneNow.length}) جذع بالسيريال [${allDoneNow.map(x => x.serialNumber).join('، ')}] بتاريخ اليوم (${todayDate}) بإجمالي تكعيب (${fmtNum(totalProcessedVol, 4)} م³) بواسطة ${currentUser?.name}`);
+    if (typeof showToast === 'function') {
+      if (saveRes && saveRes.synced) {
+        showToast(`☁️✅ تم تشغيل (${allDoneNow.length}) جذع ورفعها للسحابة بنجاح!`, 'success');
+      } else {
+        showToast(`📴⚠️ تم تشغيل (${allDoneNow.length}) جذع محلياً فقط (تأكد من الإنترنت لرفعها للسحابة)`, 'warning');
+      }
+    }
   }
 
   let msg = '';
@@ -33141,7 +33227,7 @@ function processLogSerialsBatchByString(serialsStr) {
   }
 }
 
-function toggleSingleLogProcessStatus(logId, markProcessed = true) {
+async function toggleSingleLogProcessStatus(logId, markProcessed = true) {
   if (!canManageLogSerialsAndProduction(currentUser)) {
     alert('⛔ هذه الصلاحية مخصصة لعبد المنعم ووهدان والمدير الإداري فقط!');
     return;
@@ -33154,22 +33240,27 @@ function toggleSingleLogProcessStatus(logId, markProcessed = true) {
     logItem.status = 'processed';
     logItem.processedAt = now;
     logItem.processedBy = currentUser?.name || 'الإدارة';
+    logItem.revertedToStockAt = '';
     logItem.updatedAt = now;
 
     syncRawMaterialsWithLogContainers(now);
 
-    saveState(`⚙️ تشغيل الجذع سيريال (${logItem.serialNumber}) من الحاوية (${logItem.containerNumber}) بتكعيب (${fmtNum(logItem.volumeM3, 4)} م³) بواسطة ${currentUser?.name}`);
+    const saveRes = await saveState(`⚙️ تشغيل الجذع سيريال (${logItem.serialNumber}) من الحاوية (${logItem.containerNumber}) بتكعيب (${fmtNum(logItem.volumeM3, 4)} م³) بواسطة ${currentUser?.name}`);
+    if (typeof showToast === 'function') {
+      showToast(saveRes?.synced ? `☁️✅ تم تشغيل الجذع (${logItem.serialNumber}) ورفعه للسحابة` : `📴⚠️ تم الحفظ محلياً فقط — تأكد من الإنترنت`, saveRes?.synced ? 'success' : 'warning');
+    }
   } else if (!markProcessed && logItem.status === 'processed') {
     logItem.status = 'in_stock';
     logItem.processedAt = '';
     logItem.processedBy = '';
     logItem.producedSummary = '';
     logItem.producedVolumeM3 = 0;
+    logItem.revertedToStockAt = now;
     logItem.updatedAt = now;
 
     syncRawMaterialsWithLogContainers(now);
 
-    saveState(`↩️ إرجاع الجذع سيريال (${logItem.serialNumber}) إلى الرصيد المتاح بالمخزن (${fmtNum(logItem.volumeM3, 4)} م³) بواسطة ${currentUser?.name}`);
+    await saveState(`↩️ إرجاع الجذع سيريال (${logItem.serialNumber}) إلى الرصيد المتاح بالمخزن (${fmtNum(logItem.volumeM3, 4)} م³) بواسطة ${currentUser?.name}`);
   }
 }
 
