@@ -2089,6 +2089,14 @@ function normalizeState(s) {
   if (typeof ensureDefaultCustomsAgencies === 'function') {
     ensureDefaultCustomsAgencies(s);
   }
+  // v230 Guard: Keep legacy 21/10/2026 container lcnt-2110-1 unified with its 4 sibling containers (prevent stale offline cache from re-splitting it)
+  if (Array.isArray(s.logContainers)) {
+    for (const c of s.logContainers) {
+      if (c && c.id === 'lcnt-2110-1' && c.shipmentId === 'shp-mxh91jx1-wva8') {
+        delete c.shipmentId;
+      }
+    }
+  }
   if (s.users.length === 0) s.users = def.users;
   s.restoredIds = (s.restoredIds && typeof s.restoredIds === 'object') ? s.restoredIds : {};
   s.forceSnapshotAt = Number(s.forceSnapshotAt || 0);
@@ -31976,7 +31984,15 @@ function saveContainersBatchToSystem(containersList) {
     let containerId = existingCont ? existingCont.id : uid('lcnt');
 
     if (existingCont) {
-      existingCont.shipmentId = existingCont.shipmentId || batchShipmentId;
+      // v230 Guard: Never assign an isolated batchShipmentId to an existing legacy container that belongs to a multi-container supplier+date group without shipmentId!
+      const hasLegacySiblingsWithoutShpId = !existingCont.shipmentId && state.logContainers.some(x =>
+        x && x.id !== existingCont.id && !x.shipmentId &&
+        String(x.supplierName || '').trim() === String(existingCont.supplierName || '').trim() &&
+        String(x.arrivalDate || '').trim() === String(existingCont.arrivalDate || '').trim()
+      );
+      if (!hasLegacySiblingsWithoutShpId) {
+        existingCont.shipmentId = existingCont.shipmentId || batchShipmentId;
+      }
       existingCont.sealNumber = c.sealNumber || existingCont.sealNumber;
       existingCont.supplierName = c.supplierName || existingCont.supplierName;
       existingCont.woodTypeName = c.woodTypeName || existingCont.woodTypeName;
