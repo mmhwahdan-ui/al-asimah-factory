@@ -2074,7 +2074,7 @@ function normalizeState(s) {
   const arrayKeys = [
     'users', 'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
     'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
-    'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
+    'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection', 'clientCashHandovers',
     'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'companyBankDirectTransactions', 'fxVaultTransactions', 'customsAgencies', 'customsClearanceInvoices', 'priceQuotations', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
     'auditLogs', 'chatMessages', 'deletedIds', 'undoHistory'
   ];
@@ -2104,7 +2104,7 @@ function normalizeState(s) {
   }
 
   // Keep newest records first (index 0) so new orders, movements, and notifications always appear at the top
-  const descTimeKeys = ['productionOrders', 'warehouseMovements', 'salesReturns', 'financialTransactions', 'checksUnderCollection', 'palletMovements', 'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'workerTimesheetEntries', 'auditLogs'];
+  const descTimeKeys = ['productionOrders', 'warehouseMovements', 'salesReturns', 'financialTransactions', 'checksUnderCollection', 'palletMovements', 'clientCashHandovers', 'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'workerTimesheetEntries', 'auditLogs'];
   for (const tk of descTimeKeys) {
     s[tk].sort((a, b) => {
       const tA = new Date(a?.updatedAt || a?.timestamp || a?.createdAt || a?.date || a?.issueDate || 0).getTime() || 0;
@@ -2915,7 +2915,7 @@ function smartMergeClientState(current, incoming) {
     const listKeys = [
       'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
       'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
-      'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
+      'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection', 'clientCashHandovers',
       'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'companyBankDirectTransactions', 'fxVaultTransactions', 'customsAgencies', 'customsClearanceInvoices', 'priceQuotations', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
       'auditLogs', 'chatMessages', 'undoHistory'
     ];
@@ -2936,7 +2936,7 @@ function smartMergeClientState(current, incoming) {
   const listKeys = [
     'users', 'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
     'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
-    'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
+    'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection', 'clientCashHandovers',
     'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'companyBankDirectTransactions', 'fxVaultTransactions', 'customsAgencies', 'customsClearanceInvoices', 'priceQuotations', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
     'auditLogs', 'chatMessages', 'undoHistory'
   ];
@@ -3143,7 +3143,7 @@ function getDefaultInitialState() {
       { id: 'u-8', code: 'USR-08', name: 'الاطلاع الكامل', roleKey: 'reserve_user', roleTitle: 'الاطلاع الكامل (اطلاع وطباعة واتساب + إصدار وتكويد واعتماد حسابات أوامر التجهيز)', pin: '8888', avatarColor: '#64748b', active: true, permInitializedV76: true, permissions: { dashboard: true, warehouses: true, warehouseIssueReceive: false, production: true, approvals: true, approveFinancial: true, approveExecutive: false, approveWarehouse: false, salesAccounting: true, clientsSuppliers: true, editFinancialRecords: false, reports: true, settingsUsers: false } }
     ],
     pallets: [], rawMaterials: [], logContainers: [], logItems: [], scrapItems: [], spareParts: [], productionOrders: [],
-    approvalRequests: [], warehouseMovements: [], salesReturns: [], partners: [], palletMovements: [], financialTransactions: [], checksUnderCollection: [],
+    approvalRequests: [], warehouseMovements: [], salesReturns: [], partners: [], palletMovements: [], financialTransactions: [], checksUnderCollection: [], clientCashHandovers: [],
     adminCustodyTransactions: [], adminCustodySettlements: [], accountsManagerExpenses: [], accountsTreasuryTransactions: [], accountsTreasurySettlements: [], partnerCustodyTransactions: [], partnerCustodySettlements: [], deletedSettlementsArchive: [], customExpenseCategories: [], companyBankAccounts: [], companyBankDirectTransactions: [], fxVaultTransactions: [], customsAgencies: [], customsClearanceInvoices: [], priceQuotations: [], workerRoster: [], managementStaffRoster: [], workerTimesheetEntries: [],
     treasuryBalances: { cashVault: 0, bankAccount: 0, checksUnderCollection: 0 },
     auditLogs: [], chatMessages: [], deletedIds: []
@@ -5514,6 +5514,14 @@ function render() {
           <button class="nav-item" style="border:1px solid #0284c7;background:rgba(2,132,199,0.12);" onclick="closeMobileSidebar(); openExecutiveDailyBriefingModal();">
             <span>⚡ ملخص اليوم الشامل (دقيقة واحدة)</span>
           </button>` : '',
+              cash_handover_nav: (typeof canViewClientCashHandover === 'function' && canViewClientCashHandover(currentUser)) ? (() => {
+                const chM = typeof computeClientCashHandoverMetrics === 'function' ? computeClientCashHandoverMetrics() : { pendingCount: 0 };
+                return `
+          <button class="nav-item ${chM.pendingCount > 0 ? 'flash-approval-nav' : ''}" style="border:1px solid #0284c7;background:rgba(2,132,199,0.10);" onclick="closeMobileSidebar(); openClientCashHandoverModal();">
+            <span>💼➡️🏦 تسليم تحصيلات العملاء للخزينة</span>
+            ${chM.pendingCount > 0 ? `<span class="nav-badge flash-approval-badge" style="background:#0284c7;">${chM.pendingCount}</span>` : ''}
+          </button>`;
+              })() : '',
               chat: `
           <button class="nav-item ${activeTab === 'chat' ? 'active' : ''}" onclick="setTab('chat')">
             <span>💬 الشات والمهام بين الحسابات</span>
@@ -5528,7 +5536,7 @@ function render() {
             <span>🔧 الأصناف والـ 8 مستخدمين</span>
           </button>` : ''
             };
-            return orderedIds.map(id => navMap[id] || '').join('') + (navMap.exec_pnl_briefing || '');
+            return orderedIds.map(id => navMap[id] || '').join('') + (navMap.cash_handover_nav || '') + (navMap.exec_pnl_briefing || '');
           })()}
 
           <button class="nav-item ${activeTab === 'user_guide' ? 'active' : ''}" style="border:1.5px solid #10b981;margin-top:6px;background:${activeTab === 'user_guide' ? '' : 'rgba(16,185,129,0.12)'};" onclick="setTab('user_guide')">
@@ -16636,6 +16644,23 @@ function openVehicleDispatchVoucherModal(orderId) {
               <input id="car-pallet-total-readonly" type="text" class="form-control" value="${fmtMoney(defaultPallets * defaultPalletPrice)}" readonly style="font-weight:900;color:#7c3aed;background:rgba(124,58,237,0.08);border-color:#7c3aed;" />
             </div>
             ` : `<input id="car-pallet-price" type="hidden" value="${defaultPalletPrice}" />`}
+            ${typeof canAdminReceiveAndDispatchCashHandover === 'function' && canAdminReceiveAndDispatchCashHandover(currentUser) ? `
+            <div style="grid-column: 1 / -1;background:linear-gradient(135deg,rgba(2,132,199,0.08),rgba(217,119,6,0.08));border:2px dashed #0284c7;border-radius:10px;padding:10px 12px;margin-top:4px;">
+              <div style="font-weight:900;color:#0369a1;font-size:0.86rem;margin-bottom:6px;">
+                💼💵 هل أحضر سائق العميل مبلغ تحصيل نقدي مع السيارة؟ (اختياري — يُخصم فوراً من مديونية العميل ويدخل حافظة التسليم للخزينة)
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1.6fr;gap:10px;">
+                <div class="form-group" style="margin:0;">
+                  <label style="font-weight:800;font-size:0.78rem;color:#0369a1;">💵 المبلغ النقدي المستلم من السائق (ج.م)</label>
+                  <input id="car-cash-handover-amount" type="number" step="0.01" min="0" class="form-control" placeholder="0 (اتركه فارغاً لو لم يحضر نقدية)" style="font-weight:900;border-color:#0284c7;" />
+                </div>
+                <div class="form-group" style="margin:0;">
+                  <label style="font-weight:800;font-size:0.78rem;">📝 ملاحظات التحصيل النقدي (اختياري)</label>
+                  <input id="car-cash-handover-notes" class="form-control" placeholder="مثال: دفعة تحت الحساب أرسلها العميل مع السائق..." />
+                </div>
+              </div>
+            </div>
+            ` : ''}
             <div class="form-group" style="grid-column: 1 / -1;">
               <label>ملاحظات التحميل وأمن البوابة</label>
               <input id="car-notes" class="form-control" value="" placeholder="مثال: تم تحميل الدفعة بحضور أمين المخزن..." />
@@ -16946,6 +16971,23 @@ async function submitVehicleDispatchVoucher(e, orderId) {
     clientObj.updatedAt = now;
   }
 
+  // v229: Optional Client Cash Handover received with the loading truck (Admin Manager / Partners)
+  const carCashHandoverAmt = +Math.max(0, Number(document.getElementById('car-cash-handover-amount')?.value || 0)).toFixed(2);
+  const carCashHandoverNotes = (document.getElementById('car-cash-handover-notes')?.value || '').trim();
+  let createdCarCashHandover = null;
+  if (carCashHandoverAmt > 0 && typeof createClientCashHandoverRecord === 'function' && typeof canAdminReceiveAndDispatchCashHandover === 'function' && canAdminReceiveAndDispatchCashHandover(currentUser)) {
+    createdCarCashHandover = createClientCashHandoverRecord({
+      date: dispatchDate,
+      clientId: ord.clientId || clientObj?.id || '',
+      amount: carCashHandoverAmt,
+      driverName,
+      carPlateNumber,
+      orderId: ord.id,
+      orderNumber: ord.orderNumber,
+      notes: carCashHandoverNotes || `تحصيل نقدي استُلم مع سيارة تحميل الطلبية ${ord.orderNumber} (إذن ${carVoucherNo})`
+    }, true);
+  }
+
   const updatedLoadSum = getOrderLoadingSummary(ord);
   const thisCarVoucherObj = {
     tripNumber,
@@ -16963,6 +17005,8 @@ async function submitVehicleDispatchVoucher(e, orderId) {
     palletUnitPrice,
     palletsDeliveredValue,
     palletsReceivedValue,
+    cashHandoverAmount: createdCarCashHandover ? createdCarCashHandover.amount : 0,
+    cashHandoverVoucherNo: createdCarCashHandover ? createdCarCashHandover.voucherNo : '',
     notes: carNotes,
     dispatchedBy: currentUser.name,
     dispatchedAt: now
@@ -35390,11 +35434,13 @@ function getSmartFinancialAndPalletAlertsData() {
 
 function renderSmartFinancialAndPalletAlertsBannerHtml() {
   const parityBannerHtml = typeof renderPartnerSalaryParityAlertBannerHtml === 'function' ? renderPartnerSalaryParityAlertBannerHtml() : '';
+  const cashHandoverBannerHtml = typeof renderClientCashHandoverPendingBannerHtml === 'function' ? renderClientCashHandoverPendingBannerHtml() : '';
+  const combinedTopBanners = `${cashHandoverBannerHtml}${parityBannerHtml}`;
   const { dueChecks, highPalletClients } = getSmartFinancialAndPalletAlertsData();
-  if (dueChecks.length === 0 && highPalletClients.length === 0) return parityBannerHtml;
+  if (dueChecks.length === 0 && highPalletClients.length === 0) return combinedTopBanners;
   const showPrices = canSeeFinancialPrices();
 
-  return `${parityBannerHtml}
+  return `${combinedTopBanners}
     <div class="card" style="padding:12px 16px;margin-bottom:14px;border:1.5px solid #d97706;background:linear-gradient(135deg,rgba(245,158,11,0.08),rgba(124,58,237,0.06));">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
         <div style="display:flex;flex-direction:column;gap:6px;flex:1;">
@@ -39641,6 +39687,13 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
           <button type="button" class="btn btn-sm ${_adminCustodyModalSubTab === 'pallet_deposit_vault' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;border-color:#7c3aed;${_adminCustodyModalSubTab === 'pallet_deposit_vault' ? 'background:#7c3aed;' : 'color:#5b21b6;'}" onclick="openAdminCustodyAndTimesheetWindowModal('pallet_deposit_vault')">
             🛡️ 6️⃣ عهدة وخزنة تأمين الطبالي${typeof computePalletDepositVaultMetrics === 'function' ? ` (${fmtMoney(computePalletDepositVaultMetrics().liveVaultBalance)})` : ''}
           </button>
+          ${typeof canViewClientCashHandover === 'function' && canViewClientCashHandover(currentUser) ? (() => {
+            const chM = typeof computeClientCashHandoverMetrics === 'function' ? computeClientCashHandoverMetrics() : { pendingCount: 0, pendingTotal: 0 };
+            return `
+          <button type="button" class="btn btn-sm ${_adminCustodyModalSubTab === 'cash_handover' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;border-color:#0284c7;${_adminCustodyModalSubTab === 'cash_handover' ? 'background:#0284c7;' : 'color:#0369a1;'}" onclick="openAdminCustodyAndTimesheetWindowModal('cash_handover')">
+            💼➡️🏦 7️⃣ تسليم تحصيلات العملاء للخزينة${chM.pendingCount > 0 ? ` (${chM.pendingCount} معلّق — ${fmtMoney(chM.pendingTotal)})` : ''}
+          </button>`;
+          })() : ''}
         </div>
 
         ${_adminCustodyModalSubTab === 'custody' ? `
@@ -40445,6 +40498,8 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
           </div>
         ` : _adminCustodyModalSubTab === 'pallet_deposit_vault' ? `
           ${typeof renderPalletDepositVaultTabHtml === 'function' ? renderPalletDepositVaultTabHtml() : ''}
+        ` : _adminCustodyModalSubTab === 'cash_handover' ? `
+          ${typeof renderClientCashHandoverTabHtml === 'function' ? renderClientCashHandoverTabHtml() : ''}
         ` : `
           <!-- Tab 4: Formal Custody Settlement Between Scrap Sales, Custody Feeds & Expenses + Close & Start Fresh Settlement -->
           ${(() => {

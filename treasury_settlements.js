@@ -4255,6 +4255,7 @@ function renderAccountsTreasurySettlementTabHtml() {
         </div>
       </div>
 
+      ${typeof renderClientCashHandoverPendingBannerHtml === 'function' ? renderClientCashHandoverPendingBannerHtml() : ''}
       ${typeof renderPartnerSalaryParityAlertBannerHtml === 'function' ? renderPartnerSalaryParityAlertBannerHtml() : ''}
 
       <!-- Quick Entry Form (Visible on Open Settlement OR Unlocked Closed Settlement) -->
@@ -4821,6 +4822,7 @@ function renderPartnerCustodyTabHtml() {
         </div>
       ` : ''}
 
+      ${typeof renderClientCashHandoverPendingBannerHtml === 'function' ? renderClientCashHandoverPendingBannerHtml() : ''}
       ${typeof renderPartnerSalaryParityAlertBannerHtml === 'function' ? renderPartnerSalaryParityAlertBannerHtml() : ''}
 
       <!-- Partner Custody Entry Form (Open Settlement OR Unlocked Closed Settlement) -->
