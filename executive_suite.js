@@ -1419,12 +1419,29 @@ function renderQuickClientPriceShareBody() {
         </table>
       </div>
 
-      <div style="background:rgba(15,118,110,0.06);border:1.5px dashed #0f766e;border-radius:10px;padding:9px 12px;margin-bottom:10px;">
-        <div style="font-size:0.78rem;font-weight:900;color:#0f766e;margin-bottom:4px;">
-          👁️ معاينة نص رسالة الواتساب التي ستصل للعميل (${showBreakdown ? 'يعرض السعر قبل وبعد الخصم' : (disc > 0 ? 'يعرض السعر النهائي الصافي فقط بدون ذكر الخصم' : 'أسعار الجدول المعتمدة — بدون أي كميات مخزن')}):
-        </div>
-        <pre style="margin:0;white-space:pre-wrap;font-family:Tahoma,Arial,sans-serif;font-size:0.8rem;font-weight:700;color:var(--text-main);background:var(--bg-surface);padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);max-height:155px;overflow-y:auto;">${_qcpsBuildWhatsAppPlainText() || 'اختر صنفاً واحداً على الأقل...'}</pre>
-      </div>
+      ${selRows.length > 0 ? (() => {
+        const docPreview = _qcpsBuildOfficialCustomerPricesHtml();
+        const logoSrc = typeof getFactoryLogoSrc === 'function' ? getFactoryLogoSrc() : '';
+        const factoryName = state?.factoryInfo?.name || 'مصنع العاصمة للصناعات المتخصصة';
+        return `
+          <div style="background:rgba(21,128,61,0.05);border:2px solid #16a34a;border-radius:12px;padding:10px 12px;margin-bottom:10px;">
+            <div style="font-size:0.8rem;font-weight:900;color:#166534;margin-bottom:8px;">
+              🖼️ معاينة صورة الأسعار التي ستُرسل للعميل على واتساب (${showBreakdown ? 'يعرض السعر قبل وبعد الخصم' : (disc > 0 ? 'يعرض السعر النهائي الصافي فقط بدون ذكر الخصم' : 'الأسعار فقط — بدون أي كميات مخزن')}):
+            </div>
+            <div dir="rtl" style="background:#ffffff;color:#0f172a;border:2px solid #0f172a;border-radius:10px;padding:12px 14px;max-height:290px;overflow-y:auto;box-shadow:0 3px 10px rgba(15,23,42,0.08);">
+              <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0f766e;padding-bottom:6px;margin-bottom:8px;">
+                <div style="text-align:right;">
+                  <div style="font-size:14px;font-weight:900;color:#0f172a;">🏭 ${factoryName}</div>
+                  <div style="font-size:13px;font-weight:900;color:#0369a1;margin-top:2px;">💲 ${docPreview.title}</div>
+                  <div style="font-size:10.5px;font-weight:700;color:#475569;">${docPreview.subtitle}</div>
+                </div>
+                ${logoSrc ? `<img src="${logoSrc}" alt="Logo" style="height:44px;width:auto;object-fit:contain;" />` : ''}
+              </div>
+              ${docPreview.bodyHtml}
+            </div>
+          </div>
+        `;
+      })() : ''}
     ` : `
       <div style="text-align:center;padding:18px;background:rgba(245,158,11,0.08);border:1.5px solid #f59e0b;border-radius:10px;font-weight:800;color:#92400e;margin-bottom:10px;">
         ⚠️ لا توجد أصناف مسعّرة مطابقة للبحث «${_qcpsState.query}»${_qcpsState.inStockOnly ? ' (جرّب إلغاء علامة "المتاح بالمخزن فقط")' : ''}.
@@ -1432,19 +1449,11 @@ function renderQuickClientPriceShareBody() {
     `}
 
     <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between;align-items:center;border-top:1.5px solid var(--border-color);padding-top:10px;">
+      <button type="button" class="btn" style="background:linear-gradient(135deg,#25D366,#128C7E);color:#fff;font-weight:900;padding:10px 20px;font-size:0.95rem;box-shadow:0 3px 10px rgba(18,140,126,0.32);" onclick="qcpsPrintOrPdf('wa_image')">
+        💬🖼️ إرسال صورة الأسعار للعميل عبر واتساب
+      </button>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button type="button" class="btn" style="background:linear-gradient(135deg,#25D366,#128C7E);color:#fff;font-weight:900;padding:9px 16px;" onclick="qcpsSendWhatsAppText()">
-          💬 إرسال واتساب نصي مباشر
-        </button>
-        <button type="button" class="btn btn-outline" style="border-color:#0f766e;color:#0f766e;font-weight:900;" onclick="qcpsCopyPlainText()">
-          📋 نسخ النص
-        </button>
-      </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button type="button" class="btn" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:900;" onclick="qcpsPrintOrPdf('wa_image')">
-          🖼️ إرسال كارت أسعار (صورة)
-        </button>
-        <button type="button" class="btn btn-primary" style="font-weight:900;" onclick="qcpsPrintOrPdf('print')">
+        <button type="button" class="btn btn-outline" style="border-color:#0369a1;color:#0369a1;font-weight:900;" onclick="qcpsPrintOrPdf('print')">
           📄 طباعة / PDF رسمي
         </button>
       </div>
