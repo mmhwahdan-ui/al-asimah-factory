@@ -658,7 +658,7 @@ function buildClientPortalTrackedOrders(pt, existingOrdersStatus = []) {
     .slice(0, 35);
 }
 
-async function syncSingleClientToPortalCloud(clientId, oldHashKeysToDelete = []) {
+async function syncSingleClientToPortalCloud(clientId, oldHashKeysToDelete = [], forceResetPin = false) {
   const cp = ensureClientPortalConfig();
   const acc = cp.accounts[clientId];
   const pt = (state?.partners || []).find(p => p && p.id === clientId);
@@ -666,17 +666,20 @@ async function syncSingleClientToPortalCloud(clientId, oldHashKeysToDelete = [])
 
   const nowIso = typeof getMonotonicIso === 'function' ? getMonotonicIso() : new Date().toISOString();
 
-  // Remove stale auth hash keys first
-  const newHashKeys = (acc.enabled && pt) ? portalBuildAuthHashKeysForClient(pt, acc.pin) : [];
-  const newSet = new Set(newHashKeys);
-  const allOld = Array.from(new Set([...(oldHashKeysToDelete || []), ...(acc.pinHashKeys || [])]));
-  for (const hk of allOld) {
-    if (hk && !newSet.has(hk)) {
-      await fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/auth_index/${hk}.json`, { method: 'DELETE' }).catch(() => {});
-    }
-  }
-
   if (!acc.enabled || !pt) {
+    // Remove all known auth hash keys when suspending
+    let customKeys = [];
+    try {
+      const cmRes = await fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/clients/${acc.token}/customAuthMeta.json`);
+      if (cmRes.ok) {
+        const cm = await cmRes.json();
+        if (Array.isArray(cm?.keys)) customKeys = cm.keys;
+      }
+    } catch (_) {}
+    const allDel = Array.from(new Set([...(oldHashKeysToDelete || []), ...(acc.pinHashKeys || []), ...customKeys]));
+    for (const hk of allDel) {
+      if (hk) await fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/auth_index/${hk}.json`, { method: 'DELETE' }).catch(() => {});
+    }
     // Suspend client node cleanly
     await fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/clients/${acc.token}.json`, {
       method: 'PUT',
@@ -692,12 +695,13 @@ async function syncSingleClientToPortalCloud(clientId, oldHashKeysToDelete = [])
     return true;
   }
 
-  // Preserve client's own portal-submitted pending histories, live activity & Web Push subscriptions
+  // Preserve client's own portal-submitted pending histories, live activity, Web Push subscriptions & custom PIN hashes
   let existingOrdersStatus = [];
   let existingBankTransferHistory = [];
   let existingPalletReturnNotices = [];
   let existingActivity = null;
   let existingPushSubs = null;
+  let existingCustomAuthMeta = null;
   try {
     const prevRes = await fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/clients/${acc.token}.json`);
     if (prevRes.ok) {
@@ -721,9 +725,32 @@ async function syncSingleClientToPortalCloud(clientId, oldHashKeysToDelete = [])
         if (prevNode.pushSubs && typeof prevNode.pushSubs === 'object') {
           existingPushSubs = prevNode.pushSubs;
         }
+        if (prevNode.customAuthMeta && Array.isArray(prevNode.customAuthMeta.keys) && prevNode.customAuthMeta.keys.length > 0) {
+          existingCustomAuthMeta = prevNode.customAuthMeta;
+        }
       }
     }
   } catch (_) {}
+
+  // Respect client-changed PIN unless Partner explicitly reset PIN!
+  const clientChangedPinNewer = Boolean(
+    !forceResetPin &&
+    existingCustomAuthMeta &&
+    existingCustomAuthMeta.changedAt &&
+    String(existingCustomAuthMeta.changedAt) > String(acc.pinResetAt || acc.activatedAt || '')
+  );
+
+  const newHashKeys = clientChangedPinNewer
+    ? existingCustomAuthMeta.keys.slice()
+    : portalBuildAuthHashKeysForClient(pt, acc.pin);
+  const newSet = new Set(newHashKeys);
+  const customOldKeys = forceResetPin && existingCustomAuthMeta ? existingCustomAuthMeta.keys : [];
+  const allOld = Array.from(new Set([...(oldHashKeysToDelete || []), ...(acc.pinHashKeys || []), ...customOldKeys]));
+  for (const hk of allOld) {
+    if (hk && !newSet.has(hk)) {
+      await fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/auth_index/${hk}.json`, { method: 'DELETE' }).catch(() => {});
+    }
+  }
 
   const trackedOrders = buildClientPortalTrackedOrders(pt, existingOrdersStatus);
 
@@ -761,7 +788,8 @@ async function syncSingleClientToPortalCloud(clientId, oldHashKeysToDelete = [])
     pallets: buildClientPortalPalletsSnapshot(pt, existingPalletReturnNotices),
     bankTransferHistory: existingBankTransferHistory.slice(0, 25),
     ...(existingActivity ? { activity: existingActivity } : {}),
-    ...(existingPushSubs ? { pushSubs: existingPushSubs } : {})
+    ...(existingPushSubs ? { pushSubs: existingPushSubs } : {}),
+    ...(clientChangedPinNewer && existingCustomAuthMeta ? { customAuthMeta: existingCustomAuthMeta } : {})
   };
 
   const putClient = await fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/clients/${acc.token}.json`, {
@@ -846,7 +874,7 @@ function scheduleAutoSyncPortalClients() {
 // ----------------------------------------------------------------------------
 function getClientPortalPushConfig() {
   const cp = ensureClientPortalConfig();
-  const cfg = cp?.pushConfig || null;
+  const cfg = state?.factoryInfo?.portalPushConfig || cp?.pushConfig || null;
   if (!cfg || !cfg.workerUrl || !cfg.secret) return null;
   return cfg;
 }
@@ -1061,6 +1089,7 @@ async function portalAdminSaveClientAccount(clientId, forceEnable = null) {
   const token = prevAcc.token || portalGenerateSecureToken();
   const nowIso = typeof getMonotonicIso === 'function' ? getMonotonicIso() : new Date().toISOString();
 
+  const pinChangedByPartner = Boolean(prevAcc.pin && pin !== prevAcc.pin);
   cp.accounts[clientId] = {
     enabled,
     token,
@@ -1068,6 +1097,7 @@ async function portalAdminSaveClientAccount(clientId, forceEnable = null) {
     pinHashKeys: oldKeys,
     discountPct: +discountPct.toFixed(2),
     activatedAt: prevAcc.activatedAt || (enabled ? nowIso : ''),
+    pinResetAt: pinChangedByPartner ? nowIso : (prevAcc.pinResetAt || ''),
     updatedAt: nowIso,
     updatedBy: currentUser?.name || 'الشريك'
   };
@@ -1075,7 +1105,7 @@ async function portalAdminSaveClientAccount(clientId, forceEnable = null) {
 
   try {
     if (typeof showToast === 'function') showToast('⏳ جاري مزامنة حساب العميل على بوابة العملاء...', 'info');
-    await syncSingleClientToPortalCloud(clientId, oldKeys);
+    await syncSingleClientToPortalCloud(clientId, oldKeys, pinChangedByPartner);
     await saveState(`🌐 ${enabled ? 'تفعيل/تحديث' : 'إيقاف'} حساب بوابة العملاء للعميل (${pt.code} - ${pt.name}) — خصم ${discountPct}%`);
     if (typeof showToast === 'function') {
       showToast(enabled ? `✅ تم تفعيل ومزامنة حساب (${pt.name}) على بوابة العملاء` : `🔒 تم إيقاف حساب (${pt.name}) على البوابة`, 'success');

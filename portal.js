@@ -1395,6 +1395,10 @@
 
   async function handleChangeClientPin(e) {
     if (e) e.preventDefault();
+    if (isPartnerPreviewMode) {
+      showToast('👁️ وضع معاينة الشريك فقط — لا يمكن تغيير الرقم السري من المعاينة');
+      return;
+    }
     if (!clientData || !clientSession) return;
     const oldPin = normDigits(document.getElementById('p-old-pin')?.value || '').replace(/\D/g, '');
     const newPin = normDigits(document.getElementById('p-new-pin')?.value || '').replace(/\D/g, '');
@@ -1440,6 +1444,12 @@
         await fetch(`${PORTAL_FB}/auth_index/${ok}.json`, { method: 'DELETE' }).catch(() => {});
       }
     }
+    // Persist customAuthMeta (hashes only, zero plaintext PIN) so future factory auto-syncs preserve client's new PIN!
+    await fetch(`${PORTAL_FB}/clients/${clientSession.token}/customAuthMeta.json`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ keys: newKeys, changedAt: nowIso })
+    }).catch(() => {});
     showPinModal = false;
     showToast('✅ تم تغيير الرقم السري (PIN) بنجاح!');
     render();
@@ -2602,7 +2612,7 @@
   // (never conflicts with internal factory app's sw.js even when Partners test on their own devices!)
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./portal-sw.js?v=260', { scope: './portal.html' })
+      navigator.serviceWorker.register('./portal-sw.js?v=261', { scope: './portal.html' })
         .then((reg) => {
           portalSwReg = reg;
           if (clientSession?.token && !isPartnerPreviewMode) syncClientPushSubscriptionToCloud();
