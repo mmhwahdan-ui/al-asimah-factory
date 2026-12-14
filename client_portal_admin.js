@@ -1271,35 +1271,90 @@ function portalAdminComputeDraftOfferSummary() {
     }
   }
 
+  const weightedAvgBasePrice = totalSheets > 0 ? +(baseTotalAmount / totalSheets).toFixed(2) : 0;
   const savingsAmount = baseTotalAmount > bundleTotalPrice && bundleTotalPrice > 0
     ? +(baseTotalAmount - bundleTotalPrice).toFixed(2) : 0;
   const discountPct = baseTotalAmount > 0 && savingsAmount > 0
     ? +((savingsAmount / baseTotalAmount) * 100).toFixed(1) : 0;
 
-  return { mode, resolved, totalSheets, baseTotalAmount, bundleTotalPrice, unifiedUnitPrice, savingsAmount, discountPct };
+  return { mode, resolved, totalSheets, baseTotalAmount, weightedAvgBasePrice, bundleTotalPrice, unifiedUnitPrice, savingsAmount, discountPct };
+}
+
+function portalAdminApplySuggestedOfferDiscount(pct) {
+  const s = portalAdminComputeDraftOfferSummary();
+  if (!s || s.baseTotalAmount <= 0 || s.totalSheets <= 0) return;
+  const factor = 1 - (Number(pct || 0) / 100);
+  if (s.mode === 'unified_unit') {
+    const inp = document.getElementById('cpa-off-unified-price');
+    if (inp) {
+      inp.value = String(+(s.weightedAvgBasePrice * factor).toFixed(2));
+      inp.focus();
+    }
+  } else if (s.mode === 'bundle_total') {
+    const inp = document.getElementById('cpa-off-bundle-total');
+    if (inp) {
+      inp.value = String(Math.round(s.baseTotalAmount * factor));
+      inp.focus();
+    }
+  } else {
+    const items = ensurePortalDraftOfferItems();
+    s.resolved.forEach((r, idx) => {
+      if (items[idx]) items[idx].customPrice = +(r.baseUnitPrice * factor).toFixed(2);
+    });
+    renderClientPortalAdminModalBody();
+    return;
+  }
+  portalAdminRefreshOfferLivePreview();
+}
+
+function portalAdminBuildOfferGuideHtml(s) {
+  if (!s || s.resolved.length === 0 || s.totalSheets <= 0) {
+    return 'اختر الأصناف وعدد القطع لعرض متوسط السعر الاسترشادي وملخص الباقة تلقائياً...';
+  }
+  const avgP = Number(s.weightedAvgBasePrice || 0);
+  const suggestPcts = [3, 5, 7, 10];
+  return `
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding-bottom:6px;border-bottom:1px dashed #cbd5e1;margin-bottom:6px;">
+      <div>
+        📊 <strong>السعر الاسترشادي الحالي (متوسط مرجّح بالكميات):</strong>
+        <span style="background:#0f766e;color:#fff;padding:2px 9px;border-radius:999px;font-size:0.9rem;font-weight:900;margin-right:4px;">${fmtMoney(avgP)} / قطعة</span>
+      </div>
+      <div style="font-size:0.82rem;color:#334155;">
+        إجمالي <strong>${s.totalSheets.toLocaleString('en-US')} قطعة</strong> بأسعار الجدول الحالية = <strong style="color:#0369a1;">${fmtMoney(s.baseTotalAmount)}</strong>
+      </div>
+    </div>
+    ${avgP > 0 ? `
+      <div style="display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin-bottom:6px;">
+        <small style="font-weight:900;color:#475569;">💡 مقترحات خصم سريعة (اضغط لملء السعر):</small>
+        ${suggestPcts.map(p => {
+          const sp = +(avgP * (1 - p / 100)).toFixed(2);
+          const st = Math.round(s.baseTotalAmount * (1 - p / 100));
+          return `<button type="button" class="btn btn-sm btn-outline" style="padding:2px 8px;font-size:0.74rem;font-weight:900;border-color:#059669;color:#047857;" onclick="portalAdminApplySuggestedOfferDiscount(${p})">خصم ${p}% ⬅ ${fmtMoney(sp)} (${fmtMoney(st)})</button>`;
+        }).join('')}
+      </div>
+    ` : ''}
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:0.86rem;">
+      <div>
+        🔥 <strong>سعر العرض المدخل:</strong>
+        <strong style="color:#15803d;font-size:0.95rem;">${s.bundleTotalPrice > 0 ? fmtMoney(s.bundleTotalPrice) : 'بانتظار إدخال السعر'}</strong>
+        ${s.unifiedUnitPrice > 0 ? ` (<strong style="color:#0f766e;">${fmtMoney(s.unifiedUnitPrice)} / قطعة</strong>)` : ''}
+      </div>
+      <div>
+        ${s.savingsAmount > 0
+          ? `<span class="badge badge-success" style="font-size:0.8rem;">توفير للعميل: ${fmtMoney(s.savingsAmount)} (-${s.discountPct}%)</span>`
+          : (s.bundleTotalPrice > 0 && s.bundleTotalPrice >= s.baseTotalAmount
+              ? `<span class="badge badge-warning" style="font-size:0.78rem;">⚠️ السعر المدخل أكبر من أو يساوي سعر الجدول (${fmtMoney(avgP)} / قطعة)</span>`
+              : `<small style="color:#64748b;font-weight:800;">ضع سعراً أقل من ${fmtMoney(avgP)} لتحديد نسبة التوفير</small>`)}
+      </div>
+    </div>
+  `;
 }
 
 function portalAdminRefreshOfferLivePreview() {
   const box = document.getElementById('cpa-off-live-preview');
   if (!box) return;
   const s = portalAdminComputeDraftOfferSummary();
-  if (s.resolved.length === 0 || s.totalSheets <= 0) {
-    box.innerHTML = 'اختر الأصناف وعدد القطع لعرض ملخص الباقة تلقائياً...';
-    return;
-  }
-  box.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-      <div>
-        📦 إجمالي الباقة: <strong>${s.totalSheets.toLocaleString('en-US')} قطعة</strong> (${s.resolved.length} ${s.resolved.length > 1 ? 'أصناف مجمّعة' : 'صنف'}) |
-        سعر الجدول الأصلي: <strong>${fmtMoney(s.baseTotalAmount)}</strong>
-      </div>
-      <div style="font-size:0.92rem;">
-        🔥 سعر العرض: <strong style="color:#15803d;">${s.bundleTotalPrice > 0 ? fmtMoney(s.bundleTotalPrice) : '—'}</strong>
-        ${s.unifiedUnitPrice > 0 ? ` (<strong style="color:#0f766e;">${fmtMoney(s.unifiedUnitPrice)} / قطعة</strong>)` : ''}
-        ${s.savingsAmount > 0 ? ` <span class="badge badge-success">توفير ${fmtMoney(s.savingsAmount)} (-${s.discountPct}%)</span>` : ''}
-      </div>
-    </div>
-  `;
+  box.innerHTML = portalAdminBuildOfferGuideHtml(s);
 }
 
 async function portalAdminAddOffer(e) {
@@ -2616,8 +2671,8 @@ function renderClientPortalAdminModalBody() {
           </div>
         </div>
 
-        <div id="cpa-off-live-preview" style="background:#fff;border:1.5px dashed #059669;border-radius:10px;padding:8px 12px;margin-bottom:8px;font-size:0.82rem;font-weight:800;color:#0f172a;">
-          أدخل سعر العرض لرؤية حساب الإجمالي والتوفير تلقائياً...
+        <div id="cpa-off-live-preview" style="background:#f0fdfa;border:2px solid #0f766e;border-radius:10px;padding:10px 12px;margin-bottom:10px;font-size:0.82rem;font-weight:800;color:#0f172a;">
+          ${portalAdminBuildOfferGuideHtml(portalAdminComputeDraftOfferSummary())}
         </div>
 
         <div style="text-align:left;">
