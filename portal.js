@@ -34,6 +34,7 @@
   let transferReceiptDataUrl = '';
   let transferReceiptInfo = '';
   let showPalletReturnForm = false;
+  let editingPriceKey = '';
 
   // Mandatory PWA Install + Notifications Gate State (v249)
   let deferredInstallPrompt = null;
@@ -521,8 +522,60 @@
         offerTitle: ''
       });
     }
+    editingPriceKey = key;
     showToast(`✅ تمت إضافة ${defQty} قطعة من ${item.mm} مم (${item.dirAr}) — ${item.gradeCode} إلى سلة الطلبية`);
     render();
+  }
+
+  function handleMatrixCellClick(key) {
+    const item = (clientData?.prices || []).find(p => p.key === key);
+    if (!item) return;
+    const ex = cart.find(c => c.key === key && !c.offerTitle);
+    if (!ex) {
+      addToCartFromPriceKey(key);
+      return;
+    }
+    editingPriceKey = key;
+    render();
+    const inp = document.getElementById('p-matrix-edit-qty');
+    if (inp) { inp.focus(); inp.select(); }
+  }
+
+  function setMatrixItemQty(key, rawVal) {
+    const idx = cart.findIndex(c => c.key === key && !c.offerTitle);
+    if (idx < 0) return;
+    const parsed = Math.round(Number(normDigits(rawVal)));
+    if (!Number.isFinite(parsed) || parsed <= 0) return;
+    cart[idx].sheetsCount = parsed;
+    const cellQty = document.getElementById(`p-m-qty-${key}`);
+    if (cellQty) cellQty.textContent = `✓ ${fmtPrice(parsed)} ق`;
+    const subEl = document.getElementById('p-matrix-edit-sub');
+    if (subEl) subEl.textContent = fmtPrice(parsed * Number(cart[idx].unitPrice || 0)) + ' ج.م';
+    const barSum = document.getElementById('p-matrix-cart-summary');
+    if (barSum) {
+      const totSh = cart.reduce((s, it) => s + Number(it.sheetsCount || 0), 0);
+      const totAmt = cart.reduce((s, it) => s + Number(it.sheetsCount || 0) * Number(it.unitPrice || 0), 0);
+      barSum.textContent = `${cart.length} صنف — ${fmtPrice(totSh)} قطعة — الإجمالي التقديري: ${fmtPrice(totAmt)} ج.م`;
+    }
+  }
+
+  function stepMatrixItemQty(key, delta) {
+    const idx = cart.findIndex(c => c.key === key && !c.offerTitle);
+    if (idx < 0) return;
+    const nextQty = Math.max(1, Number(cart[idx].sheetsCount || 0) + Number(delta || 0));
+    cart[idx].sheetsCount = nextQty;
+    render();
+  }
+
+  function removeMatrixItem(key) {
+    const idx = cart.findIndex(c => c.key === key && !c.offerTitle);
+    if (idx >= 0) {
+      const removed = cart[idx];
+      cart.splice(idx, 1);
+      if (editingPriceKey === key) editingPriceKey = '';
+      showToast(`🗑️ تم حذف ${removed.mm} مم (${removed.dirAr}) — ${removed.gradeCode} من سلة الطلبية`);
+      render();
+    }
   }
 
   function addOfferToCart(offerId) {
@@ -1267,22 +1320,50 @@
 
     let tabBody = '';
 
-    // TAB 1: PERSONALIZED PRICES (ZERO STOCK COUNTS!)
+    // TAB 1: PERSONALIZED PRICE MATRIX (TOP ROW = GRADES, RIGHTMOST COL = THICKNESSES — ZERO STOCK COUNTS!)
     if (activeTab === 'prices') {
+      // Build ordered unique thickness rows (preserving factory sort order) & ordered unique grade columns
+      const thkRowMap = new Map();
+      for (const p of filteredPrices) {
+        const rk = p.thkId || `${p.mm}__${p.direction || 'qas'}`;
+        if (!thkRowMap.has(rk)) {
+          thkRowMap.set(rk, {
+            id: rk,
+            mm: p.mm,
+            direction: p.direction || 'qas',
+            dirAr: p.dirAr || (p.direction === 'sada' ? 'سدا' : 'قص')
+          });
+        }
+      }
+      const matrixRows = Array.from(thkRowMap.values());
+      const matrixGrades = Array.from(new Set(filteredPrices.map(p => p.gradeCode)));
+      const cellMap = new Map();
+      for (const p of filteredPrices) {
+        const rk = p.thkId || `${p.mm}__${p.direction || 'qas'}`;
+        cellMap.set(`${rk}__${p.gradeCode}`, p);
+      }
+
+      const cartByKey = new Map();
+      for (const c of cart) {
+        if (c && !c.offerTitle && c.key) cartByKey.set(c.key, c);
+      }
+      const editingCartItem = editingPriceKey ? cartByKey.get(editingPriceKey) : null;
+      const cartSheetsSum = cart.reduce((s, it) => s + Number(it.sheetsCount || 0), 0);
+
       tabBody = `
         <div class="p-card">
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
             <div>
-              <strong style="font-size:1rem;color:#0f766e;">💲 أحدث أسعار القشرة الخشبية (${esc(clientData.standardDimensions || '250×125 سم')})</strong>
+              <strong style="font-size:1rem;color:#0f766e;">💲 قائمة أسعار القشرة الخشبية (${esc(clientData.standardDimensions || '250×125 سم')})</strong>
               <div style="font-size:0.78rem;color:var(--muted);font-weight:700;">
-                الأسعار بالجنيه المصري للقطعة — آخر تحديث: ${esc(String(clientData.updatedAt || '').replace('T', ' ').slice(0, 16))}
+                اضغط على أي خلية سعر لإضافتها فوراً لسلة الطلبية أو لتعديل كميتها — آخر تحديث: ${esc(String(clientData.updatedAt || '').replace('T', ' ').slice(0, 16))}
                 ${Number(clientData.discountPct || 0) > 0 ? ` | <span style="color:#047857;font-weight:900;">🎁 تشمل خصمك الخاص (${clientData.discountPct}%)</span>` : ''}
               </div>
             </div>
             <button type="button" class="p-btn p-btn-outline p-btn-sm" onclick="window._portalApi.refreshData()">🔄 تحديث الأسعار</button>
           </div>
 
-          <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
+          <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-bottom:6px;">
             <small style="font-weight:900;color:#475569;">التخانة:</small>
             <button type="button" class="p-chip ${!priceFilterThk ? 'active' : ''}" onclick="window._portalApi.setFilter('thk','')">الكل</button>
             ${uniqThks.map(t => `<button type="button" class="p-chip ${priceFilterThk === t ? 'active' : ''}" onclick="window._portalApi.setFilter('thk','${esc(t)}')">${esc(t)} مم</button>`).join('')}
@@ -1293,32 +1374,86 @@
             ${uniqGrades.map(g => `<button type="button" class="p-chip ${priceFilterGrade === g ? 'active' : ''}" onclick="window._portalApi.setFilter('grade','${esc(g)}')">${esc(g)}</button>`).join('')}
           </div>
 
-          <div class="p-table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>التخانة والاتجاه</th>
-                  <th>الجودة</th>
-                  <th>سعر القطعة (ج.م)</th>
-                  <th>التوفر</th>
-                  <th>طلب</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${filteredPrices.map(p => `
-                  <tr>
-                    <td><strong>${p.mm} مم (${esc(p.dirAr)})</strong></td>
-                    <td><span class="p-badge b-blue">${esc(p.gradeCode)}</span></td>
-                    <td style="font-weight:900;font-size:0.98rem;color:#0f766e;">${fmtPrice(p.unitPrice)} ج.م</td>
-                    <td>${p.availability === 'available' ? '<span class="p-badge b-green">متاح ✅</span>' : '<span class="p-badge b-amber">تحت التجهيز ⏳</span>'}</td>
-                    <td>
-                      <button type="button" class="p-btn p-btn-primary p-btn-sm" onclick="window._portalApi.addCart('${esc(p.key)}')">➕ أضف للطلبية</button>
-                    </td>
-                  </tr>
-                `).join('') || '<tr><td colspan="5" style="padding:18px;font-weight:800;color:#64748b;">لا توجد أصناف مطابقة للفلتر المختار</td></tr>'}
-              </tbody>
-            </table>
-          </div>
+          ${editingCartItem ? (() => {
+            const defStep = getDefaultOrderSheetsForMm(editingCartItem.mm);
+            const itemSub = Number(editingCartItem.sheetsCount || 0) * Number(editingCartItem.unitPrice || 0);
+            return `
+              <div style="background:#f0fdf4;border:2px solid #16a34a;border-radius:12px;padding:10px 12px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+                <div>
+                  <div style="font-weight:900;color:#166534;font-size:0.92rem;">
+                    ✏️ تعديل صنف في السلة: <strong>${editingCartItem.mm} مم (${esc(editingCartItem.dirAr)}) — جودة ${esc(editingCartItem.gradeCode)}</strong>
+                  </div>
+                  <div style="font-size:0.78rem;font-weight:800;color:#0f766e;">
+                    السعر: ${fmtPrice(editingCartItem.unitPrice)} ج.م | الإجمالي: <strong id="p-matrix-edit-sub">${fmtPrice(itemSub)} ج.م</strong>
+                  </div>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <button type="button" class="p-btn p-btn-outline p-btn-sm" onclick="window._portalApi.stepMatrixQty('${esc(editingCartItem.key)}', -100)">-100</button>
+                  <input id="p-matrix-edit-qty" type="number" min="1" class="p-input" style="width:92px;padding:5px 7px;text-align:center;font-weight:900;border-color:#16a34a;" value="${editingCartItem.sheetsCount}" oninput="window._portalApi.setMatrixQty('${esc(editingCartItem.key)}', this.value)" />
+                  <button type="button" class="p-btn p-btn-primary p-btn-sm" onclick="window._portalApi.stepMatrixQty('${esc(editingCartItem.key)}', ${defStep})">+${defStep}</button>
+                  <button type="button" class="p-btn p-btn-danger p-btn-sm" onclick="window._portalApi.remMatrixItem('${esc(editingCartItem.key)}')">🗑️ حذف</button>
+                  <button type="button" class="p-btn p-btn-outline p-btn-sm" onclick="window._portalApi.closeMatrixEditor()">✓ تم</button>
+                </div>
+              </div>
+            `;
+          })() : ''}
+
+          ${matrixRows.length === 0 || matrixGrades.length === 0
+            ? `<div style="text-align:center;padding:24px;font-weight:800;color:#64748b;background:#f8fafc;border-radius:10px;">لا توجد أصناف مطابقة للفلتر المختار</div>`
+            : `
+              <div class="p-matrix-wrap">
+                <table class="p-matrix-tbl">
+                  <thead>
+                    <tr>
+                      <th class="p-m-thk">التخانة ⬇ \ الجودة ⬅</th>
+                      ${matrixGrades.map(g => `<th>${esc(g)}</th>`).join('')}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${matrixRows.map(row => `
+                      <tr>
+                        <td class="p-m-thk">
+                          <div>${row.mm} مم</div>
+                          <div style="font-size:0.72rem;color:#0f766e;font-weight:800;">${esc(row.dirAr)}</div>
+                        </td>
+                        ${matrixGrades.map(g => {
+                          const cell = cellMap.get(`${row.id}__${g}`);
+                          if (!cell) return `<td class="p-m-empty">—</td>`;
+                          const inCart = cartByKey.get(cell.key);
+                          const isEd = editingPriceKey === cell.key;
+                          return `
+                            <td class="p-m-cell ${inCart ? 'in-cart' : ''} ${isEd ? 'editing' : ''}" onclick="window._portalApi.clickMatrixCell('${esc(cell.key)}')" title="${inCart ? 'اضغط لتعديل الكمية أو حذف الصنف من السلة' : 'اضغط لإضافة الصنف إلى سلة الطلبية'}">
+                              <div class="p-m-price">${fmtPrice(cell.unitPrice)}</div>
+                              ${inCart
+                                ? `<span id="p-m-qty-${esc(cell.key)}" class="p-m-qty-pill">✓ ${fmtPrice(inCart.sheetsCount)} ق</span>`
+                                : `<span class="p-m-avail" style="color:${cell.availability === 'available' ? '#15803d' : '#b45309'};">${cell.availability === 'available' ? '● متاح' : '⏳ تجهيز'}</span>`}
+                            </td>
+                          `;
+                        }).join('')}
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            `}
+
+          ${cart.length > 0 ? `
+            <div style="margin-top:12px;background:linear-gradient(135deg,#0f766e,#047857);color:#fff;border-radius:12px;padding:11px 14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;box-shadow:0 4px 14px rgba(15,118,110,0.25);">
+              <div>
+                <div style="font-size:0.78rem;opacity:0.92;font-weight:800;">🛒 سلة الطلبية الجاهزة للإرسال:</div>
+                <strong id="p-matrix-cart-summary" style="font-size:0.95rem;">
+                  ${cart.length} صنف — ${fmtPrice(cartSheetsSum)} قطعة — الإجمالي التقديري: ${fmtPrice(cartTotal)} ج.م
+                </strong>
+              </div>
+              <button type="button" class="p-btn" style="background:#fff;color:#0f766e;font-weight:900;" onclick="window._portalApi.setTab('orders')">
+                🛒 مراجعة السلة وإرسال الطلبية ⬅
+              </button>
+            </div>
+          ` : `
+            <div style="margin-top:8px;font-size:0.78rem;color:#475569;font-weight:800;text-align:center;">
+              💡 اضغط على أي سعر داخل الجدول لإضافته فوراً للسلة (500 قطعة افتراضياً، و 600 قطعة للتخانة الأقل من 1 مم) مع إمكانية تعديل الكمية بحرية.
+            </div>
+          `}
         </div>
       `;
     }
@@ -1981,6 +2116,11 @@
     checkRegNow() { checkPendingRegistrationStatus(); showToast('🔄 تم التحقق من حالة الطلب...'); },
     clearPendingReg() { stopRegPolling(); pendingReg = null; localStorage.removeItem(LS_PENDING_REG_KEY); render(); },
     addCart: addToCartFromPriceKey,
+    clickMatrixCell: handleMatrixCellClick,
+    setMatrixQty: setMatrixItemQty,
+    stepMatrixQty: stepMatrixItemQty,
+    remMatrixItem: removeMatrixItem,
+    closeMatrixEditor() { editingPriceKey = ''; render(); },
     addOffer: addOfferToCart,
     updCart: updateCartField,
     remCart: removeCartItem,
@@ -2055,7 +2195,7 @@
   // (never conflicts with internal factory app's sw.js even when Partners test on their own devices!)
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./portal-sw.js?v=252', { scope: './portal.html' })
+      navigator.serviceWorker.register('./portal-sw.js?v=253', { scope: './portal.html' })
         .then((reg) => { portalSwReg = reg; })
         .catch(() => {});
     });

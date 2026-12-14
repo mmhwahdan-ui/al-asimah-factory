@@ -147,6 +147,88 @@
       .p-steps { grid-template-columns: repeat(2, 1fr); }
       .p-tab { padding: 7px 10px; font-size: 0.82rem; }
     }
+    .p-matrix-wrap {
+      overflow: auto;
+      max-height: 66vh;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 12px;
+      background: #fff;
+      -webkit-overflow-scrolling: touch;
+    }
+    .p-matrix-tbl {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 0.86rem;
+    }
+    .p-matrix-tbl th, .p-matrix-tbl td {
+      border-left: 1px solid #e2e8f0;
+      border-bottom: 1px solid #e2e8f0;
+      padding: 7px 6px;
+      text-align: center;
+    }
+    .p-matrix-tbl thead th {
+      position: sticky;
+      top: 0;
+      z-index: 3;
+      background: #0f172a;
+      color: #fff;
+      font-weight: 900;
+      white-space: nowrap;
+      padding: 9px 10px;
+    }
+    .p-matrix-tbl th.p-m-thk, .p-matrix-tbl td.p-m-thk {
+      position: sticky;
+      right: 0;
+      z-index: 2;
+      min-width: 108px;
+      white-space: nowrap;
+      border-left: 2px solid #94a3b8;
+    }
+    .p-matrix-tbl thead th.p-m-thk {
+      z-index: 5;
+      background: #0f766e;
+    }
+    .p-matrix-tbl tbody td.p-m-thk {
+      background: #f8fafc;
+      font-weight: 900;
+      color: #0f172a;
+      text-align: right;
+      padding: 8px 10px;
+    }
+    .p-m-cell {
+      cursor: pointer;
+      min-width: 82px;
+      transition: background 0.12s ease;
+      user-select: none;
+    }
+    .p-m-cell:hover { background: #f0fdfa; }
+    .p-m-cell.in-cart {
+      background: #dcfce7 !important;
+      box-shadow: inset 0 0 0 2px #16a34a;
+    }
+    .p-m-cell.editing {
+      box-shadow: inset 0 0 0 2.5px #0284c7 !important;
+    }
+    .p-m-price { font-size: 0.96rem; font-weight: 900; color: #0f766e; line-height: 1.2; }
+    .p-m-cell.in-cart .p-m-price { color: #166534; }
+    .p-m-qty-pill {
+      display: inline-block;
+      margin-top: 3px;
+      background: #16a34a;
+      color: #fff;
+      border-radius: 999px;
+      padding: 1px 7px;
+      font-size: 0.68rem;
+      font-weight: 900;
+    }
+    .p-m-avail {
+      display: block;
+      font-size: 0.66rem;
+      font-weight: 800;
+      margin-top: 2px;
+    }
+    .p-m-empty { color: #cbd5e1; background: #fafafa; font-weight: 800; }
     .p-chip {
       border: 1.5px solid #cbd5e1; background: #fff; color: #0f172a;
       border-radius: 8px; padding: 4px 10px; font-weight: 900; font-size: 0.78rem;
@@ -178,6 +260,6 @@
     </div>
   </div>
   <div id="portal-toast" class="p-toast"></div>
-  <script src="./portal.js?v=252"></script>
+  <script src="./portal.js?v=253"></script>
 </body>
 </html>
