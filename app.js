@@ -11088,7 +11088,7 @@ let ordersSearchQuery = '';
 
 function matchesClientSearchQuery(code, name, phone, city, extraText, rawQuery) {
   if (!rawQuery || !rawQuery.trim()) return true;
-  const normAr = (s) => String(s || '').toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+  const normAr = (s) => String(s || '').replace(/[٠-٩]/g, ch => '0123456789'['٠١٢٣٤٥٦٧٨٩'.indexOf(ch)]).toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
   const q = normAr(rawQuery.trim());
   const qNorm = q.replace(/[\s\-_]/g, '');
   const fields = [code || '', name || '', phone || '', city || '', extraText || ''];

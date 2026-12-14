@@ -35,6 +35,7 @@
   let transferReceiptInfo = '';
   let showPalletReturnForm = false;
   let editingPriceKey = '';
+  let isPartnerPreviewMode = false;
 
   // Mandatory PWA Install + Notifications Gate State (v249)
   let deferredInstallPrompt = null;
@@ -67,6 +68,7 @@
   }
 
   function isPortalRequirementsMet() {
+    if (isPartnerPreviewMode) return true;
     return isPortalInstalledStandalone() && isPortalNotificationAllowed();
   }
 
@@ -630,6 +632,10 @@
 
   async function submitClientPortalOrder(e) {
     if (e) e.preventDefault();
+    if (isPartnerPreviewMode) {
+      showToast('👁️ وضع معاينة الشريك فقط — لا يتم إرسال طلبيات حقيقية من المعاينة');
+      return;
+    }
     if (!clientData || !clientSession) return;
     const validItems = cart.filter(it => Number(it.sheetsCount || 0) > 0);
     if (validItems.length === 0) {
@@ -771,6 +777,10 @@
 
   async function submitBankTransferNotice(e) {
     if (e) e.preventDefault();
+    if (isPartnerPreviewMode) {
+      showToast('👁️ وضع معاينة الشريك فقط — لا يتم إرسال تحويلات حقيقية من المعاينة');
+      return;
+    }
     if (!clientData || !clientSession) return;
 
     const amount = +Math.max(0, Number(normDigits(document.getElementById('p-trf-amount')?.value || '0'))).toFixed(2);
@@ -860,6 +870,10 @@
 
   async function submitPalletReturnNotice(e) {
     if (e) e.preventDefault();
+    if (isPartnerPreviewMode) {
+      showToast('👁️ وضع معاينة الشريك فقط — لا يتم إرسال إشعارات حقيقية من المعاينة');
+      return;
+    }
     if (!clientData || !clientSession) return;
 
     const palletsCount = Math.max(0, Math.round(Number(normDigits(document.getElementById('p-pal-cnt')?.value || '0'))));
@@ -1945,6 +1959,12 @@
     }
 
     root.innerHTML = `
+      ${isPartnerPreviewMode ? `
+        <div style="background:linear-gradient(135deg,#4c1d95,#7c3aed);color:#fff;border-radius:12px;padding:9px 14px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-weight:900;font-size:0.84rem;box-shadow:0 4px 14px rgba(124,58,237,0.28);">
+          <span>👁️ وضع معاينة الشريك (قراءة فقط) — هذه بالضبط الشاشة وكشف الحساب التي يراها العميل (${esc(clientData.clientName)})</span>
+          <button type="button" class="p-btn p-btn-sm" style="background:#fff;color:#4c1d95;" onclick="window._portalApi.refreshData()">🔄 تحديث البيانات الآن</button>
+        </div>
+      ` : ''}
       <div class="p-header">
         <div class="p-brand">
           <img src="./icons/icon-192.png" alt="Logo" />
@@ -1955,10 +1975,12 @@
             </div>
           </div>
         </div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          <button type="button" class="p-btn p-btn-outline p-btn-sm" onclick="window._portalApi.togglePinModal()">🔑 تغيير PIN</button>
-          <button type="button" class="p-btn p-btn-danger p-btn-sm" onclick="window._portalApi.logout()">🚪 خروج</button>
-        </div>
+        ${isPartnerPreviewMode ? '' : `
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="p-btn p-btn-outline p-btn-sm" onclick="window._portalApi.togglePinModal()">🔑 تغيير PIN</button>
+            <button type="button" class="p-btn p-btn-danger p-btn-sm" onclick="window._portalApi.logout()">🚪 خروج</button>
+          </div>
+        `}
       </div>
 
       ${showPinModal ? `
@@ -2169,6 +2191,31 @@
   // Boot portal
   async function bootPortal() {
     try {
+      // Check if opened by Partner from Factory Admin Panel for Live Read-Only Client Screen Preview
+      const urlParams = new URLSearchParams(window.location.search || '');
+      const previewToken = String(urlParams.get('preview_token') || '').trim();
+      const previewTab = String(urlParams.get('preview_tab') || '').trim();
+      if (previewToken && previewToken.startsWith('cpt_')) {
+        isPartnerPreviewMode = true;
+        clientSession = { token: previewToken, loginKey: 'partner_preview' };
+        if (['prices', 'offers', 'orders', 'statement', 'transfer'].includes(previewTab)) {
+          activeTab = previewTab;
+        } else {
+          activeTab = 'statement';
+        }
+        try {
+          await loadClientNodeByToken(previewToken);
+          render();
+          return;
+        } catch (err) {
+          const root = document.getElementById('portal-app');
+          if (root) {
+            root.innerHTML = `<div class="p-card" style="text-align:center;color:#dc2626;font-weight:900;padding:26px;">❌ تعذر فتح معاينة حساب العميل: ${esc(err?.message || 'الحساب غير مفعّل')}</div>`;
+          }
+          return;
+        }
+      }
+
       const savedSess = JSON.parse(localStorage.getItem(LS_SESSION_KEY) || 'null');
       if (savedSess && savedSess.token) {
         clientSession = savedSess;
@@ -2215,7 +2262,7 @@
   // (never conflicts with internal factory app's sw.js even when Partners test on their own devices!)
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./portal-sw.js?v=254', { scope: './portal.html' })
+      navigator.serviceWorker.register('./portal-sw.js?v=255', { scope: './portal.html' })
         .then((reg) => { portalSwReg = reg; })
         .catch(() => {});
     });

@@ -1429,6 +1429,95 @@ async function portalAdminRejectIncomingOrder(reqId) {
   renderClientPortalAdminModalBody();
 }
 
+function portalAdminNormalizeSearch(str) {
+  return String(str || '')
+    .replace(/[٠-٩]/g, ch => '0123456789'['٠١٢٣٤٥٦٧٨٩'.indexOf(ch)])
+    .toLowerCase()
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .trim();
+}
+
+function portalAdminFilterAccountsTable(rawVal) {
+  _portalAdminClientSearch = String(rawVal ?? '');
+  const tbody = document.getElementById('cpa-accounts-tbody');
+  if (!tbody) return;
+  const q = portalAdminNormalizeSearch(_portalAdminClientSearch);
+  const qCompact = q.replace(/[\s\-_]/g, '');
+  const rows = tbody.querySelectorAll('tr[data-cpa-search]');
+  let visible = 0;
+  rows.forEach(tr => {
+    const hay = tr.getAttribute('data-cpa-search') || '';
+    const hayCompact = hay.replace(/[\s\-_]/g, '');
+    const matched = !q || hay.includes(q) || (qCompact.length > 0 && hayCompact.includes(qCompact));
+    tr.style.display = matched ? '' : 'none';
+    if (matched) visible++;
+  });
+  const emptyRow = document.getElementById('cpa-accounts-empty-row');
+  if (emptyRow) emptyRow.style.display = visible === 0 ? '' : 'none';
+  const cntEl = document.getElementById('cpa-accounts-match-cnt');
+  if (cntEl) cntEl.textContent = q ? `نتائج البحث: ${visible} من ${rows.length}` : `إجمالي العملاء: ${rows.length}`;
+  const clrBtn = document.getElementById('cpa-accounts-search-clear');
+  if (clrBtn) clrBtn.style.display = q ? 'inline-flex' : 'none';
+}
+
+async function portalAdminPreviewClientScreen(clientId, initialTab = 'statement') {
+  if (!canManageClientPortalFull() && !canReviewClientPortalBankTransfers()) {
+    alert('⛔ معاينة شاشة العميل متاحة للشركاء وإدارة الحسابات فقط.');
+    return;
+  }
+  const pt = (state?.partners || []).find(p => p && p.id === clientId);
+  const cp = ensureClientPortalConfig();
+  const acc = cp.accounts[clientId];
+  if (!pt || !acc || !acc.enabled || !acc.token) {
+    alert('⚠️ يجب تفعيل حساب العميل على البوابة أولاً قبل معاينة شاشته.');
+    return;
+  }
+
+  try {
+    if (typeof showToast === 'function') showToast(`⏳ جاري تحديث ومزامنة كشف حساب (${pt.name}) للمعاينة الحية...`, 'info');
+    await syncSingleClientToPortalCloud(clientId);
+  } catch (err) {
+    console.warn('Preview sync warning:', err);
+  }
+
+  const buildPreviewUrl = (tab) => {
+    const base = getClientPortalPublicUrl();
+    const sep = base.includes('?') ? '&' : '?';
+    return `${base}${sep}preview_token=${encodeURIComponent(acc.token)}&preview_tab=${encodeURIComponent(tab || 'statement')}&t=${Date.now()}`;
+  };
+
+  const existing = document.getElementById('cpa-client-preview-overlay');
+  if (existing) existing.remove();
+
+  const ov = document.createElement('div');
+  ov.id = 'cpa-client-preview-overlay';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:99998;background:rgba(15,23,42,0.82);display:flex;align-items:center;justify-content:center;padding:12px;';
+  ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
+
+  const previewUrl = buildPreviewUrl(initialTab);
+  ov.innerHTML = `
+    <div style="background:#fff;border-radius:16px;width:min(1120px,97vw);height:min(92vh,880px);display:flex;flex-direction:column;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,0.45);border:2.5px solid #0f766e;">
+      <div style="background:linear-gradient(135deg,#0f172a,#0f766e);color:#fff;padding:10px 14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+        <div>
+          <strong style="font-size:1rem;">👁️ معاينة شاشة العميل الحية: [${pt.code || 'CL'}] ${pt.name}</strong>
+          <div style="font-size:0.75rem;opacity:0.9;font-weight:700;">هذه بالضبط الشاشة وكشف الحساب والأسعار التي يراها العميل الآن على جهازه (وضع معاينة آمن)</div>
+        </div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
+          <button type="button" class="btn btn-sm" style="background:#0284c7;color:#fff;font-weight:900;" onclick="document.getElementById('cpa-preview-iframe').src='${buildPreviewUrl('statement')}'">📒 كشف الحساب والبالتات</button>
+          <button type="button" class="btn btn-sm" style="background:#059669;color:#fff;font-weight:900;" onclick="document.getElementById('cpa-preview-iframe').src='${buildPreviewUrl('prices')}'">💲 جدول الأسعار</button>
+          <button type="button" class="btn btn-sm" style="background:#d97706;color:#fff;font-weight:900;" onclick="document.getElementById('cpa-preview-iframe').src='${buildPreviewUrl('orders')}'">🚚 الطلبيات والتتبع</button>
+          <a href="${previewUrl}" target="_blank" class="btn btn-sm btn-outline" style="background:#fff;color:#0f172a;font-weight:900;text-decoration:none;">↗️ فتح بصفحة كاملة</a>
+          <button type="button" class="btn btn-sm btn-danger" style="font-weight:900;" onclick="document.getElementById('cpa-client-preview-overlay')?.remove()">✕ إغلاق</button>
+        </div>
+      </div>
+      <iframe id="cpa-preview-iframe" src="${previewUrl}" style="flex:1;width:100%;border:none;background:#f1f5f9;"></iframe>
+    </div>
+  `;
+  document.body.appendChild(ov);
+}
+
 function portalAdminCopyLink() {
   const url = getClientPortalPublicUrl();
   if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -1910,15 +1999,62 @@ function renderClientPortalAdminModalBody() {
 
   // TAB 1: CLIENT ACCOUNTS
   if (_portalAdminActiveTab === 'accounts' && isPartner) {
-    const q = String(_portalAdminClientSearch || '').trim().toLowerCase();
-    const filtered = q
-      ? clients.filter(c => `${c.code || ''} ${c.name || ''} ${c.phone || ''} ${c.taxCardNumber || ''}`.toLowerCase().includes(q))
-      : clients;
+    const qNorm = portalAdminNormalizeSearch(_portalAdminClientSearch);
+    const qCompact = qNorm.replace(/[\s\-_]/g, '');
+    let initVisibleCount = 0;
+
+    const rowsHtml = clients.map(c => {
+      const acc = cp.accounts[c.id] || {};
+      const isEn = Boolean(acc.enabled);
+      const pinVal = acc.pin || '';
+      const discVal = Number(acc.discountPct || 0);
+      const hay = portalAdminNormalizeSearch(`${c.code || ''} ${c.name || ''} ${c.phone || ''} ${c.city || ''} ${c.taxCardNumber || ''}`);
+      const hayCompact = hay.replace(/[\s\-_]/g, '');
+      const isMatched = !qNorm || hay.includes(qNorm) || (qCompact.length > 0 && hayCompact.includes(qCompact));
+      if (isMatched) initVisibleCount++;
+      return `
+        <tr data-cpa-search="${hay.replace(/"/g, '&quot;')}" style="${isEn ? 'background:rgba(16,185,129,0.06);' : ''}${isMatched ? '' : 'display:none;'}">
+          <td><strong>${c.code || 'CL'}</strong></td>
+          <td style="text-align:right;">
+            <strong>${c.name}</strong>
+            <div style="font-size:0.74rem;color:var(--text-muted);" dir="ltr">${c.phone || 'بدون رقم موبايل'}</div>
+          </td>
+          <td dir="ltr" style="font-size:0.76rem;font-weight:800;">${c.taxCardNumber || '—'}</td>
+          <td>${isEn ? '<span class="badge badge-success">مفعّل ✅</span>' : '<span class="badge badge-warning">غير مفعّل</span>'}</td>
+          <td>
+            <input id="cpa-pin-${c.id}" type="text" dir="ltr" maxlength="6" class="form-control" style="padding:3px 6px;text-align:center;font-weight:900;font-size:0.82rem;" placeholder="تلقائي 6 أرقام" value="${pinVal}" />
+          </td>
+          <td>
+            <input id="cpa-disc-${c.id}" type="number" step="0.5" min="0" max="50" class="form-control" style="padding:3px 6px;text-align:center;font-weight:900;font-size:0.82rem;border-color:#d97706;" value="${discVal}" />
+          </td>
+          <td>
+            <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:center;">
+              <button type="button" class="btn btn-sm" style="background:${isEn ? '#0284c7' : '#16a34a'};color:#fff;font-weight:900;padding:3px 8px;" onclick="portalAdminSaveClientAccount('${c.id}', true)">
+                ${isEn ? '💾 تحديث' : '✅ تفعيل'}
+              </button>
+              ${isEn ? `
+                <button type="button" class="btn btn-sm" style="background:#7c3aed;color:#fff;font-weight:900;padding:3px 8px;" onclick="portalAdminPreviewClientScreen('${c.id}', 'statement')" title="معاينة شاشة العميل وكشف حسابه الحقيقي كما يراه العميل بالضبط">
+                  👁️ معاينة
+                </button>
+                <button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;font-weight:900;padding:3px 8px;" onclick="portalAdminSendCredentialsWhatsApp('${c.id}')" title="إرسال رابط الدخول والرقم السري عبر واتساب">
+                  💬 واتساب
+                </button>
+                <button type="button" class="btn btn-sm btn-outline" style="border-color:#dc2626;color:#dc2626;font-weight:800;padding:3px 7px;" onclick="portalAdminSaveClientAccount('${c.id}', false)" title="إيقاف الحساب">
+                  🔒
+                </button>
+              ` : ''}
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join('');
 
     contentHtml = `
       <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap;">
-        <input type="text" class="form-control" style="max-width:340px;font-weight:800;" placeholder="🔍 ابحث باسم العميل أو الكود أو الموبايل..." value="${String(_portalAdminClientSearch || '').replace(/"/g, '&quot;')}" oninput="_portalAdminClientSearch=this.value;renderClientPortalAdminModalBody();" />
-        <small style="color:var(--text-muted);font-weight:800;">💡 فعّل حساب أي عميل، حدّد نسبة الخصم الخاصة به، واضغط «واتساب» لإرسال الرابط والكود والرقم السري.</small>
+        <input id="cpa-accounts-search-input" type="text" class="form-control" style="max-width:340px;font-weight:800;" placeholder="🔍 ابحث باسم العميل أو الكود أو الموبايل..." value="${String(_portalAdminClientSearch || '').replace(/"/g, '&quot;')}" oninput="portalAdminFilterAccountsTable(this.value)" />
+        <button id="cpa-accounts-search-clear" type="button" class="btn btn-sm btn-outline" style="display:${qNorm ? 'inline-flex' : 'none'};font-weight:900;" onclick="const i=document.getElementById('cpa-accounts-search-input');if(i){i.value='';i.focus();}portalAdminFilterAccountsTable('');">✕ إلغاء البحث</button>
+        <small id="cpa-accounts-match-cnt" style="color:#0f766e;font-weight:900;">${qNorm ? `نتائج البحث: ${initVisibleCount} من ${clients.length}` : `إجمالي العملاء: ${clients.length}`}</small>
+        <small style="color:var(--text-muted);font-weight:800;">💡 اضغط <strong>«👁️ معاينة»</strong> بجانب أي عميل مفعّل لرؤية شاشته وكشف حسابه كما يراها بالضبط.</small>
       </div>
       <div class="table-responsive" style="max-height:54vh;overflow-y:auto;border:1.5px solid var(--border-color);border-radius:10px;">
         <table style="font-size:0.82rem;margin:0;" data-no-auto-total="1">
@@ -1928,50 +2064,16 @@ function renderClientPortalAdminModalBody() {
               <th>العميل / الموبايل</th>
               <th>البطاقة الضريبية</th>
               <th>الحالة</th>
-              <th style="width:110px;">الرقم السري (PIN)</th>
-              <th style="width:90px;">خصم خاص %</th>
-              <th style="width:245px;">إجراءات</th>
+              <th style="width:105px;">الرقم السري (PIN)</th>
+              <th style="width:82px;">خصم %</th>
+              <th style="width:295px;">إجراءات</th>
             </tr>
           </thead>
-          <tbody>
-            ${filtered.map(c => {
-              const acc = cp.accounts[c.id] || {};
-              const isEn = Boolean(acc.enabled);
-              const pinVal = acc.pin || '';
-              const discVal = Number(acc.discountPct || 0);
-              return `
-                <tr style="${isEn ? 'background:rgba(16,185,129,0.06);' : ''}">
-                  <td><strong>${c.code || 'CL'}</strong></td>
-                  <td style="text-align:right;">
-                    <strong>${c.name}</strong>
-                    <div style="font-size:0.74rem;color:var(--text-muted);" dir="ltr">${c.phone || 'بدون رقم موبايل'}</div>
-                  </td>
-                  <td dir="ltr" style="font-size:0.76rem;font-weight:800;">${c.taxCardNumber || '—'}</td>
-                  <td>${isEn ? '<span class="badge badge-success">مفعّل ✅</span>' : '<span class="badge badge-warning">غير مفعّل</span>'}</td>
-                  <td>
-                    <input id="cpa-pin-${c.id}" type="text" dir="ltr" maxlength="6" class="form-control" style="padding:3px 6px;text-align:center;font-weight:900;font-size:0.82rem;" placeholder="تلقائي 6 أرقام" value="${pinVal}" />
-                  </td>
-                  <td>
-                    <input id="cpa-disc-${c.id}" type="number" step="0.5" min="0" max="50" class="form-control" style="padding:3px 6px;text-align:center;font-weight:900;font-size:0.82rem;border-color:#d97706;" value="${discVal}" />
-                  </td>
-                  <td>
-                    <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:center;">
-                      <button type="button" class="btn btn-sm" style="background:${isEn ? '#0284c7' : '#16a34a'};color:#fff;font-weight:900;padding:3px 8px;" onclick="portalAdminSaveClientAccount('${c.id}', true)">
-                        ${isEn ? '💾 تحديث' : '✅ تفعيل'}
-                      </button>
-                      ${isEn ? `
-                        <button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;font-weight:900;padding:3px 8px;" onclick="portalAdminSendCredentialsWhatsApp('${c.id}')" title="إرسال رابط الدخول والرقم السري عبر واتساب">
-                          💬 واتساب
-                        </button>
-                        <button type="button" class="btn btn-sm btn-outline" style="border-color:#dc2626;color:#dc2626;font-weight:800;padding:3px 7px;" onclick="portalAdminSaveClientAccount('${c.id}', false)" title="إيقاف الحساب">
-                          🔒
-                        </button>
-                      ` : ''}
-                    </div>
-                  </td>
-                </tr>
-              `;
-            }).join('')}
+          <tbody id="cpa-accounts-tbody">
+            ${rowsHtml}
+            <tr id="cpa-accounts-empty-row" style="display:${initVisibleCount === 0 ? '' : 'none'};">
+              <td colspan="7" style="padding:18px;font-weight:800;color:var(--text-muted);">لا يوجد عميل مطابق لبحثك</td>
+            </tr>
           </tbody>
         </table>
       </div>
