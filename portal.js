@@ -488,12 +488,18 @@
   // --------------------------------------------------------------------------
   // 5) CLIENT CART, ORDER SUBMISSION & PIN CHANGE
   // --------------------------------------------------------------------------
+  function getDefaultOrderSheetsForMm(mm) {
+    const v = Number(mm || 0);
+    return (v > 0 && v < 1) ? 600 : 500;
+  }
+
   function addToCartFromPriceKey(key) {
     const item = (clientData?.prices || []).find(p => p.key === key);
     if (!item) return;
+    const defQty = getDefaultOrderSheetsForMm(item.mm);
     const ex = cart.find(c => c.key === key && !c.offerTitle);
     if (ex) {
-      ex.sheetsCount = Number(ex.sheetsCount || 0) + 100;
+      ex.sheetsCount = Number(ex.sheetsCount || 0) + defQty;
     } else {
       cart.push({
         key: item.key,
@@ -504,23 +510,24 @@
         gradeId: item.gradeId,
         gradeCode: item.gradeCode,
         unitPrice: item.unitPrice,
-        sheetsCount: 100,
+        sheetsCount: defQty,
         lengthCm: 250,
         widthCm: 125,
         offerTitle: ''
       });
     }
-    showToast(`✅ تمت إضافة ${item.mm} مم (${item.dirAr}) — ${item.gradeCode} إلى سلة الطلبية`);
+    showToast(`✅ تمت إضافة ${defQty} قطعة من ${item.mm} مم (${item.dirAr}) — ${item.gradeCode} إلى سلة الطلبية`);
     render();
   }
 
   function addOfferToCart(offerId) {
     const off = (clientData?.offers || []).find(o => o.id === offerId);
     if (!off) return;
+    const defQty = getDefaultOrderSheetsForMm(off.mm);
     const k = `offer_${off.id}`;
     const ex = cart.find(c => c.key === k);
     if (ex) {
-      ex.sheetsCount = Number(ex.sheetsCount || 0) + 100;
+      ex.sheetsCount = Number(ex.sheetsCount || 0) + defQty;
     } else {
       cart.push({
         key: k,
@@ -531,14 +538,14 @@
         gradeId: off.gradeId,
         gradeCode: off.gradeCode,
         unitPrice: off.offerPrice,
-        sheetsCount: 100,
+        sheetsCount: defQty,
         lengthCm: 250,
         widthCm: 125,
         offerTitle: off.title || 'عرض خاص'
       });
     }
     activeTab = 'orders';
-    showToast(`🔥 تمت إضافة العرض (${off.mm} مم ${off.gradeCode}) إلى سلة الطلبية!`);
+    showToast(`🔥 تمت إضافة العرض (${defQty} قطعة — ${off.mm} مم ${off.gradeCode}) إلى سلة الطلبية!`);
     render();
   }
 
@@ -1277,7 +1284,7 @@
   // (never conflicts with internal factory app's sw.js even when Partners test on their own devices!)
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./portal-sw.js?v=250', { scope: './portal.html' })
+      navigator.serviceWorker.register('./portal-sw.js?v=251', { scope: './portal.html' })
         .then((reg) => { portalSwReg = reg; })
         .catch(() => {});
     });
