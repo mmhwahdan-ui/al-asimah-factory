@@ -38,6 +38,39 @@
   let isPartnerPreviewMode = false;
   let activityHeartbeatTimer = null;
   let lastActivityPingMs = 0;
+  let lastAutoRefreshMs = 0;
+  let autoRefreshTimer = null;
+
+  function isUserActivelyTypingInPortal() {
+    const el = document.activeElement;
+    if (!el || !el.tagName) return false;
+    const tag = el.tagName.toUpperCase();
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+  }
+
+  async function silentAutoRefreshClientData(force = false) {
+    if (!clientSession?.token || !clientData) return;
+    if (navigator.onLine === false) return;
+    const nowMs = Date.now();
+    if (!force && (nowMs - lastAutoRefreshMs) < 15000) return;
+    if (isUserActivelyTypingInPortal()) return;
+    lastAutoRefreshMs = nowMs;
+
+    const prevUpdatedAt = String(clientData.updatedAt || '');
+    const prevOrdersSig = JSON.stringify((clientData.ordersStatus || []).map(o => `${o.reqId}:${o.stageKey || o.status}`));
+    const prevTrfSig = JSON.stringify((clientData.bankTransferHistory || []).map(t => `${t.reqId}:${t.status}`));
+    try {
+      await loadClientNodeByToken(clientSession.token);
+      const nextUpdatedAt = String(clientData.updatedAt || '');
+      const nextOrdersSig = JSON.stringify((clientData.ordersStatus || []).map(o => `${o.reqId}:${o.stageKey || o.status}`));
+      const nextTrfSig = JSON.stringify((clientData.bankTransferHistory || []).map(t => `${t.reqId}:${t.status}`));
+      const changed = (nextUpdatedAt && nextUpdatedAt !== prevUpdatedAt) || nextOrdersSig !== prevOrdersSig || nextTrfSig !== prevTrfSig;
+      if (changed && !isUserActivelyTypingInPortal()) {
+        render();
+        showToast('🔄 تم تحديث الأسعار وكشف الحساب تلقائياً');
+      }
+    } catch (_) {}
+  }
 
   function getClientDeviceLabel() {
     const ua = navigator.userAgent || '';
@@ -87,6 +120,13 @@
   }
 
   function startClientActivityHeartbeat() {
+    if (!autoRefreshTimer) {
+      autoRefreshTimer = setInterval(() => {
+        if (!document.hidden && clientSession?.token && clientData) {
+          silentAutoRefreshClientData(false);
+        }
+      }, 90000);
+    }
     if (isPartnerPreviewMode || activityHeartbeatTimer) return;
     activityHeartbeatTimer = setInterval(() => {
       if (!document.hidden && clientSession?.token && clientData && !isPartnerPreviewMode) {
@@ -548,6 +588,7 @@
 
   function logoutClient() {
     if (activityHeartbeatTimer) { clearInterval(activityHeartbeatTimer); activityHeartbeatTimer = null; }
+    if (autoRefreshTimer) { clearInterval(autoRefreshTimer); autoRefreshTimer = null; }
     localStorage.removeItem(LS_SESSION_KEY);
     clientSession = null;
     clientData = null;
@@ -2307,8 +2348,15 @@
     if (!document.hidden && pendingReg && pendingReg.status === 'pending') {
       checkPendingRegistrationStatus();
     }
-    if (!document.hidden && clientSession?.token && clientData && !isPartnerPreviewMode) {
-      pingClientActivity(false, true);
+    if (!document.hidden && clientSession?.token && clientData) {
+      silentAutoRefreshClientData(false);
+      if (!isPartnerPreviewMode) pingClientActivity(false, true);
+    }
+  });
+
+  window.addEventListener('focus', () => {
+    if (clientSession?.token && clientData) {
+      silentAutoRefreshClientData(false);
     }
   });
 
@@ -2330,7 +2378,7 @@
   // (never conflicts with internal factory app's sw.js even when Partners test on their own devices!)
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./portal-sw.js?v=256', { scope: './portal.html' })
+      navigator.serviceWorker.register('./portal-sw.js?v=257', { scope: './portal.html' })
         .then((reg) => { portalSwReg = reg; })
         .catch(() => {});
     });
