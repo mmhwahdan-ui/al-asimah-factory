@@ -3083,6 +3083,31 @@ function smartMergeClientState(current, incoming) {
         mergedFactory.weeklyEmailReportConfig = pickNewerObj(cf.weeklyEmailReportConfig, inf.weeklyEmailReportConfig, ['updatedAt']);
       }
 
+      // v248: Preserve newer B2B Client Portal config (accounts, PINs, discounts, offers, processed queues)
+      if (cf.clientPortal || inf.clientPortal) {
+        const cCp = cf.clientPortal || {};
+        const iCp = inf.clientPortal || {};
+        const mAccs = { ...(cCp.accounts || {}), ...(iCp.accounts || {}) };
+        for (const cid of new Set([...Object.keys(cCp.accounts || {}), ...Object.keys(iCp.accounts || {})])) {
+          mAccs[cid] = pickNewerObj(cCp.accounts?.[cid], iCp.accounts?.[cid], ['updatedAt', 'activatedAt']);
+        }
+        const mOffersMap = new Map();
+        for (const o of [...(cCp.offers || []), ...(iCp.offers || [])]) {
+          if (!o || !o.id) continue;
+          const prev = mOffersMap.get(o.id);
+          if (!prev || String(o.updatedAt || '') >= String(prev.updatedAt || '')) mOffersMap.set(o.id, o);
+        }
+        const cCpTs = String(cCp.updatedAt || '');
+        const iCpTs = String(iCp.updatedAt || '');
+        mergedFactory.clientPortal = {
+          accounts: mAccs,
+          offers: cCpTs > iCpTs ? (cCp.offers || []) : (iCpTs ? (iCp.offers || []) : Array.from(mOffersMap.values())),
+          processedRegIds: { ...(cCp.processedRegIds || {}), ...(iCp.processedRegIds || {}) },
+          processedOrderIds: { ...(cCp.processedOrderIds || {}), ...(iCp.processedOrderIds || {}) },
+          updatedAt: cCpTs >= iCpTs ? cCpTs : iCpTs
+        };
+      }
+
       // Preserve newer Pallet Deposit Vault Opening Balance
       const cPdTs = String(cf.palletDepositVaultOpeningUpdatedAt || '');
       const iPdTs = String(inf.palletDepositVaultOpeningUpdatedAt || '');
@@ -5683,6 +5708,14 @@ function render() {
             ${chM.pendingCount > 0 ? `<span class="nav-badge flash-approval-badge" style="background:#0284c7;">${chM.pendingCount}</span>` : ''}
           </button>`;
               })() : '',
+              client_portal_nav: (typeof canViewClientPortalOrders === 'function' && canViewClientPortalOrders(currentUser)) ? (() => {
+                const cpCnt = typeof getPortalPendingBadgeCount === 'function' ? getPortalPendingBadgeCount() : 0;
+                return `
+          <button class="nav-item ${cpCnt > 0 ? 'flash-approval-nav' : ''}" style="border:1.5px solid #0f766e;background:rgba(15,118,110,0.12);" onclick="closeMobileSidebar(); openClientPortalAdminModal();">
+            <span>🌐 بوابة العملاء والعروض</span>
+            <span id="sidebar-portal-badge-cnt" class="nav-badge flash-approval-badge" style="background:#dc2626;display:${cpCnt > 0 ? 'inline-flex' : 'none'};">${cpCnt}</span>
+          </button>`;
+              })() : '',
               chat: `
           <button class="nav-item ${activeTab === 'chat' ? 'active' : ''}" onclick="setTab('chat')">
             <span>💬 الشات والمهام بين الحسابات</span>
@@ -5697,7 +5730,7 @@ function render() {
             <span>🔧 الأصناف والـ 8 مستخدمين</span>
           </button>` : ''
             };
-            return orderedIds.map(id => navMap[id] || '').join('') + (navMap.cash_handover_nav || '') + (navMap.exec_pnl_briefing || '');
+            return orderedIds.map(id => navMap[id] || '').join('') + (navMap.client_portal_nav || '') + (navMap.cash_handover_nav || '') + (navMap.exec_pnl_briefing || '');
           })()}
 
           <button class="nav-item ${activeTab === 'user_guide' ? 'active' : ''}" style="border:1.5px solid #10b981;margin-top:6px;background:${activeTab === 'user_guide' ? '' : 'rgba(16,185,129,0.12)'};" onclick="setTab('user_guide')">
@@ -5730,6 +5763,13 @@ function render() {
               <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:900;padding:4px 10px;font-size:0.78rem;border:1.5px solid #7dd3fc;" onclick="openGlobalSmartSearchModal()" title="البحث الشامل الذكي (تخانة / جودة / عميل / سيريال / شيك) — اختصار Ctrl+K">
                 🔍 بحث شامل
               </button>
+              ${(typeof canViewClientPortalOrders === 'function' && canViewClientPortalOrders(currentUser)) ? (() => {
+                const cpCnt = typeof getPortalPendingBadgeCount === 'function' ? getPortalPendingBadgeCount() : 0;
+                return `
+                <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0f766e,#047857);color:#fff;font-weight:900;padding:4px 10px;font-size:0.78rem;border:1.5px solid #5eead4;" onclick="openClientPortalAdminModal()" title="إدارة بوابة عملاء مصنع العاصمة والطلبات الواردة والعروض">
+                  🌐 بوابة العملاء <span id="topbar-portal-badge-cnt" style="background:#dc2626;color:#fff;padding:0 5px;border-radius:999px;font-size:0.72rem;display:${cpCnt > 0 ? 'inline' : 'none'};">${cpCnt > 0 ? `(${cpCnt})` : ''}</span>
+                </button>`;
+              })() : ''}
               ${myDelayedCount > 0 && !topbarExpanded ? `
                 <button type="button" class="btn btn-sm flash-approval-btn" style="background:#dc2626;color:#fff;padding:4px 9px;font-size:0.74rem;" onclick="openDelayedApprovalsWindowModal()" title="موافقات متأخرة">
                   🚨 (${myDelayedCount})

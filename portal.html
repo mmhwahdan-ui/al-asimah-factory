@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <title>بوابة عملاء مصنع العاصمة للصناعات المتخصصة</title>
+  <meta name="description" content="بوابة عملاء مصنع العاصمة — أحدث أسعار القشرة الخشبية والعروض وإرسال الطلبيات مباشرة" />
+  <meta name="theme-color" content="#0f766e" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="عملاء العاصمة" />
+  <link rel="manifest" href="./portal-manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="192x192" href="./icons/icon-192.png" />
+  <style>
+    :root {
+      --primary: #0f766e;
+      --primary-dark: #115e59;
+      --accent: #d97706;
+      --danger: #dc2626;
+      --success: #16a34a;
+      --bg: #f1f5f9;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #cbd5e1;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Tahoma', 'Segoe UI', Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      direction: rtl;
+      min-height: 100vh;
+    }
+    .p-wrap { max-width: 1060px; margin: 0 auto; padding: 14px 12px 42px; }
+    .p-header {
+      background: linear-gradient(135deg, #0f766e, #0c4a6e);
+      color: #fff;
+      border-radius: 16px;
+      padding: 14px 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      box-shadow: 0 6px 20px rgba(15, 118, 110, 0.22);
+      margin-bottom: 14px;
+    }
+    .p-brand { display: flex; align-items: center; gap: 10px; }
+    .p-brand img {
+      height: 46px; width: auto; background: #fff; border-radius: 10px; padding: 3px 6px;
+      object-fit: contain;
+    }
+    .p-card {
+      background: var(--card);
+      border: 1.5px solid #e2e8f0;
+      border-radius: 14px;
+      padding: 16px;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
+      margin-bottom: 14px;
+    }
+    .p-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+    .p-tab {
+      border: 1.5px solid var(--border);
+      background: #fff;
+      color: var(--text);
+      border-radius: 10px;
+      padding: 9px 14px;
+      font-weight: 900;
+      font-size: 0.9rem;
+      cursor: pointer;
+      font-family: inherit;
+      transition: all 0.15s;
+    }
+    .p-tab.active {
+      background: linear-gradient(135deg, #0f766e, #047857);
+      color: #fff;
+      border-color: #0f766e;
+      box-shadow: 0 3px 10px rgba(15, 118, 110, 0.25);
+    }
+    .p-btn {
+      border: none;
+      border-radius: 10px;
+      padding: 10px 16px;
+      font-weight: 900;
+      font-size: 0.9rem;
+      cursor: pointer;
+      font-family: inherit;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: transform 0.1s;
+    }
+    .p-btn:active { transform: scale(0.98); }
+    .p-btn-primary { background: linear-gradient(135deg, #0f766e, #047857); color: #fff; }
+    .p-btn-blue { background: linear-gradient(135deg, #0284c7, #0369a1); color: #fff; }
+    .p-btn-amber { background: linear-gradient(135deg, #d97706, #b45309); color: #fff; }
+    .p-btn-danger { background: #dc2626; color: #fff; }
+    .p-btn-outline { background: #fff; color: var(--text); border: 1.5px solid var(--border); }
+    .p-btn-sm { padding: 5px 10px; font-size: 0.8rem; border-radius: 8px; }
+    .p-input {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1.5px solid var(--border);
+      border-radius: 10px;
+      font-family: inherit;
+      font-size: 0.92rem;
+      font-weight: 800;
+      color: var(--text);
+      background: #fff;
+    }
+    .p-input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.14); }
+    .p-label { display: block; font-size: 0.82rem; font-weight: 900; margin-bottom: 4px; color: #1e293b; }
+    .p-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+    .p-table-wrap { overflow-x: auto; border: 1.5px solid #cbd5e1; border-radius: 10px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; background: #fff; }
+    th, td { border: 1px solid #e2e8f0; padding: 8px 10px; text-align: center; }
+    th { background: #0f172a; color: #fff; font-weight: 900; }
+    .p-badge {
+      display: inline-block; padding: 3px 9px; border-radius: 999px;
+      font-size: 0.76rem; font-weight: 900;
+    }
+    .b-green { background: #dcfce7; color: #166534; }
+    .b-amber { background: #fef3c7; color: #92400e; }
+    .b-blue { background: #dbeafe; color: #1e40af; }
+    .b-red { background: #fee2e2; color: #991b1b; }
+    .p-chip {
+      border: 1.5px solid #cbd5e1; background: #fff; color: #0f172a;
+      border-radius: 8px; padding: 4px 10px; font-weight: 900; font-size: 0.78rem;
+      cursor: pointer; font-family: inherit;
+    }
+    .p-chip.active { background: #0f766e; color: #fff; border-color: #0f766e; }
+    .p-toast {
+      position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+      background: #0f172a; color: #fff; padding: 10px 18px; border-radius: 999px;
+      font-weight: 900; font-size: 0.86rem; z-index: 9999; box-shadow: 0 6px 20px rgba(0,0,0,0.28);
+      display: none; max-width: 92vw; text-align: center;
+    }
+    @keyframes pulseGlow {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.55); }
+      50% { box-shadow: 0 0 0 14px rgba(22, 163, 74, 0); }
+    }
+    .approval-celebrate {
+      animation: pulseGlow 1.5s infinite;
+      border: 2.5px solid #16a34a !important;
+      background: linear-gradient(135deg, #f0fdf4, #dcfce7) !important;
+    }
+  </style>
+</head>
+<body>
+  <div id="portal-app" class="p-wrap">
+    <div style="text-align:center;padding:50px 16px;">
+      <div style="font-size:2.2rem;">🏭</div>
+      <strong style="color:#0f766e;font-size:1.05rem;">جاري فتح بوابة عملاء مصنع العاصمة...</strong>
+    </div>
+  </div>
+  <div id="portal-toast" class="p-toast"></div>
+  <script src="./portal.js?v=248"></script>
+</body>
+</html>
