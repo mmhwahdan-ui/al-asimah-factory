@@ -13670,7 +13670,7 @@ function createDefaultDraftOrderItem() {
     gradeId: chosenGrade.id,
     gradeCode: chosenGrade.code || 'A',
     gradeName: chosenGrade.name || 'جودة A',
-    sheetsCount: 200,
+    sheetsCount: 0,
     unitPrice: autoTablePrice
   };
 }
@@ -13812,7 +13812,7 @@ function openNewClientOrderPrepModal(preselectedClientId = '', isOldOrderMode = 
           </div>
         </div>
 
-        <form onsubmit="submitNewClientOrderPrep(event)">
+        <form onsubmit="submitNewClientOrderPrep(event)" onkeydown="if(event.key==='Enter'&&event.target&&event.target.tagName!=='TEXTAREA'){event.preventDefault();}">
           <div class="form-grid" style="margin-bottom:14px;">
             <div class="form-group">
               <label>تاريخ الطلبية والبيان (حالي أو تاريخ قديم)</label>
@@ -14332,7 +14332,7 @@ function renderDraftOrderItemsTable() {
                 </span>
               </td>
               <td>
-                <input type="number" min="1" class="form-control" style="width:74px;padding:4px 6px;font-weight:800;" value="${it.sheetsCount}" oninput="updateDraftItemNumeric(${idx}, 'sheetsCount', this.value)" required />
+                <input type="number" min="1" class="form-control" style="width:74px;padding:4px 6px;font-weight:800;" value="${Number(it.sheetsCount) > 0 ? it.sheetsCount : ''}" placeholder="الكمية" oninput="updateDraftItemNumeric(${idx}, 'sheetsCount', this.value)" required />
               </td>
               <td>
                 <div style="display:flex;flex-direction:column;gap:2px;">
@@ -14667,6 +14667,11 @@ function submitNewClientOrderPrep(e, andPrintPdf = false, explicitExitMode = '')
   }
 
   const collected = collectDraftOrderObjectForStatement();
+  const hasInvalidQty = !collected.items || collected.items.length === 0 || Number(collected.totalSheetsCount || 0) <= 0 || collected.items.some(it => Number(it.sheetsCount || 0) <= 0);
+  if (hasInvalidQty) {
+    alert('⚠️ يرجى إدخال الكمية المطلوبة (عدد القطع أكبر من صفر) لكل بند قبل حفظ وإرسال أمر التجهيز.');
+    return;
+  }
 
   let clientObj = collected.clientObj;
   if (!clientObj) {
