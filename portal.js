@@ -416,8 +416,8 @@
     const errEl = document.getElementById('p-reg-err');
     if (errEl) errEl.textContent = '';
 
-    if (!companyName || !phone || !taxCardNumber) {
-      if (errEl) errEl.textContent = '⚠️ يرجى إدخال اسم المصنع/الشركة، رقم الموبايل، ورقم البطاقة الضريبية.';
+    if (!companyName || !phone) {
+      if (errEl) errEl.textContent = '⚠️ يرجى إدخال اسم المصنع/الشركة ورقم الموبايل.';
       return;
     }
 
@@ -731,7 +731,7 @@
             <h2 style="margin:0 0 8px;color:#0f766e;">تم استلام طلب تسجيلك بنجاح!</h2>
             <p style="font-weight:800;color:#334155;line-height:1.7;">
               مرحباً بالسادة / <strong>${esc(pendingReg.companyName)}</strong><br/>
-              طلب التكويد الخاص بك قيد المراجعة الآن من إدارة مصنع العاصمة (رقم البطاقة الضريبية: <strong dir="ltr">${esc(pendingReg.taxCardNumber || '—')}</strong>).
+              طلب التكويد الخاص بك قيد المراجعة الآن من إدارة مصنع العاصمة${pendingReg.taxCardNumber ? ` (رقم البطاقة الضريبية: <strong dir="ltr">${esc(pendingReg.taxCardNumber)}</strong>)` : ''}.
             </p>
             <div style="background:#f0fdfa;border:1.5px solid #0f766e;border-radius:12px;padding:12px;margin:14px 0;font-size:0.86rem;font-weight:800;color:#115e59;">
               🔔 <strong>اترك هذه الصفحة مفتوحة:</strong> فور موافقة الإدارة على تكويد حسابك سينطلق <strong>إشعار صوتي عالٍ وواضح</strong> هنا مباشرة مع كودك الجديد!
@@ -802,8 +802,8 @@
               </div>
             </div>
             <div style="margin-bottom:10px;">
-              <label class="p-label" style="color:#0f766e;">🧾 رقم البطاقة الضريبية *</label>
-              <input id="p-reg-tax" type="text" dir="ltr" class="p-input" style="border-color:#0f766e;" placeholder="مثال: 123-456-789" required />
+              <label class="p-label" style="color:#0f766e;">🧾 رقم البطاقة الضريبية (اختياري)</label>
+              <input id="p-reg-tax" type="text" dir="ltr" class="p-input" style="border-color:#0f766e;" placeholder="مثال: 123-456-789 (اختياري)" />
             </div>
             <div style="margin-bottom:12px;">
               <label class="p-label">📝 ملاحظات إضافية (اختياري)</label>
@@ -1277,7 +1277,7 @@
   // (never conflicts with internal factory app's sw.js even when Partners test on their own devices!)
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./portal-sw.js?v=249', { scope: './portal.html' })
+      navigator.serviceWorker.register('./portal-sw.js?v=250', { scope: './portal.html' })
         .then((reg) => { portalSwReg = reg; })
         .catch(() => {});
     });
