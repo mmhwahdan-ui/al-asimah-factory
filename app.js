@@ -3104,6 +3104,8 @@ function smartMergeClientState(current, incoming) {
           offers: cCpTs > iCpTs ? (cCp.offers || []) : (iCpTs ? (iCp.offers || []) : Array.from(mOffersMap.values())),
           processedRegIds: { ...(cCp.processedRegIds || {}), ...(iCp.processedRegIds || {}) },
           processedOrderIds: { ...(cCp.processedOrderIds || {}), ...(iCp.processedOrderIds || {}) },
+          processedTransferIds: { ...(cCp.processedTransferIds || {}), ...(iCp.processedTransferIds || {}) },
+          processedPalletReturnIds: { ...(cCp.processedPalletReturnIds || {}), ...(iCp.processedPalletReturnIds || {}) },
           updatedAt: cCpTs >= iCpTs ? cCpTs : iCpTs
         };
       }
@@ -4458,6 +4460,9 @@ async function saveState(logMessage = '', hiddenFromRoles = [], forceReplaceMode
 
       if (synced) {
         clearPendingOfflineQueue();
+        if (typeof scheduleAutoSyncPortalClients === 'function') {
+          scheduleAutoSyncPortalClients();
+        }
       } else {
         await persistPendingOfflineStateForSw(state);
       }
@@ -5708,7 +5713,7 @@ function render() {
             ${chM.pendingCount > 0 ? `<span class="nav-badge flash-approval-badge" style="background:#0284c7;">${chM.pendingCount}</span>` : ''}
           </button>`;
               })() : '',
-              client_portal_nav: (typeof canViewClientPortalOrders === 'function' && canViewClientPortalOrders(currentUser)) ? (() => {
+              client_portal_nav: (typeof canAccessClientPortalAdminAny === 'function' ? canAccessClientPortalAdminAny(currentUser) : (typeof canViewClientPortalOrders === 'function' && canViewClientPortalOrders(currentUser))) ? (() => {
                 const cpCnt = typeof getPortalPendingBadgeCount === 'function' ? getPortalPendingBadgeCount() : 0;
                 return `
           <button class="nav-item ${cpCnt > 0 ? 'flash-approval-nav' : ''}" style="border:1.5px solid #0f766e;background:rgba(15,118,110,0.12);" onclick="closeMobileSidebar(); openClientPortalAdminModal();">
@@ -5763,10 +5768,10 @@ function render() {
               <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:900;padding:4px 10px;font-size:0.78rem;border:1.5px solid #7dd3fc;" onclick="openGlobalSmartSearchModal()" title="البحث الشامل الذكي (تخانة / جودة / عميل / سيريال / شيك) — اختصار Ctrl+K">
                 🔍 بحث شامل
               </button>
-              ${(typeof canViewClientPortalOrders === 'function' && canViewClientPortalOrders(currentUser)) ? (() => {
+              ${(typeof canAccessClientPortalAdminAny === 'function' ? canAccessClientPortalAdminAny(currentUser) : (typeof canViewClientPortalOrders === 'function' && canViewClientPortalOrders(currentUser))) ? (() => {
                 const cpCnt = typeof getPortalPendingBadgeCount === 'function' ? getPortalPendingBadgeCount() : 0;
                 return `
-                <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0f766e,#047857);color:#fff;font-weight:900;padding:4px 10px;font-size:0.78rem;border:1.5px solid #5eead4;" onclick="openClientPortalAdminModal()" title="إدارة بوابة عملاء مصنع العاصمة والطلبات الواردة والعروض">
+                <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0f766e,#047857);color:#fff;font-weight:900;padding:4px 10px;font-size:0.78rem;border:1.5px solid #5eead4;" onclick="openClientPortalAdminModal()" title="إدارة بوابة عملاء مصنع العاصمة والطلبات والتحويلات البنكية والعروض">
                   🌐 بوابة العملاء <span id="topbar-portal-badge-cnt" style="background:#dc2626;color:#fff;padding:0 5px;border-radius:999px;font-size:0.72rem;display:${cpCnt > 0 ? 'inline' : 'none'};">${cpCnt > 0 ? `(${cpCnt})` : ''}</span>
                 </button>`;
               })() : ''}

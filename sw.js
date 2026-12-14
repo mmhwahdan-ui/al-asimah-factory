@@ -1,30 +1,30 @@
-const CACHE_NAME = 'al-asimah-factory-v248';
+const CACHE_NAME = 'al-asimah-factory-v252';
 const META_CACHE_NAME = 'al-asimah-sw-meta-v1';
 const FIREBASE_DEFAULT_URL = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean.json';
 
 const ASSETS = [
   './',
   './index.html',
-  './print.html?v=248',
-  './styles.css?v=248',
-  './ui_customizer.js?v=248',
-  './treasury_settlements.js?v=248',
-  './bank_customs_ledger.js?v=248',
-  './pallet_deposit_vault.js?v=248',
-  './fx_currency_vault.js?v=248',
-  './scrap_analytics.js?v=248',
-  './table_auto_totals.js?v=248',
-  './user_guide.js?v=248',
-  './cloud_shield.js?v=248',
-  './quotations.js?v=248',
-  './master_backup_pdf.js?v=248',
-  './executive_suite.js?v=248',
-  './cash_handover_custody.js?v=248',
-  './monthly_audit_radar.js?v=248',
-  './view_persistence.js?v=248',
-  './interactive_excel_export.js?v=248',
-  './client_portal_admin.js?v=248',
-  './app.js?v=248',
+  './print.html?v=252',
+  './styles.css?v=252',
+  './ui_customizer.js?v=252',
+  './treasury_settlements.js?v=252',
+  './bank_customs_ledger.js?v=252',
+  './pallet_deposit_vault.js?v=252',
+  './fx_currency_vault.js?v=252',
+  './scrap_analytics.js?v=252',
+  './table_auto_totals.js?v=252',
+  './user_guide.js?v=252',
+  './cloud_shield.js?v=252',
+  './quotations.js?v=252',
+  './master_backup_pdf.js?v=252',
+  './executive_suite.js?v=252',
+  './cash_handover_custody.js?v=252',
+  './monthly_audit_radar.js?v=252',
+  './view_persistence.js?v=252',
+  './interactive_excel_export.js?v=252',
+  './client_portal_admin.js?v=252',
+  './app.js?v=252',
   './manifest.webmanifest',
   './icons/logo.svg',
   './icons/icon-192.png',
@@ -48,7 +48,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
       const keys = await caches.keys();
-      const oldKeys = keys.filter((k) => k !== CACHE_NAME && k !== META_CACHE_NAME);
+      const oldKeys = keys.filter((k) => k !== CACHE_NAME && k !== META_CACHE_NAME && !k.startsWith('al-asimah-client-portal-'));
       await Promise.all(oldKeys.map((k) => caches.delete(k)));
       await self.clients.claim();
       if (oldKeys.length > 0) {

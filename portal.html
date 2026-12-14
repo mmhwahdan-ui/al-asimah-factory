@@ -126,7 +126,27 @@
     .b-green { background: #dcfce7; color: #166534; }
     .b-amber { background: #fef3c7; color: #92400e; }
     .b-blue { background: #dbeafe; color: #1e40af; }
+    .b-purple { background: #ede9fe; color: #5b21b6; }
     .b-red { background: #fee2e2; color: #991b1b; }
+    .p-btn-purple { background: linear-gradient(135deg, #7c3aed, #5b21b6); color: #fff; }
+    .p-kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-bottom: 12px; }
+    .p-kpi {
+      border-radius: 12px; padding: 12px 14px; border: 1.5px solid #e2e8f0; background: #fff;
+      display: flex; flex-direction: column; gap: 3px;
+    }
+    .p-kpi-lbl { font-size: 0.78rem; font-weight: 800; color: #475569; }
+    .p-kpi-val { font-size: 1.25rem; font-weight: 900; }
+    .p-steps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin: 10px 0 8px; }
+    .p-step {
+      text-align: center; padding: 6px 4px; border-radius: 8px; font-size: 0.72rem; font-weight: 900;
+      border: 1.5px solid #e2e8f0; background: #f8fafc; color: #94a3b8;
+    }
+    .p-step.done { background: #dcfce7; border-color: #16a34a; color: #166534; }
+    .p-step.curr { background: #0f766e; border-color: #0f766e; color: #fff; box-shadow: 0 2px 8px rgba(15, 118, 110, 0.25); }
+    @media (max-width: 600px) {
+      .p-steps { grid-template-columns: repeat(2, 1fr); }
+      .p-tab { padding: 7px 10px; font-size: 0.82rem; }
+    }
     .p-chip {
       border: 1.5px solid #cbd5e1; background: #fff; color: #0f172a;
       border-radius: 8px; padding: 4px 10px; font-weight: 900; font-size: 0.78rem;
@@ -158,6 +178,6 @@
     </div>
   </div>
   <div id="portal-toast" class="p-toast"></div>
-  <script src="./portal.js?v=251"></script>
+  <script src="./portal.js?v=252"></script>
 </body>
 </html>

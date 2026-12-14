@@ -1,5 +1,5 @@
 // ============================================================================
-// STANDALONE B2B CLIENT PORTAL — بوابة عملاء مصنع العاصمة (Phase 1 — v248)
+// STANDALONE B2B CLIENT PORTAL — بوابة عملاء مصنع العاصمة (Phase 1 + 2 — v252)
 // SECURITY ISOLATION:
 // - ZERO references to internal factory database.
 // - Communicates ONLY with isolated namespace: client_portal_v1
@@ -16,7 +16,7 @@
   const LS_PENDING_REG_KEY = 'al_asimah_client_portal_pending_reg_v1';
 
   let authScreenTab = 'login'; // 'login' | 'register'
-  let activeTab = 'prices';    // 'prices' | 'offers' | 'orders'
+  let activeTab = 'prices';    // 'prices' | 'offers' | 'orders' | 'statement' | 'transfer'
   let clientSession = null;    // { token, loginKey }
   let clientData = null;       // isolated node from client_portal_v1/clients/<token>
   let pendingReg = null;       // { reqId, companyName, contactName, phone, status, approvedInfo? }
@@ -29,6 +29,11 @@
   let priceSearchText = '';
   let cart = [];               // [{ key, thkId, mm, direction, dirAr, gradeId, gradeCode, unitPrice, sheetsCount, lengthCm, widthCm, offerTitle }]
   let showPinModal = false;
+
+  // Phase 2 Client State (Bank Transfer Receipt & Pallet Return Notice)
+  let transferReceiptDataUrl = '';
+  let transferReceiptInfo = '';
+  let showPalletReturnForm = false;
 
   // Mandatory PWA Install + Notifications Gate State (v249)
   let deferredInstallPrompt = null;
@@ -616,11 +621,25 @@
         reqId,
         date: nowIso.slice(0, 10),
         status: 'pending',
+        stageKey: 'portal_pending',
+        stepIndex: 1,
         statusLabel: '⏳ قيد مراجعة واعتماد إدارة المصنع',
         orderNumber: '',
         totalSheets,
         totalAmount,
         itemsCount: validItems.length,
+        deliveryMode,
+        items: validItems.map(it => ({
+          mm: it.mm,
+          dirAr: it.dirAr,
+          gradeCode: it.gradeCode,
+          lengthCm: it.lengthCm || 250,
+          widthCm: it.widthCm || 125,
+          sheetsCount: it.sheetsCount,
+          unitPrice: it.unitPrice,
+          totalItemAmount: +(Number(it.sheetsCount || 0) * Number(it.unitPrice || 0)).toFixed(2)
+        })),
+        dispatches: [],
         updatedAt: nowIso
       });
       clientData.ordersStatus = existing.slice(0, 40);
@@ -636,6 +655,405 @@
     } catch (err) {
       alert('❌ تعذر إرسال الطلبية: ' + (err?.message || err));
     }
+  }
+
+  // --------------------------------------------------------------------------
+  // 5B) PHASE 2: BANK TRANSFER RECEIPT UPLOAD, PALLET RETURN NOTICE & PDF PRINTS
+  // --------------------------------------------------------------------------
+  function compressReceiptImageFile(file) {
+    return new Promise((resolve, reject) => {
+      if (!file) return reject(new Error('لم يتم اختيار صورة'));
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('تعذر قراءة الصورة'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('الملف المختار ليس صورة صالحة'));
+        img.onload = () => {
+          const maxDim = 960;
+          let w = img.width || 800;
+          let h = img.height || 800;
+          if (w > maxDim || h > maxDim) {
+            if (w >= h) { h = Math.round((h * maxDim) / w); w = maxDim; }
+            else { w = Math.round((w * maxDim) / h); h = maxDim; }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          let quality = 0.74;
+          let dataUrl = canvas.toDataURL('image/jpeg', quality);
+          while (dataUrl.length > 180000 && quality > 0.35) {
+            quality -= 0.12;
+            dataUrl = canvas.toDataURL('image/jpeg', quality);
+          }
+          resolve(dataUrl);
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function handleReceiptFileSelected(inputEl) {
+    const file = inputEl?.files?.[0];
+    if (!file) return;
+    try {
+      showToast('⏳ جاري ضغط وتجهيز صورة الإيصال...');
+      const dataUrl = await compressReceiptImageFile(file);
+      transferReceiptDataUrl = dataUrl;
+      const kb = Math.round((dataUrl.length * 0.75) / 1024);
+      transferReceiptInfo = `✅ تم تجهيز صورة الإيصال (${kb} كيلوبايت)`;
+      const prevImg = document.getElementById('p-trf-receipt-preview');
+      const prevTxt = document.getElementById('p-trf-receipt-info');
+      if (prevImg) { prevImg.src = dataUrl; prevImg.style.display = 'block'; }
+      if (prevTxt) prevTxt.textContent = transferReceiptInfo;
+      showToast('✅ تم إرفاق صورة الإيصال بنجاح');
+    } catch (err) {
+      alert('❌ ' + (err?.message || 'تعذر تجهيز الصورة'));
+    }
+  }
+
+  async function submitBankTransferNotice(e) {
+    if (e) e.preventDefault();
+    if (!clientData || !clientSession) return;
+
+    const amount = +Math.max(0, Number(normDigits(document.getElementById('p-trf-amount')?.value || '0'))).toFixed(2);
+    const bankSelVal = String(document.getElementById('p-trf-bank')?.value || '').trim();
+    const customBank = String(document.getElementById('p-trf-bank-custom')?.value || '').trim();
+    const transferDate = String(document.getElementById('p-trf-date')?.value || new Date().toISOString().slice(0, 10)).slice(0, 10);
+    const accountType = document.getElementById('p-trf-acctype')?.value === 'pallet_deposit' ? 'pallet_deposit' : 'veneer';
+    const referenceNo = normDigits(document.getElementById('p-trf-ref')?.value || '').trim();
+    const notes = String(document.getElementById('p-trf-notes')?.value || '').trim();
+
+    if (amount <= 0) {
+      alert('⚠️ يرجى إدخال مبلغ التحويل الصحيح أكبر من صفر.');
+      return;
+    }
+
+    const banks = Array.isArray(clientData.bankAccounts) ? clientData.bankAccounts : [];
+    const matchedBank = banks.find(b => b && b.id === bankSelVal) || null;
+    const bankName = matchedBank ? matchedBank.bankName : (customBank || bankSelVal || 'تحويل بنكي');
+    const bankAccountId = matchedBank ? matchedBank.id : '';
+    const bankAccountNumber = matchedBank ? (matchedBank.accountNumber || '') : '';
+
+    if (!bankName) {
+      alert('⚠️ يرجى اختيار أو كتابة اسم البنك المحوَّل إليه.');
+      return;
+    }
+
+    const reqId = 'ptrf_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+    const nowIso = new Date().toISOString();
+
+    const payload = {
+      reqId,
+      clientId: clientData.clientId,
+      clientCode: clientData.clientCode,
+      clientName: clientData.clientName,
+      clientPhone: clientData.phone || '',
+      token: clientSession.token,
+      amount,
+      transferDate,
+      bankAccountId,
+      bankName,
+      bankAccountNumber,
+      accountType,
+      referenceNo,
+      notes,
+      receiptImageDataUrl: transferReceiptDataUrl || '',
+      status: 'pending',
+      createdAt: nowIso
+    };
+
+    try {
+      showToast('⏳ جاري إرسال إبلاغ التحويل البنكي للشركاء وإدارة الحسابات...');
+      const r = await fetch(`${PORTAL_FB}/bank_transfers/${reqId}.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (!r.ok) throw new Error('تعذر إرسال الإبلاغ للسحابة (تأكد من تحديث قواعد Firebase)');
+
+      const hist = Array.isArray(clientData.bankTransferHistory) ? clientData.bankTransferHistory.slice() : [];
+      hist.unshift({
+        reqId,
+        date: transferDate,
+        amount,
+        bankName,
+        referenceNo,
+        accountType,
+        status: 'pending',
+        statusLabel: '⏳ قيد المراجعة لدى الشركاء والحسابات',
+        voucherNo: '',
+        createdAt: nowIso
+      });
+      clientData.bankTransferHistory = hist.slice(0, 25);
+      await fetch(`${PORTAL_FB}/clients/${clientSession.token}/bankTransferHistory.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(clientData.bankTransferHistory)
+      }).catch(() => {});
+
+      transferReceiptDataUrl = '';
+      transferReceiptInfo = '';
+      showToast('✅ تم إرسال إبلاغ التحويل البنكي بنجاح للشركاء ومدير الحسابات والمحاسب!');
+      render();
+    } catch (err) {
+      alert('❌ تعذر إرسال إبلاغ التحويل: ' + (err?.message || err));
+    }
+  }
+
+  async function submitPalletReturnNotice(e) {
+    if (e) e.preventDefault();
+    if (!clientData || !clientSession) return;
+
+    const palletsCount = Math.max(0, Math.round(Number(normDigits(document.getElementById('p-pal-cnt')?.value || '0'))));
+    const expectedDate = String(document.getElementById('p-pal-date')?.value || new Date().toISOString().slice(0, 10)).slice(0, 10);
+    const carPlateNumber = String(document.getElementById('p-pal-car')?.value || '').trim();
+    const driverName = String(document.getElementById('p-pal-driver')?.value || '').trim();
+    const notes = String(document.getElementById('p-pal-notes')?.value || '').trim();
+
+    if (palletsCount <= 0) {
+      alert('⚠️ يرجى إدخال عدد البالتات المراد إرجاعها.');
+      return;
+    }
+
+    const reqId = 'ppal_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+    const nowIso = new Date().toISOString();
+
+    const payload = {
+      reqId,
+      clientId: clientData.clientId,
+      clientCode: clientData.clientCode,
+      clientName: clientData.clientName,
+      clientPhone: clientData.phone || '',
+      token: clientSession.token,
+      palletsCount,
+      expectedDate,
+      carPlateNumber,
+      driverName,
+      notes,
+      status: 'pending',
+      createdAt: nowIso
+    };
+
+    try {
+      showToast('⏳ جاري إرسال إشعار إرجاع البالتات للمخزن والإدارة...');
+      const r = await fetch(`${PORTAL_FB}/pallet_returns/${reqId}.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (!r.ok) throw new Error('تعذر إرسال إشعار البالتات للسحابة');
+
+      clientData.pallets = clientData.pallets || {};
+      const notices = Array.isArray(clientData.pallets.returnNotices) ? clientData.pallets.returnNotices.slice() : [];
+      notices.unshift({
+        reqId,
+        palletsCount,
+        expectedDate,
+        carPlateNumber,
+        driverName,
+        status: 'pending',
+        statusLabel: '⏳ تم الإرسال للمخزن وبانتظار وصول السيارة',
+        createdAt: nowIso
+      });
+      clientData.pallets.returnNotices = notices.slice(0, 20);
+      await fetch(`${PORTAL_FB}/clients/${clientSession.token}/pallets/returnNotices.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(clientData.pallets.returnNotices)
+      }).catch(() => {});
+
+      showPalletReturnForm = false;
+      showToast(`✅ تم إرسال إشعار إرجاع (${palletsCount}) طبلية للمخزن والإدارة بنجاح!`);
+      render();
+    } catch (err) {
+      alert('❌ تعذر إرسال الإشعار: ' + (err?.message || err));
+    }
+  }
+
+  function copyBankAccountNumber(num) {
+    const clean = String(num || '').trim();
+    if (!clean) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(clean).then(() => showToast('✅ تم نسخ رقم الحساب: ' + clean)).catch(() => prompt('رقم الحساب:', clean));
+    } else {
+      prompt('رقم الحساب:', clean);
+    }
+  }
+
+  function openPrintableHtmlWindow(title, bodyHtml) {
+    const win = window.open('', '_blank');
+    if (!win) {
+      alert('⚠️ يرجى السماح بفتح النوافذ المنبثقة (Popups) لطباعة/حفظ ملف PDF.');
+      return;
+    }
+    win.document.open();
+    win.document.write(`<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <title>${esc(title)}</title>
+  <style>
+    @page { size: A4 portrait; margin: 12mm; }
+    body { font-family: 'Tahoma', 'Segoe UI', Arial, sans-serif; direction: rtl; color: #0f172a; margin: 0; padding: 14px; font-size: 12px; }
+    .hdr { display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #0f766e; padding-bottom: 10px; margin-bottom: 14px; }
+    .hdr img { height: 52px; }
+    .box-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+    .box { border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 8px 10px; background: #f8fafc; }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 11px; }
+    th, td { border: 1px solid #94a3b8; padding: 5px 7px; text-align: center; }
+    th { background: #0f172a; color: #fff; }
+    .no-print { text-align: center; margin-bottom: 12px; }
+    .no-print button { background: #0f766e; color: #fff; border: none; border-radius: 8px; padding: 9px 18px; font-weight: 900; font-family: inherit; cursor: pointer; font-size: 13px; }
+    @media print { .no-print { display: none !important; } body { padding: 0; } }
+  </style>
+</head>
+<body>
+  <div class="no-print"><button onclick="window.print()">🖨️ طباعة / حفظ كملف PDF</button></div>
+  ${bodyHtml}
+</body>
+</html>`);
+    win.document.close();
+  }
+
+  function printClientStatementPdf() {
+    if (!clientData) return;
+    const stmt = clientData.accountStatement || {};
+    const pal = clientData.pallets || {};
+    const txs = Array.isArray(stmt.transactions) ? stmt.transactions : [];
+    const checks = Array.isArray(stmt.pendingChecks) ? stmt.pendingChecks : [];
+    const handovers = Array.isArray(stmt.pendingCashHandovers) ? stmt.pendingCashHandovers : [];
+    const bal = Number(stmt.veneerBalance || 0);
+    const balText = bal > 0 ? `مديونية مستحقة: ${fmtPrice(bal)} ج.م` : (bal < 0 ? `رصيد دائن لصالحكم: ${fmtPrice(Math.abs(bal))} ج.م` : 'الحساب خالص (0 ج.م)');
+
+    const html = `
+      <div class="hdr">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <img src="${new URL('./icons/icon-192.png', window.location.href).href}" alt="Logo" />
+          <div>
+            <div style="font-size:16px;font-weight:900;color:#0f766e;">${esc(clientData.factoryName || 'مصنع العاصمة للصناعات المتخصصة')}</div>
+            <div style="font-size:13px;font-weight:800;">كشف حساب عميل وعهدة البالتات الخشبية</div>
+          </div>
+        </div>
+        <div style="text-align:left;font-size:11px;font-weight:800;">
+          <div>العميل: <strong>${esc(clientData.clientName)}</strong> (${esc(clientData.clientCode)})</div>
+          <div>آخر تحديث: ${esc(String(stmt.updatedAt || clientData.updatedAt || '').replace('T', ' ').slice(0, 16))}</div>
+        </div>
+      </div>
+
+      <div class="box-grid">
+        <div class="box">
+          <div style="color:#475569;font-weight:800;">رصيد حساب القشرة</div>
+          <div style="font-size:15px;font-weight:900;color:${bal > 0 ? '#dc2626' : '#15803d'};margin-top:3px;">${balText}</div>
+        </div>
+        <div class="box">
+          <div style="color:#475569;font-weight:800;">عهدة البالتات الخشبية</div>
+          <div style="font-size:15px;font-weight:900;color:#0f766e;margin-top:3px;">${fmtPrice(pal.netAtClient || 0)} طبلية</div>
+          <div style="font-size:10px;color:#475569;">تأمين مدفوع: ${fmtPrice(pal.depositHeldAmount || 0)} ج.م</div>
+        </div>
+        <div class="box">
+          <div style="color:#475569;font-weight:800;">شيكات وحافظات معلّقة</div>
+          <div style="font-size:14px;font-weight:900;color:#b45309;margin-top:3px;">${fmtPrice((stmt.pendingChecksTotal || 0) + (stmt.pendingCashHandoversTotal || 0))} ج.م</div>
+        </div>
+      </div>
+
+      ${checks.length > 0 ? `
+        <h3 style="margin:10px 0 4px;color:#b45309;">🧾 شيكات تحت التحصيل (${checks.length})</h3>
+        <table>
+          <thead><tr><th>رقم الشيك</th><th>البنك</th><th>تاريخ الاستحقاق</th><th>القيمة (ج.م)</th></tr></thead>
+          <tbody>${checks.map(c => `<tr><td>${esc(c.checkNumber)}</td><td>${esc(c.bankName)}</td><td>${esc(c.dueDate)}</td><td><strong>${fmtPrice(c.amount)}</strong></td></tr>`).join('')}</tbody>
+        </table>
+      ` : ''}
+
+      ${handovers.length > 0 ? `
+        <h3 style="margin:10px 0 4px;color:#0369a1;">💵 مبالغ مسلّمة مع السائق قيد الاستلام (${handovers.length})</h3>
+        <table>
+          <thead><tr><th>رقم الإيصال</th><th>التاريخ</th><th>الحالة</th><th>المبلغ (ج.م)</th></tr></thead>
+          <tbody>${handovers.map(h => `<tr><td>${esc(h.voucherNo)}</td><td>${esc(h.date)}</td><td>${esc(h.statusLabel)}</td><td><strong>${fmtPrice(h.amount)}</strong></td></tr>`).join('')}</tbody>
+        </table>
+      ` : ''}
+
+      <h3 style="margin:12px 0 4px;color:#0f172a;">📑 سجل حركات حساب القشرة</h3>
+      <table>
+        <thead><tr><th>التاريخ</th><th>السند</th><th>النوع</th><th>البيان</th><th>مدين</th><th>دائن</th><th>الرصيد</th></tr></thead>
+        <tbody>
+          ${txs.map(r => `
+            <tr>
+              <td>${esc(r.date || '—')}</td>
+              <td>${esc(r.voucherNo || '—')}</td>
+              <td>${esc(r.typeLabel || '')}</td>
+              <td style="text-align:right;">${esc(r.description || '')}</td>
+              <td>${r.debit > 0 ? fmtPrice(r.debit) : '—'}</td>
+              <td>${r.credit > 0 ? fmtPrice(r.credit) : '—'}</td>
+              <td><strong>${fmtPrice(r.runningBalance || 0)}</strong></td>
+            </tr>
+          `).join('') || '<tr><td colspan="7">لا توجد حركات مسجلة</td></tr>'}
+        </tbody>
+      </table>
+    `;
+    openPrintableHtmlWindow(`كشف حساب — ${clientData.clientName}`, html);
+  }
+
+  function printOrderStatementPdf(orderIdx) {
+    if (!clientData) return;
+    const list = Array.isArray(clientData.ordersStatus) ? clientData.ordersStatus : [];
+    const ord = list[orderIdx];
+    if (!ord) return;
+    const items = Array.isArray(ord.items) ? ord.items : [];
+    const dispatches = Array.isArray(ord.dispatches) ? ord.dispatches : [];
+
+    const html = `
+      <div class="hdr">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <img src="${new URL('./icons/icon-192.png', window.location.href).href}" alt="Logo" />
+          <div>
+            <div style="font-size:16px;font-weight:900;color:#0f766e;">${esc(clientData.factoryName || 'مصنع العاصمة للصناعات المتخصصة')}</div>
+            <div style="font-size:13px;font-weight:800;">بيان طلبية قشرة خشبية ${ord.orderNumber ? '— ' + esc(ord.orderNumber) : ''}</div>
+          </div>
+        </div>
+        <div style="text-align:left;font-size:11px;font-weight:800;">
+          <div>العميل: <strong>${esc(clientData.clientName)}</strong> (${esc(clientData.clientCode)})</div>
+          <div>التاريخ: ${esc(ord.date || '')} | الحالة: ${esc(ord.statusLabel || '')}</div>
+        </div>
+      </div>
+
+      ${dispatches.length > 0 ? `
+        <div style="border:1.5px solid #16a34a;background:#f0fdf4;border-radius:8px;padding:8px 10px;margin-bottom:10px;font-weight:800;">
+          🚚 بيانات التحميل والسيارة:
+          ${dispatches.map(d => `<div style="margin-top:3px;">• سيارة رقم <strong>${esc(d.carPlateNumber || '—')}</strong> — السائق: <strong>${esc(d.driverName || '—')}</strong> — بتاريخ ${esc(d.date || '')} (بالتات مسلّمة: ${d.palletsDeliveredCount || 0} | مستلمة: ${d.palletsReceivedCount || 0})</div>`).join('')}
+        </div>
+      ` : ''}
+
+      <table>
+        <thead><tr><th>#</th><th>التخانة والاتجاه</th><th>الجودة</th><th>المقاس</th><th>الكمية (قطعة)</th><th>سعر القطعة</th><th>الإجمالي (ج.م)</th></tr></thead>
+        <tbody>
+          ${items.map((it, i) => `
+            <tr>
+              <td>${i + 1}</td>
+              <td><strong>${it.mm} مم (${esc(it.dirAr || 'قص')})</strong></td>
+              <td>${esc(it.gradeCode || '')}</td>
+              <td>${it.widthCm || 125}×${it.lengthCm || 250} سم</td>
+              <td><strong>${fmtPrice(it.sheetsCount || 0)}</strong></td>
+              <td>${fmtPrice(it.unitPrice || 0)}</td>
+              <td><strong>${fmtPrice(it.totalItemAmount || (Number(it.sheetsCount || 0) * Number(it.unitPrice || 0)))}</strong></td>
+            </tr>
+          `).join('') || '<tr><td colspan="7">تفاصيل الأصناف غير متاحة</td></tr>'}
+        </tbody>
+        <tfoot>
+          <tr style="background:#f0fdf4;font-weight:900;">
+            <td colspan="4" style="text-align:right;">الإجمالي</td>
+            <td>${fmtPrice(ord.totalSheets || 0)} قطعة</td>
+            <td>—</td>
+            <td>${fmtPrice(ord.totalAmount || 0)} ج.م</td>
+          </tr>
+        </tfoot>
+      </table>
+    `;
+    openPrintableHtmlWindow(`بيان طلبية ${ord.orderNumber || ord.date || ''}`, html);
   }
 
   async function handleChangeClientPin(e) {
@@ -939,8 +1357,30 @@
       `;
     }
 
-    // TAB 3: CART & MY ORDERS
-    else {
+    // TAB 3: CART & LIVE ORDER / TRUCK TRACKING
+    else if (activeTab === 'orders') {
+      const renderStepBar = (ord) => {
+        if (ord.status === 'rejected' || ord.stageKey === 'rejected') {
+          return `<div style="margin-top:6px;padding:7px 10px;border-radius:8px;background:#fee2e2;color:#991b1b;font-weight:900;font-size:0.82rem;">${esc(ord.statusLabel || '❌ الطلب مرفوض')}</div>`;
+        }
+        const curStep = Number(ord.stepIndex || (ord.status === 'completed' ? 5 : ord.status === 'approved_to_prep' ? 2 : 1));
+        const steps = [
+          { n: 1, lbl: '1. تم الاستلام' },
+          { n: 2, lbl: '2. تمت الموافقة' },
+          { n: 3, lbl: '3. جاري التجهيز' },
+          { n: 4, lbl: '4. جاهزة للتحميل' },
+          { n: 5, lbl: '5. تم الصرف' }
+        ];
+        return `
+          <div class="p-steps">
+            ${steps.map(s => {
+              const cls = curStep > s.n ? 'done' : (curStep === s.n ? 'curr' : '');
+              return `<div class="p-step ${cls}">${curStep > s.n ? '✓ ' : ''}${s.lbl}</div>`;
+            }).join('')}
+          </div>
+        `;
+      };
+
       tabBody = `
         <div class="p-card">
           <div style="font-weight:900;font-size:1rem;color:#0f766e;margin-bottom:10px;">🛒 سلة الطلبية الجديدة (${cart.length} صنف)</div>
@@ -996,25 +1436,347 @@
         </div>
 
         <div class="p-card">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-            <strong style="color:#0369a1;">📋 سجل طلبياتي المرسلة (${myOrders.length})</strong>
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+            <strong style="color:#0369a1;font-size:1rem;">🚚 تتبع حي لطلبياتي والسيارات (${myOrders.length})</strong>
             <button type="button" class="p-btn p-btn-outline p-btn-sm" onclick="window._portalApi.refreshData()">🔄 تحديث الحالة</button>
           </div>
           ${myOrders.length === 0
-            ? `<div style="text-align:center;padding:16px;color:#64748b;font-weight:800;">لم ترسل أي طلبيات من البوابة بعد.</div>`
+            ? `<div style="text-align:center;padding:18px;color:#64748b;font-weight:800;">لا توجد طلبيات مسجلة بعد.</div>`
+            : `
+              <div style="display:flex;flex-direction:column;gap:10px;">
+                ${myOrders.map((o, idx) => {
+                  const disps = Array.isArray(o.dispatches) ? o.dispatches : [];
+                  const hasItems = Array.isArray(o.items) && o.items.length > 0;
+                  return `
+                    <div style="border:1.5px solid ${o.status === 'completed' ? '#16a34a' : o.status === 'rejected' ? '#dc2626' : '#0284c7'};border-radius:12px;padding:12px;background:#fff;">
+                      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+                        <div>
+                          <strong style="font-size:0.96rem;color:#0f172a;">
+                            ${o.orderNumber ? `📦 طلبية رقم <span dir="ltr">${esc(o.orderNumber)}</span>` : '📦 طلبية مرسلة من البوابة'}
+                          </strong>
+                          <span style="font-size:0.8rem;color:#64748b;font-weight:800;margin-right:8px;">📅 ${esc(o.date || '')}</span>
+                        </div>
+                        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                          <span class="p-badge ${o.status === 'completed' ? 'b-green' : o.status === 'rejected' ? 'b-red' : 'b-blue'}">
+                            ${esc(o.statusLabel || '⏳ قيد المراجعة')}
+                          </span>
+                          ${hasItems ? `<button type="button" class="p-btn p-btn-outline p-btn-sm" onclick="window._portalApi.printOrder(${idx})">🖨️ بيان الطلبية PDF</button>` : ''}
+                        </div>
+                      </div>
+
+                      <div style="font-size:0.83rem;font-weight:800;color:#334155;margin-top:5px;">
+                        الكمية: <strong>${fmtPrice(o.totalSheets || 0)} قطعة</strong> |
+                        القيمة: <strong style="color:#0f766e;">${fmtPrice(o.totalAmount || 0)} ج.م</strong>
+                      </div>
+
+                      ${renderStepBar(o)}
+
+                      ${disps.length > 0 ? `
+                        <div style="background:#f0fdf4;border:1.5px solid #86efac;border-radius:9px;padding:8px 10px;margin-top:6px;font-size:0.82rem;font-weight:800;color:#166534;">
+                          ${disps.map(d => `
+                            <div>
+                              🚚 سيارة رقم <strong dir="ltr">${esc(d.carPlateNumber || '—')}</strong>
+                              ${d.driverName ? ` — السائق: <strong>${esc(d.driverName)}</strong>` : ''}
+                              ${d.date ? ` (${esc(d.date)})` : ''}
+                              ${(d.palletsDeliveredCount || d.palletsReceivedCount) ? ` | 🪵 بالتات مسلّمة: ${d.palletsDeliveredCount || 0} / مرتجعة: ${d.palletsReceivedCount || 0}` : ''}
+                            </div>
+                          `).join('')}
+                        </div>
+                      ` : ''}
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            `}
+        </div>
+      `;
+    }
+
+    // TAB 4: ACCOUNT STATEMENT, PENDING CHECKS/CASH & WOODEN PALLETS (PHASE 2!)
+    else if (activeTab === 'statement') {
+      const stmt = clientData.accountStatement || {};
+      const pal = clientData.pallets || {};
+      const txs = Array.isArray(stmt.transactions) ? stmt.transactions : [];
+      const checks = Array.isArray(stmt.pendingChecks) ? stmt.pendingChecks : [];
+      const handovers = Array.isArray(stmt.pendingCashHandovers) ? stmt.pendingCashHandovers : [];
+      const palMvs = Array.isArray(pal.recentMovements) ? pal.recentMovements : [];
+      const palNotices = Array.isArray(pal.returnNotices) ? pal.returnNotices : [];
+      const bal = Number(stmt.veneerBalance || 0);
+      const pendingTot = Number(stmt.pendingChecksTotal || 0) + Number(stmt.pendingCashHandoversTotal || 0);
+
+      tabBody = `
+        <div class="p-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+            <div>
+              <strong style="font-size:1.02rem;color:#0f766e;">📒 كشف حسابي وعهدة البالتات الخشبية</strong>
+              <div style="font-size:0.78rem;color:var(--muted);font-weight:800;">
+                🕒 آخر تحديث للحساب: ${esc(String(stmt.updatedAt || clientData.updatedAt || '').replace('T', ' ').slice(0, 16))}
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="p-btn p-btn-outline p-btn-sm" onclick="window._portalApi.refreshData()">🔄 تحديث الحساب</button>
+              <button type="button" class="p-btn p-btn-blue p-btn-sm" onclick="window._portalApi.printStatement()">🖨️ تحميل كشف الحساب PDF</button>
+            </div>
+          </div>
+
+          <div class="p-kpi-grid">
+            <div class="p-kpi" style="border-color:${bal > 0 ? '#fca5a5' : '#86efac'};background:${bal > 0 ? '#fef2f2' : '#f0fdf4'};">
+              <div class="p-kpi-lbl">💵 صافي حساب القشرة</div>
+              <div class="p-kpi-val" style="color:${bal > 0 ? '#dc2626' : '#15803d'};">
+                ${bal > 0 ? `${fmtPrice(bal)} ج.م` : bal < 0 ? `${fmtPrice(Math.abs(bal))} ج.م` : '0 ج.م'}
+              </div>
+              <div style="font-size:0.75rem;font-weight:800;color:${bal > 0 ? '#991b1b' : '#166534'};">
+                ${bal > 0 ? 'مديونية مستحقة على الحساب' : bal < 0 ? 'رصيد دائن لصالحكم (مقدم)' : 'الحساب خالص بالكامل ✅'}
+              </div>
+            </div>
+
+            <div class="p-kpi" style="border-color:#99f6e4;background:#f0fdfa;">
+              <div class="p-kpi-lbl">🪵 البالتات الخشبية في العهدة</div>
+              <div class="p-kpi-val" style="color:#0f766e;">${fmtPrice(pal.netAtClient || 0)} طبلية</div>
+              <div style="font-size:0.75rem;font-weight:800;color:#115e59;">
+                قيمة العهدة: ${fmtPrice(pal.palletsDebtValue || 0)} ج.م | تأمين مدفوع: ${fmtPrice(pal.depositHeldAmount || 0)} ج.م
+              </div>
+            </div>
+
+            <div class="p-kpi" style="border-color:#fcd34d;background:#fffbeb;">
+              <div class="p-kpi-lbl">⏳ شيكات وحافظات قيد التحصيل</div>
+              <div class="p-kpi-val" style="color:#b45309;">${fmtPrice(pendingTot)} ج.م</div>
+              <div style="font-size:0.75rem;font-weight:800;color:#92400e;">
+                ${checks.length} شيك تحت التحصيل | ${handovers.length} مبلغ مع السائق قيد التوريد
+              </div>
+            </div>
+          </div>
+
+          ${checks.length > 0 ? `
+            <div style="border:1.5px solid #d97706;background:#fffbeb;border-radius:11px;padding:10px 12px;margin-bottom:10px;">
+              <strong style="color:#92400e;font-size:0.9rem;">🧾 شيكات تحت التحصيل (${checks.length} شيك — إجمالي ${fmtPrice(stmt.pendingChecksTotal || 0)} ج.م)</strong>
+              <div class="p-table-wrap" style="margin-top:6px;">
+                <table>
+                  <thead><tr><th>رقم الشيك</th><th>البنك</th><th>تاريخ الاستحقاق</th><th>القيمة (ج.م)</th></tr></thead>
+                  <tbody>
+                    ${checks.map(c => `<tr><td dir="ltr"><strong>${esc(c.checkNumber)}</strong></td><td>${esc(c.bankName)}</td><td>${esc(c.dueDate)}</td><td style="font-weight:900;color:#b45309;">${fmtPrice(c.amount)} ج.م</td></tr>`).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ` : ''}
+
+          ${handovers.length > 0 ? `
+            <div style="border:1.5px solid #0284c7;background:#f0f9ff;border-radius:11px;padding:10px 12px;margin-bottom:10px;">
+              <strong style="color:#0369a1;font-size:0.9rem;">💵 مبالغ مسلّمة مع السائق / إدارة المصنع قيد الاستلام في الخزينة (${fmtPrice(stmt.pendingCashHandoversTotal || 0)} ج.م)</strong>
+              <div class="p-table-wrap" style="margin-top:6px;">
+                <table>
+                  <thead><tr><th>رقم الإيصال</th><th>التاريخ</th><th>المبلغ (ج.م)</th><th>الحالة</th></tr></thead>
+                  <tbody>
+                    ${handovers.map(h => `<tr><td dir="ltr"><strong>${esc(h.voucherNo)}</strong></td><td>${esc(h.date)}</td><td style="font-weight:900;color:#0369a1;">${fmtPrice(h.amount)} ج.م</td><td><span class="p-badge b-blue">${esc(h.statusLabel)}</span></td></tr>`).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ` : ''}
+
+          <!-- WOODEN PALLETS CUSTODY & RETURN NOTICE -->
+          <div style="border:1.5px solid #0f766e;background:#f8fafc;border-radius:12px;padding:12px;margin-bottom:14px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+              <div>
+                <strong style="color:#0f766e;font-size:0.95rem;">🪵 تفاصيل عهدة البالتات الخشبية (سعر الطبلية: ${fmtPrice(pal.unitPrice || 500)} ج.م)</strong>
+                <div style="font-size:0.8rem;font-weight:800;color:#475569;">
+                  إجمالي المسلّم: <strong>${pal.deliveredTotal || 0}</strong> | إجمالي المرتجع: <strong>${pal.returnedTotal || 0}</strong> | المتبقي في العهدة: <strong style="color:#0f766e;">${pal.netAtClient || 0} طبلية</strong>
+                </div>
+              </div>
+              <button type="button" class="p-btn p-btn-primary p-btn-sm" onclick="window._portalApi.togglePalletReturnForm()">
+                ${showPalletReturnForm ? '✕ إلغاء الإشعار' : '🪵 إبلاغ عن إرجاع بالتات مع السيارة القادمة'}
+              </button>
+            </div>
+
+            ${showPalletReturnForm ? `
+              <form onsubmit="window._portalApi.submitPalletReturn(event)" style="background:#fff;border:1.5px solid #0f766e;border-radius:10px;padding:11px;margin-bottom:10px;">
+                <div style="font-weight:900;color:#0f766e;margin-bottom:8px;">📤 إرسال إشعار إرجاع بالتات للمخزن</div>
+                <div class="p-grid" style="margin-bottom:8px;">
+                  <div>
+                    <label class="p-label">عدد البالتات المراد إرجاعها *</label>
+                    <input id="p-pal-cnt" type="number" min="1" class="p-input" value="${Math.max(1, Number(pal.netAtClient || 1))}" required />
+                  </div>
+                  <div>
+                    <label class="p-label">التاريخ المتوقع لوصول السيارة</label>
+                    <input id="p-pal-date" type="date" class="p-input" value="${new Date().toISOString().slice(0, 10)}" />
+                  </div>
+                  <div>
+                    <label class="p-label">رقم السيارة (اختياري)</label>
+                    <input id="p-pal-car" type="text" class="p-input" placeholder="مثال: س ي أ 1234" />
+                  </div>
+                  <div>
+                    <label class="p-label">اسم السائق (اختياري)</label>
+                    <input id="p-pal-driver" type="text" class="p-input" placeholder="اسم السائق" />
+                  </div>
+                </div>
+                <div style="margin-bottom:8px;">
+                  <label class="p-label">ملاحظات (اختياري)</label>
+                  <input id="p-pal-notes" type="text" class="p-input" placeholder="مع السيارة القادمة لتحميل الطلبية..." />
+                </div>
+                <button type="submit" class="p-btn p-btn-primary" style="width:100%;">📤 إرسال إشعار إرجاع البالتات للمصنع</button>
+              </form>
+            ` : ''}
+
+            ${palNotices.length > 0 ? `
+              <div style="margin-bottom:8px;">
+                <small style="font-weight:900;color:#0369a1;">إشعارات الإرجاع المرسلة منك:</small>
+                <div style="display:flex;flex-direction:column;gap:4px;margin-top:4px;">
+                  ${palNotices.slice(0, 6).map(n => `
+                    <div style="font-size:0.8rem;font-weight:800;background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:6px 10px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+                      <span>🪵 عدد <strong>${n.palletsCount}</strong> طبلية (${esc(n.expectedDate || '')}${n.carPlateNumber ? ' — سيارة ' + esc(n.carPlateNumber) : ''})</span>
+                      <span class="p-badge ${n.status === 'completed' ? 'b-green' : n.status === 'acknowledged' ? 'b-blue' : 'b-amber'}">${esc(n.statusLabel || '⏳ قيد الانتظار')}</span>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            ` : ''}
+
+            ${palMvs.length > 0 ? `
+              <div class="p-table-wrap">
+                <table>
+                  <thead><tr><th>التاريخ</th><th>مسلّم للعميل</th><th>مرتجع للمصنع</th><th>ملاحظات</th></tr></thead>
+                  <tbody>
+                    ${palMvs.slice(0, 10).map(m => `
+                      <tr>
+                        <td>${esc(m.date || '—')}</td>
+                        <td style="font-weight:900;color:#dc2626;">${m.delivered > 0 ? '+' + m.delivered : '—'}</td>
+                        <td style="font-weight:900;color:#15803d;">${m.returned > 0 ? '-' + m.returned : '—'}</td>
+                        <td style="text-align:right;">${esc(m.notes || '—')}</td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            ` : ''}
+          </div>
+
+          <!-- CHRONOLOGICAL VENEER STATEMENT TABLE -->
+          <strong style="display:block;margin-bottom:6px;color:#0f172a;font-size:0.96rem;">📑 سجل حركات حساب القشرة (آخر ${txs.length} حركة)</strong>
+          <div class="p-table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>التاريخ</th>
+                  <th>السند</th>
+                  <th>البيان</th>
+                  <th>مدين (عليه)</th>
+                  <th>دائن (سداد)</th>
+                  <th>الرصيد</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${txs.slice().reverse().map(r => `
+                  <tr>
+                    <td>${esc(r.date || '—')}</td>
+                    <td dir="ltr" style="font-size:0.78rem;font-weight:800;">${esc(r.voucherNo || '—')}</td>
+                    <td style="text-align:right;font-size:0.82rem;"><strong>${esc(r.typeLabel || '')}</strong>${r.description ? `<div style="font-size:0.75rem;color:#475569;">${esc(r.description)}</div>` : ''}</td>
+                    <td style="font-weight:900;color:#dc2626;">${r.debit > 0 ? fmtPrice(r.debit) : '—'}</td>
+                    <td style="font-weight:900;color:#15803d;">${r.credit > 0 ? fmtPrice(r.credit) : '—'}</td>
+                    <td style="font-weight:900;color:${r.runningBalance > 0 ? '#991b1b' : '#166534'};">${fmtPrice(r.runningBalance || 0)}</td>
+                  </tr>
+                `).join('') || '<tr><td colspan="6" style="padding:18px;font-weight:800;color:#64748b;">لا توجد حركات مسجلة في كشف الحساب بعد.</td></tr>'}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    // TAB 5: BANK TRANSFER NOTIFICATION + RECEIPT PHOTO UPLOAD (PHASE 2!)
+    else {
+      const banks = Array.isArray(clientData.bankAccounts) ? clientData.bankAccounts : [];
+      const trfHist = Array.isArray(clientData.bankTransferHistory) ? clientData.bankTransferHistory : [];
+      tabBody = `
+        <div class="p-card" style="border:2px solid #7c3aed;">
+          <strong style="font-size:1.04rem;color:#5b21b6;display:block;margin-bottom:4px;">💳 إبلاغ إدارة مصنع العاصمة عن تحويل بنكي</strong>
+          <div style="font-size:0.82rem;color:#475569;font-weight:800;margin-bottom:12px;">
+            ارفع صورة إيصال التحويل وسيصل إشعار فوري إلى <strong>الشركاء + مدير الحسابات + المحاسب</strong> لمراجعته وترحيله في كشف حسابك مباشرة.
+          </div>
+
+          ${banks.length > 0 ? `
+            <div style="background:#f5f3ff;border:1.5px solid #c4b5fd;border-radius:11px;padding:10px 12px;margin-bottom:12px;">
+              <div style="font-size:0.82rem;font-weight:900;color:#5b21b6;margin-bottom:6px;">🏦 حسابات مصنع العاصمة البنكية المعتمدة (اضغط لنسخ الرقم):</div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                ${banks.map(b => `
+                  <button type="button" class="p-btn p-btn-outline p-btn-sm" style="border-color:#7c3aed;color:#4c1d95;" onclick="window._portalApi.copyBankAcc('${esc(b.accountNumber || '')}')">
+                    🏦 ${esc(b.bankName)}${b.accountNumber ? ` — <span dir="ltr">${esc(b.accountNumber)}</span> 📋` : ''}
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
+
+          <form onsubmit="window._portalApi.submitBankTransfer(event)">
+            <div class="p-grid" style="margin-bottom:10px;">
+              <div>
+                <label class="p-label">💰 مبلغ التحويل (ج.م) *</label>
+                <input id="p-trf-amount" type="number" step="0.01" min="1" class="p-input" placeholder="مثال: 50000" required />
+              </div>
+              <div>
+                <label class="p-label">🏦 البنك المحوَّل إليه *</label>
+                ${banks.length > 0 ? `
+                  <select id="p-trf-bank" class="p-input" required>
+                    <option value="">— اختر البنك —</option>
+                    ${banks.map(b => `<option value="${esc(b.id)}">${esc(b.bankName)}${b.accountNumber ? ' (' + esc(b.accountNumber) + ')' : ''}</option>`).join('')}
+                    <option value="other">بنك آخر / إنستاباي</option>
+                  </select>
+                ` : `<input id="p-trf-bank-custom" type="text" class="p-input" placeholder="مثال: CIB / البنك الأهلي / بنك مصر / إنستاباي" required />`}
+              </div>
+              <div>
+                <label class="p-label">📅 تاريخ التحويل *</label>
+                <input id="p-trf-date" type="date" class="p-input" value="${new Date().toISOString().slice(0, 10)}" required />
+              </div>
+              <div>
+                <label class="p-label">📌 الغرض من التحويل</label>
+                <select id="p-trf-acctype" class="p-input">
+                  <option value="veneer">💵 سداد حساب قشرة / دفعة تحت الحساب</option>
+                  <option value="pallet_deposit">🛡️ تأمين بالتات خشبية</option>
+                </select>
+              </div>
+              <div>
+                <label class="p-label">🔢 رقم مرجع التحويل / إنستاباي (اختياري)</label>
+                <input id="p-trf-ref" type="text" dir="ltr" class="p-input" placeholder="مثال: FT2612..." />
+              </div>
+              <div>
+                <label class="p-label">📝 ملاحظات (اختياري)</label>
+                <input id="p-trf-notes" type="text" class="p-input" placeholder="مثال: دفعة عن طلبية رقم..." />
+              </div>
+            </div>
+
+            <div style="border:2px dashed #7c3aed;background:#faf5ff;border-radius:12px;padding:12px;margin-bottom:12px;text-align:center;">
+              <label class="p-label" style="color:#5b21b6;font-size:0.9rem;">📷 إرفاق صورة إيصال التحويل / لقطة شاشة إنستاباي</label>
+              <input id="p-trf-receipt-file" type="file" accept="image/*" style="margin:6px auto;display:block;max-width:100%;" onchange="window._portalApi.onReceiptPicked(this)" />
+              <div id="p-trf-receipt-info" style="font-size:0.78rem;font-weight:900;color:#047857;margin-top:4px;">${esc(transferReceiptInfo || 'تُضغط الصورة تلقائياً لتصل بسرعة ووضوح')}</div>
+              <img id="p-trf-receipt-preview" src="${transferReceiptDataUrl || ''}" alt="معاينة الإيصال" style="display:${transferReceiptDataUrl ? 'block' : 'none'};max-width:240px;max-height:200px;margin:8px auto 0;border-radius:10px;border:2px solid #7c3aed;" />
+            </div>
+
+            <button type="submit" class="p-btn p-btn-purple" style="width:100%;font-size:1rem;padding:12px;">
+              📤 إرسال إبلاغ التحويل البنكي للشركاء وإدارة الحسابات
+            </button>
+          </form>
+        </div>
+
+        <div class="p-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <strong style="color:#5b21b6;">📜 سجل إبلاغات التحويلات البنكية المرسلة (${trfHist.length})</strong>
+            <button type="button" class="p-btn p-btn-outline p-btn-sm" onclick="window._portalApi.refreshData()">🔄 تحديث الحالة</button>
+          </div>
+          ${trfHist.length === 0
+            ? `<div style="text-align:center;padding:16px;color:#64748b;font-weight:800;">لم ترسل أي إبلاغات تحويل بنكي من البوابة بعد.</div>`
             : `
               <div class="p-table-wrap">
                 <table>
-                  <thead><tr><th>التاريخ</th><th>عدد القطع</th><th>القيمة التقديرية</th><th>حالة الطلب</th></tr></thead>
+                  <thead><tr><th>التاريخ</th><th>البنك</th><th>المبلغ (ج.م)</th><th>الحالة</th></tr></thead>
                   <tbody>
-                    ${myOrders.map(o => `
+                    ${trfHist.map(t => `
                       <tr>
-                        <td>${esc(o.date || '')}</td>
-                        <td><strong>${fmtPrice(o.totalSheets || 0)} قطعة</strong></td>
-                        <td><strong>${fmtPrice(o.totalAmount || 0)} ج.م</strong></td>
+                        <td>${esc(t.date || '')}</td>
+                        <td><strong>${esc(t.bankName || '—')}</strong>${t.referenceNo ? `<div style="font-size:0.72rem;color:#64748b;" dir="ltr">${esc(t.referenceNo)}</div>` : ''}</td>
+                        <td style="font-weight:900;color:#0f766e;">${fmtPrice(t.amount || 0)} ج.م</td>
                         <td>
-                          <span class="p-badge ${o.status === 'approved_to_prep' ? 'b-green' : o.status === 'rejected' ? 'b-red' : 'b-amber'}">
-                            ${esc(o.statusLabel || (o.status === 'approved_to_prep' ? '✅ معتمدة للتجهيز' : o.status === 'rejected' ? '❌ مرفوضة' : '⏳ قيد المراجعة'))}
+                          <span class="p-badge ${t.status === 'approved' ? 'b-green' : t.status === 'rejected' ? 'b-red' : 'b-purple'}">
+                            ${esc(t.statusLabel || (t.status === 'approved' ? '✅ معتمد ومُرحّل' : t.status === 'rejected' ? '❌ مرفوض' : '⏳ قيد المراجعة'))}
                           </span>
                         </td>
                       </tr>
@@ -1067,9 +1829,11 @@
       ` : ''}
 
       <div class="p-tabs">
-        <button type="button" class="p-tab ${activeTab === 'prices' ? 'active' : ''}" onclick="window._portalApi.setTab('prices')">💲 أحدث أسعار القشرة (${prices.length})</button>
-        <button type="button" class="p-tab ${activeTab === 'offers' ? 'active' : ''}" onclick="window._portalApi.setTab('offers')">🔥 العروض الخاصة (${offers.length})</button>
-        <button type="button" class="p-tab ${activeTab === 'orders' ? 'active' : ''}" onclick="window._portalApi.setTab('orders')">🛒 سلة الطلبية وطلباتي ${cart.length > 0 ? `(${cart.length})` : ''}</button>
+        <button type="button" class="p-tab ${activeTab === 'prices' ? 'active' : ''}" onclick="window._portalApi.setTab('prices')">💲 الأسعار (${prices.length})</button>
+        <button type="button" class="p-tab ${activeTab === 'offers' ? 'active' : ''}" onclick="window._portalApi.setTab('offers')">🔥 العروض (${offers.length})</button>
+        <button type="button" class="p-tab ${activeTab === 'orders' ? 'active' : ''}" onclick="window._portalApi.setTab('orders')">🛒 طلباتي والتتبع ${cart.length > 0 ? `(${cart.length})` : ''}</button>
+        <button type="button" class="p-tab ${activeTab === 'statement' ? 'active' : ''}" onclick="window._portalApi.setTab('statement')">📒 كشف حسابي والبالتات</button>
+        <button type="button" class="p-tab ${activeTab === 'transfer' ? 'active' : ''}" onclick="window._portalApi.setTab('transfer')">💳 إبلاغ تحويل بنكي</button>
       </div>
 
       ${tabBody}
@@ -1221,13 +1985,20 @@
     updCart: updateCartField,
     remCart: removeCartItem,
     submitOrder: submitClientPortalOrder,
+    onReceiptPicked: handleReceiptFileSelected,
+    submitBankTransfer: submitBankTransferNotice,
+    togglePalletReturnForm() { showPalletReturnForm = !showPalletReturnForm; render(); },
+    submitPalletReturn: submitPalletReturnNotice,
+    copyBankAcc: copyBankAccountNumber,
+    printStatement: printClientStatementPdf,
+    printOrder: printOrderStatementPdf,
     togglePinModal() { showPinModal = !showPinModal; render(); },
     changePin: handleChangeClientPin,
     async refreshData() {
       if (!clientSession) return;
       try {
         await loadClientNodeByToken(clientSession.token);
-        showToast('✅ تم تحديث الأسعار وحالة الطلبات');
+        showToast('✅ تم تحديث الأسعار وكشف الحساب وحالة الطلبيات');
         render();
       } catch (e) {
         showToast('❌ ' + (e?.message || e));
@@ -1284,7 +2055,7 @@
   // (never conflicts with internal factory app's sw.js even when Partners test on their own devices!)
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./portal-sw.js?v=251', { scope: './portal.html' })
+      navigator.serviceWorker.register('./portal-sw.js?v=252', { scope: './portal.html' })
         .then((reg) => { portalSwReg = reg; })
         .catch(() => {});
     });

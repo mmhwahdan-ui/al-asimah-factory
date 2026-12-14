@@ -1,11 +1,13 @@
 // ============================================================================
-// CLIENT PORTAL ADMIN ENGINE — إدارة بوابة عملاء مصنع العاصمة (Phase 1 — v248)
+// CLIENT PORTAL ADMIN ENGINE — إدارة بوابة عملاء مصنع العاصمة (Phase 1 + 2 — v252)
 // - Permissions:
 //     * Partners (م. عبد المنعم وم. وهدان): FULL management (Client accounts,
 //       custom % discount per client, 6-digit PINs, approve/code new registrations
-//       with taxCardNumber, manage Special Offers, approve/convert incoming orders)
-//     * Accountant (المحاسب): View & review Incoming Portal Orders tab + convert
-//       to pending_executive prep order for Partner approval
+//       with taxCardNumber, manage Special Offers, approve/convert incoming orders,
+//       approve/reject Bank Transfer receipts, handle Pallet Return notices)
+//     * Accounts Manager (مدير الحسابات) & Accountant (المحاسب):
+//       Incoming Orders + Bank Transfer receipt approvals + Pallet Return notices
+//     * Warehouse Keeper & Admin Manager: Pallet Return notices (إرجاع البالتات)
 // - Security Isolation:
 //     * Syncs ONLY isolated, public-safe per-client data to Firebase namespace:
 //       https://elite-grand-8a6c3-default-rtdb.firebaseio.com/client_portal_v1
@@ -15,12 +17,16 @@
 
 const CLIENT_PORTAL_FIREBASE_BASE = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/client_portal_v1';
 
-let _portalAdminActiveTab = 'accounts'; // 'accounts' | 'registrations' | 'offers' | 'orders'
+let _portalAdminActiveTab = 'accounts'; // 'accounts' | 'registrations' | 'offers' | 'orders' | 'transfers' | 'pallet_returns'
 let _portalAdminClientSearch = '';
 let _portalPendingRegistrations = [];
 let _portalPendingOrders = [];
+let _portalPendingTransfers = [];
+let _portalPendingPalletReturns = [];
 let _portalLastQueueFetchAt = 0;
 let _portalQueuePollTimer = null;
+let _portalAutoSyncTimer = null;
+let _portalLastAutoSyncAt = 0;
 
 // ----------------------------------------------------------------------------
 // 1) PURE-JS SHA-256 (Works everywhere: HTTPS, HTTP localhost, WebViews, Node)
@@ -143,14 +149,39 @@ function canManageClientPortalFull(user = (typeof currentUser !== 'undefined' ? 
   return Boolean(user && typeof isFullAdmin === 'function' && isFullAdmin(user));
 }
 
-function canViewClientPortalOrders(user = (typeof currentUser !== 'undefined' ? currentUser : null)) {
+function canReviewClientPortalBankTransfers(user = (typeof currentUser !== 'undefined' ? currentUser : null)) {
   if (!user) return false;
   if (canManageClientPortalFull(user)) return true;
+  if (typeof isAccountsManagerRole === 'function' && isAccountsManagerRole(user)) return true;
   return Boolean(user.roleKey === 'accountant' || user.id === 'u-4');
 }
 
+function canViewClientPortalOrders(user = (typeof currentUser !== 'undefined' ? currentUser : null)) {
+  if (!user) return false;
+  if (canManageClientPortalFull(user)) return true;
+  if (typeof isAccountsManagerRole === 'function' && isAccountsManagerRole(user)) return true;
+  return Boolean(user.roleKey === 'accountant' || user.id === 'u-4');
+}
+
+function canViewClientPortalPalletNotices(user = (typeof currentUser !== 'undefined' ? currentUser : null)) {
+  if (!user) return false;
+  if (canViewClientPortalOrders(user)) return true;
+  if (typeof isWarehouseKeeperOnly === 'function' && isWarehouseKeeperOnly(user)) return true;
+  if (typeof isAdminManagerRole === 'function' && isAdminManagerRole(user)) return true;
+  return false;
+}
+
+function canAccessClientPortalAdminAny(user = (typeof currentUser !== 'undefined' ? currentUser : null)) {
+  return Boolean(
+    canManageClientPortalFull(user) ||
+    canViewClientPortalOrders(user) ||
+    canReviewClientPortalBankTransfers(user) ||
+    canViewClientPortalPalletNotices(user)
+  );
+}
+
 function ensureClientPortalConfig() {
-  if (!state) return { accounts: {}, offers: [], processedRegIds: {}, processedOrderIds: {} };
+  if (!state) return { accounts: {}, offers: [], processedRegIds: {}, processedOrderIds: {}, processedTransferIds: {}, processedPalletReturnIds: {} };
   state.factoryInfo = state.factoryInfo || {};
   if (!state.factoryInfo.clientPortal || typeof state.factoryInfo.clientPortal !== 'object') {
     state.factoryInfo.clientPortal = {
@@ -158,6 +189,8 @@ function ensureClientPortalConfig() {
       offers: [],
       processedRegIds: {},
       processedOrderIds: {},
+      processedTransferIds: {},
+      processedPalletReturnIds: {},
       updatedAt: ''
     };
   }
@@ -166,14 +199,18 @@ function ensureClientPortalConfig() {
   if (!Array.isArray(cp.offers)) cp.offers = [];
   if (!cp.processedRegIds || typeof cp.processedRegIds !== 'object') cp.processedRegIds = {};
   if (!cp.processedOrderIds || typeof cp.processedOrderIds !== 'object') cp.processedOrderIds = {};
+  if (!cp.processedTransferIds || typeof cp.processedTransferIds !== 'object') cp.processedTransferIds = {};
+  if (!cp.processedPalletReturnIds || typeof cp.processedPalletReturnIds !== 'object') cp.processedPalletReturnIds = {};
   return cp;
 }
 
 function getPortalPendingBadgeCount() {
-  if (!canViewClientPortalOrders()) return 0;
+  if (!canAccessClientPortalAdminAny()) return 0;
   const regCnt = canManageClientPortalFull() ? _portalPendingRegistrations.length : 0;
-  const ordCnt = _portalPendingOrders.length;
-  return regCnt + ordCnt;
+  const ordCnt = canViewClientPortalOrders() ? _portalPendingOrders.length : 0;
+  const trfCnt = canReviewClientPortalBankTransfers() ? _portalPendingTransfers.length : 0;
+  const palCnt = canViewClientPortalPalletNotices() ? _portalPendingPalletReturns.length : 0;
+  return regCnt + ordCnt + trfCnt + palCnt;
 }
 
 // ----------------------------------------------------------------------------
@@ -240,6 +277,355 @@ function getActivePortalOffersPublic() {
     }));
 }
 
+function buildClientPortalPublicBankAccounts() {
+  const list = typeof getCompanyBankAccountsList === 'function'
+    ? getCompanyBankAccountsList()
+    : (Array.isArray(state?.companyBankAccounts) ? state.companyBankAccounts : []);
+  // SECURITY: ONLY bank name, account number, branch, currency — NEVER balances or transactions!
+  return list
+    .filter(a => a && a.id && (!a.currency || a.currency === 'EGP'))
+    .map(a => ({
+      id: a.id,
+      bankName: String(a.bankName || 'بنك'),
+      accountNumber: String(a.accountNumber || ''),
+      branch: String(a.branch || ''),
+      currency: String(a.currency || 'EGP')
+    }));
+}
+
+function buildClientPortalAccountStatement(pt) {
+  const nowIso = typeof getMonotonicIso === 'function' ? getMonotonicIso() : new Date().toISOString();
+  if (!pt || !state) {
+    return {
+      updatedAt: nowIso,
+      veneerBalance: 0,
+      openingDebit: 0,
+      openingCredit: 0,
+      totalInvoiced: 0,
+      totalPaid: 0,
+      transactions: [],
+      pendingChecks: [],
+      pendingChecksTotal: 0,
+      pendingCashHandovers: [],
+      pendingCashHandoversTotal: 0
+    };
+  }
+
+  const matchClient = (rec, idKey = 'partnerId', nameKey = 'partnerName') => {
+    if (!rec) return false;
+    if (rec[idKey] && rec[idKey] === pt.id) return true;
+    return Boolean(!rec[idKey] && rec[nameKey] && pt.name && String(rec[nameKey]).trim() === String(pt.name).trim());
+  };
+
+  const openingDebit = Number(pt.openingDebit ?? (Number(pt.balance || 0) > 0 ? Number(pt.balance) : 0));
+  const openingCredit = Number(pt.openingCredit ?? (Number(pt.balance || 0) < 0 ? Math.abs(Number(pt.balance)) : 0));
+
+  const rawRows = [];
+  let totalInvoiced = 0;
+  let totalPaid = 0;
+
+  const allFin = (Array.isArray(state.financialTransactions) ? state.financialTransactions : [])
+    .filter(tx => matchClient(tx, 'partnerId', 'partnerName'))
+    .filter(tx => !(typeof isPalletDepositTransaction === 'function' && isPalletDepositTransaction(tx)));
+
+  for (const tx of allFin) {
+    if (tx.type === 'sales_invoice') {
+      const tot = +Number(tx.totalAmount || 0).toFixed(2);
+      const paid = +Number(tx.paidAmount || 0).toFixed(2);
+      if (tot > 0) {
+        totalInvoiced = +(totalInvoiced + tot).toFixed(2);
+        rawRows.push({
+          date: String(tx.date || '').slice(0, 10),
+          sortKey: String(tx.date || '') + '|' + String(tx.updatedAt || tx.id || '') + '|1',
+          voucherNo: tx.voucherNo || (tx.orderNumber ? `INV-${tx.orderNumber}` : 'فاتورة'),
+          type: 'invoice',
+          typeLabel: 'فاتورة قشرة',
+          description: String(tx.description || (tx.orderNumber ? `فاتورة طلبية ${tx.orderNumber}` : 'فاتورة مبيعات قشرة')).slice(0, 160),
+          debit: tot,
+          credit: 0
+        });
+      }
+      if (paid > 0) {
+        totalPaid = +(totalPaid + paid).toFixed(2);
+        rawRows.push({
+          date: String(tx.date || '').slice(0, 10),
+          sortKey: String(tx.date || '') + '|' + String(tx.updatedAt || tx.id || '') + '|2',
+          voucherNo: tx.voucherNo || 'سداد',
+          type: 'payment',
+          typeLabel: 'سداد مع الفاتورة',
+          description: `سداد (${tx.paymentMethod || 'نقدي/تحويل'})${tx.orderNumber ? ' — طلبية ' + tx.orderNumber : ''}`,
+          debit: 0,
+          credit: paid
+        });
+      }
+    } else if (tx.type === 'client_payment' || tx.type === 'receipt' || tx.type === 'client_credit') {
+      const amt = +(tx.type === 'client_credit'
+        ? Number(tx.totalAmount || 0)
+        : Number(tx.paidAmount || tx.totalAmount || 0)).toFixed(2);
+      if (amt > 0) {
+        totalPaid = +(totalPaid + amt).toFixed(2);
+        rawRows.push({
+          date: String(tx.date || '').slice(0, 10),
+          sortKey: String(tx.date || '') + '|' + String(tx.updatedAt || tx.id || '') + '|3',
+          voucherNo: tx.voucherNo || 'سند',
+          type: tx.type === 'client_credit' ? 'credit' : 'payment',
+          typeLabel: tx.type === 'client_credit' ? 'إشعار خصم / مرتجع' : 'دفعة مسددة',
+          description: String(tx.description || tx.paymentMethod || 'دفعة محصلة من العميل').slice(0, 160),
+          debit: 0,
+          credit: amt
+        });
+      }
+    }
+  }
+
+  rawRows.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+
+  let running = +(openingDebit - openingCredit).toFixed(2);
+  const fullLedger = [];
+  if (openingDebit > 0 || openingCredit > 0) {
+    fullLedger.push({
+      date: pt.entryDate || '',
+      voucherNo: 'رصيد أول',
+      type: 'opening',
+      typeLabel: 'رصيد افتتاحي',
+      description: openingDebit > 0 ? 'رصيد مدين افتتاحي سابق' : 'رصيد دائن افتتاحي لصالح العميل',
+      debit: +openingDebit.toFixed(2),
+      credit: +openingCredit.toFixed(2),
+      runningBalance: running
+    });
+  }
+  for (const r of rawRows) {
+    running = +(running + r.debit - r.credit).toFixed(2);
+    fullLedger.push({
+      date: r.date,
+      voucherNo: r.voucherNo,
+      type: r.type,
+      typeLabel: r.typeLabel,
+      description: r.description,
+      debit: r.debit,
+      credit: r.credit,
+      runningBalance: running
+    });
+  }
+
+  const veneerBalance = typeof computeClientLivePreviousBalance === 'function'
+    ? +Number(computeClientLivePreviousBalance(pt) || 0).toFixed(2)
+    : running;
+
+  // Pending checks under collection for THIS client only
+  const pendingChecks = (Array.isArray(state.checksUnderCollection) ? state.checksUnderCollection : [])
+    .filter(c => c && matchClient(c, 'clientId', 'clientName') && c.status !== 'collected' && c.status !== 'returned')
+    .map(c => ({
+      checkNumber: String(c.checkNumber || '—'),
+      bankName: String(c.bankName || '—'),
+      amount: +Number(c.amount || 0).toFixed(2),
+      issueDate: String(c.issueDate || '').slice(0, 10),
+      dueDate: String(c.dueDate || '').slice(0, 10),
+      status: String(c.status || 'under_collection')
+    }))
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  const pendingChecksTotal = +pendingChecks.reduce((s, c) => s + c.amount, 0).toFixed(2);
+
+  // Pending cash handovers (with driver / admin manager, not yet received in company treasury)
+  const pendingCashHandovers = (Array.isArray(state.clientCashHandovers) ? state.clientCashHandovers : [])
+    .filter(h => h && matchClient(h, 'clientId', 'clientName') && (h.status || 'with_admin') !== 'received_treasury')
+    .map(h => {
+      const st = h.status || 'with_admin';
+      return {
+        voucherNo: String(h.voucherNo || '—'),
+        date: String(h.date || h.createdAt || '').slice(0, 10),
+        amount: +Number(h.amount || 0).toFixed(2),
+        status: st,
+        statusLabel: st === 'in_transit' ? 'في الطريق لخزينة الشركة' : 'مستلم مع إدارة المصنع (قيد التوريد للخزينة)',
+        driverName: String(h.driverName || ''),
+        carPlateNumber: String(h.carPlateNumber || '')
+      };
+    })
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const pendingCashHandoversTotal = +pendingCashHandovers.reduce((s, h) => s + h.amount, 0).toFixed(2);
+
+  return {
+    updatedAt: nowIso,
+    veneerBalance,
+    openingDebit: +openingDebit.toFixed(2),
+    openingCredit: +openingCredit.toFixed(2),
+    totalInvoiced,
+    totalPaid,
+    transactions: fullLedger.slice(-60),
+    pendingChecks,
+    pendingChecksTotal,
+    pendingCashHandovers,
+    pendingCashHandoversTotal
+  };
+}
+
+function buildClientPortalPalletsSnapshot(pt, existingReturnNotices = []) {
+  const defaultUnitP = Number(state?.catalog?.woodenPalletUnitPrice || 500) || 500;
+  const unitPrice = Number(pt?.palletUnitPrice || defaultUnitP) || 500;
+  const allPms = (Array.isArray(state?.palletMovements) ? state.palletMovements : [])
+    .filter(pm => pm && ((pm.clientId && pm.clientId === pt.id) || (!pm.clientId && pm.clientName && pt.name && String(pm.clientName).trim() === String(pt.name).trim())));
+
+  let deliveredTotal = Number(pt?.openingPalletsDelivered || 0) + allPms.reduce((s, pm) => s + Number(pm.deliveredCount || 0), 0);
+  let returnedTotal = Number(pt?.openingPalletsReceived || 0) + allPms.reduce((s, pm) => s + Number(pm.receivedCount || 0), 0);
+  let netAtClient = Math.max(0, deliveredTotal - returnedTotal);
+  let depositHeldAmount = 0;
+
+  if (typeof computePalletDepositVaultMetrics === 'function') {
+    try {
+      const m = computePalletDepositVaultMetrics();
+      const entry = (m?.clientSummaries || []).find(c => c && (c.clientId === pt.id || (c.clientName && pt.name && c.clientName.trim() === pt.name.trim())));
+      if (entry) {
+        deliveredTotal = Number(entry.palletsDeliveredTotal ?? deliveredTotal);
+        returnedTotal = Number(entry.palletsReturnedTotal ?? returnedTotal);
+        netAtClient = Math.max(0, Number(entry.netPalletsAtClient ?? netAtClient));
+        depositHeldAmount = +Math.max(0, Number(entry.netBalance || (Number(entry.totalCollected || 0) - Number(entry.totalRefunded || 0)))).toFixed(2);
+      }
+    } catch (_) {}
+  }
+
+  const palletsDebtValue = +(netAtClient * unitPrice).toFixed(2);
+  const uncoveredValue = +Math.max(0, palletsDebtValue - depositHeldAmount).toFixed(2);
+
+  const recentMovements = allPms
+    .slice()
+    .sort((a, b) => String(b.date || b.createdAt || '').localeCompare(String(a.date || a.createdAt || '')))
+    .slice(0, 20)
+    .map(pm => ({
+      date: String(pm.date || pm.createdAt || '').slice(0, 10),
+      delivered: Number(pm.deliveredCount || 0),
+      returned: Number(pm.receivedCount || 0),
+      carPlateNumber: String(pm.carPlateNumber || ''),
+      notes: String(pm.notes || '').slice(0, 120)
+    }));
+
+  return {
+    unitPrice,
+    deliveredTotal,
+    returnedTotal,
+    netAtClient,
+    depositHeldAmount,
+    palletsDebtValue,
+    uncoveredValue,
+    recentMovements,
+    returnNotices: Array.isArray(existingReturnNotices) ? existingReturnNotices.slice(0, 20) : []
+  };
+}
+
+function getPortalOrderStageTrackingInfo(ord) {
+  const st = ord?.stage || ord?.status || 'pending_executive';
+  const car = ord?.carDispatchVoucher || null;
+  const dispatchesRaw = Array.isArray(ord?.carDispatches) && ord.carDispatches.length > 0
+    ? ord.carDispatches
+    : (car && car.carPlateNumber ? [car] : []);
+
+  const dispatches = dispatchesRaw.map((d, idx) => ({
+    tripNumber: d.tripNumber || (idx + 1),
+    date: String(d.date || d.dispatchedAt || ord.date || '').slice(0, 10),
+    carPlateNumber: String(d.carPlateNumber || ''),
+    driverName: String(d.driverName || ''),
+    palletsDeliveredCount: Number(d.palletsDeliveredCount || 0),
+    palletsReceivedCount: Number(d.palletsReceivedCount || 0)
+  }));
+
+  if (st === 'completed' || ord?.status === 'completed') {
+    const lastCar = dispatches[dispatches.length - 1];
+    return {
+      stepIndex: 5,
+      stageKey: 'completed',
+      stageLabel: lastCar && lastCar.carPlateNumber
+        ? `🚚 تم التحميل والصرف (سيارة ${lastCar.carPlateNumber})`
+        : '✅ مكتملة وتم الصرف',
+      dispatches
+    };
+  }
+  if (st === 'ready_for_car_dispatch') {
+    return {
+      stepIndex: 4,
+      stageKey: 'ready_for_car_dispatch',
+      stageLabel: '🚛 جاهزة للتحميل على السيارة',
+      dispatches
+    };
+  }
+  if (st === 'pending_accountant_release') {
+    return {
+      stepIndex: 3,
+      stageKey: 'pending_accountant_release',
+      stageLabel: '📦 جاري التجهيز وإنهاء إذن الصرف',
+      dispatches
+    };
+  }
+  if (st === 'pending_warehouse_prep') {
+    return {
+      stepIndex: 2,
+      stageKey: 'pending_warehouse_prep',
+      stageLabel: '✅ تمت الموافقة وجاري التجهيز بالمخزن',
+      dispatches
+    };
+  }
+  return {
+    stepIndex: 1,
+    stageKey: 'pending_executive',
+    stageLabel: '⏳ تم الاستلام — بانتظار اعتماد الإدارة',
+    dispatches
+  };
+}
+
+function buildClientPortalTrackedOrders(pt, existingOrdersStatus = []) {
+  const clientOrders = (Array.isArray(state?.productionOrders) ? state.productionOrders : [])
+    .filter(o => o && ((o.clientId && o.clientId === pt.id) || (!o.clientId && o.clientName && pt.name && String(o.clientName).trim() === String(pt.name).trim())))
+    .slice()
+    .sort((a, b) => String(b.date || b.createdAt || '').localeCompare(String(a.date || a.createdAt || '')) || String(b.orderNumber || '').localeCompare(String(a.orderNumber || '')))
+    .slice(0, 25);
+
+  const convertedReqIds = new Set();
+  const mappedReal = clientOrders.map(ord => {
+    if (ord.portalRequestId) convertedReqIds.add(ord.portalRequestId);
+    const trk = getPortalOrderStageTrackingInfo(ord);
+    return {
+      id: ord.id,
+      reqId: ord.portalRequestId || ord.id,
+      orderNumber: ord.orderNumber || '—',
+      date: String(ord.date || ord.createdAt || '').slice(0, 10),
+      status: trk.stageKey === 'completed' ? 'completed' : 'approved_to_prep',
+      stageKey: trk.stageKey,
+      stepIndex: trk.stepIndex,
+      statusLabel: trk.stageLabel,
+      totalSheets: Number(ord.totalSheetsCount || 0),
+      totalAmount: +Number(ord.netTotalAmount ?? ord.subtotalAmount ?? 0).toFixed(2),
+      subtotalAmount: +Number(ord.subtotalAmount || 0).toFixed(2),
+      discountAmount: +Number(ord.discountAmount || 0).toFixed(2),
+      deliveryMode: ord.deliveryMode || 'ex_factory',
+      dispatches: trk.dispatches,
+      items: (Array.isArray(ord.items) ? ord.items : []).map(it => ({
+        mm: Number(it.thicknessMm || it.mm || 0),
+        dirAr: it.direction === 'sada' ? 'سدا' : 'قص',
+        gradeCode: String(it.gradeCode || it.gradeName || ''),
+        lengthCm: Number(it.lengthCm || 250),
+        widthCm: Number(it.widthCm || 125),
+        sheetsCount: Number(it.sheetsCount || 0),
+        unitPrice: +Number(it.unitPrice || 0).toFixed(2),
+        totalItemAmount: +Number(it.totalItemAmount || (Number(it.sheetsCount || 0) * Number(it.unitPrice || 0))).toFixed(2)
+      })),
+      updatedAt: ord.updatedAt || ord.date || ''
+    };
+  });
+
+  // Preserve pending or rejected portal requests that are not yet in productionOrders
+  const portalOnlyPending = (Array.isArray(existingOrdersStatus) ? existingOrdersStatus : [])
+    .filter(x => x && x.reqId && !convertedReqIds.has(x.reqId) && !mappedReal.some(r => r.orderNumber && r.orderNumber === x.orderNumber))
+    .filter(x => x.status === 'pending' || x.status === 'rejected')
+    .map(x => ({
+      ...x,
+      stepIndex: x.status === 'rejected' ? 0 : 1,
+      stageKey: x.status === 'rejected' ? 'rejected' : 'portal_pending',
+      dispatches: []
+    }));
+
+  return [...portalOnlyPending, ...mappedReal]
+    .sort((a, b) => String(b.date || b.updatedAt || '').localeCompare(String(a.date || a.updatedAt || '')))
+    .slice(0, 35);
+}
+
 async function syncSingleClientToPortalCloud(clientId, oldHashKeysToDelete = []) {
   const cp = ensureClientPortalConfig();
   const acc = cp.accounts[clientId];
@@ -274,16 +660,31 @@ async function syncSingleClientToPortalCloud(clientId, oldHashKeysToDelete = [])
     return true;
   }
 
-  // Preserve client's own portal order history stored inside their node if any
+  // Preserve client's own portal-submitted pending histories inside their isolated node
   let existingOrdersStatus = [];
+  let existingBankTransferHistory = [];
+  let existingPalletReturnNotices = [];
   try {
-    const prevRes = await fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/clients/${acc.token}/ordersStatus.json`);
+    const prevRes = await fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/clients/${acc.token}.json`);
     if (prevRes.ok) {
-      const prevData = await prevRes.json();
-      if (Array.isArray(prevData)) existingOrdersStatus = prevData;
-      else if (prevData && typeof prevData === 'object') existingOrdersStatus = Object.values(prevData).filter(Boolean);
+      const prevNode = await prevRes.json();
+      if (prevNode && typeof prevNode === 'object') {
+        const os = prevNode.ordersStatus;
+        if (Array.isArray(os)) existingOrdersStatus = os;
+        else if (os && typeof os === 'object') existingOrdersStatus = Object.values(os).filter(Boolean);
+
+        const bt = prevNode.bankTransferHistory;
+        if (Array.isArray(bt)) existingBankTransferHistory = bt;
+        else if (bt && typeof bt === 'object') existingBankTransferHistory = Object.values(bt).filter(Boolean);
+
+        const pr = prevNode.pallets?.returnNotices;
+        if (Array.isArray(pr)) existingPalletReturnNotices = pr;
+        else if (pr && typeof pr === 'object') existingPalletReturnNotices = Object.values(pr).filter(Boolean);
+      }
     }
   } catch (_) {}
+
+  const trackedOrders = buildClientPortalTrackedOrders(pt, existingOrdersStatus);
 
   const payload = {
     token: acc.token,
@@ -298,9 +699,13 @@ async function syncSingleClientToPortalCloud(clientId, oldHashKeysToDelete = [])
     factoryName: state?.factoryInfo?.name || 'مصنع العاصمة للصناعات المتخصصة',
     standardDimensions: state?.factoryInfo?.standardDimensions || '250×125 سم',
     updatedAt: nowIso,
+    bankAccounts: buildClientPortalPublicBankAccounts(),
     prices: buildClientPortalPriceListForDiscount(acc.discountPct || 0),
     offers: getActivePortalOffersPublic(),
-    ordersStatus: existingOrdersStatus
+    ordersStatus: trackedOrders,
+    accountStatement: buildClientPortalAccountStatement(pt),
+    pallets: buildClientPortalPalletsSnapshot(pt, existingPalletReturnNotices),
+    bankTransferHistory: existingBankTransferHistory.slice(0, 25)
   };
 
   const putClient = await fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/clients/${acc.token}.json`, {
@@ -336,31 +741,62 @@ async function syncAllEnabledClientsToPortalCloud(silent = false) {
     }
   }
   if (!silent && typeof showToast === 'function') {
-    showToast(`✅ تمت مزامنة الأسعار والعروض لعدد (${synced}) حساب عميل مفعّل على البوابة`, 'success');
+    showToast(`✅ تمت مزامنة الأسعار والحسابات والطلبيات لعدد (${synced}) حساب عميل مفعّل على البوابة`, 'success');
   }
   return synced;
 }
 
+// Debounced background sync after saveState so clients' statements, pallets & live truck tracking stay fresh automatically
+function scheduleAutoSyncPortalClients() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  const cp = ensureClientPortalConfig();
+  const enabledIds = Object.keys(cp.accounts || {}).filter(id => cp.accounts[id] && cp.accounts[id].enabled);
+  if (enabledIds.length === 0) return;
+  if (_portalAutoSyncTimer) clearTimeout(_portalAutoSyncTimer);
+  const minGapMs = 15000;
+  const elapsed = Date.now() - _portalLastAutoSyncAt;
+  const delay = elapsed < minGapMs ? (minGapMs - elapsed) : 3500;
+  _portalAutoSyncTimer = setTimeout(async () => {
+    _portalAutoSyncTimer = null;
+    _portalLastAutoSyncAt = Date.now();
+    try {
+      await syncAllEnabledClientsToPortalCloud(true);
+    } catch (_) {}
+  }, delay);
+}
+
 // ----------------------------------------------------------------------------
-// 4) POLL INCOMING REGISTRATIONS & INCOMING ORDERS FROM PORTAL
+// 4) POLL INCOMING REGISTRATIONS, ORDERS, BANK TRANSFERS & PALLET RETURNS
 // ----------------------------------------------------------------------------
 async function fetchPortalPendingQueues(forceRenderBadge = true) {
-  if (!canViewClientPortalOrders()) return { regs: [], orders: [] };
+  if (!canAccessClientPortalAdminAny()) return { regs: [], orders: [], transfers: [], palletReturns: [] };
   const cp = ensureClientPortalConfig();
   try {
-    const [rRes, oRes] = await Promise.all([
-      fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/registrations.json`),
-      fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/incoming_orders.json`)
-    ]);
-    const regsRaw = rRes.ok ? await rRes.json() : null;
-    const ordsRaw = oRes.ok ? await oRes.json() : null;
+    const canFull = canManageClientPortalFull();
+    const canOrds = canViewClientPortalOrders();
+    const canTrfs = canReviewClientPortalBankTransfers();
+    const canPals = canViewClientPortalPalletNotices();
 
-    const regsList = regsRaw && typeof regsRaw === 'object'
-      ? Object.entries(regsRaw).map(([k, v]) => ({ ...(v || {}), reqId: v?.reqId || k }))
-      : [];
-    const ordsList = ordsRaw && typeof ordsRaw === 'object'
-      ? Object.entries(ordsRaw).map(([k, v]) => ({ ...(v || {}), reqId: v?.reqId || k }))
-      : [];
+    const [rRes, oRes, tRes, pRes] = await Promise.all([
+      canFull ? fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/registrations.json`) : Promise.resolve(null),
+      canOrds ? fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/incoming_orders.json`) : Promise.resolve(null),
+      canTrfs ? fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/bank_transfers.json`) : Promise.resolve(null),
+      canPals ? fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/pallet_returns.json`) : Promise.resolve(null)
+    ]);
+
+    const parseQueue = async (res) => {
+      if (!res || !res.ok) return [];
+      const raw = await res.json();
+      if (!raw || typeof raw !== 'object') return [];
+      return Object.entries(raw).map(([k, v]) => ({ ...(v || {}), reqId: v?.reqId || k }));
+    };
+
+    const [regsList, ordsList, trfsList, palsList] = await Promise.all([
+      parseQueue(rRes),
+      parseQueue(oRes),
+      parseQueue(tRes),
+      parseQueue(pRes)
+    ]);
 
     _portalPendingRegistrations = regsList
       .filter(r => r && r.reqId && (r.status || 'pending') === 'pending' && !cp.processedRegIds[r.reqId])
@@ -368,6 +804,14 @@ async function fetchPortalPendingQueues(forceRenderBadge = true) {
 
     _portalPendingOrders = ordsList
       .filter(o => o && o.reqId && (o.status || 'pending') === 'pending' && !cp.processedOrderIds[o.reqId])
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+
+    _portalPendingTransfers = trfsList
+      .filter(t => t && t.reqId && (t.status || 'pending') === 'pending' && !cp.processedTransferIds[t.reqId])
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+
+    _portalPendingPalletReturns = palsList
+      .filter(p => p && p.reqId && (p.status || 'pending') === 'pending' && !cp.processedPalletReturnIds[p.reqId])
       .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
 
     _portalLastQueueFetchAt = Date.now();
@@ -385,22 +829,32 @@ async function fetchPortalPendingQueues(forceRenderBadge = true) {
         navBadge.style.display = cnt > 0 ? 'inline-flex' : 'none';
       }
     }
-    return { regs: _portalPendingRegistrations, orders: _portalPendingOrders };
+    return {
+      regs: _portalPendingRegistrations,
+      orders: _portalPendingOrders,
+      transfers: _portalPendingTransfers,
+      palletReturns: _portalPendingPalletReturns
+    };
   } catch (err) {
     console.warn('fetchPortalPendingQueues error:', err);
-    return { regs: _portalPendingRegistrations, orders: _portalPendingOrders };
+    return {
+      regs: _portalPendingRegistrations,
+      orders: _portalPendingOrders,
+      transfers: _portalPendingTransfers,
+      palletReturns: _portalPendingPalletReturns
+    };
   }
 }
 
 function startClientPortalQueuePolling() {
   if (_portalQueuePollTimer) return;
   _portalQueuePollTimer = setInterval(() => {
-    if (typeof currentUser !== 'undefined' && currentUser && canViewClientPortalOrders(currentUser)) {
+    if (typeof currentUser !== 'undefined' && currentUser && canAccessClientPortalAdminAny(currentUser)) {
       fetchPortalPendingQueues(true);
     }
   }, 45000);
   setTimeout(() => {
-    if (typeof currentUser !== 'undefined' && currentUser && canViewClientPortalOrders(currentUser)) {
+    if (typeof currentUser !== 'undefined' && currentUser && canAccessClientPortalAdminAny(currentUser)) {
       fetchPortalPendingQueues(true);
     }
   }, 3500);
@@ -984,22 +1438,371 @@ function portalAdminCopyLink() {
 }
 
 // ----------------------------------------------------------------------------
-// 6) ADMIN MODAL UI (4 TABS: ACCOUNTS / REGISTRATIONS / OFFERS / INCOMING ORDERS)
+// 5B) PHASE 2 ADMIN ACTIONS: BANK TRANSFER APPROVALS & PALLET RETURN NOTICES
+// ----------------------------------------------------------------------------
+function portalAdminViewTransferReceipt(reqId) {
+  const trf = _portalPendingTransfers.find(t => t.reqId === reqId);
+  if (!trf || !trf.receiptImageDataUrl) {
+    alert('⚠️ لا توجد صورة إيصال مرفقة لهذا الإبلاغ.');
+    return;
+  }
+  const existing = document.getElementById('cpa-receipt-lightbox');
+  if (existing) existing.remove();
+  const ov = document.createElement('div');
+  ov.id = 'cpa-receipt-lightbox';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(15,23,42,0.86);display:flex;align-items:center;justify-content:center;padding:16px;';
+  ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
+  ov.innerHTML = `
+    <div style="background:#fff;border-radius:14px;max-width:92vw;max-height:92vh;overflow:auto;padding:14px;text-align:center;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px;">
+        <strong style="color:#0f766e;">🖼️ صورة إيصال التحويل البنكي — ${trf.clientName || ''} (${fmtMoney(trf.amount || 0)})</strong>
+        <button type="button" class="btn btn-sm btn-danger" onclick="document.getElementById('cpa-receipt-lightbox')?.remove()">✕ إغلاق</button>
+      </div>
+      <img src="${trf.receiptImageDataUrl}" alt="إيصال التحويل البنكي" style="max-width:100%;max-height:76vh;border-radius:10px;border:1.5px solid #cbd5e1;" />
+    </div>
+  `;
+  document.body.appendChild(ov);
+}
+
+async function portalAdminApproveBankTransfer(reqId) {
+  if (!canReviewClientPortalBankTransfers()) {
+    alert('⛔ اعتماد إبلاغات التحويلات البنكية متاح للشركاء (م. عبد المنعم وم. وهدان) ومدير الحسابات والمحاسب فقط.');
+    return;
+  }
+  const trf = _portalPendingTransfers.find(t => t.reqId === reqId);
+  if (!trf) return;
+
+  const clientObj = (state?.partners || []).find(p => p && (p.id === trf.clientId || (trf.clientName && p.name && p.name.trim() === String(trf.clientName).trim())));
+  if (!clientObj) {
+    alert('⚠️ تعذر العثور على ملف العميل في النظام.');
+    return;
+  }
+
+  const amtEl = document.getElementById(`cpa-trf-amt-${reqId}`);
+  const dateEl = document.getElementById(`cpa-trf-date-${reqId}`);
+  const bankEl = document.getElementById(`cpa-trf-bank-${reqId}`);
+  const accTypeEl = document.getElementById(`cpa-trf-acctype-${reqId}`);
+  const refEl = document.getElementById(`cpa-trf-ref-${reqId}`);
+
+  const amount = +Math.max(0, Number(amtEl ? amtEl.value : trf.amount || 0)).toFixed(2);
+  const transferDate = (dateEl?.value || trf.transferDate || (typeof todayStr === 'function' ? todayStr() : new Date().toISOString().slice(0, 10))).slice(0, 10);
+  const bankAccountId = String(bankEl ? bankEl.value : (trf.bankAccountId || '')).trim();
+  const accountType = (accTypeEl?.value || trf.accountType || 'veneer') === 'pallet_deposit' ? 'pallet_deposit' : 'veneer';
+  const referenceNo = String(refEl ? refEl.value : (trf.referenceNo || '')).trim();
+
+  if (amount <= 0) {
+    alert('⚠️ يجب أن يكون مبلغ التحويل أكبر من صفر.');
+    return;
+  }
+
+  const bankAccounts = typeof getCompanyBankAccountsList === 'function' ? getCompanyBankAccountsList() : [];
+  const bankAccObj = bankAccountId && typeof getCompanyBankAccountById === 'function'
+    ? getCompanyBankAccountById(bankAccountId)
+    : bankAccounts.find(b => b && b.id === bankAccountId) || null;
+
+  if (bankAccounts.length > 0 && !bankAccObj) {
+    alert('⚠️ يرجى اختيار حساب البنك الذي وصل إليه التحويل من القائمة حتى يظهر في كشف حساب البنك بدقة.');
+    return;
+  }
+
+  const finalBankName = bankAccObj ? bankAccObj.bankName : (trf.bankName || 'البنك');
+  const finalBankAccNo = bankAccObj ? bankAccObj.accountNumber : (trf.bankAccountNumber || '');
+  const finalMethod = bankAccObj
+    ? `تحويل بنكي — ${bankAccObj.bankName} (${bankAccObj.accountNumber})`
+    : `تحويل بنكي${finalBankName ? ' — ' + finalBankName : ''}`;
+
+  const isPallet = accountType === 'pallet_deposit';
+  const okConfirm = confirm(
+    `✅ تأكيد اعتماد وترحيل التحويل البنكي؟\n` +
+    `• العميل: [${clientObj.code || 'CL'}] ${clientObj.name}\n` +
+    `• المبلغ: ${fmtMoney(amount)}\n` +
+    `• البنك: ${finalBankName}${finalBankAccNo ? ' (' + finalBankAccNo + ')' : ''}\n` +
+    `• الحساب: ${isPallet ? '🛡️ حساب تأمين البالتات' : '💵 حساب القشرة (خصم من مديونية العميل)'}\n` +
+    `• التاريخ: ${transferDate}`
+  );
+  if (!okConfirm) return;
+
+  const nowIso = typeof getMonotonicIso === 'function' ? getMonotonicIso() : new Date().toISOString();
+  const yr = transferDate.slice(0, 4);
+  const vchPrefix = isPallet ? 'PDEP' : 'BTRF';
+  const vchNo = `${vchPrefix}-${yr}-${String((state?.financialTransactions?.length || 0) + 1).padStart(4, '0')}`;
+
+  const newFinTx = {
+    id: typeof uid === 'function' ? uid('fin') : ('fin-' + Date.now()),
+    voucherNo: vchNo,
+    date: transferDate,
+    type: isPallet ? 'pallet_deposit_payment' : 'client_payment',
+    accountType: isPallet ? 'pallet_deposit' : 'veneer',
+    typeLabel: isPallet ? 'حساب تأمين البالتات (تحويل بنكي عبر بوابة العميل)' : 'سند تحصيل تحويل بنكي (بوابة العميل)',
+    partnerId: clientObj.id,
+    partnerName: clientObj.name,
+    description: `${isPallet ? 'تأمين بالتات' : 'سداد دفعة'} بتحويل بنكي عبر بوابة العميل — ${finalBankName}${referenceNo ? ' (مرجع: ' + referenceNo + ')' : ''}${trf.notes ? ' — ' + trf.notes : ''}`,
+    totalAmount: amount,
+    paidAmount: amount,
+    remainingAmount: 0,
+    paymentMethod: finalMethod,
+    bankAccountId: bankAccObj ? bankAccObj.id : '',
+    bankName: finalBankName,
+    bankAccountNumber: finalBankAccNo,
+    checkNumber: referenceNo,
+    portalTransferReqId: reqId,
+    createdBy: currentUser?.name || 'الإدارة',
+    approvedBy: currentUser?.name || 'الإدارة',
+    updatedAt: nowIso
+  };
+
+  state.financialTransactions = Array.isArray(state.financialTransactions) ? state.financialTransactions : [];
+  state.financialTransactions.unshift(newFinTx);
+  state.treasuryBalances = state.treasuryBalances || { cashVault: 0, bankAccount: 0, checksUnderCollection: 0 };
+  state.treasuryBalances.bankAccount = +(Number(state.treasuryBalances.bankAccount || 0) + amount).toFixed(2);
+
+  if (typeof autoSyncClientPaymentToTreasuryAndPartnerCustody === 'function') {
+    autoSyncClientPaymentToTreasuryAndPartnerCustody(newFinTx, clientObj, null);
+  }
+
+  const cp = ensureClientPortalConfig();
+  cp.processedTransferIds[reqId] = {
+    status: 'approved',
+    voucherNo: vchNo,
+    finTxId: newFinTx.id,
+    amount,
+    processedAt: nowIso,
+    processedBy: currentUser?.name || 'الإدارة'
+  };
+  cp.updatedAt = nowIso;
+
+  try {
+    await fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/bank_transfers/${reqId}.json`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        status: 'approved',
+        voucherNo: vchNo,
+        approvedAmount: amount,
+        approvedBankName: finalBankName,
+        approvedBy: currentUser?.name || 'الإدارة',
+        processedAt: nowIso
+      })
+    }).catch(() => {});
+
+    // Update client's personal bankTransferHistory AND refresh their live Account Statement immediately!
+    const acc = cp.accounts[clientObj.id];
+    if (acc && acc.token) {
+      let hist = [];
+      try {
+        const hRes = await fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/clients/${acc.token}/bankTransferHistory.json`);
+        if (hRes.ok) {
+          const hd = await hRes.json();
+          if (Array.isArray(hd)) hist = hd;
+          else if (hd && typeof hd === 'object') hist = Object.values(hd).filter(Boolean);
+        }
+      } catch (_) {}
+      const idx = hist.findIndex(x => x && x.reqId === reqId);
+      const upd = {
+        reqId,
+        date: transferDate,
+        amount,
+        bankName: finalBankName,
+        referenceNo,
+        accountType,
+        status: 'approved',
+        statusLabel: `✅ معتمد ومُرحّل في حسابك (سند ${vchNo})`,
+        voucherNo: vchNo,
+        processedAt: nowIso
+      };
+      if (idx >= 0) hist[idx] = { ...hist[idx], ...upd };
+      else hist.unshift(upd);
+      await fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/clients/${acc.token}/bankTransferHistory.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(hist.slice(0, 25))
+      }).catch(() => {});
+      await syncSingleClientToPortalCloud(clientObj.id).catch(() => {});
+    }
+
+    _portalPendingTransfers = _portalPendingTransfers.filter(t => t.reqId !== reqId);
+    await saveState(`🌐💳 اعتماد وترحيل تحويل بنكي من بوابة العميل (${clientObj.code} - ${clientObj.name}) بقيمة ${fmtMoney(amount)} إلى (${finalBankName}) — سند ${vchNo}`);
+    if (typeof showToast === 'function') {
+      showToast(`✅ تم اعتماد التحويل البنكي (${fmtMoney(amount)}) وترحيله لكشف حساب (${clientObj.name}) ولحساب (${finalBankName})!`, 'success');
+    }
+    fetchPortalPendingQueues(true).finally(renderClientPortalAdminModalBody);
+  } catch (err) {
+    alert('❌ حدث خطأ أثناء اعتماد التحويل: ' + (err?.message || err));
+  }
+}
+
+async function portalAdminRejectBankTransfer(reqId) {
+  if (!canReviewClientPortalBankTransfers()) return;
+  const trf = _portalPendingTransfers.find(t => t.reqId === reqId);
+  if (!trf) return;
+  const reason = prompt(`❌ اكتب سبب رفض إبلاغ التحويل البنكي للعميل (${trf.clientName || ''}):`, 'لم يظهر المبلغ في كشف حساب البنك بعد، يرجى مراجعة الإيصال والتواصل مع الحسابات');
+  if (reason === null) return;
+
+  const cp = ensureClientPortalConfig();
+  const nowIso = typeof getMonotonicIso === 'function' ? getMonotonicIso() : new Date().toISOString();
+  cp.processedTransferIds[reqId] = {
+    status: 'rejected',
+    reason,
+    processedAt: nowIso,
+    processedBy: currentUser?.name || 'الإدارة'
+  };
+  cp.updatedAt = nowIso;
+
+  await fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/bank_transfers/${reqId}.json`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status: 'rejected', reason, rejectedBy: currentUser?.name || 'الإدارة', processedAt: nowIso })
+  }).catch(() => {});
+
+  const acc = cp.accounts[trf.clientId];
+  if (acc && acc.token) {
+    let hist = [];
+    try {
+      const hRes = await fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/clients/${acc.token}/bankTransferHistory.json`);
+      if (hRes.ok) {
+        const hd = await hRes.json();
+        if (Array.isArray(hd)) hist = hd;
+        else if (hd && typeof hd === 'object') hist = Object.values(hd).filter(Boolean);
+      }
+    } catch (_) {}
+    const idx = hist.findIndex(x => x && x.reqId === reqId);
+    const upd = {
+      reqId,
+      date: trf.transferDate || '',
+      amount: Number(trf.amount || 0),
+      bankName: trf.bankName || '',
+      status: 'rejected',
+      statusLabel: `❌ مرفوض${reason ? ' — ' + reason : ''}`,
+      reason,
+      processedAt: nowIso
+    };
+    if (idx >= 0) hist[idx] = { ...hist[idx], ...upd };
+    else hist.unshift(upd);
+    await fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/clients/${acc.token}/bankTransferHistory.json`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(hist.slice(0, 25))
+    }).catch(() => {});
+  }
+
+  _portalPendingTransfers = _portalPendingTransfers.filter(t => t.reqId !== reqId);
+  await saveState(`🌐❌ رفض إبلاغ تحويل بنكي من بوابة العميل (${trf.clientName || ''}) — السبب: ${reason || '—'}`);
+  fetchPortalPendingQueues(true).finally(renderClientPortalAdminModalBody);
+}
+
+async function portalAdminHandlePalletReturn(reqId, recordReceivedNow = false) {
+  if (!canViewClientPortalPalletNotices()) return;
+  const notice = _portalPendingPalletReturns.find(p => p.reqId === reqId);
+  if (!notice) return;
+
+  const clientObj = (state?.partners || []).find(p => p && (p.id === notice.clientId || (notice.clientName && p.name && p.name.trim() === String(notice.clientName).trim())));
+  const cntEl = document.getElementById(`cpa-pal-cnt-${reqId}`);
+  const finalCount = Math.max(1, Math.round(Number(cntEl ? cntEl.value : notice.palletsCount || 0)));
+  const nowIso = typeof getMonotonicIso === 'function' ? getMonotonicIso() : new Date().toISOString();
+  const today = typeof todayStr === 'function' ? todayStr() : nowIso.slice(0, 10);
+
+  if (recordReceivedNow) {
+    if (!clientObj) {
+      alert('⚠️ تعذر العثور على ملف العميل لتسجيل استلام البالتات.');
+      return;
+    }
+    if (!confirm(`🪵 تأكيد استلام عدد (${finalCount}) طبلية خشبية فعلياً من العميل (${clientObj.name}) وخصمها من عهدته فوراً؟`)) return;
+    state.palletMovements = Array.isArray(state.palletMovements) ? state.palletMovements : [];
+    state.palletMovements.unshift({
+      id: typeof uid === 'function' ? uid('pm') : ('pm-' + Date.now()),
+      date: today,
+      clientId: clientObj.id,
+      clientCode: clientObj.code || 'CL',
+      clientName: clientObj.name,
+      deliveredCount: 0,
+      receivedCount: finalCount,
+      carPlateNumber: notice.carPlateNumber || '',
+      driverName: notice.driverName || '',
+      notes: `🪵 استلام فعلي لعدد (${finalCount}) طبلية مرتجعة بناءً على إشعار بوابة العميل${notice.notes ? ' — ' + notice.notes : ''}`,
+      createdBy: currentUser?.name || 'المخزن',
+      createdAt: nowIso,
+      updatedAt: nowIso
+    });
+  }
+
+  const newStatus = recordReceivedNow ? 'completed' : 'acknowledged';
+  const statusLabel = recordReceivedNow
+    ? `✅ تم استلام (${finalCount}) طبلية بالمخزن وتحديث رصيدك`
+    : `👍 تم استلام الإشعار وإبلاغ أمين المخزن بالانتظار`;
+
+  const cp = ensureClientPortalConfig();
+  cp.processedPalletReturnIds[reqId] = {
+    status: newStatus,
+    palletsCount: finalCount,
+    processedAt: nowIso,
+    processedBy: currentUser?.name || 'المصنع'
+  };
+  cp.updatedAt = nowIso;
+
+  await fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/pallet_returns/${reqId}.json`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status: newStatus, palletsCount: finalCount, processedBy: currentUser?.name || 'المصنع', processedAt: nowIso })
+  }).catch(() => {});
+
+  const acc = clientObj ? cp.accounts[clientObj.id] : cp.accounts[notice.clientId];
+  if (acc && acc.token) {
+    let list = [];
+    try {
+      const r = await fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/clients/${acc.token}/pallets/returnNotices.json`);
+      if (r.ok) {
+        const d = await r.json();
+        if (Array.isArray(d)) list = d;
+        else if (d && typeof d === 'object') list = Object.values(d).filter(Boolean);
+      }
+    } catch (_) {}
+    const idx = list.findIndex(x => x && x.reqId === reqId);
+    const upd = { reqId, palletsCount: finalCount, status: newStatus, statusLabel, processedAt: nowIso };
+    if (idx >= 0) list[idx] = { ...list[idx], ...upd };
+    else list.unshift(upd);
+    await fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/clients/${acc.token}/pallets/returnNotices.json`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(list.slice(0, 20))
+    }).catch(() => {});
+    if (clientObj) await syncSingleClientToPortalCloud(clientObj.id).catch(() => {});
+  }
+
+  _portalPendingPalletReturns = _portalPendingPalletReturns.filter(p => p.reqId !== reqId);
+  await saveState(recordReceivedNow
+    ? `🪵✅ استلام فعلي لعدد (${finalCount}) طبلية مرتجعة من العميل (${notice.clientName}) عبر إشعار بوابة العملاء`
+    : `🪵👍 تأكيد استلام إشعار إرجاع (${finalCount}) طبلية من العميل (${notice.clientName})`
+  );
+  if (typeof showToast === 'function') showToast(statusLabel, 'success');
+  fetchPortalPendingQueues(true).finally(renderClientPortalAdminModalBody);
+}
+
+// ----------------------------------------------------------------------------
+// 6) ADMIN MODAL UI (6 TABS: ACCOUNTS / REGISTRATIONS / OFFERS / ORDERS / BANK TRANSFERS / PALLET RETURNS)
 // ----------------------------------------------------------------------------
 function openClientPortalAdminModal(initialTab = '') {
-  if (!canViewClientPortalOrders()) {
-    alert('⛔ إدارة بوابة العملاء متاحة للشركاء (م. عبد المنعم وم. وهدان) والمحاسب (للطلبات الواردة) فقط.');
+  if (!canAccessClientPortalAdminAny()) {
+    alert('⛔ ليس لديك صلاحية الدخول لإدارة بوابة العملاء.');
     return;
   }
   const isPartner = canManageClientPortalFull();
-  if (!isPartner) {
-    _portalAdminActiveTab = 'orders';
-  } else if (initialTab) {
+  const canOrds = canViewClientPortalOrders();
+  const canTrfs = canReviewClientPortalBankTransfers();
+
+  if (initialTab) {
     _portalAdminActiveTab = initialTab;
-  } else if (_portalPendingOrders.length > 0) {
+  } else if (!isPartner && !canOrds && !canTrfs) {
+    _portalAdminActiveTab = 'pallet_returns';
+  } else if (canTrfs && _portalPendingTransfers.length > 0) {
+    _portalAdminActiveTab = 'transfers';
+  } else if (canOrds && _portalPendingOrders.length > 0) {
     _portalAdminActiveTab = 'orders';
-  } else if (_portalPendingRegistrations.length > 0) {
+  } else if (isPartner && _portalPendingRegistrations.length > 0) {
     _portalAdminActiveTab = 'registrations';
+  } else if (_portalPendingPalletReturns.length > 0) {
+    _portalAdminActiveTab = 'pallet_returns';
+  } else if (!isPartner) {
+    _portalAdminActiveTab = canTrfs ? 'transfers' : 'orders';
   }
 
   const modalRoot = document.getElementById('modal-root');
@@ -1007,14 +1810,14 @@ function openClientPortalAdminModal(initialTab = '') {
 
   modalRoot.innerHTML = `
     <div id="client-portal-admin-modal" class="modal-backdrop" onclick="if(event.target===this)closeModal()">
-      <div class="modal-box" style="max-width:1100px;max-height:92vh;overflow-y:auto;">
+      <div class="modal-box" style="max-width:1140px;max-height:92vh;overflow-y:auto;">
         <div class="card-header" style="border-bottom:2.5px solid #0f766e;padding-bottom:10px;margin-bottom:10px;">
           <div>
             <div class="card-title" style="color:#0f766e;font-size:1.14rem;">
               🌐 إدارة بوابة عملاء مصنع العاصمة (B2B Portal — معزولة أمنياً)
             </div>
             <small style="color:var(--text-muted);font-weight:700;">
-              تفعيل حسابات العملاء، تحديد خصم لكل عميل، اعتماد التكويد الجديد (مع البطاقة الضريبية)، نشر العروض، وتحويل طلبات العملاء لأوامر تجهيز
+              حسابات العملاء، التكويد الجديد، العروض، الطلبيات الواردة، إبلاغات التحويلات البنكية (بصور الإيصالات)، وإشعارات إرجاع البالتات
             </small>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
@@ -1041,6 +1844,9 @@ function renderClientPortalAdminModalBody() {
   if (!body) return;
 
   const isPartner = canManageClientPortalFull();
+  const canOrds = canViewClientPortalOrders();
+  const canTrfs = canReviewClientPortalBankTransfers();
+  const canPals = canViewClientPortalPalletNotices();
   const cp = ensureClientPortalConfig();
   const clients = (Array.isArray(state?.partners) ? state.partners : [])
     .filter(p => p && p.type !== 'supplier')
@@ -1049,29 +1855,48 @@ function renderClientPortalAdminModalBody() {
   const enabledCnt = clients.filter(c => cp.accounts[c.id]?.enabled).length;
   const activeOffersCnt = (cp.offers || []).filter(o => o && o.active !== false).length;
 
+  // Enforce allowed active tab for current user's role
+  if (_portalAdminActiveTab === 'accounts' && !isPartner) _portalAdminActiveTab = canTrfs ? 'transfers' : 'pallet_returns';
+  if (_portalAdminActiveTab === 'registrations' && !isPartner) _portalAdminActiveTab = canTrfs ? 'transfers' : 'pallet_returns';
+  if (_portalAdminActiveTab === 'offers' && !isPartner) _portalAdminActiveTab = canTrfs ? 'transfers' : 'pallet_returns';
+  if (_portalAdminActiveTab === 'orders' && !canOrds) _portalAdminActiveTab = 'pallet_returns';
+  if (_portalAdminActiveTab === 'transfers' && !canTrfs) _portalAdminActiveTab = canOrds ? 'orders' : 'pallet_returns';
+
   const tabsHtml = `
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;align-items:center;justify-content:space-between;">
-      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+      <div style="display:flex;gap:5px;flex-wrap:wrap;">
         ${isPartner ? `
           <button type="button" class="btn btn-sm ${_portalAdminActiveTab === 'accounts' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="_portalAdminActiveTab='accounts';renderClientPortalAdminModalBody();">
-            👥 حسابات العملاء (${enabledCnt}/${clients.length} مفعّل)
+            👥 حسابات العملاء (${enabledCnt}/${clients.length})
           </button>
           <button type="button" class="btn btn-sm ${_portalAdminActiveTab === 'registrations' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;${_portalPendingRegistrations.length > 0 ? 'border-color:#dc2626;color:' + (_portalAdminActiveTab === 'registrations' ? '#fff' : '#dc2626') + ';' : ''}" onclick="_portalAdminActiveTab='registrations';renderClientPortalAdminModalBody();">
-            🆕 طلبات تسجيل جدد (${_portalPendingRegistrations.length})
+            🆕 تسجيل جدد (${_portalPendingRegistrations.length})
           </button>
           <button type="button" class="btn btn-sm ${_portalAdminActiveTab === 'offers' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="_portalAdminActiveTab='offers';renderClientPortalAdminModalBody();">
-            🔥 العروض الخاصة (${activeOffersCnt})
+            🔥 العروض (${activeOffersCnt})
           </button>
         ` : ''}
-        <button type="button" class="btn btn-sm ${_portalAdminActiveTab === 'orders' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;${_portalPendingOrders.length > 0 ? 'border-color:#d97706;color:' + (_portalAdminActiveTab === 'orders' ? '#fff' : '#b45309') + ';' : ''}" onclick="_portalAdminActiveTab='orders';renderClientPortalAdminModalBody();">
-          📦 طلبات الطلبيات الواردة (${_portalPendingOrders.length})
-        </button>
+        ${canOrds ? `
+          <button type="button" class="btn btn-sm ${_portalAdminActiveTab === 'orders' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;${_portalPendingOrders.length > 0 ? 'border-color:#d97706;color:' + (_portalAdminActiveTab === 'orders' ? '#fff' : '#b45309') + ';' : ''}" onclick="_portalAdminActiveTab='orders';renderClientPortalAdminModalBody();">
+            📦 طلبيات واردة (${_portalPendingOrders.length})
+          </button>
+        ` : ''}
+        ${canTrfs ? `
+          <button type="button" class="btn btn-sm ${_portalAdminActiveTab === 'transfers' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;${_portalPendingTransfers.length > 0 ? 'border-color:#7c3aed;color:' + (_portalAdminActiveTab === 'transfers' ? '#fff' : '#6d28d9') + ';' : ''}" onclick="_portalAdminActiveTab='transfers';renderClientPortalAdminModalBody();">
+            💳 تحويلات بنكية (${_portalPendingTransfers.length})
+          </button>
+        ` : ''}
+        ${canPals ? `
+          <button type="button" class="btn btn-sm ${_portalAdminActiveTab === 'pallet_returns' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;${_portalPendingPalletReturns.length > 0 ? 'border-color:#0f766e;color:' + (_portalAdminActiveTab === 'pallet_returns' ? '#fff' : '#0f766e') + ';' : ''}" onclick="_portalAdminActiveTab='pallet_returns';renderClientPortalAdminModalBody();">
+            🪵 إرجاع بالتات (${_portalPendingPalletReturns.length})
+          </button>
+        ` : ''}
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
-        <button type="button" class="btn btn-sm btn-outline" style="font-weight:800;" onclick="fetchPortalPendingQueues(true).then(renderClientPortalAdminModalBody)">🔄 تحديث الطلبات</button>
-        ${isPartner ? `
+        <button type="button" class="btn btn-sm btn-outline" style="font-weight:800;" onclick="fetchPortalPendingQueues(true).then(renderClientPortalAdminModalBody)">🔄 تحديث</button>
+        ${(isPartner || canTrfs) ? `
           <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#047857,#0f766e);color:#fff;font-weight:900;" onclick="syncAllEnabledClientsToPortalCloud(false)">
-            ☁️ مزامنة الأسعار والعروض الآن
+            ☁️ مزامنة الحسابات والأسعار الآن
           </button>
         ` : ''}
       </div>
@@ -1259,8 +2084,8 @@ function renderClientPortalAdminModalBody() {
     `;
   }
 
-  // TAB 4: INCOMING PORTAL ORDERS (PARTNERS + ACCOUNTANT!)
-  else {
+  // TAB 4: INCOMING PORTAL ORDERS (PARTNERS + ACCOUNTS MANAGER + ACCOUNTANT)
+  else if (_portalAdminActiveTab === 'orders' && canOrds) {
     contentHtml = _portalPendingOrders.length === 0
       ? `<div style="text-align:center;padding:30px;background:var(--bg-elevated);border-radius:10px;font-weight:800;color:var(--text-muted);">✅ لا توجد طلبيات جديدة واردة من بوابة العملاء حالياً.</div>`
       : `
@@ -1310,10 +2135,110 @@ function renderClientPortalAdminModalBody() {
       `;
   }
 
+  // TAB 5: BANK TRANSFER NOTIFICATIONS WITH RECEIPT PHOTOS (PARTNERS + ACCOUNTS MANAGER + ACCOUNTANT!)
+  else if (_portalAdminActiveTab === 'transfers' && canTrfs) {
+    const bankAccs = typeof getCompanyBankAccountsList === 'function' ? getCompanyBankAccountsList() : [];
+    contentHtml = _portalPendingTransfers.length === 0
+      ? `<div style="text-align:center;padding:30px;background:var(--bg-elevated);border-radius:10px;font-weight:800;color:var(--text-muted);">✅ لا توجد إبلاغات تحويلات بنكية جديدة بانتظار المراجعة حالياً.</div>`
+      : `
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          ${_portalPendingTransfers.map(trf => {
+            const matchedBankId = trf.bankAccountId || (bankAccs.find(b => b.bankName && trf.bankName && b.bankName.includes(trf.bankName))?.id || '');
+            return `
+              <div style="background:rgba(124,58,237,0.06);border:2px solid #7c3aed;border-radius:12px;padding:12px 14px;">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;">
+                  <div style="flex:1;min-width:250px;">
+                    <div style="font-size:1.02rem;font-weight:900;color:#5b21b6;">
+                      💳 إبلاغ تحويل بنكي من: [${trf.clientCode || 'CL'}] ${trf.clientName || '—'}
+                    </div>
+                    <div style="font-size:0.84rem;font-weight:800;margin-top:4px;">
+                      💰 المبلغ المبلّغ عنه: <strong style="color:#047857;font-size:0.96rem;">${fmtMoney(trf.amount || 0)}</strong> | 🏦 البنك: <strong>${trf.bankName || '—'}</strong>
+                    </div>
+                    <div style="font-size:0.8rem;color:var(--text-muted);font-weight:700;margin-top:3px;">
+                      📅 تاريخ التحويل: <strong>${trf.transferDate || '—'}</strong> | 🔢 مرجع: <strong dir="ltr">${trf.referenceNo || '—'}</strong> | 📱 <span dir="ltr">${trf.clientPhone || '—'}</span>
+                    </div>
+                    ${trf.notes ? `<div style="font-size:0.8rem;color:#92400e;font-weight:800;margin-top:4px;">📝 ملاحظة العميل: ${trf.notes}</div>` : ''}
+                    <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px;margin-top:10px;">
+                      <div>
+                        <label style="font-size:0.72rem;font-weight:900;margin:0;">المبلغ المعتمد (ج.م)</label>
+                        <input id="cpa-trf-amt-${trf.reqId}" type="number" step="0.01" min="1" class="form-control" style="font-weight:900;padding:4px 7px;" value="${Number(trf.amount || 0)}" />
+                      </div>
+                      <div>
+                        <label style="font-size:0.72rem;font-weight:900;margin:0;">تاريخ التحصيل</label>
+                        <input id="cpa-trf-date-${trf.reqId}" type="date" class="form-control" style="font-weight:800;padding:4px 7px;" value="${String(trf.transferDate || (typeof todayStr === 'function' ? todayStr() : '')).slice(0, 10)}" />
+                      </div>
+                      <div>
+                        <label style="font-size:0.72rem;font-weight:900;margin:0;">حساب البنك المستلم</label>
+                        <select id="cpa-trf-bank-${trf.reqId}" class="form-control" style="font-weight:800;padding:4px 7px;">
+                          <option value="">— اختر حساب البنك —</option>
+                          ${bankAccs.map(b => `<option value="${b.id}" ${b.id === matchedBankId ? 'selected' : ''}>${b.bankName} (${b.accountNumber || ''})</option>`).join('')}
+                        </select>
+                      </div>
+                      <div>
+                        <label style="font-size:0.72rem;font-weight:900;margin:0;">نوع الحساب</label>
+                        <select id="cpa-trf-acctype-${trf.reqId}" class="form-control" style="font-weight:800;padding:4px 7px;">
+                          <option value="veneer" ${(trf.accountType || 'veneer') === 'veneer' ? 'selected' : ''}>💵 سداد حساب قشرة</option>
+                          <option value="pallet_deposit" ${trf.accountType === 'pallet_deposit' ? 'selected' : ''}>🛡️ تأمين بالتات</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label style="font-size:0.72rem;font-weight:900;margin:0;">رقم مرجع / إيصال</label>
+                        <input id="cpa-trf-ref-${trf.reqId}" type="text" dir="ltr" class="form-control" style="font-weight:800;padding:4px 7px;" value="${String(trf.referenceNo || '').replace(/"/g, '&quot;')}" />
+                      </div>
+                    </div>
+                  </div>
+                  <div style="display:flex;flex-direction:column;align-items:center;gap:6px;min-width:170px;">
+                    ${trf.receiptImageDataUrl ? `
+                      <img src="${trf.receiptImageDataUrl}" alt="صورة الإيصال" onclick="portalAdminViewTransferReceipt('${trf.reqId}')" style="width:155px;height:115px;object-fit:cover;border-radius:10px;border:2px solid #7c3aed;cursor:pointer;" title="اضغط لتكبير صورة الإيصال" />
+                      <button type="button" class="btn btn-sm btn-outline" style="width:100%;font-weight:900;border-color:#7c3aed;color:#6d28d9;" onclick="portalAdminViewTransferReceipt('${trf.reqId}')">🔍 تكبير الإيصال</button>
+                    ` : `<div style="padding:14px;border:1.5px dashed #94a3b8;border-radius:10px;font-size:0.76rem;color:#64748b;font-weight:800;">بدون صورة إيصال</div>`}
+                    <button type="button" class="btn btn-success" style="width:100%;font-weight:900;" onclick="portalAdminApproveBankTransfer('${trf.reqId}')">✅ اعتماد وترحيل للبنك والعميل</button>
+                    <button type="button" class="btn btn-danger btn-sm" style="width:100%;font-weight:900;" onclick="portalAdminRejectBankTransfer('${trf.reqId}')">❌ رفض الإبلاغ</button>
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+  }
+
+  // TAB 6: PALLET RETURN NOTICES (PARTNERS + ACCOUNTS + WAREHOUSE + ADMIN MANAGER!)
+  else {
+    contentHtml = _portalPendingPalletReturns.length === 0
+      ? `<div style="text-align:center;padding:30px;background:var(--bg-elevated);border-radius:10px;font-weight:800;color:var(--text-muted);">✅ لا توجد إشعارات إرجاع بالتات خشبية من العملاء حالياً.</div>`
+      : `
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          ${_portalPendingPalletReturns.map(p => `
+            <div style="background:rgba(15,118,110,0.06);border:2px solid #0f766e;border-radius:12px;padding:12px 14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+              <div>
+                <div style="font-size:1rem;font-weight:900;color:#0f766e;">🪵 إشعار إرجاع بالتات من: [${p.clientCode || 'CL'}] ${p.clientName || '—'}</div>
+                <div style="font-size:0.84rem;font-weight:800;margin-top:4px;">
+                  العدد المبلّغ عنه: <strong style="color:#b45309;">${p.palletsCount || 0} طبلية</strong> | 📅 التاريخ المتوقع: <strong>${p.expectedDate || 'السيارة القادمة'}</strong>
+                </div>
+                <div style="font-size:0.8rem;color:var(--text-muted);font-weight:700;margin-top:2px;">
+                  🚚 السيارة: <strong>${p.carPlateNumber || 'غير محددة'}</strong> | 👤 السائق: <strong>${p.driverName || '—'}</strong> | 📱 <span dir="ltr">${p.clientPhone || '—'}</span>
+                </div>
+                ${p.notes ? `<div style="font-size:0.8rem;color:#92400e;font-weight:800;margin-top:3px;">📝 ملاحظة العميل: ${p.notes}</div>` : ''}
+              </div>
+              <div style="display:flex;flex-direction:column;gap:6px;min-width:210px;">
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <label style="font-size:0.74rem;font-weight:900;margin:0;white-space:nowrap;">العدد الفعلي:</label>
+                  <input id="cpa-pal-cnt-${p.reqId}" type="number" min="1" class="form-control" style="font-weight:900;text-align:center;padding:3px 6px;" value="${Number(p.palletsCount || 1)}" />
+                </div>
+                <button type="button" class="btn btn-success btn-sm" style="font-weight:900;" onclick="portalAdminHandlePalletReturn('${p.reqId}', true)">🪵✅ تم الاستلام الفعلي وخصم من العهدة</button>
+                <button type="button" class="btn btn-outline btn-sm" style="font-weight:900;border-color:#0284c7;color:#0369a1;" onclick="portalAdminHandlePalletReturn('${p.reqId}', false)">👍 تأكيد الإشعار (في انتظار السيارة)</button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+  }
+
   body.innerHTML = tabsHtml + contentHtml;
 }
 
-// Start background queue polling for Partners & Accountant when loaded in browser
+// Start background queue polling for all authorized roles when loaded in browser
 if (typeof window !== 'undefined') {
   window.addEventListener('load', () => {
     setTimeout(startClientPortalQueuePolling, 2500);
