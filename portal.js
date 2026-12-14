@@ -36,6 +36,64 @@
   let showPalletReturnForm = false;
   let editingPriceKey = '';
   let isPartnerPreviewMode = false;
+  let activityHeartbeatTimer = null;
+  let lastActivityPingMs = 0;
+
+  function getClientDeviceLabel() {
+    const ua = navigator.userAgent || '';
+    if (/iphone|ipad|ipod/i.test(ua)) return '📱 آيفون';
+    if (/android/i.test(ua)) return '📱 أندرويد';
+    if (/windows/i.test(ua)) return '💻 كمبيوتر';
+    if (/macintosh|mac os/i.test(ua)) return '💻 ماك';
+    return '📱 جهاز ذكي';
+  }
+
+  function getPortalTabLabelAr(t) {
+    if (t === 'prices') return 'جدول الأسعار';
+    if (t === 'offers') return 'العروض الخاصة';
+    if (t === 'orders') return 'طلباتي والتتبع';
+    if (t === 'statement') return 'كشف الحساب والبالتات';
+    if (t === 'transfer') return 'إبلاغ تحويل بنكي';
+    return 'الرئيسية';
+  }
+
+  async function pingClientActivity(isNewSession = false, force = false) {
+    if (isPartnerPreviewMode) return;
+    if (!clientSession?.token || !clientData) return;
+    const nowMs = Date.now();
+    if (!isNewSession && !force && (nowMs - lastActivityPingMs) < 12000) return;
+    lastActivityPingMs = nowMs;
+
+    const nowIso = new Date(nowMs).toISOString();
+    const prev = (clientData.activity && typeof clientData.activity === 'object') ? clientData.activity : {};
+    const nextActivity = {
+      firstSeenAt: prev.firstSeenAt || nowIso,
+      lastSeenAt: nowIso,
+      lastSeenMs: nowMs,
+      lastLoginAt: isNewSession ? nowIso : (prev.lastLoginAt || nowIso),
+      loginCount: isNewSession ? (Number(prev.loginCount || 0) + 1) : Math.max(1, Number(prev.loginCount || 1)),
+      lastTab: activeTab,
+      lastTabLabel: getPortalTabLabelAr(activeTab),
+      device: getClientDeviceLabel()
+    };
+    clientData.activity = nextActivity;
+    try {
+      await fetch(`${PORTAL_FB}/clients/${clientSession.token}/activity.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(nextActivity)
+      });
+    } catch (_) {}
+  }
+
+  function startClientActivityHeartbeat() {
+    if (isPartnerPreviewMode || activityHeartbeatTimer) return;
+    activityHeartbeatTimer = setInterval(() => {
+      if (!document.hidden && clientSession?.token && clientData && !isPartnerPreviewMode) {
+        pingClientActivity(false, true);
+      }
+    }, 60000);
+  }
 
   // Mandatory PWA Install + Notifications Gate State (v249)
   let deferredInstallPrompt = null;
@@ -398,6 +456,8 @@
       pendingReg = null;
       stopRegPolling();
       activeTab = 'prices';
+      pingClientActivity(true, true);
+      startClientActivityHeartbeat();
       showToast(`✅ مرحباً بك يا ${clientData.clientName}!`);
       render();
     } catch (err) {
@@ -477,6 +537,8 @@
       localStorage.removeItem(LS_PENDING_REG_KEY);
       pendingReg = null;
       activeTab = 'prices';
+      pingClientActivity(true, true);
+      startClientActivityHeartbeat();
       showToast(`🎉 مرحباً بك في حسابك المفعّل (${clientData.clientCode})!`);
       render();
     } catch (err) {
@@ -485,6 +547,7 @@
   }
 
   function logoutClient() {
+    if (activityHeartbeatTimer) { clearInterval(activityHeartbeatTimer); activityHeartbeatTimer = null; }
     localStorage.removeItem(LS_SESSION_KEY);
     clientSession = null;
     clientData = null;
@@ -2144,7 +2207,7 @@
     allowNotifications: triggerPortalNotificationAllow,
     recheckGate() { render(); showToast('🔄 تم تحديث حالة التثبيت والإشعارات'); },
     setAuthTab(t) { authScreenTab = t; render(); },
-    setTab(t) { activeTab = t; render(); },
+    setTab(t) { activeTab = t; render(); pingClientActivity(false, false); },
     setFilter(kind, val) {
       if (kind === 'thk') priceFilterThk = val;
       if (kind === 'grade') priceFilterGrade = val;
@@ -2221,6 +2284,8 @@
         clientSession = savedSess;
         try {
           await loadClientNodeByToken(savedSess.token);
+          pingClientActivity(true, true);
+          startClientActivityHeartbeat();
           render();
           return;
         } catch (_) {
@@ -2242,6 +2307,9 @@
     if (!document.hidden && pendingReg && pendingReg.status === 'pending') {
       checkPendingRegistrationStatus();
     }
+    if (!document.hidden && clientSession?.token && clientData && !isPartnerPreviewMode) {
+      pingClientActivity(false, true);
+    }
   });
 
   // PWA install prompt & installed events
@@ -2262,7 +2330,7 @@
   // (never conflicts with internal factory app's sw.js even when Partners test on their own devices!)
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./portal-sw.js?v=255', { scope: './portal.html' })
+      navigator.serviceWorker.register('./portal-sw.js?v=256', { scope: './portal.html' })
         .then((reg) => { portalSwReg = reg; })
         .catch(() => {});
     });

@@ -19,6 +19,8 @@ const CLIENT_PORTAL_FIREBASE_BASE = 'https://elite-grand-8a6c3-default-rtdb.fire
 
 let _portalAdminActiveTab = 'accounts'; // 'accounts' | 'registrations' | 'offers' | 'orders' | 'transfers' | 'pallet_returns'
 let _portalAdminClientSearch = '';
+let _portalAdminStatusFilter = 'all'; // 'all' | 'online' | 'today' | 'enabled' | 'never_logged'
+let _portalClientActivityMap = {};    // { [clientId]: { lastSeenAt, lastSeenMs, loginCount, lastTab, lastTabLabel, device } }
 let _portalPendingRegistrations = [];
 let _portalPendingOrders = [];
 let _portalPendingTransfers = [];
@@ -662,10 +664,11 @@ async function syncSingleClientToPortalCloud(clientId, oldHashKeysToDelete = [])
     return true;
   }
 
-  // Preserve client's own portal-submitted pending histories inside their isolated node
+  // Preserve client's own portal-submitted pending histories & live activity inside their isolated node
   let existingOrdersStatus = [];
   let existingBankTransferHistory = [];
   let existingPalletReturnNotices = [];
+  let existingActivity = null;
   try {
     const prevRes = await fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/clients/${acc.token}.json`);
     if (prevRes.ok) {
@@ -682,6 +685,10 @@ async function syncSingleClientToPortalCloud(clientId, oldHashKeysToDelete = [])
         const pr = prevNode.pallets?.returnNotices;
         if (Array.isArray(pr)) existingPalletReturnNotices = pr;
         else if (pr && typeof pr === 'object') existingPalletReturnNotices = Object.values(pr).filter(Boolean);
+
+        if (prevNode.activity && typeof prevNode.activity === 'object') {
+          existingActivity = prevNode.activity;
+        }
       }
     }
   } catch (_) {}
@@ -708,7 +715,8 @@ async function syncSingleClientToPortalCloud(clientId, oldHashKeysToDelete = [])
     ordersStatus: trackedOrders,
     accountStatement: buildClientPortalAccountStatement(pt),
     pallets: buildClientPortalPalletsSnapshot(pt, existingPalletReturnNotices),
-    bankTransferHistory: existingBankTransferHistory.slice(0, 25)
+    bankTransferHistory: existingBankTransferHistory.slice(0, 25),
+    ...(existingActivity ? { activity: existingActivity } : {})
   };
 
   const putClient = await fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/clients/${acc.token}.json`, {
@@ -1429,6 +1437,65 @@ async function portalAdminRejectIncomingOrder(reqId) {
   renderClientPortalAdminModalBody();
 }
 
+async function fetchEnabledClientsActivitySnapshot() {
+  if (!canManageClientPortalFull()) return _portalClientActivityMap;
+  const cp = ensureClientPortalConfig();
+  const enabledEntries = Object.entries(cp.accounts || {}).filter(([, a]) => a && a.enabled && a.token);
+  if (enabledEntries.length === 0) {
+    _portalClientActivityMap = {};
+    return _portalClientActivityMap;
+  }
+  const results = await Promise.all(enabledEntries.map(async ([cid, acc]) => {
+    try {
+      const r = await fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/clients/${acc.token}/activity.json`, { cache: 'no-store' });
+      if (r.ok) {
+        const d = await r.json();
+        return [cid, (d && typeof d === 'object') ? d : null];
+      }
+    } catch (_) {}
+    return [cid, _portalClientActivityMap[cid] || null];
+  }));
+  const nextMap = {};
+  for (const [cid, act] of results) {
+    if (act) nextMap[cid] = act;
+  }
+  _portalClientActivityMap = nextMap;
+  return _portalClientActivityMap;
+}
+
+function formatPortalRelativeLastSeen(act) {
+  if (!act || (!act.lastSeenMs && !act.lastSeenAt)) {
+    return { isOnline: false, isActiveToday: false, hasEverLogged: false, label: 'لم يدخل بعد' };
+  }
+  const ms = Number(act.lastSeenMs || 0) || new Date(act.lastSeenAt).getTime() || 0;
+  if (!ms) return { isOnline: false, isActiveToday: false, hasEverLogged: false, label: 'لم يدخل بعد' };
+  const diffMs = Math.max(0, Date.now() - ms);
+  const diffMin = Math.floor(diffMs / 60000);
+  const isOnline = diffMs <= 3 * 60 * 1000;
+  const seenDateObj = new Date(ms);
+  const nowObj = new Date();
+  const isActiveToday = seenDateObj.getFullYear() === nowObj.getFullYear() &&
+    seenDateObj.getMonth() === nowObj.getMonth() &&
+    seenDateObj.getDate() === nowObj.getDate();
+
+  let label = '';
+  if (isOnline) {
+    label = 'متصل الآن';
+  } else if (diffMin < 60) {
+    label = `منذ ${diffMin} دقيقة`;
+  } else if (isActiveToday) {
+    const hh = seenDateObj.getHours();
+    const mm = String(seenDateObj.getMinutes()).padStart(2, '0');
+    const ampm = hh >= 12 ? 'م' : 'ص';
+    const h12 = (hh % 12) || 12;
+    label = `اليوم ${h12}:${mm} ${ampm}`;
+  } else {
+    const diffDays = Math.floor(diffMs / 86400000);
+    label = diffDays === 1 ? 'أمس' : `${seenDateObj.toISOString().slice(0, 10)}`;
+  }
+  return { isOnline, isActiveToday, hasEverLogged: true, label };
+}
+
 function portalAdminNormalizeSearch(str) {
   return String(str || '')
     .replace(/[٠-٩]/g, ch => '0123456789'['٠١٢٣٤٥٦٧٨٩'.indexOf(ch)])
@@ -1439,25 +1506,43 @@ function portalAdminNormalizeSearch(str) {
     .trim();
 }
 
+function portalAdminSetAccountsStatusFilter(nextFilter) {
+  _portalAdminStatusFilter = nextFilter || 'all';
+  const chips = document.querySelectorAll('[data-cpa-status-chip]');
+  chips.forEach(btn => {
+    const active = btn.getAttribute('data-cpa-status-chip') === _portalAdminStatusFilter;
+    btn.classList.toggle('btn-primary', active);
+    btn.classList.toggle('btn-outline', !active);
+  });
+  portalAdminFilterAccountsTable(_portalAdminClientSearch);
+}
+
 function portalAdminFilterAccountsTable(rawVal) {
   _portalAdminClientSearch = String(rawVal ?? '');
   const tbody = document.getElementById('cpa-accounts-tbody');
   if (!tbody) return;
   const q = portalAdminNormalizeSearch(_portalAdminClientSearch);
   const qCompact = q.replace(/[\s\-_]/g, '');
+  const sf = _portalAdminStatusFilter || 'all';
   const rows = tbody.querySelectorAll('tr[data-cpa-search]');
   let visible = 0;
   rows.forEach(tr => {
     const hay = tr.getAttribute('data-cpa-search') || '';
     const hayCompact = hay.replace(/[\s\-_]/g, '');
-    const matched = !q || hay.includes(q) || (qCompact.length > 0 && hayCompact.includes(qCompact));
+    const textMatched = !q || hay.includes(q) || (qCompact.length > 0 && hayCompact.includes(qCompact));
+    let statusMatched = true;
+    if (sf === 'online') statusMatched = tr.getAttribute('data-cpa-online') === '1';
+    else if (sf === 'today') statusMatched = tr.getAttribute('data-cpa-today') === '1';
+    else if (sf === 'enabled') statusMatched = tr.getAttribute('data-cpa-enabled') === '1';
+    else if (sf === 'never_logged') statusMatched = tr.getAttribute('data-cpa-enabled') === '1' && tr.getAttribute('data-cpa-ever') !== '1';
+    const matched = textMatched && statusMatched;
     tr.style.display = matched ? '' : 'none';
     if (matched) visible++;
   });
   const emptyRow = document.getElementById('cpa-accounts-empty-row');
   if (emptyRow) emptyRow.style.display = visible === 0 ? '' : 'none';
   const cntEl = document.getElementById('cpa-accounts-match-cnt');
-  if (cntEl) cntEl.textContent = q ? `نتائج البحث: ${visible} من ${rows.length}` : `إجمالي العملاء: ${rows.length}`;
+  if (cntEl) cntEl.textContent = (q || sf !== 'all') ? `نتائج العرض: ${visible} من ${rows.length}` : `إجمالي العملاء: ${rows.length}`;
   const clrBtn = document.getElementById('cpa-accounts-search-clear');
   if (clrBtn) clrBtn.style.display = q ? 'inline-flex' : 'none';
 }
@@ -1926,7 +2011,10 @@ function openClientPortalAdminModal(initialTab = '') {
     </div>
   `;
 
-  fetchPortalPendingQueues(true).finally(() => {
+  Promise.all([
+    fetchPortalPendingQueues(true),
+    fetchEnabledClientsActivitySnapshot()
+  ]).finally(() => {
     renderClientPortalAdminModalBody();
   });
 }
@@ -1985,7 +2073,7 @@ function renderClientPortalAdminModalBody() {
         ` : ''}
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
-        <button type="button" class="btn btn-sm btn-outline" style="font-weight:800;" onclick="fetchPortalPendingQueues(true).then(renderClientPortalAdminModalBody)">🔄 تحديث</button>
+        <button type="button" class="btn btn-sm btn-outline" style="font-weight:800;" onclick="Promise.all([fetchPortalPendingQueues(true), fetchEnabledClientsActivitySnapshot()]).finally(renderClientPortalAdminModalBody)">🔄 تحديث</button>
         ${(isPartner || canTrfs) ? `
           <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#047857,#0f766e);color:#fff;font-weight:900;" onclick="syncAllEnabledClientsToPortalCloud(false)">
             ☁️ مزامنة الحسابات والأسعار الآن
@@ -1997,29 +2085,79 @@ function renderClientPortalAdminModalBody() {
 
   let contentHtml = '';
 
-  // TAB 1: CLIENT ACCOUNTS
+  // TAB 1: CLIENT ACCOUNTS + LIVE CLIENT ACTIVITY / ONLINE PRESENCE
   if (_portalAdminActiveTab === 'accounts' && isPartner) {
     const qNorm = portalAdminNormalizeSearch(_portalAdminClientSearch);
     const qCompact = qNorm.replace(/[\s\-_]/g, '');
+    const sf = _portalAdminStatusFilter || 'all';
     let initVisibleCount = 0;
 
-    const rowsHtml = clients.map(c => {
+    // Live presence stats across all enabled clients
+    const onlineClients = [];
+    let activeTodayCount = 0;
+    let everLoggedCount = 0;
+    let neverLoggedEnabledCount = 0;
+
+    const enrichedClients = clients.map(c => {
       const acc = cp.accounts[c.id] || {};
       const isEn = Boolean(acc.enabled);
+      const act = _portalClientActivityMap[c.id] || null;
+      const meta = formatPortalRelativeLastSeen(act);
+      if (isEn) {
+        if (meta.isOnline) onlineClients.push(c);
+        if (meta.isActiveToday) activeTodayCount++;
+        if (meta.hasEverLogged) everLoggedCount++;
+        else neverLoggedEnabledCount++;
+      }
+      return { c, acc, isEn, act, meta };
+    });
+
+    // Sort online & active clients first when viewing default list so Partners see active clients right at the top
+    enrichedClients.sort((a, b) => {
+      const rank = (x) => x.meta.isOnline ? 0 : x.meta.isActiveToday ? 1 : x.isEn ? 2 : 3;
+      const dr = rank(a) - rank(b);
+      if (dr !== 0) return dr;
+      return String(a.c.code || a.c.name || '').localeCompare(String(b.c.code || b.c.name || ''), 'ar');
+    });
+
+    const rowsHtml = enrichedClients.map(({ c, acc, isEn, act, meta }) => {
       const pinVal = acc.pin || '';
       const discVal = Number(acc.discountPct || 0);
       const hay = portalAdminNormalizeSearch(`${c.code || ''} ${c.name || ''} ${c.phone || ''} ${c.city || ''} ${c.taxCardNumber || ''}`);
       const hayCompact = hay.replace(/[\s\-_]/g, '');
-      const isMatched = !qNorm || hay.includes(qNorm) || (qCompact.length > 0 && hayCompact.includes(qCompact));
+      const textMatched = !qNorm || hay.includes(qNorm) || (qCompact.length > 0 && hayCompact.includes(qCompact));
+      let statusMatched = true;
+      if (sf === 'online') statusMatched = meta.isOnline;
+      else if (sf === 'today') statusMatched = meta.isActiveToday;
+      else if (sf === 'enabled') statusMatched = isEn;
+      else if (sf === 'never_logged') statusMatched = isEn && !meta.hasEverLogged;
+      const isMatched = textMatched && statusMatched;
       if (isMatched) initVisibleCount++;
+
+      const activityCellHtml = !isEn
+        ? `<span style="font-size:0.74rem;color:var(--text-muted);">—</span>`
+        : meta.isOnline
+          ? `
+            <div><span class="badge" style="background:#16a34a;color:#fff;font-weight:900;">🟢 متصل الآن</span></div>
+            <div style="font-size:0.71rem;color:#0f766e;font-weight:800;margin-top:2px;">${act?.lastTabLabel || 'البوابة'} | ${act?.device || '📱'}</div>
+            <div style="font-size:0.69rem;color:var(--text-muted);font-weight:700;">دخول: ${act?.loginCount || 1} مرة</div>
+          `
+          : meta.hasEverLogged
+            ? `
+              <div style="font-size:0.75rem;font-weight:900;color:${meta.isActiveToday ? '#0369a1' : '#475569'};">🕒 ${meta.label}</div>
+              <div style="font-size:0.7rem;color:var(--text-muted);font-weight:700;">${act?.lastTabLabel || '—'} | ${act?.device || ''}</div>
+              <div style="font-size:0.69rem;color:#0f766e;font-weight:800;">دخول: ${act?.loginCount || 1} مرة</div>
+            `
+            : `<span style="font-size:0.74rem;color:#b45309;font-weight:800;">😴 لم يدخل بعد</span>`;
+
       return `
-        <tr data-cpa-search="${hay.replace(/"/g, '&quot;')}" style="${isEn ? 'background:rgba(16,185,129,0.06);' : ''}${isMatched ? '' : 'display:none;'}">
+        <tr data-cpa-search="${hay.replace(/"/g, '&quot;')}" data-cpa-enabled="${isEn ? '1' : '0'}" data-cpa-online="${meta.isOnline ? '1' : '0'}" data-cpa-today="${meta.isActiveToday ? '1' : '0'}" data-cpa-ever="${meta.hasEverLogged ? '1' : '0'}" style="${meta.isOnline ? 'background:rgba(22,163,74,0.12);' : isEn ? 'background:rgba(16,185,129,0.05);' : ''}${isMatched ? '' : 'display:none;'}">
           <td><strong>${c.code || 'CL'}</strong></td>
           <td style="text-align:right;">
             <strong>${c.name}</strong>
             <div style="font-size:0.74rem;color:var(--text-muted);" dir="ltr">${c.phone || 'بدون رقم موبايل'}</div>
           </td>
-          <td dir="ltr" style="font-size:0.76rem;font-weight:800;">${c.taxCardNumber || '—'}</td>
+          <td>${activityCellHtml}</td>
           <td>${isEn ? '<span class="badge badge-success">مفعّل ✅</span>' : '<span class="badge badge-warning">غير مفعّل</span>'}</td>
           <td>
             <input id="cpa-pin-${c.id}" type="text" dir="ltr" maxlength="6" class="form-control" style="padding:3px 6px;text-align:center;font-weight:900;font-size:0.82rem;" placeholder="تلقائي 6 أرقام" value="${pinVal}" />
@@ -2050,29 +2188,66 @@ function renderClientPortalAdminModalBody() {
     }).join('');
 
     contentHtml = `
-      <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap;">
-        <input id="cpa-accounts-search-input" type="text" class="form-control" style="max-width:340px;font-weight:800;" placeholder="🔍 ابحث باسم العميل أو الكود أو الموبايل..." value="${String(_portalAdminClientSearch || '').replace(/"/g, '&quot;')}" oninput="portalAdminFilterAccountsTable(this.value)" />
-        <button id="cpa-accounts-search-clear" type="button" class="btn btn-sm btn-outline" style="display:${qNorm ? 'inline-flex' : 'none'};font-weight:900;" onclick="const i=document.getElementById('cpa-accounts-search-input');if(i){i.value='';i.focus();}portalAdminFilterAccountsTable('');">✕ إلغاء البحث</button>
-        <small id="cpa-accounts-match-cnt" style="color:#0f766e;font-weight:900;">${qNorm ? `نتائج البحث: ${initVisibleCount} من ${clients.length}` : `إجمالي العملاء: ${clients.length}`}</small>
-        <small style="color:var(--text-muted);font-weight:800;">💡 اضغط <strong>«👁️ معاينة»</strong> بجانب أي عميل مفعّل لرؤية شاشته وكشف حسابه كما يراها بالضبط.</small>
+      <!-- LIVE CLIENT ACTIVITY KPI STRIP -->
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin-bottom:10px;">
+        <div style="background:rgba(22,163,74,0.1);border:1.5px solid #16a34a;border-radius:10px;padding:8px 11px;">
+          <div style="font-size:0.74rem;font-weight:800;color:#166534;">🟢 متصلون الآن (أونلاين)</div>
+          <div style="font-size:1.25rem;font-weight:900;color:#15803d;">${onlineClients.length} عميل</div>
+        </div>
+        <div style="background:rgba(2,132,199,0.08);border:1.5px solid #0284c7;border-radius:10px;padding:8px 11px;">
+          <div style="font-size:0.74rem;font-weight:800;color:#0369a1;">📅 نشطون اليوم</div>
+          <div style="font-size:1.25rem;font-weight:900;color:#0284c7;">${activeTodayCount} عميل</div>
+        </div>
+        <div style="background:rgba(15,118,110,0.08);border:1.5px solid #0f766e;border-radius:10px;padding:8px 11px;">
+          <div style="font-size:0.74rem;font-weight:800;color:#0f766e;">✅ دخلوا البوابة فعلياً</div>
+          <div style="font-size:1.25rem;font-weight:900;color:#0f766e;">${everLoggedCount} / ${enabledCnt} مفعّل</div>
+        </div>
+        <div style="background:rgba(217,119,6,0.08);border:1.5px solid #d97706;border-radius:10px;padding:8px 11px;">
+          <div style="font-size:0.74rem;font-weight:800;color:#92400e;">😴 مفعّل ولم يدخل بعد</div>
+          <div style="font-size:1.25rem;font-weight:900;color:#b45309;">${neverLoggedEnabledCount} عميل</div>
+        </div>
       </div>
-      <div class="table-responsive" style="max-height:54vh;overflow-y:auto;border:1.5px solid var(--border-color);border-radius:10px;">
+
+      ${onlineClients.length > 0 ? `
+        <div style="background:#f0fdf4;border:1.5px solid #16a34a;border-radius:10px;padding:7px 11px;margin-bottom:10px;display:flex;align-items:center;flex-wrap:wrap;gap:6px;">
+          <strong style="font-size:0.8rem;color:#166534;">🟢 المتصلون حالياً على التطبيق:</strong>
+          ${onlineClients.map(oc => `
+            <button type="button" class="btn btn-sm" style="background:#16a34a;color:#fff;font-weight:900;padding:2px 9px;border-radius:999px;font-size:0.76rem;" onclick="portalAdminPreviewClientScreen('${oc.id}', 'statement')" title="اضغط لمعاينة شاشته">
+              ${oc.name} (${_portalClientActivityMap[oc.id]?.lastTabLabel || 'متصل'})
+            </button>
+          `).join('')}
+        </div>
+      ` : ''}
+
+      <div style="display:flex;gap:6px;align-items:center;margin-bottom:8px;flex-wrap:wrap;">
+        <input id="cpa-accounts-search-input" type="text" class="form-control" style="max-width:290px;font-weight:800;" placeholder="🔍 ابحث باسم العميل أو الكود أو الموبايل..." value="${String(_portalAdminClientSearch || '').replace(/"/g, '&quot;')}" oninput="portalAdminFilterAccountsTable(this.value)" />
+        <button id="cpa-accounts-search-clear" type="button" class="btn btn-sm btn-outline" style="display:${qNorm ? 'inline-flex' : 'none'};font-weight:900;" onclick="const i=document.getElementById('cpa-accounts-search-input');if(i){i.value='';i.focus();}portalAdminFilterAccountsTable('');">✕</button>
+        <div style="display:flex;gap:4px;flex-wrap:wrap;">
+          <button type="button" data-cpa-status-chip="all" class="btn btn-sm ${sf === 'all' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;font-size:0.74rem;" onclick="portalAdminSetAccountsStatusFilter('all')">الكل (${clients.length})</button>
+          <button type="button" data-cpa-status-chip="online" class="btn btn-sm ${sf === 'online' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;font-size:0.74rem;" onclick="portalAdminSetAccountsStatusFilter('online')">🟢 متصل الآن (${onlineClients.length})</button>
+          <button type="button" data-cpa-status-chip="today" class="btn btn-sm ${sf === 'today' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;font-size:0.74rem;" onclick="portalAdminSetAccountsStatusFilter('today')">📅 نشط اليوم (${activeTodayCount})</button>
+          <button type="button" data-cpa-status-chip="enabled" class="btn btn-sm ${sf === 'enabled' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;font-size:0.74rem;" onclick="portalAdminSetAccountsStatusFilter('enabled')">✅ مفعّل (${enabledCnt})</button>
+          <button type="button" data-cpa-status-chip="never_logged" class="btn btn-sm ${sf === 'never_logged' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;font-size:0.74rem;" onclick="portalAdminSetAccountsStatusFilter('never_logged')">😴 لم يدخل (${neverLoggedEnabledCount})</button>
+        </div>
+        <small id="cpa-accounts-match-cnt" style="color:#0f766e;font-weight:900;margin-right:auto;">${(qNorm || sf !== 'all') ? `نتائج العرض: ${initVisibleCount} من ${clients.length}` : `إجمالي العملاء: ${clients.length}`}</small>
+      </div>
+      <div class="table-responsive" style="max-height:50vh;overflow-y:auto;border:1.5px solid var(--border-color);border-radius:10px;">
         <table style="font-size:0.82rem;margin:0;" data-no-auto-total="1">
           <thead>
             <tr>
               <th>الكود</th>
               <th>العميل / الموبايل</th>
-              <th>البطاقة الضريبية</th>
+              <th style="min-width:140px;">النشاط وآخر ظهور</th>
               <th>الحالة</th>
-              <th style="width:105px;">الرقم السري (PIN)</th>
-              <th style="width:82px;">خصم %</th>
-              <th style="width:295px;">إجراءات</th>
+              <th style="width:100px;">الرقم السري (PIN)</th>
+              <th style="width:78px;">خصم %</th>
+              <th style="width:285px;">إجراءات</th>
             </tr>
           </thead>
           <tbody id="cpa-accounts-tbody">
             ${rowsHtml}
             <tr id="cpa-accounts-empty-row" style="display:${initVisibleCount === 0 ? '' : 'none'};">
-              <td colspan="7" style="padding:18px;font-weight:800;color:var(--text-muted);">لا يوجد عميل مطابق لبحثك</td>
+              <td colspan="7" style="padding:18px;font-weight:800;color:var(--text-muted);">لا يوجد عميل مطابق لبحثك أو الفلتر المختار</td>
             </tr>
           </tbody>
         </table>
