@@ -680,12 +680,29 @@ function queryUnsoldFinishedVeneerStock(rawQuery = '', includeZero = false) {
 
       const gCode = String(g.code || g.name || '');
       const gName = String(g.name || g.code || '');
+      const gCodeNorm = _normalizeSearchText(gCode);
+      const gCodeCompact = gCodeNorm.replace(/[\s\-_]/g, '');
       const haystack = _normalizeSearchText(`${t.mm} ${t.mm}مم ${dirAr} ${t.direction || ''} ${gCode} ${gName} قشره تام مخزن`);
 
       const matched = tokens.length === 0 || tokens.every(tok => {
         // Exact numeric thickness check if token is pure number like "1" or "1.5" so "1" matches 1mm without false-matching 2.1
         if (/^\d+(\.\d+)?$/.test(tok)) {
           return String(t.mm) === tok || String(t.mm).startsWith(tok + '.');
+        }
+        // Smart exact grade-code matching so searching "C" or "B" or "R" doesn't false-match "ABC+" or "C+/PS/K-B"
+        const tokCompact = tok.replace(/[\s\-_]/g, '');
+        if (tok === 'c' || tok === 'b' || tok === 'r') {
+          const wordRe = new RegExp(`(^|\\s)${tok}($|\\s)`);
+          return gCodeNorm === tok || gCodeCompact === tok || wordRe.test(gCodeNorm);
+        }
+        if (tok === 'c+' || tok === 'c+/ps/k-b') {
+          return gCodeNorm.startsWith('c+') || gCodeCompact.includes('c+');
+        }
+        if (tokCompact === 'pc') {
+          return gCodeCompact === 'pc' || gCodeCompact.includes('pc');
+        }
+        if (tok === 'abc+' || tok === 'abc') {
+          return gCodeNorm.includes('abc');
         }
         return haystack.includes(tok);
       });
@@ -811,6 +828,11 @@ function renderGlobalSmartSearchResultsHtml(q) {
           🪵 رصيد المنتج التام غير المباع (مخزن القشرة التامة) + سعر القطعة ${res.q ? `— نتائج «${res.q}»` : '(كل الأرصدة المتاحة حالياً)'}
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          ${showVeneerPrices ? `
+            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#16a34a,#15803d);color:#fff;font-weight:900;padding:5px 12px;border:none;box-shadow:0 2px 6px rgba(21,128,61,0.28);" onclick="openQuickClientPriceShareModal(_globalSearchQuery)" title="تجهيز وإرسال جدول الأسعار فقط (بدون كميات المخزن) للعميل عبر واتساب أو PDF مع إمكانية الخصم">
+              📤 إرسال أسعار للعميل
+            </button>
+          ` : ''}
           <label style="font-size:0.76rem;font-weight:800;display:flex;align-items:center;gap:4px;cursor:pointer;margin:0;">
             <input type="checkbox" ${_globalSearchIncludeZeroStock ? 'checked' : ''} onchange="_globalSearchIncludeZeroStock=this.checked;updateGlobalSmartSearchLive();" />
             <span>إظهار الخلايا الصفرية</span>
@@ -1029,6 +1051,500 @@ function openGlobalSmartSearchModal(initialQuery = '') {
     const inp = document.getElementById('global-smart-search-input');
     if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
   }, 40);
+}
+
+// ============================================================================
+// 2B) QUICK CLIENT PRICE LIST SHARE FROM GLOBAL SMART SEARCH (v242)
+// - Sends ONLY Thickness / Direction / Quality / Unit Price (NEVER stock qty, m³, pallets, or total stock value!)
+// - Default includes ALL priced items matching the query (even 0 stock), with optional "in-stock only" filter
+// - Supports optional % Discount + Freedom of Choice (Net Price Only vs Base Price + Discount % + Net Price)
+// - One-click delivery: Formatted WhatsApp Text, Copy Text, Official Branded Image Card, or Official PDF
+// ============================================================================
+let _qcpsState = {
+  query: '',
+  inStockOnly: false,
+  discountPct: 0,
+  discountDisplayMode: 'net_only', // 'net_only' | 'show_breakdown'
+  selectedKeys: new Set(),
+  initializedKeysForQuery: '',
+  clientId: '',
+  clientName: '',
+  clientPhone: '',
+  noteText: 'المقاس القياسي: 250×125 سم — الأسعار تسليم أرض المصنع (بالجنيه المصري للقطعة)'
+};
+
+function _qcpsRowKey(r) {
+  return `${r.thkId || r.mm}__${r.direction || 'qas'}__${r.gradeId || r.gradeCode}`;
+}
+
+function _qcpsFormatPriceClean(val) {
+  const n = +Number(val || 0).toFixed(2);
+  if (!Number.isFinite(n)) return '0';
+  return n % 1 === 0 ? n.toLocaleString('en-US') : n.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+}
+
+function _qcpsComputeFinalPrice(basePrice, discountPct) {
+  const base = Math.max(0, Number(basePrice || 0));
+  const disc = Math.min(100, Math.max(0, Number(discountPct || 0)));
+  return +(base * (1 - disc / 100)).toFixed(2);
+}
+
+function _qcpsGetMatchingPricedRows() {
+  const allMatched = queryUnsoldFinishedVeneerStock(_qcpsState.query, true)
+    .filter(r => Number(r.unitSheetPrice || 0) > 0);
+  return _qcpsState.inStockOnly
+    ? allMatched.filter(r => Number(r.sheets || 0) > 0)
+    : allMatched;
+}
+
+function _qcpsGetSelectedRows(rows) {
+  return rows.filter(r => _qcpsState.selectedKeys.has(_qcpsRowKey(r)));
+}
+
+function _qcpsDetermineSmartTitleAndLayout(selectedRows) {
+  const uniqThks = Array.from(new Set(selectedRows.map(r => `${r.mm} مم`)));
+  const uniqDirs = Array.from(new Set(selectedRows.map(r => r.dirAr)));
+  const uniqGrades = Array.from(new Set(selectedRows.map(r => r.gradeCode)));
+
+  if (selectedRows.length > 0 && uniqThks.length === 1 && uniqGrades.length > 1) {
+    const dirSuffix = uniqDirs.length === 1 ? ` (${uniqDirs[0]})` : '';
+    return {
+      mode: 'by_thickness',
+      title: `قائمة أسعار قشرة تخانة ${uniqThks[0]}${dirSuffix}`,
+      showDirCol: uniqDirs.length > 1
+    };
+  }
+  if (selectedRows.length > 0 && uniqGrades.length === 1 && uniqThks.length > 1) {
+    return {
+      mode: 'by_grade',
+      title: `قائمة أسعار قشرة جودة (${uniqGrades[0]})`,
+      showDirCol: true
+    };
+  }
+  const qClean = String(_qcpsState.query || '').trim();
+  return {
+    mode: 'mixed',
+    title: qClean ? `قائمة أسعار القشرة الخشبية — ${qClean}` : 'قائمة أسعار القشرة الخشبية المعتمدة',
+    showDirCol: true
+  };
+}
+
+function _qcpsBuildWhatsAppPlainText() {
+  const rows = _qcpsGetMatchingPricedRows();
+  const selRows = _qcpsGetSelectedRows(rows);
+  if (selRows.length === 0) return '';
+
+  const factoryName = state?.factoryInfo?.name || 'مصنع العاصمة للصناعات المتخصصة';
+  const layout = _qcpsDetermineSmartTitleAndLayout(selRows);
+  const disc = Math.min(100, Math.max(0, Number(_qcpsState.discountPct || 0)));
+  const showBreakdown = disc > 0 && _qcpsState.discountDisplayMode === 'show_breakdown';
+
+  const lines = [];
+  lines.push(`🏭 *${factoryName}*`);
+  if (_qcpsState.clientName.trim()) {
+    lines.push(`👤 السادة / *${_qcpsState.clientName.trim()}*`);
+  }
+  lines.push(`📋 *${layout.title}*`);
+  lines.push(`📅 التاريخ: ${todayStr()}`);
+  if (showBreakdown) {
+    lines.push(`🎁 *خصم خاص: ${disc}%*`);
+  }
+  lines.push(`━━━━━━━━━━━━━━`);
+
+  selRows.forEach((r, idx) => {
+    const baseP = Number(r.unitSheetPrice || 0);
+    const finalP = _qcpsComputeFinalPrice(baseP, disc);
+    let label = '';
+    if (layout.mode === 'by_thickness') {
+      label = layout.showDirCol ? `جودة *${r.gradeCode}* (${r.dirAr})` : `جودة *${r.gradeCode}*`;
+    } else if (layout.mode === 'by_grade') {
+      label = `تخانة *${r.mm} مم (${r.dirAr})*`;
+    } else {
+      label = `تخانة *${r.mm} مم (${r.dirAr})* — جودة *${r.gradeCode}*`;
+    }
+
+    if (showBreakdown) {
+      lines.push(`${idx + 1}- ${label}: ~${_qcpsFormatPriceClean(baseP)}~ ⬅ *${_qcpsFormatPriceClean(finalP)} ج.م*`);
+    } else {
+      lines.push(`${idx + 1}- ${label}: *${_qcpsFormatPriceClean(finalP)} ج.م*`);
+    }
+  });
+
+  lines.push(`━━━━━━━━━━━━━━`);
+  if (_qcpsState.noteText.trim()) {
+    lines.push(`📌 ${_qcpsState.noteText.trim()}`);
+  }
+  lines.push(`مع خالص التحية — إدارة المبيعات`);
+  return lines.join('\n');
+}
+
+function _qcpsBuildOfficialCustomerPricesHtml() {
+  const rows = _qcpsGetMatchingPricedRows();
+  const selRows = _qcpsGetSelectedRows(rows);
+  const layout = _qcpsDetermineSmartTitleAndLayout(selRows);
+  const disc = Math.min(100, Math.max(0, Number(_qcpsState.discountPct || 0)));
+  const showBreakdown = disc > 0 && _qcpsState.discountDisplayMode === 'show_breakdown';
+  const factoryName = state?.factoryInfo?.name || 'مصنع العاصمة للصناعات المتخصصة';
+  const stampSrc = typeof getFactoryStampSrc === 'function' ? getFactoryStampSrc() : '';
+
+  const theadCols = [];
+  theadCols.push('<th style="width:42px;">#</th>');
+  if (layout.mode === 'by_thickness') {
+    theadCols.push('<th>الجودة</th>');
+    if (layout.showDirCol) theadCols.push('<th>الاتجاه</th>');
+  } else if (layout.mode === 'by_grade') {
+    theadCols.push('<th>التخانة والاتجاه</th>');
+  } else {
+    theadCols.push('<th>التخانة والاتجاه</th>');
+    theadCols.push('<th>الجودة</th>');
+  }
+  if (showBreakdown) {
+    theadCols.push('<th>السعر الأساسي (ج.م)</th>');
+    theadCols.push(`<th>الخصم (${disc}%)</th>`);
+    theadCols.push('<th style="background:#047857;color:#fff;">السعر الصافي للقطعة (ج.م)</th>');
+  } else {
+    theadCols.push('<th style="background:#0369a1;color:#fff;">سعر القطعة (ج.م)</th>');
+  }
+
+  const tbodyRows = selRows.map((r, idx) => {
+    const baseP = Number(r.unitSheetPrice || 0);
+    const finalP = _qcpsComputeFinalPrice(baseP, disc);
+    const discVal = +(baseP - finalP).toFixed(2);
+    const cells = [`<td style="font-weight:900;">${idx + 1}</td>`];
+    if (layout.mode === 'by_thickness') {
+      cells.push(`<td style="font-weight:900;font-size:13px;color:#0f172a;">${r.gradeCode}</td>`);
+      if (layout.showDirCol) cells.push(`<td style="font-weight:800;">${r.dirAr}</td>`);
+    } else if (layout.mode === 'by_grade') {
+      cells.push(`<td style="font-weight:900;font-size:13px;color:#0f172a;">${r.mm} مم (${r.dirAr})</td>`);
+    } else {
+      cells.push(`<td style="font-weight:900;color:#0f172a;">${r.mm} مم (${r.dirAr})</td>`);
+      cells.push(`<td style="font-weight:900;color:#0369a1;">${r.gradeCode}</td>`);
+    }
+    if (showBreakdown) {
+      cells.push(`<td style="color:#64748b;text-decoration:line-through;font-weight:800;">${_qcpsFormatPriceClean(baseP)} ج.م</td>`);
+      cells.push(`<td style="color:#b45309;font-weight:800;">− ${_qcpsFormatPriceClean(discVal)} ج.م</td>`);
+      cells.push(`<td style="font-weight:900;font-size:14px;color:#047857;background:#ecfdf5;">${_qcpsFormatPriceClean(finalP)} ج.م</td>`);
+    } else {
+      cells.push(`<td style="font-weight:900;font-size:14px;color:#0369a1;background:#f0f9ff;">${_qcpsFormatPriceClean(finalP)} ج.م</td>`);
+    }
+    return `<tr style="${idx % 2 === 1 ? 'background:#f8fafc;' : ''}">${cells.join('')}</tr>`;
+  }).join('');
+
+  return {
+    title: layout.title,
+    subtitle: `${_qcpsState.clientName.trim() ? `السادة / ${_qcpsState.clientName.trim()} | ` : ''}تاريخ الإصدار: ${todayStr()}${showBreakdown ? ` | يشمل خصم خاص ${disc}%` : ''}`,
+    bodyHtml: `
+      ${_qcpsState.clientName.trim() ? `
+        <div style="background:#f0f9ff;border:1.5px solid #0284c7;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-weight:900;color:#0c4a6e;font-size:13px;text-align:right;">
+          👤 السادة / ${_qcpsState.clientName.trim()} المحترمين
+        </div>
+      ` : ''}
+      <table class="pdf-report-table" style="width:100%;border-collapse:collapse;font-size:12.5px;">
+        <thead>
+          <tr>${theadCols.join('')}</tr>
+        </thead>
+        <tbody>${tbodyRows}</tbody>
+      </table>
+      ${_qcpsState.noteText.trim() ? `
+        <div style="margin-top:10px;padding:8px 12px;background:#fffbeb;border:1.5px solid #d97706;border-radius:8px;font-size:12px;font-weight:800;color:#92400e;text-align:right;">
+          📌 ملاحظات: ${_qcpsState.noteText.trim()}
+        </div>
+      ` : ''}
+      <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:14px;padding-top:8px;border-top:1px dashed #cbd5e1;">
+        <div style="font-size:11.5px;font-weight:800;color:#334155;text-align:right;">
+          <div>🏭 ${factoryName}</div>
+          <div>📅 تاريخ التسعير: ${todayStr()}</div>
+        </div>
+        <div style="text-align:center;min-width:150px;">
+          ${stampSrc ? `<img src="${stampSrc}" alt="ختم المصنع" style="max-height:68px;max-width:130px;object-fit:contain;margin-bottom:3px;" />` : ''}
+          <div style="font-weight:900;font-size:11.5px;color:#0f172a;">إدارة المبيعات</div>
+        </div>
+      </div>
+    `
+  };
+}
+
+function qcpsSendWhatsAppText() {
+  const txt = _qcpsBuildWhatsAppPlainText();
+  if (!txt) {
+    alert('⚠️ يرجى تحديد صنف واحد مسعّر على الأقل قبل الإرسال.');
+    return;
+  }
+  const cleanPhone = typeof formatEgyptianWhatsAppPhone === 'function'
+    ? formatEgyptianWhatsAppPhone(_qcpsState.clientPhone)
+    : String(_qcpsState.clientPhone || '').replace(/\D/g, '');
+  const url = cleanPhone
+    ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(txt)}`
+    : `https://wa.me/?text=${encodeURIComponent(txt)}`;
+  window.open(url, '_blank');
+  if (typeof showToast === 'function') showToast('✅ تم فتح واتساب برسالة الأسعار الجاهزة', 'success');
+}
+
+function qcpsCopyPlainText() {
+  const txt = _qcpsBuildWhatsAppPlainText();
+  if (!txt) {
+    alert('⚠️ يرجى تحديد صنف واحد مسعّر على الأقل للنسخ.');
+    return;
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(() => {
+      if (typeof showToast === 'function') showToast('✅ تم نسخ قائمة الأسعار بنجاح — جاهزة للصق في أي محادثة', 'success');
+    }).catch(() => {
+      window.prompt('انسخ النص التالي:', txt);
+    });
+  } else {
+    window.prompt('انسخ النص التالي:', txt);
+  }
+}
+
+function qcpsPrintOrPdf(mode = 'print') {
+  const rows = _qcpsGetMatchingPricedRows();
+  const selRows = _qcpsGetSelectedRows(rows);
+  if (selRows.length === 0) {
+    alert('⚠️ يرجى تحديد صنف واحد مسعّر على الأقل قبل الطباعة أو الإرسال.');
+    return;
+  }
+  const doc = _qcpsBuildOfficialCustomerPricesHtml();
+  const triggerFn = () => {
+    if (typeof triggerOfficialReportPdf === 'function') {
+      triggerOfficialReportPdf(`💲 ${doc.title}`, doc.subtitle, doc.bodyHtml, false);
+    } else if (typeof openUniversalPrintDocument === 'function') {
+      openUniversalPrintDocument(doc.bodyHtml, doc.title, false);
+    }
+  };
+  if (mode === 'wa_image' && typeof sendReportViaWhatsAppImage === 'function') {
+    sendReportViaWhatsAppImage(triggerFn, _qcpsState.clientPhone || '', _qcpsState.clientName || '');
+  } else if (mode === 'wa_pdf' && typeof sendReportViaWhatsApp === 'function') {
+    sendReportViaWhatsApp(triggerFn, _qcpsState.clientPhone || '', _qcpsState.clientName || '', 'pdf');
+  } else {
+    triggerFn();
+  }
+}
+
+function qcpsOnClientDropdownChange(clientId) {
+  _qcpsState.clientId = clientId || '';
+  const pt = (state?.partners || []).find(p => p && p.id === clientId);
+  if (pt) {
+    _qcpsState.clientName = pt.name || '';
+    _qcpsState.clientPhone = pt.phone || '';
+    const nEl = document.getElementById('qcps-client-name');
+    const pEl = document.getElementById('qcps-client-phone');
+    if (nEl) nEl.value = _qcpsState.clientName;
+    if (pEl) pEl.value = _qcpsState.clientPhone;
+  }
+  renderQuickClientPriceShareBody();
+}
+
+function qcpsToggleAll(selectAll) {
+  const rows = _qcpsGetMatchingPricedRows();
+  if (selectAll) {
+    rows.forEach(r => _qcpsState.selectedKeys.add(_qcpsRowKey(r)));
+  } else {
+    rows.forEach(r => _qcpsState.selectedKeys.delete(_qcpsRowKey(r)));
+  }
+  renderQuickClientPriceShareBody();
+}
+
+function qcpsToggleRow(rowKey, checked) {
+  if (checked) _qcpsState.selectedKeys.add(rowKey);
+  else _qcpsState.selectedKeys.delete(rowKey);
+  renderQuickClientPriceShareBody();
+}
+
+function qcpsSyncSelectionForCurrentQuery(forceSelectAll = false) {
+  const rows = _qcpsGetMatchingPricedRows();
+  const sig = `${_qcpsState.query}__${_qcpsState.inStockOnly}`;
+  if (forceSelectAll || _qcpsState.initializedKeysForQuery !== sig) {
+    _qcpsState.selectedKeys = new Set(rows.map(_qcpsRowKey));
+    _qcpsState.initializedKeysForQuery = sig;
+  }
+}
+
+function renderQuickClientPriceShareBody() {
+  const container = document.getElementById('qcps-live-body');
+  if (!container) return;
+
+  const rows = _qcpsGetMatchingPricedRows();
+  const selRows = _qcpsGetSelectedRows(rows);
+  const layout = _qcpsDetermineSmartTitleAndLayout(selRows.length > 0 ? selRows : rows);
+  const disc = Math.min(100, Math.max(0, Number(_qcpsState.discountPct || 0)));
+  const showBreakdown = disc > 0 && _qcpsState.discountDisplayMode === 'show_breakdown';
+
+  container.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+      <div style="font-weight:900;color:#0f766e;font-size:0.95rem;">
+        📋 ${layout.title} — <span style="color:#0369a1;">(${selRows.length} من ${rows.length} صنف محدد للإرسال)</span>
+      </div>
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+        <label style="display:flex;align-items:center;gap:4px;font-size:0.78rem;font-weight:800;cursor:pointer;margin:0;padding:3px 8px;background:var(--bg-elevated);border:1px solid var(--border-color);border-radius:6px;">
+          <input type="checkbox" ${_qcpsState.inStockOnly ? 'checked' : ''} onchange="_qcpsState.inStockOnly=this.checked;qcpsSyncSelectionForCurrentQuery(true);renderQuickClientPriceShareBody();" />
+          <span>المتاح بالمخزن فقط</span>
+        </label>
+        <button type="button" class="btn btn-sm btn-outline" style="font-weight:800;padding:3px 8px;" onclick="qcpsToggleAll(true)">☑️ الكل</button>
+        <button type="button" class="btn btn-sm btn-outline" style="font-weight:800;padding:3px 8px;" onclick="qcpsToggleAll(false)">⬜ إلغاء</button>
+      </div>
+    </div>
+
+    ${rows.length > 0 ? `
+      <div class="table-responsive" style="max-height:310px;overflow-y:auto;border:1.5px solid #cbd5e1;border-radius:10px;margin-bottom:10px;">
+        <table style="font-size:0.86rem;margin:0;" data-no-auto-total="1">
+          <thead>
+            <tr>
+              <th style="width:42px;">اختيار</th>
+              <th>التخانة والاتجاه</th>
+              <th>الجودة</th>
+              <th>السعر الأساسي (ج.م)</th>
+              ${disc > 0 ? `<th style="background:#047857;color:#fff;">السعر بعد خصم ${disc}% (ج.م)</th>` : ''}
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.map(r => {
+              const key = _qcpsRowKey(r);
+              const isChecked = _qcpsState.selectedKeys.has(key);
+              const baseP = Number(r.unitSheetPrice || 0);
+              const finalP = _qcpsComputeFinalPrice(baseP, disc);
+              return `
+                <tr style="${!isChecked ? 'opacity:0.45;' : ''}">
+                  <td style="text-align:center;">
+                    <input type="checkbox" ${isChecked ? 'checked' : ''} onchange="qcpsToggleRow('${key.replace(/'/g, "\\'")}', this.checked)" style="transform:scale(1.2);cursor:pointer;" />
+                  </td>
+                  <td><strong>${r.mm} مم (${r.dirAr})</strong></td>
+                  <td><span class="badge badge-info" style="font-weight:900;">${r.gradeCode}</span></td>
+                  <td style="font-weight:800;color:${disc > 0 ? '#64748b' : '#0369a1'};${disc > 0 ? 'text-decoration:line-through;' : 'font-size:0.95rem;'}">${_qcpsFormatPriceClean(baseP)} ج.م</td>
+                  ${disc > 0 ? `<td style="font-weight:900;font-size:0.98rem;color:#047857;background:rgba(16,185,129,0.08);">${_qcpsFormatPriceClean(finalP)} ج.م</td>` : ''}
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+
+      <div style="background:rgba(15,118,110,0.06);border:1.5px dashed #0f766e;border-radius:10px;padding:9px 12px;margin-bottom:10px;">
+        <div style="font-size:0.78rem;font-weight:900;color:#0f766e;margin-bottom:4px;">
+          👁️ معاينة نص رسالة الواتساب التي ستصل للعميل (${showBreakdown ? 'يعرض السعر قبل وبعد الخصم' : (disc > 0 ? 'يعرض السعر النهائي الصافي فقط بدون ذكر الخصم' : 'أسعار الجدول المعتمدة — بدون أي كميات مخزن')}):
+        </div>
+        <pre style="margin:0;white-space:pre-wrap;font-family:Tahoma,Arial,sans-serif;font-size:0.8rem;font-weight:700;color:var(--text-main);background:var(--bg-surface);padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);max-height:155px;overflow-y:auto;">${_qcpsBuildWhatsAppPlainText() || 'اختر صنفاً واحداً على الأقل...'}</pre>
+      </div>
+    ` : `
+      <div style="text-align:center;padding:18px;background:rgba(245,158,11,0.08);border:1.5px solid #f59e0b;border-radius:10px;font-weight:800;color:#92400e;margin-bottom:10px;">
+        ⚠️ لا توجد أصناف مسعّرة مطابقة للبحث «${_qcpsState.query}»${_qcpsState.inStockOnly ? ' (جرّب إلغاء علامة "المتاح بالمخزن فقط")' : ''}.
+      </div>
+    `}
+
+    <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between;align-items:center;border-top:1.5px solid var(--border-color);padding-top:10px;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="btn" style="background:linear-gradient(135deg,#25D366,#128C7E);color:#fff;font-weight:900;padding:9px 16px;" onclick="qcpsSendWhatsAppText()">
+          💬 إرسال واتساب نصي مباشر
+        </button>
+        <button type="button" class="btn btn-outline" style="border-color:#0f766e;color:#0f766e;font-weight:900;" onclick="qcpsCopyPlainText()">
+          📋 نسخ النص
+        </button>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="btn" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:900;" onclick="qcpsPrintOrPdf('wa_image')">
+          🖼️ إرسال كارت أسعار (صورة)
+        </button>
+        <button type="button" class="btn btn-primary" style="font-weight:900;" onclick="qcpsPrintOrPdf('print')">
+          📄 طباعة / PDF رسمي
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+function openQuickClientPriceShareModal(initialQuery = '') {
+  const showVeneerPrices = typeof canSeeVeneerSalePrices === 'function' ? canSeeVeneerSalePrices(currentUser) : (typeof canSeeFinancialPrices === 'function' && canSeeFinancialPrices());
+  if (!showVeneerPrices) {
+    alert('⛔ إرسال أسعار البيع للعملاء متاح للشركاء ومدير الحسابات والمحاسب فقط.');
+    return;
+  }
+
+  _qcpsState.query = String(initialQuery ?? _globalSearchQuery ?? '').trim();
+  _qcpsState.inStockOnly = false; // Default: ALL priced items matching the search query!
+  _qcpsState.discountPct = 0;
+  qcpsSyncSelectionForCurrentQuery(true);
+
+  const clients = (Array.isArray(state?.partners) ? state.partners : [])
+    .filter(p => p && p.type !== 'supplier')
+    .slice()
+    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'));
+
+  const modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) return;
+
+  modalRoot.innerHTML = `
+    <div id="qcps-modal" class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+      <div class="modal-box" style="max-width:920px;max-height:92vh;overflow-y:auto;">
+        <div class="card-header" style="border-bottom:2.5px solid #15803d;padding-bottom:10px;margin-bottom:12px;">
+          <div>
+            <div class="card-title" style="color:#166534;font-size:1.12rem;">
+              📤 إرسال قائمة أسعار سريعة للعميل (الأسعار فقط — بدون كميات المخزن)
+            </div>
+            <small style="color:var(--text-muted);font-weight:700;">
+              يُرسل للعميل التخانة والجودة والسعر فقط مع حرية إضافة خصم نسبة مئوية واختيار طريقة عرض الخصم
+            </small>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <button type="button" class="btn btn-sm btn-outline" style="font-weight:800;border-color:#0284c7;color:#0369a1;" onclick="openGlobalSmartSearchModal(_qcpsState.query)">↩️ رجوع للبحث الشامل</button>
+            <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕ إغلاق</button>
+          </div>
+        </div>
+
+        <!-- Row 1: Search Filter + Discount % + Discount Display Mode -->
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;background:rgba(21,128,61,0.06);border:1.5px solid #16a34a;border-radius:10px;padding:10px 12px;margin-bottom:10px;">
+          <div class="form-group" style="margin:0;">
+            <label style="font-weight:900;font-size:0.8rem;color:#166534;">🔍 التخانة أو الجودة المطلوب تسعيرها</label>
+            <input id="qcps-query-input" type="text" class="form-control" style="font-weight:900;border-color:#16a34a;" placeholder="مثال: 1.3  أو  ABC+  أو  C  (فارغ = كل المسعّر)" value="${String(_qcpsState.query || '').replace(/"/g, '&quot;')}" oninput="_qcpsState.query=this.value;qcpsSyncSelectionForCurrentQuery(true);renderQuickClientPriceShareBody();" />
+          </div>
+
+          <div class="form-group" style="margin:0;">
+            <label style="font-weight:900;font-size:0.8rem;color:#b45309;">📉 خصم نسبة مئوية (%) — اختياري</label>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <input id="qcps-discount-input" type="number" step="0.5" min="0" max="100" class="form-control" style="font-weight:900;border-color:#d97706;text-align:center;max-width:110px;" value="${_qcpsState.discountPct}" oninput="_qcpsState.discountPct=Math.min(100,Math.max(0,Number(this.value||0)));renderQuickClientPriceShareBody();" />
+              <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                ${[0, 2, 3, 5, 10].map(pct => `<button type="button" class="btn btn-sm btn-outline" style="padding:2px 7px;font-size:0.73rem;font-weight:900;" onclick="_qcpsState.discountPct=${pct};const el=document.getElementById('qcps-discount-input');if(el)el.value=${pct};renderQuickClientPriceShareBody();">${pct}%</button>`).join('')}
+              </div>
+            </div>
+          </div>
+
+          <div class="form-group" style="margin:0;">
+            <label style="font-weight:900;font-size:0.8rem;color:#0369a1;">🎛️ طريقة إظهار الخصم للعميل</label>
+            <select id="qcps-discount-mode" class="form-control" style="font-weight:800;border-color:#0284c7;" onchange="_qcpsState.discountDisplayMode=this.value;renderQuickClientPriceShareBody();">
+              <option value="net_only" ${_qcpsState.discountDisplayMode === 'net_only' ? 'selected' : ''}>🎯 السعر النهائي الصافي فقط (بدون إظهار الخصم)</option>
+              <option value="show_breakdown" ${_qcpsState.discountDisplayMode === 'show_breakdown' ? 'selected' : ''}>📊 إظهار السعر الأساسي + الخصم (%) + السعر بعد الخصم</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Row 2: Optional Client Picker & Note -->
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;background:var(--bg-elevated);border:1px solid var(--border-color);border-radius:10px;padding:10px 12px;margin-bottom:12px;">
+          <div class="form-group" style="margin:0;">
+            <label style="font-weight:800;font-size:0.78rem;">👤 اختر عميل مسجل (يسحب الرقم تلقائياً)</label>
+            <select class="form-control" style="font-weight:800;" onchange="qcpsOnClientDropdownChange(this.value)">
+              <option value="">— عميل غير مسجل / اختيار يدوي —</option>
+              ${clients.map(c => `<option value="${c.id}" ${c.id === _qcpsState.clientId ? 'selected' : ''}>[${c.code || 'CL'}] ${c.name}${c.phone ? ' — ' + c.phone : ''}</option>`).join('')}
+            </select>
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label style="font-weight:800;font-size:0.78rem;">✍️ اسم العميل في الرسالة (اختياري)</label>
+            <input id="qcps-client-name" type="text" class="form-control" style="font-weight:800;" placeholder="مثال: مصنع الفراعنة" value="${String(_qcpsState.clientName || '').replace(/"/g, '&quot;')}" oninput="_qcpsState.clientName=this.value;renderQuickClientPriceShareBody();" />
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label style="font-weight:800;font-size:0.78rem;">📱 رقم واتساب العميل (اختياري)</label>
+            <input id="qcps-client-phone" type="text" dir="ltr" class="form-control" style="font-weight:800;" placeholder="010xxxxxxxx" value="${String(_qcpsState.clientPhone || '').replace(/"/g, '&quot;')}" oninput="_qcpsState.clientPhone=this.value;" />
+          </div>
+          <div class="form-group" style="margin:0;grid-column:1 / -1;">
+            <label style="font-weight:800;font-size:0.78rem;">📌 ملاحظة أسفل الأسعار (اختياري)</label>
+            <input id="qcps-note-input" type="text" class="form-control" style="font-weight:700;" value="${String(_qcpsState.noteText || '').replace(/"/g, '&quot;')}" oninput="_qcpsState.noteText=this.value;renderQuickClientPriceShareBody();" />
+          </div>
+        </div>
+
+        <div id="qcps-live-body"></div>
+      </div>
+    </div>
+  `;
+
+  renderQuickClientPriceShareBody();
 }
 
 // Keyboard shortcut Ctrl+K to open Global Smart Search from anywhere
