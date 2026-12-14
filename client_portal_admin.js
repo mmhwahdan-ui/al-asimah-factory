@@ -21,6 +21,7 @@ let _portalAdminActiveTab = 'accounts'; // 'accounts' | 'registrations' | 'offer
 let _portalAdminClientSearch = '';
 let _portalAdminStatusFilter = 'all'; // 'all' | 'online' | 'today' | 'enabled' | 'never_logged'
 let _portalClientActivityMap = {};    // { [clientId]: { lastSeenAt, lastSeenMs, loginCount, lastTab, lastTabLabel, device } }
+let _portalClientPushSubsCountMap = {}; // { [clientId]: number }
 let _portalDraftOfferPricingMode = 'unified_unit'; // 'unified_unit' | 'bundle_total' | 'per_item'
 let _portalDraftOfferItems = [];       // [{ thkId, gradeId, sheetsCount, customPrice }]
 let _portalPendingRegistrations = [];
@@ -691,11 +692,12 @@ async function syncSingleClientToPortalCloud(clientId, oldHashKeysToDelete = [])
     return true;
   }
 
-  // Preserve client's own portal-submitted pending histories & live activity inside their isolated node
+  // Preserve client's own portal-submitted pending histories, live activity & Web Push subscriptions
   let existingOrdersStatus = [];
   let existingBankTransferHistory = [];
   let existingPalletReturnNotices = [];
   let existingActivity = null;
+  let existingPushSubs = null;
   try {
     const prevRes = await fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/clients/${acc.token}.json`);
     if (prevRes.ok) {
@@ -716,11 +718,26 @@ async function syncSingleClientToPortalCloud(clientId, oldHashKeysToDelete = [])
         if (prevNode.activity && typeof prevNode.activity === 'object') {
           existingActivity = prevNode.activity;
         }
+        if (prevNode.pushSubs && typeof prevNode.pushSubs === 'object') {
+          existingPushSubs = prevNode.pushSubs;
+        }
       }
     }
   } catch (_) {}
 
   const trackedOrders = buildClientPortalTrackedOrders(pt, existingOrdersStatus);
+
+  // Detect newly reached key milestones (ready_for_car_dispatch / completed) to send instant lock-screen push!
+  const prevStageByOrderNo = new Map();
+  for (const oldO of existingOrdersStatus) {
+    if (oldO && oldO.orderNumber) prevStageByOrderNo.set(oldO.orderNumber, oldO.stageKey || oldO.status || '');
+  }
+  const newlyAdvancedOrders = trackedOrders.filter(o => {
+    if (!o || !o.orderNumber) return false;
+    const prevSt = prevStageByOrderNo.get(o.orderNumber);
+    if (!prevSt) return false; // skip historical backfill
+    return prevSt !== o.stageKey && (o.stageKey === 'ready_for_car_dispatch' || o.stageKey === 'completed');
+  });
 
   const payload = {
     token: acc.token,
@@ -743,7 +760,8 @@ async function syncSingleClientToPortalCloud(clientId, oldHashKeysToDelete = [])
     accountStatement: buildClientPortalAccountStatement(pt),
     pallets: buildClientPortalPalletsSnapshot(pt, existingPalletReturnNotices),
     bankTransferHistory: existingBankTransferHistory.slice(0, 25),
-    ...(existingActivity ? { activity: existingActivity } : {})
+    ...(existingActivity ? { activity: existingActivity } : {}),
+    ...(existingPushSubs ? { pushSubs: existingPushSubs } : {})
   };
 
   const putClient = await fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/clients/${acc.token}.json`, {
@@ -752,6 +770,26 @@ async function syncSingleClientToPortalCloud(clientId, oldHashKeysToDelete = [])
     body: JSON.stringify(payload)
   });
   if (!putClient.ok) throw new Error('فشل مزامنة ملف العميل على البوابة: ' + putClient.status);
+
+  // Fire automatic background push if an order just became ready for loading or dispatched on a truck!
+  if (existingPushSubs && newlyAdvancedOrders.length > 0) {
+    for (const adv of newlyAdvancedOrders) {
+      const lastCar = (adv.dispatches || [])[adv.dispatches.length - 1];
+      const pushBody = adv.stageKey === 'completed'
+        ? `تم تحميل وصرف طلبيتك رقم (${adv.orderNumber})${lastCar?.carPlateNumber ? ` على سيارة رقم (${lastCar.carPlateNumber})` : ''}${lastCar?.driverName ? ` — السائق: ${lastCar.driverName}` : ''}`
+        : `طلبيتك رقم (${adv.orderNumber}) جاهزة الآن للتحميل على السيارة بأرض المصنع!`;
+      sendPortalBackgroundPushToSubs(
+        Object.values(existingPushSubs),
+        {
+          title: adv.stageKey === 'completed' ? '🚚 تم صرف طلبيتك من مصنع العاصمة' : '🚛 طلبيتك جاهزة للتحميل الآن',
+          body: pushBody,
+          url: './portal.html',
+          tag: `ord-${adv.orderNumber}-${adv.stageKey}`
+        },
+        acc.token
+      ).catch(() => {});
+    }
+  }
 
   // Write SHA-256 auth index entries (phone + PIN and code + PIN)
   for (const hk of newHashKeys) {
@@ -801,6 +839,107 @@ function scheduleAutoSyncPortalClients() {
       await syncAllEnabledClientsToPortalCloud(true);
     } catch (_) {}
   }, delay);
+}
+
+// ----------------------------------------------------------------------------
+// 3B) TRUE BACKGROUND WEB PUSH ENGINE (Cloudflare Worker + VAPID RFC 8291)
+// ----------------------------------------------------------------------------
+function getClientPortalPushConfig() {
+  const cp = ensureClientPortalConfig();
+  const cfg = cp?.pushConfig || null;
+  if (!cfg || !cfg.workerUrl || !cfg.secret) return null;
+  return cfg;
+}
+
+async function sendPortalBackgroundPushToSubs(subscriptions, payload, tokenForPrune = '') {
+  const cfg = getClientPortalPushConfig();
+  if (!cfg) return { ok: false, sent: 0, reason: 'push_not_configured' };
+  const validSubs = (Array.isArray(subscriptions) ? subscriptions : [])
+    .filter(s => s && s.endpoint && s.keys?.p256dh && s.keys?.auth);
+  if (validSubs.length === 0) return { ok: true, sent: 0 };
+
+  try {
+    const res = await fetch(`${cfg.workerUrl.replace(/\/$/, '')}/send`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Push-Secret': cfg.secret
+      },
+      body: JSON.stringify({ subscriptions: validSubs, payload })
+    });
+    if (!res.ok) return { ok: false, sent: 0, status: res.status };
+    const data = await res.json();
+    // Auto-prune expired/uninstalled 404/410 subscriptions cleanly
+    if (tokenForPrune && Array.isArray(data.goneEndpoints) && data.goneEndpoints.length > 0) {
+      for (const ep of data.goneEndpoints) {
+        const subId = portalSha256Hex(ep).slice(0, 24);
+        fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/clients/${tokenForPrune}/pushSubs/${subId}.json`, { method: 'DELETE' }).catch(() => {});
+      }
+    }
+    return data;
+  } catch (err) {
+    console.warn('sendPortalBackgroundPushToSubs error:', err);
+    return { ok: false, sent: 0 };
+  }
+}
+
+async function sendPortalBackgroundPushToClient(clientId, payload) {
+  const cp = ensureClientPortalConfig();
+  const acc = cp.accounts[clientId];
+  if (!acc || !acc.enabled || !acc.token) return { ok: false, sent: 0 };
+  try {
+    const r = await fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/clients/${acc.token}/pushSubs.json`, { cache: 'no-store' });
+    if (!r.ok) return { ok: false, sent: 0 };
+    const subsObj = await r.json();
+    if (!subsObj || typeof subsObj !== 'object') return { ok: true, sent: 0 };
+    return await sendPortalBackgroundPushToSubs(Object.values(subsObj), payload, acc.token);
+  } catch (_) {
+    return { ok: false, sent: 0 };
+  }
+}
+
+async function sendPortalBackgroundPushToAllEnabled(payload) {
+  const cp = ensureClientPortalConfig();
+  const enabledIds = Object.keys(cp.accounts || {}).filter(id => cp.accounts[id] && cp.accounts[id].enabled && cp.accounts[id].token);
+  let totalSent = 0;
+  await Promise.all(enabledIds.map(async (cid) => {
+    const r = await sendPortalBackgroundPushToClient(cid, payload);
+    totalSent += Number(r?.sent || 0);
+  }));
+  return { ok: true, totalSent, targetedClients: enabledIds.length };
+}
+
+async function portalAdminBroadcastCustomPush(singleClientId = '') {
+  if (!canManageClientPortalFull()) {
+    alert('⛔ إرسال إشعارات الخلفية متاح للشركاء فقط.');
+    return;
+  }
+  const targetPt = singleClientId ? (state?.partners || []).find(p => p && p.id === singleClientId) : null;
+  const title = prompt(
+    targetPt ? `🔔 عنوان الإشعار الفوري للعميل (${targetPt.name}):` : '🔔 عنوان الإشعار الفوري لجميع العملاء المفعّلين:',
+    '🏭 تنبيه هام من مصنع العاصمة'
+  );
+  if (!title) return;
+  const body = prompt(
+    '📝 نص الرسالة التي ستظهر على شاشة قفل موبايل العميل:',
+    'تم تحديث أسعار القشرة والعروض الخاصة — افتح التطبيق الآن للاطلاع!'
+  );
+  if (!body) return;
+
+  if (typeof showToast === 'function') showToast('⏳ جاري إرسال إشعار الخلفية لأجهزة العملاء...', 'info');
+  const payload = { title: title.trim(), body: body.trim(), url: './portal.html', tag: 'manual-' + Date.now() };
+  const res = singleClientId
+    ? await sendPortalBackgroundPushToClient(singleClientId, payload)
+    : await sendPortalBackgroundPushToAllEnabled(payload);
+  const sentCnt = Number(res?.sent ?? res?.totalSent ?? 0);
+  if (typeof showToast === 'function') {
+    showToast(
+      sentCnt > 0
+        ? `🔔✅ تم إرسال الإشعار الفوري بنجاح إلى (${sentCnt}) جهاز عميل!`
+        : '⚠️ لم يتم الإرسال لأي جهاز بعد (تأكد أن العميل فتح التطبيق على التحديث الجديد لتسجيل اشتراك الخلفية).',
+      sentCnt > 0 ? 'success' : 'warning'
+    );
+  }
 }
 
 // ----------------------------------------------------------------------------
@@ -1081,7 +1220,15 @@ async function portalAdminApproveRegistration(reqId) {
       })
     });
 
-    // 3) Mark original registration record approved
+    // 3) Mark original registration record approved + send true background push if device subscribed!
+    if (reg.pushSubscription) {
+      sendPortalBackgroundPushToSubs([reg.pushSubscription], {
+        title: '🎉 تمت الموافقة على حسابك في مصنع العاصمة!',
+        body: `مرحباً ${clientObj.name} — كودك الجديد (${clientObj.code}) والرقم السري (${pin}). اضغط للدخول ومشاهدة الأسعار الآن!`,
+        url: './portal.html',
+        tag: `reg-approved-${reqId}`
+      }).catch(() => {});
+    }
     await fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/registrations/${reqId}.json`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -1434,7 +1581,13 @@ async function portalAdminAddOffer(e) {
 
   await saveState(`🔥 إضافة عرض ${isBundle ? 'مجمّع (' + summary.totalSheets + ' قطعة بإجمالي ' + fmtMoney(summary.bundleTotalPrice) + ')' : 'خاص'} على بوابة العملاء: ${title || autoTitle}`);
   await syncAllEnabledClientsToPortalCloud(true);
-  if (typeof showToast === 'function') showToast('✅ تم نشر العرض ومزامنته لجميع العملاء المفعّلين فوراً!', 'success');
+  sendPortalBackgroundPushToAllEnabled({
+    title: isBundle ? '🔥 باقة عرض جديدة من مصنع العاصمة!' : '🔥 عرض سعر خاص من مصنع العاصمة!',
+    body: `${title || autoTitle} — بسعر ${fmtMoney(summary.unifiedUnitPrice)} للقطعة${summary.savingsAmount > 0 ? ` (وفر ${fmtMoney(summary.savingsAmount)})` : ''}`,
+    url: './portal.html',
+    tag: 'offer-' + Date.now()
+  }).catch(() => {});
+  if (typeof showToast === 'function') showToast('✅ تم نشر العرض ومزامنته وإرسال إشعار فوري لجميع العملاء المفعّلين!', 'success');
   renderClientPortalAdminModalBody();
 }
 
@@ -1661,6 +1814,12 @@ async function portalAdminConvertOrderToPrep(reqId) {
     }
 
     _portalPendingOrders = _portalPendingOrders.filter(o => o.reqId !== reqId);
+    sendPortalBackgroundPushToClient(clientObj.id, {
+      title: '📦 تم اعتماد طلبيتك في مصنع العاصمة',
+      body: `طلبيتك رقم (${nextOrderNo}) بعدد ${totalSheetsCount} قطعة بإجمالي ${fmtMoney(subtotalAmount)} ${createdByExec ? 'جاري تجهيزها بالمخزن الآن!' : 'تم تحويلها للاعتماد النهائي.'}`,
+      url: './portal.html',
+      tag: `ord-approved-${nextOrderNo}`
+    }).catch(() => {});
     await saveState(`🌐📦 اعتماد وتحويل طلب بوابة العميل (${clientObj.name}) إلى أمر تجهيز رقم (${nextOrderNo}) — ${totalSheetsCount} قطعة بإجمالي ${fmtMoney(subtotalAmount)}`);
     if (typeof showToast === 'function') {
       showToast(`✅ تم تحويل طلب (${clientObj.name}) إلى أمر تجهيز طلبية رقم (${nextOrderNo}) بنجاح!`, 'success');
@@ -1722,23 +1881,30 @@ async function fetchEnabledClientsActivitySnapshot() {
   const enabledEntries = Object.entries(cp.accounts || {}).filter(([, a]) => a && a.enabled && a.token);
   if (enabledEntries.length === 0) {
     _portalClientActivityMap = {};
+    _portalClientPushSubsCountMap = {};
     return _portalClientActivityMap;
   }
   const results = await Promise.all(enabledEntries.map(async ([cid, acc]) => {
     try {
-      const r = await fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/clients/${acc.token}/activity.json`, { cache: 'no-store' });
-      if (r.ok) {
-        const d = await r.json();
-        return [cid, (d && typeof d === 'object') ? d : null];
-      }
+      const [aRes, pRes] = await Promise.all([
+        fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/clients/${acc.token}/activity.json`, { cache: 'no-store' }),
+        fetch(`${CLIENT_PORTAL_FIREBASE_BASE}/clients/${acc.token}/pushSubs.json`, { cache: 'no-store' })
+      ]);
+      const act = aRes.ok ? await aRes.json() : null;
+      const pSubs = pRes.ok ? await pRes.json() : null;
+      const pushCnt = pSubs && typeof pSubs === 'object' ? Object.keys(pSubs).length : 0;
+      return [cid, (act && typeof act === 'object') ? act : null, pushCnt];
     } catch (_) {}
-    return [cid, _portalClientActivityMap[cid] || null];
+    return [cid, _portalClientActivityMap[cid] || null, _portalClientPushSubsCountMap[cid] || 0];
   }));
   const nextMap = {};
-  for (const [cid, act] of results) {
+  const nextPushMap = {};
+  for (const [cid, act, pCnt] of results) {
     if (act) nextMap[cid] = act;
+    nextPushMap[cid] = pCnt;
   }
   _portalClientActivityMap = nextMap;
+  _portalClientPushSubsCountMap = nextPushMap;
   return _portalClientActivityMap;
 }
 
@@ -2077,6 +2243,12 @@ async function portalAdminApproveBankTransfer(reqId) {
     }
 
     _portalPendingTransfers = _portalPendingTransfers.filter(t => t.reqId !== reqId);
+    sendPortalBackgroundPushToClient(clientObj.id, {
+      title: '💳✅ تم اعتماد تحويلك البنكي وترحيله في حسابك',
+      body: `تم اعتماد تحويلك بقيمة ${fmtMoney(amount)} إلى (${finalBankName}) برقم سند (${vchNo}) وتحديث كشف حسابك الآن.`,
+      url: './portal.html',
+      tag: `trf-ok-${reqId}`
+    }).catch(() => {});
     await saveState(`🌐💳 اعتماد وترحيل تحويل بنكي من بوابة العميل (${clientObj.code} - ${clientObj.name}) بقيمة ${fmtMoney(amount)} إلى (${finalBankName}) — سند ${vchNo}`);
     if (typeof showToast === 'function') {
       showToast(`✅ تم اعتماد التحويل البنكي (${fmtMoney(amount)}) وترحيله لكشف حساب (${clientObj.name}) ولحساب (${finalBankName})!`, 'success');
@@ -2142,6 +2314,12 @@ async function portalAdminRejectBankTransfer(reqId) {
   }
 
   _portalPendingTransfers = _portalPendingTransfers.filter(t => t.reqId !== reqId);
+  sendPortalBackgroundPushToClient(trf.clientId, {
+    title: '⚠️ بخصوص إبلاغ التحويل البنكي',
+    body: `تعذر اعتماد التحويل المبلّغ عنه بقيمة ${fmtMoney(trf.amount || 0)}${reason ? ' — ' + reason : ''}`,
+    url: './portal.html',
+    tag: `trf-rej-${reqId}`
+  }).catch(() => {});
   await saveState(`🌐❌ رفض إبلاغ تحويل بنكي من بوابة العميل (${trf.clientName || ''}) — السبب: ${reason || '—'}`);
   fetchPortalPendingQueues(true).finally(renderClientPortalAdminModalBody);
 }
@@ -2225,6 +2403,14 @@ async function portalAdminHandlePalletReturn(reqId, recordReceivedNow = false) {
   }
 
   _portalPendingPalletReturns = _portalPendingPalletReturns.filter(p => p.reqId !== reqId);
+  if (clientObj) {
+    sendPortalBackgroundPushToClient(clientObj.id, {
+      title: recordReceivedNow ? '🪵✅ تم استلام البالتات المرتجعة بالمخزن' : '🪵👍 تم استلام إشعار إرجاع البالتات',
+      body: statusLabel,
+      url: './portal.html',
+      tag: `pal-${reqId}`
+    }).catch(() => {});
+  }
   await saveState(recordReceivedNow
     ? `🪵✅ استلام فعلي لعدد (${finalCount}) طبلية مرتجعة من العميل (${notice.clientName}) عبر إشعار بوابة العملاء`
     : `🪵👍 تأكيد استلام إشعار إرجاع (${finalCount}) طبلية من العميل (${notice.clientName})`
@@ -2277,6 +2463,7 @@ function openClientPortalAdminModal(initialTab = '') {
             </small>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            ${isPartner ? `<button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#d97706,#b45309);color:#fff;font-weight:900;" onclick="portalAdminBroadcastCustomPush()">🔔 إرسال إشعار فوري للعملاء</button>` : ''}
             <button type="button" class="btn btn-sm btn-outline" style="border-color:#0284c7;color:#0369a1;font-weight:900;" onclick="portalAdminCopyLink()">🔗 نسخ رابط البوابة</button>
             <a href="./portal.html" target="_blank" class="btn btn-sm" style="background:#0f766e;color:#fff;font-weight:900;text-decoration:none;">📱 فتح البوابة للمعاينة</a>
             <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕ إغلاق</button>
@@ -2413,6 +2600,13 @@ function renderClientPortalAdminModalBody() {
       const isMatched = textMatched && statusMatched;
       if (isMatched) initVisibleCount++;
 
+      const pushSubCnt = Number(_portalClientPushSubsCountMap[c.id] || 0);
+      const pushPillHtml = isEn
+        ? (pushSubCnt > 0
+            ? `<div style="font-size:0.67rem;color:#15803d;font-weight:900;margin-top:2px;">🔔 إشعارات خلفية (${pushSubCnt} جهاز)</div>`
+            : `<div style="font-size:0.66rem;color:#94a3b8;font-weight:700;margin-top:2px;">🔕 بانتظار فتح التطبيق</div>`)
+        : '';
+
       const activityCellHtml = !isEn
         ? `<span style="font-size:0.74rem;color:var(--text-muted);">—</span>`
         : meta.isOnline
@@ -2420,14 +2614,16 @@ function renderClientPortalAdminModalBody() {
             <div><span class="badge" style="background:#16a34a;color:#fff;font-weight:900;">🟢 متصل الآن</span></div>
             <div style="font-size:0.71rem;color:#0f766e;font-weight:800;margin-top:2px;">${act?.lastTabLabel || 'البوابة'} | ${act?.device || '📱'}</div>
             <div style="font-size:0.69rem;color:var(--text-muted);font-weight:700;">دخول: ${act?.loginCount || 1} مرة</div>
+            ${pushPillHtml}
           `
           : meta.hasEverLogged
             ? `
               <div style="font-size:0.75rem;font-weight:900;color:${meta.isActiveToday ? '#0369a1' : '#475569'};">🕒 ${meta.label}</div>
               <div style="font-size:0.7rem;color:var(--text-muted);font-weight:700;">${act?.lastTabLabel || '—'} | ${act?.device || ''}</div>
               <div style="font-size:0.69rem;color:#0f766e;font-weight:800;">دخول: ${act?.loginCount || 1} مرة</div>
+              ${pushPillHtml}
             `
-            : `<span style="font-size:0.74rem;color:#b45309;font-weight:800;">😴 لم يدخل بعد</span>`;
+            : `<span style="font-size:0.74rem;color:#b45309;font-weight:800;">😴 لم يدخل بعد</span>${pushPillHtml}`;
 
       return `
         <tr data-cpa-search="${hay.replace(/"/g, '&quot;')}" data-cpa-enabled="${isEn ? '1' : '0'}" data-cpa-online="${meta.isOnline ? '1' : '0'}" data-cpa-today="${meta.isActiveToday ? '1' : '0'}" data-cpa-ever="${meta.hasEverLogged ? '1' : '0'}" style="${meta.isOnline ? 'background:rgba(22,163,74,0.12);' : isEn ? 'background:rgba(16,185,129,0.05);' : ''}${isMatched ? '' : 'display:none;'}">
@@ -2452,6 +2648,9 @@ function renderClientPortalAdminModalBody() {
               ${isEn ? `
                 <button type="button" class="btn btn-sm" style="background:#7c3aed;color:#fff;font-weight:900;padding:3px 8px;" onclick="portalAdminPreviewClientScreen('${c.id}', 'statement')" title="معاينة شاشة العميل وكشف حسابه الحقيقي كما يراه العميل بالضبط">
                   👁️ معاينة
+                </button>
+                <button type="button" class="btn btn-sm" style="background:#d97706;color:#fff;font-weight:900;padding:3px 7px;" onclick="portalAdminBroadcastCustomPush('${c.id}')" title="إرسال إشعار فوري لشاشة قفل موبايل هذا العميل">
+                  🔔
                 </button>
                 <button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;font-weight:900;padding:3px 8px;" onclick="portalAdminSendCredentialsWhatsApp('${c.id}')" title="إرسال رابط الدخول والرقم السري عبر واتساب">
                   💬 واتساب

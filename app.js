@@ -3106,6 +3106,7 @@ function smartMergeClientState(current, incoming) {
           processedOrderIds: { ...(cCp.processedOrderIds || {}), ...(iCp.processedOrderIds || {}) },
           processedTransferIds: { ...(cCp.processedTransferIds || {}), ...(iCp.processedTransferIds || {}) },
           processedPalletReturnIds: { ...(cCp.processedPalletReturnIds || {}), ...(iCp.processedPalletReturnIds || {}) },
+          pushConfig: cCp.pushConfig || iCp.pushConfig || null,
           updatedAt: cCpTs >= iCpTs ? cCpTs : iCpTs
         };
       }

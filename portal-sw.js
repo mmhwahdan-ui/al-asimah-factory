@@ -1,9 +1,9 @@
 // Standalone Service Worker for Al-Asimah Client Portal PWA (portal.html)
 // Strictly isolated from internal factory app cache & database.
-const PORTAL_CACHE = 'al-asimah-client-portal-v258';
+const PORTAL_CACHE = 'al-asimah-client-portal-v260';
 const PORTAL_ASSETS = [
   './portal.html',
-  './portal.js?v=258',
+  './portal.js?v=260',
   './portal-manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png'
@@ -52,14 +52,55 @@ self.addEventListener('fetch', (event) => {
   }
 });
 
+// True Background Web Push Receiver (fires on OS lock screen even when app is completely closed!)
+self.addEventListener('push', (event) => {
+  let payload = {
+    title: '🏭 مصنع العاصمة للصناعات المتخصصة',
+    body: 'يوجد تحديث جديد على حسابك في بوابة عملاء مصنع العاصمة',
+    url: './portal.html',
+    tag: 'al-asimah-push'
+  };
+  try {
+    if (event.data) {
+      const parsed = event.data.json();
+      if (parsed && typeof parsed === 'object') {
+        payload = { ...payload, ...parsed };
+      }
+    }
+  } catch (_) {
+    try {
+      const txt = event.data ? event.data.text() : '';
+      if (txt) payload.body = txt;
+    } catch (__) {}
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: './icons/icon-192.png',
+      badge: './icons/icon-192.png',
+      dir: 'rtl',
+      lang: 'ar',
+      vibrate: [300, 120, 300, 120, 450],
+      requireInteraction: true,
+      renotify: true,
+      tag: payload.tag || ('al-asimah-' + Date.now()),
+      data: { url: payload.url || './portal.html' }
+    })
+  );
+});
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  const targetUrl = (event.notification && event.notification.data && event.notification.data.url) || './portal.html';
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
       for (const c of list) {
-        if (c.url && c.url.includes('portal.html') && 'focus' in c) return c.focus();
+        if (c.url && c.url.includes('portal.html') && 'focus' in c) {
+          return c.focus();
+        }
       }
-      if (self.clients.openWindow) return self.clients.openWindow('./portal.html');
+      if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
     })
   );
 });

@@ -12,6 +12,7 @@
   'use strict';
 
   const PORTAL_FB = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/client_portal_v1';
+  const PORTAL_VAPID_PUBLIC_KEY = 'BFIYZRUVm37oVv19hviKwFppzgpaxw-9RSqbPxsNhGiLsKr-s8UkXeHzP5EEWPFASqHrNibByEEBlRKs1y3psPU';
   const LS_SESSION_KEY = 'al_asimah_client_portal_session_v1';
   const LS_PENDING_REG_KEY = 'al_asimah_client_portal_pending_reg_v1';
 
@@ -140,6 +141,76 @@
   let portalSwReg = null;
   let justInstalledInBrowser = false;
   let audioOnlyFallbackEnabled = false;
+  let cachedPushSubscription = null;
+
+  function urlBase64ToUint8Array(base64String) {
+    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const rawData = window.atob(base64);
+    const outputArray = new Uint8Array(rawData.length);
+    for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
+    return outputArray;
+  }
+
+  async function obtainBrowserPushSubscription() {
+    if (isPartnerPreviewMode) return null;
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return null;
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return null;
+    try {
+      let reg = portalSwReg;
+      if (!reg) {
+        reg = await navigator.serviceWorker.getRegistration('./portal.html');
+        if (!reg) reg = await navigator.serviceWorker.register('./portal-sw.js?v=260', { scope: './portal.html' });
+        portalSwReg = reg;
+      }
+      if (!reg || !reg.pushManager) return null;
+      // Wait briefly for SW to be active if installing
+      if (!reg.active && (reg.installing || reg.waiting)) {
+        await new Promise((resolve) => {
+          const sw = reg.installing || reg.waiting;
+          const timer = setTimeout(resolve, 3500);
+          sw.addEventListener('statechange', () => {
+            if (sw.state === 'activated') { clearTimeout(timer); resolve(); }
+          });
+        });
+      }
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(PORTAL_VAPID_PUBLIC_KEY)
+        });
+      }
+      if (!sub) return null;
+      const json = typeof sub.toJSON === 'function' ? sub.toJSON() : null;
+      if (!json || !json.endpoint || !json.keys?.p256dh || !json.keys?.auth) return null;
+      cachedPushSubscription = {
+        endpoint: json.endpoint,
+        keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
+        device: getClientDeviceLabel(),
+        updatedAt: new Date().toISOString()
+      };
+      return cachedPushSubscription;
+    } catch (err) {
+      console.warn('WebPush subscribe skipped/failed:', err?.message || err);
+      return null;
+    }
+  }
+
+  async function syncClientPushSubscriptionToCloud() {
+    if (isPartnerPreviewMode) return;
+    if (!clientSession?.token) return;
+    const sub = await obtainBrowserPushSubscription();
+    if (!sub || !sub.endpoint) return;
+    try {
+      const subId = sha256Hex(sub.endpoint).slice(0, 24);
+      await fetch(`${PORTAL_FB}/clients/${clientSession.token}/pushSubs/${subId}.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(sub)
+      });
+    } catch (_) {}
+  }
 
   function isPortalInstalledStandalone() {
     try {
@@ -219,8 +290,10 @@
       const perm = await Notification.requestPermission();
       if (perm === 'granted') {
         playLoudApprovalAlertSound(true);
-        showOsNotification('🔔 تم تفعيل إشعارات مصنع العاصمة بنجاح!', 'ستصلك إشعارات فورية بموافقة الحساب والطلبيات والعروض.');
-        showToast('✅ ممتاز! تم السماح بالإشعارات بنجاح.');
+        await obtainBrowserPushSubscription().catch(() => null);
+        if (clientSession?.token) syncClientPushSubscriptionToCloud();
+        showOsNotification('🔔 تم تفعيل إشعارات الخلفية لمصنع العاصمة بنجاح!', 'ستصلك الإشعارات الفورية بالعروض والطلبيات حتى عند إغلاق التطبيق.');
+        showToast('✅ ممتاز! تم تفعيل إشعارات الخلفية الفورية بنجاح.');
       } else {
         showToast('⚠️ السماح بالإشعارات شرط أساسي للدخول والتسجيل.');
       }
@@ -498,6 +571,7 @@
       activeTab = 'prices';
       pingClientActivity(true, true);
       startClientActivityHeartbeat();
+      syncClientPushSubscriptionToCloud();
       showToast(`✅ مرحباً بك يا ${clientData.clientName}!`);
       render();
     } catch (err) {
@@ -531,6 +605,7 @@
 
     const reqId = 'reg_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
     const nowIso = new Date().toISOString();
+    const regPushSub = await obtainBrowserPushSubscription().catch(() => null);
     const regPayload = {
       reqId,
       companyName,
@@ -539,6 +614,7 @@
       city,
       taxCardNumber,
       notes,
+      ...(regPushSub ? { pushSubscription: regPushSub } : {}),
       status: 'pending',
       createdAt: nowIso
     };
@@ -579,6 +655,7 @@
       activeTab = 'prices';
       pingClientActivity(true, true);
       startClientActivityHeartbeat();
+      syncClientPushSubscriptionToCloud();
       showToast(`🎉 مرحباً بك في حسابك المفعّل (${clientData.clientCode})!`);
       render();
     } catch (err) {
@@ -2473,6 +2550,7 @@
           await loadClientNodeByToken(savedSess.token);
           pingClientActivity(true, true);
           startClientActivityHeartbeat();
+          syncClientPushSubscriptionToCloud();
           render();
           return;
         } catch (_) {
@@ -2524,8 +2602,11 @@
   // (never conflicts with internal factory app's sw.js even when Partners test on their own devices!)
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./portal-sw.js?v=258', { scope: './portal.html' })
-        .then((reg) => { portalSwReg = reg; })
+      navigator.serviceWorker.register('./portal-sw.js?v=260', { scope: './portal.html' })
+        .then((reg) => {
+          portalSwReg = reg;
+          if (clientSession?.token && !isPartnerPreviewMode) syncClientPushSubscriptionToCloud();
+        })
         .catch(() => {});
     });
   }
