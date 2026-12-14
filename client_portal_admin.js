@@ -225,7 +225,8 @@ function buildClientPortalPriceListForDiscount(discountPct = 0) {
   for (const t of thks) {
     if (!t) continue;
     const dirAr = t.direction === 'sada' ? 'سدا' : 'قص';
-    for (const g of grades) {
+    for (let gIdx = 0; gIdx < grades.length; gIdx++) {
+      const g = grades[gIdx];
       if (!g) continue;
       const baseP = typeof getCellUnitPrice === 'function'
         ? Number(getCellUnitPrice(t.id, g.id, t.mm, t.direction) || 0)
@@ -246,6 +247,7 @@ function buildClientPortalPriceListForDiscount(discountPct = 0) {
         dirAr,
         gradeId: g.id,
         gradeCode: String(g.code || g.name || ''),
+        gradeIndex: gIdx,
         basePrice: +baseP.toFixed(2),
         unitPrice: finalP,
         availability: availSheets > 0 ? 'available' : 'on_order'
@@ -700,6 +702,7 @@ async function syncSingleClientToPortalCloud(clientId, oldHashKeysToDelete = [])
     standardDimensions: state?.factoryInfo?.standardDimensions || '250×125 سم',
     updatedAt: nowIso,
     bankAccounts: buildClientPortalPublicBankAccounts(),
+    gradeOrder: (Array.isArray(state?.catalog?.grades) ? state.catalog.grades : []).map(g => String(g?.code || g?.name || '')).filter(Boolean),
     prices: buildClientPortalPriceListForDiscount(acc.discountPct || 0),
     offers: getActivePortalOffersPublic(),
     ordersStatus: trackedOrders,

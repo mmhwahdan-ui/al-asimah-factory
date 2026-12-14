@@ -1303,7 +1303,27 @@
     const offers = Array.isArray(clientData.offers) ? clientData.offers : [];
     const myOrders = Array.isArray(clientData.ordersStatus) ? clientData.ordersStatus : [];
     const uniqThks = Array.from(new Set(prices.map(p => String(p.mm))));
-    const uniqGrades = Array.from(new Set(prices.map(p => p.gradeCode)));
+
+    // Preserve exact factory grade column order (ABC+, C+/PS/K-B, C, P- C قطع, R, قطع B)
+    const DEFAULT_FACTORY_GRADE_ORDER = ['ABC+', 'C+/PS/K-B', 'C', 'P- C قطع', 'R', 'قطع B'];
+    const syncedGradeOrder = Array.isArray(clientData.gradeOrder) && clientData.gradeOrder.length > 0
+      ? clientData.gradeOrder
+      : DEFAULT_FACTORY_GRADE_ORDER;
+    const gradeIdxMap = new Map();
+    syncedGradeOrder.forEach((g, idx) => gradeIdxMap.set(String(g).trim(), idx));
+    for (const p of prices) {
+      if (p && p.gradeCode && Number.isFinite(Number(p.gradeIndex))) {
+        gradeIdxMap.set(String(p.gradeCode).trim(), Number(p.gradeIndex));
+      }
+    }
+    const sortGradesByFactoryOrder = (list) => list.slice().sort((a, b) => {
+      const ia = gradeIdxMap.has(String(a).trim()) ? gradeIdxMap.get(String(a).trim()) : 999;
+      const ib = gradeIdxMap.has(String(b).trim()) ? gradeIdxMap.get(String(b).trim()) : 999;
+      if (ia !== ib) return ia - ib;
+      return String(a).localeCompare(String(b), 'ar');
+    });
+
+    const uniqGrades = sortGradesByFactoryOrder(Array.from(new Set(prices.map(p => p.gradeCode))));
 
     const filteredPrices = prices.filter(p => {
       if (priceFilterThk && String(p.mm) !== priceFilterThk) return false;
@@ -1336,7 +1356,7 @@
         }
       }
       const matrixRows = Array.from(thkRowMap.values());
-      const matrixGrades = Array.from(new Set(filteredPrices.map(p => p.gradeCode)));
+      const matrixGrades = sortGradesByFactoryOrder(Array.from(new Set(filteredPrices.map(p => p.gradeCode))));
       const cellMap = new Map();
       for (const p of filteredPrices) {
         const rk = p.thkId || `${p.mm}__${p.direction || 'qas'}`;
@@ -2195,7 +2215,7 @@
   // (never conflicts with internal factory app's sw.js even when Partners test on their own devices!)
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./portal-sw.js?v=253', { scope: './portal.html' })
+      navigator.serviceWorker.register('./portal-sw.js?v=254', { scope: './portal.html' })
         .then((reg) => { portalSwReg = reg; })
         .catch(() => {});
     });
