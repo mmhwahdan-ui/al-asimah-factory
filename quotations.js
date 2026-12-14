@@ -113,7 +113,7 @@ function createDefaultQuotationItem() {
     gradeId: chosenGrade.id,
     gradeCode: chosenGrade.code || 'A',
     gradeName: chosenGrade.name || 'جودة A',
-    sheetsCount: 200,
+    sheetsCount: 0,
     unitPrice: autoPrice
   };
 }
@@ -397,7 +397,7 @@ function renderPriceQuotationFormHtml(preselectedClientId = '') {
   const notes = existing?.notes || '';
 
   return `
-    <form id="price-quotation-form" onsubmit="submitPriceQuotationForm(event, 'save')">
+    <form id="price-quotation-form" onsubmit="submitPriceQuotationForm(event, 'save')" onkeydown="if(event.key==='Enter'&&event.target&&event.target.tagName!=='TEXTAREA'){event.preventDefault();}">
       <div style="background:rgba(2,132,199,0.06);border:2px solid #0284c7;border-radius:12px;padding:12px 14px;margin-bottom:12px;">
         <div style="font-weight:900;color:#0369a1;font-size:0.95rem;margin-bottom:10px;">
           ${existing ? `✏️ تعديل عرض السعر (${existing.quoteNumber})` : '➕ بيانات عرض السعر الجديد (سعر الفرخ فقط في الـ PDF)'}
@@ -890,7 +890,7 @@ function renderQuotationDraftItemsTable() {
                 </select>
               </td>
               <td>
-                <input type="number" min="1" step="1" class="form-control" style="width:92px;font-weight:900;text-align:center;" value="${it.sheetsCount}" oninput="onQuotationDraftItemChanged(${idx}, 'sheetsCount', this.value)" />
+                <input type="number" min="1" step="1" class="form-control" style="width:92px;font-weight:900;text-align:center;" value="${Number(it.sheetsCount) > 0 ? it.sheetsCount : ''}" placeholder="الكمية" oninput="onQuotationDraftItemChanged(${idx}, 'sheetsCount', this.value)" />
               </td>
               <td>
                 <input type="number" min="0" step="0.5" class="form-control" style="width:102px;font-weight:900;text-align:center;border-color:#0284c7;color:#0369a1;" value="${it.unitPrice}" oninput="onQuotationDraftItemChanged(${idx}, 'unitPrice', this.value)" />

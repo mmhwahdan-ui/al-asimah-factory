@@ -1788,7 +1788,7 @@ function openMergeClientsModal(preselectedSourceId = '') {
       <div style="font-size:0.8rem;color:var(--text-muted);margin-bottom:10px;">
         استخدم هذه الأداة عندما يكون للعميل كود مؤقت باسم الشخص (مثلاً في خزنة الطبالي) وكود آخر باسم الشركة أو المصنع، لتوحيد جميع الحسابات والتأمينات والطبالي والطلبيات في كود واحد.
       </div>
-      <form onsubmit="submitMergeClientsModal(event)">
+      <form onsubmit="submitMergeClientsModal(event)" onkeydown="if(event.key==='Enter'){event.preventDefault();}">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
           <div style="background:rgba(220,38,38,0.04);border:1.5px solid #fca5a5;border-radius:10px;padding:10px;">
             <label style="font-weight:900;color:#b91c1c;display:block;margin-bottom:4px;">🔴 1) الكود الفرعي / المكرر (سيُنقل ويُحذف) *</label>

@@ -19714,7 +19714,7 @@ function openNewCheckUnderCollectionModal(preselectedClientId = '') {
 
             <div class="form-group">
               <label style="color:var(--success);font-weight:800;">💰 قيمة الشيك بالجنيه (ج.م)</label>
-              <input id="chk-amount" type="number" step="0.5" min="1" class="form-control" value="25000" required style="font-weight:900;border-color:var(--success);font-size:0.95rem;" />
+              <input id="chk-amount" type="number" step="0.5" min="1" class="form-control" value="" placeholder="أدخل قيمة الشيك" required style="font-weight:900;border-color:var(--success);font-size:0.95rem;" />
             </div>
 
             <div class="form-group">
@@ -38480,6 +38480,10 @@ function filterExpenseCategorySelectLive(searchInputId, selectId, scope = 'admin
     } else if (filtered.some(c => c.key === prevVal)) {
       sel.value = prevVal;
     }
+    // v241: Fire change event so dependent fields (e.g., 4 scrap categories / firewood weight) update immediately when searching!
+    if (sel.value !== prevVal) {
+      try { sel.dispatchEvent(new Event('change', { bubbles: true })); } catch (_) {}
+    }
   }
 
   const badgeEl = document.getElementById(`${searchInputId}-badge`);
@@ -38672,6 +38676,7 @@ function submitAddCustomExpenseCategoryForm(e, scope = 'admin_custody', targetSe
     }
     sel.innerHTML = listForSel.map(c => `<option value="${c.key}" ${c.key === catKey ? 'selected' : ''}>${c.label}</option>`).join('');
     sel.value = catKey;
+    try { sel.dispatchEvent(new Event('change', { bubbles: true })); } catch (_) {}
   }
 }
 
@@ -46376,6 +46381,34 @@ function printShipmentFullCostingReportPdf(shipmentKey = '', fixedMode = 'prorat
     `,
     false
   );
+}
+
+// v241 GLOBAL SAFE-SEARCH ENTER GUARD:
+// Prevent pressing Enter inside ANY search/filter input across all forms from accidentally submitting the parent form!
+// (Dedicated quick-serial submit boxes like inline-log-serial-input & daily-sum-quick-serial remain explicitly allowed.)
+if (typeof document !== 'undefined') {
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Enter') return;
+    const t = ev.target;
+    if (!t || t.tagName !== 'INPUT') return;
+    const form = t.closest ? t.closest('form') : null;
+    if (!form) return;
+    const id = String(t.id || '').toLowerCase();
+    if (id === 'inline-log-serial-input' || id === 'daily-sum-quick-serial' || id === 'login-pin') return;
+    const ph = String(t.getAttribute('placeholder') || '').toLowerCase();
+    const onInp = String(t.getAttribute('oninput') || '').toLowerCase();
+    const isSearchField =
+      t.type === 'search' ||
+      id.includes('search') ||
+      ph.includes('بحث') ||
+      ph.includes('ابحث') ||
+      ph.includes('search') ||
+      onInp.includes('filter') ||
+      onInp.includes('search');
+    if (isSearchField) {
+      ev.preventDefault();
+    }
+  }, true);
 }
 
 // Initialize

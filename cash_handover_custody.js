@@ -277,7 +277,11 @@ function filterCashHandoverClientDropdown(query) {
     `${c.code || ''} ${c.name || ''} ${c.phone || ''}`.toLowerCase().includes(q)
   );
   if (matched.length > 0) {
+    const prev = sel.value;
     sel.value = matched[0].id;
+    if (prev !== matched[0].id) {
+      try { sel.dispatchEvent(new Event('change', { bubbles: true })); } catch (_) {}
+    }
     if (statusEl) statusEl.innerHTML = `<span class="badge badge-success">✅ ${matched[0].code || 'CL'} — ${matched[0].name} (${matched.length} مطابق)</span>`;
   } else if (statusEl) {
     statusEl.innerHTML = `<span class="badge badge-danger">⚠️ لا يوجد عميل مطابق</span>`;
