@@ -1074,6 +1074,7 @@ let _qcpsState = {
   clientId: '',
   clientName: '',
   clientPhone: '',
+  validityNote: 'هذا السعر ساري لمدة أسبوع في حالة الكاش',
   noteText: 'المقاس القياسي: 250×125 سم — الأسعار تسليم أرض المصنع (بالجنيه المصري للقطعة)'
 };
 
@@ -1339,11 +1340,20 @@ function _qcpsBuildOfficialCustomerPricesHtml() {
           👤 السادة / ${_qcpsState.clientName.trim()} المحترمين
         </div>
       ` : ''}
-      <table class="pdf-report-table" style="width:100%;border-collapse:collapse;font-size:12.5px;">
+      <table class="pdf-report-table" data-no-auto-total="1" style="width:100%;border-collapse:collapse;font-size:12.5px;">
         <thead>
           <tr>${theadCols.join('')}</tr>
         </thead>
         <tbody>${tbodyRows}</tbody>
+        ${_qcpsState.validityNote.trim() ? `
+          <tfoot>
+            <tr style="background:#f0fdf4;">
+              <td colspan="${theadCols.length}" style="text-align:center;font-weight:900;font-size:13px;color:#166534;padding:8px 10px;border-top:2px solid #15803d;">
+                ⏳ ${_qcpsState.validityNote.trim()}
+              </td>
+            </tr>
+          </tfoot>
+        ` : ''}
       </table>
       ${_qcpsState.noteText.trim() ? `
         <div style="margin-top:10px;padding:8px 12px;background:#fffbeb;border:1.5px solid #d97706;border-radius:8px;font-size:12px;font-weight:800;color:#92400e;text-align:right;">
@@ -1729,7 +1739,11 @@ function openQuickClientPriceShareModal(initialQuery = '') {
             <input id="qcps-client-phone" type="text" dir="ltr" class="form-control" style="font-weight:800;" placeholder="010xxxxxxxx" value="${String(_qcpsState.clientPhone || '').replace(/"/g, '&quot;')}" oninput="_qcpsState.clientPhone=this.value;" />
           </div>
           <div class="form-group" style="margin:0;grid-column:1 / -1;">
-            <label style="font-weight:800;font-size:0.77rem;">📌 ملاحظة أسفل الأسعار (اختياري)</label>
+            <label style="font-weight:900;font-size:0.78rem;color:#166534;">⏳ ملاحظة أسفل الجدول (بدلاً من صف الإجمالي — قابلة للتعديل)</label>
+            <input id="qcps-validity-note-input" type="text" class="form-control" style="font-weight:800;border-color:#16a34a;" placeholder="مثال: هذا السعر ساري لمدة أسبوع في حالة الكاش" value="${String(_qcpsState.validityNote || '').replace(/"/g, '&quot;')}" oninput="_qcpsState.validityNote=this.value;renderQuickClientPriceSharePreviewOnly();" />
+          </div>
+          <div class="form-group" style="margin:0;grid-column:1 / -1;">
+            <label style="font-weight:800;font-size:0.77rem;">📌 ملاحظة إضافية أسفل الأسعار (اختياري)</label>
             <input id="qcps-note-input" type="text" class="form-control" style="font-weight:700;" value="${String(_qcpsState.noteText || '').replace(/"/g, '&quot;')}" oninput="_qcpsState.noteText=this.value;renderQuickClientPriceSharePreviewOnly();" />
           </div>
         </div>
