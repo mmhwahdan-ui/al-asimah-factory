@@ -901,7 +901,7 @@ function renderGlobalSmartSearchResultsHtml(q) {
                     <td dir="ltr">${c.phone || '—'}</td>
                     ${showFullFin ? `<td style="font-weight:900;color:${c.netDebt > 0 ? '#dc2626' : '#047857'};">${c.netDebt > 0 ? 'عليه ' + fmtMoney(c.netDebt) : c.netDebt < 0 ? 'له ' + fmtMoney(Math.abs(c.netDebt)) : 'خالص (0)'}</td>` : ''}
                     <td><strong>${c.netPallets}</strong></td>
-                    <td>${showFullFin && typeof openClientStatementModal === 'function' ? `<button class="btn btn-sm btn-outline" onclick="closeModal();openClientStatementModal('${c.id}')">📄 كشف حساب</button>` : '—'}</td>
+                    <td>${showFullFin && typeof printClientFullStatement === 'function' ? `<button class="btn btn-sm btn-outline" onclick="closeModal();printClientFullStatement('${c.id}')">📄 كشف حساب</button>` : '—'}</td>
                   </tr>
                 `).join('')}
               </tbody>

@@ -3091,6 +3091,33 @@ function smartMergeClientState(current, incoming) {
         mergedFactory.palletDepositVaultOpeningUpdatedAt = cPdTs;
       }
 
+      // v247: Deep-merge per-currency FX Vault opening balances by latest updatedAt so stale devices never revert USD/EUR opening balances!
+      if (cf.fxVaultOpeningBalances || inf.fxVaultOpeningBalances || cf.fxVaultOpeningMeta || inf.fxVaultOpeningMeta) {
+        const cFxBal = cf.fxVaultOpeningBalances || {};
+        const iFxBal = inf.fxVaultOpeningBalances || {};
+        const cFxMeta = cf.fxVaultOpeningMeta || {};
+        const iFxMeta = inf.fxVaultOpeningMeta || {};
+        const mFxBal = { ...cFxBal, ...iFxBal };
+        const mFxMeta = { ...cFxMeta, ...iFxMeta };
+        const allFxCodes = new Set([...Object.keys(cFxBal), ...Object.keys(iFxBal), ...Object.keys(cFxMeta), ...Object.keys(iFxMeta)]);
+        for (const fc of allFxCodes) {
+          const cTs = String(cFxMeta[fc]?.updatedAt || cf.fxVaultOpeningUpdatedAt || '');
+          const iTs = String(iFxMeta[fc]?.updatedAt || inf.fxVaultOpeningUpdatedAt || '');
+          if (cTs && (!iTs || cTs > iTs)) {
+            if (cFxBal[fc] !== undefined) mFxBal[fc] = cFxBal[fc];
+            if (cFxMeta[fc]) mFxMeta[fc] = cFxMeta[fc];
+          } else if (iTs) {
+            if (iFxBal[fc] !== undefined) mFxBal[fc] = iFxBal[fc];
+            if (iFxMeta[fc]) mFxMeta[fc] = iFxMeta[fc];
+          }
+        }
+        mergedFactory.fxVaultOpeningBalances = mFxBal;
+        if (Object.keys(mFxMeta).length > 0) mergedFactory.fxVaultOpeningMeta = mFxMeta;
+        const cFxGlob = String(cf.fxVaultOpeningUpdatedAt || '');
+        const iFxGlob = String(inf.fxVaultOpeningUpdatedAt || '');
+        if (cFxGlob || iFxGlob) mergedFactory.fxVaultOpeningUpdatedAt = cFxGlob >= iFxGlob ? cFxGlob : iFxGlob;
+      }
+
       // Deep-merge per-partner opening custody balances & metadata by latest updatedAt
       const curMeta = cf.partnerCustodyOpeningMeta || {};
       const incMeta = inf.partnerCustodyOpeningMeta || {};
@@ -6696,7 +6723,7 @@ function openClientActionsWindowModal(clientId) {
             </div>
           </button>
 
-          <button type="button" class="hub-option-card" onclick="closeModal(); sendReportViaWhatsAppImage(() => printClientFullStatement('${pt.id}'), '${pt.phone || ''}', '${pt.name || ''}');">
+          <button type="button" class="hub-option-card" onclick="closeModal(); sendReportViaWhatsAppImage(() => printClientFullStatement('${pt.id}'), '${escJsAttr(pt.phone || '')}', '${escJsAttr(pt.name || '')}');">
             <div class="hub-option-icon" style="background:linear-gradient(135deg,#0284c7,#0369a1);">🖼️</div>
             <div class="hub-option-info">
               <div class="hub-option-title">إرسال كشف الحساب واتساب (صورة)</div>
@@ -6704,7 +6731,7 @@ function openClientActionsWindowModal(clientId) {
             </div>
           </button>
 
-          <button type="button" class="hub-option-card" onclick="closeModal(); sendReportViaWhatsApp(() => printClientFullStatement('${pt.id}'), '${pt.phone || ''}', '${pt.name || ''}');">
+          <button type="button" class="hub-option-card" onclick="closeModal(); sendReportViaWhatsApp(() => printClientFullStatement('${pt.id}'), '${escJsAttr(pt.phone || '')}', '${escJsAttr(pt.name || '')}');">
             <div class="hub-option-icon" style="background:linear-gradient(135deg,#25D366,#128C7E);">📄</div>
             <div class="hub-option-info">
               <div class="hub-option-title">إرسال كشف الحساب واتساب (PDF)</div>
@@ -15327,11 +15354,11 @@ function renderClientOrderStatementModalDOM(orderId, preserveFormFields = false)
               <button type="button" class="btn btn-accent" style="font-weight:800;" onclick="saveAndPrintClientOrderStatement('${ord.id}')">
                 🖨️ طباعة وتصدير بيان الطلبية PDF (رسمي باللوجو والختم)
               </button>
-              <button type="button" class="btn" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:900;display:inline-flex;align-items:center;gap:6px;" onclick="sendReportViaWhatsAppImage(() => saveAndPrintClientOrderStatement('${ord.id}'), '${clientObj?.phone || ord.clientPhone || ''}', '${ord.clientName || ''}')">
+              <button type="button" class="btn" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:900;display:inline-flex;align-items:center;gap:6px;" onclick="sendReportViaWhatsAppImage(() => saveAndPrintClientOrderStatement('${ord.id}'), '${escJsAttr(clientObj?.phone || ord.clientPhone || '')}', '${escJsAttr(ord.clientName || '')}')">
                 ${getWhatsAppSvgIconHtml(18)}
                 <span>🖼️ إرسال واتساب صورة</span>
               </button>
-              <button type="button" class="btn" style="background:linear-gradient(135deg,#25D366,#128C7E);color:#fff;font-weight:900;display:inline-flex;align-items:center;gap:6px;" onclick="sendReportViaWhatsApp(() => saveAndPrintClientOrderStatement('${ord.id}'), '${clientObj?.phone || ord.clientPhone || ''}', '${ord.clientName || ''}')">
+              <button type="button" class="btn" style="background:linear-gradient(135deg,#25D366,#128C7E);color:#fff;font-weight:900;display:inline-flex;align-items:center;gap:6px;" onclick="sendReportViaWhatsApp(() => saveAndPrintClientOrderStatement('${ord.id}'), '${escJsAttr(clientObj?.phone || ord.clientPhone || '')}', '${escJsAttr(ord.clientName || '')}')">
                 ${getWhatsAppSvgIconHtml(18)}
                 <span>📄 إرسال واتساب PDF</span>
               </button>
@@ -15339,7 +15366,7 @@ function renderClientOrderStatementModalDOM(orderId, preserveFormFields = false)
                 <button type="button" class="btn btn-success" onclick="printVehicleDispatchVoucher('${ord.id}')">
                   🚚 طباعة إذن صرف السيارة (${ord.carDispatchVoucher.carPlateNumber || ord.orderNumber})
                 </button>
-                <button type="button" class="btn" style="background:#0284c7;color:#fff;font-weight:800;" onclick="sendReportViaWhatsAppImage(() => printVehicleDispatchVoucher('${ord.id}'), '${clientObj?.phone || ord.clientPhone || ''}', '${ord.clientName || ''}')">
+                <button type="button" class="btn" style="background:#0284c7;color:#fff;font-weight:800;" onclick="sendReportViaWhatsAppImage(() => printVehicleDispatchVoucher('${ord.id}'), '${escJsAttr(clientObj?.phone || ord.clientPhone || '')}', '${escJsAttr(ord.clientName || '')}')">
                   🖼️ إرسال إذن السيارة صورة
                 </button>
               ` : ''}
@@ -23994,10 +24021,10 @@ function openWhatsAppPdfShareModal(presetPhone = '', presetRecipientName = '', d
                   </td>
                   <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">
                     <div style="display:flex;gap:5px;justify-content:center;flex-wrap:wrap;">
-                      <button type="button" onclick="sendImageToWhatsAppNumber(document.getElementById('wa-user-phone-${u.id}')?.value, '${u.name}')" style="background:#0284c7;color:#fff;border:none;padding:5px 10px;border-radius:6px;font-weight:800;font-size:0.76rem;cursor:pointer;font-family:'Cairo',sans-serif;">
+                      <button type="button" onclick="sendImageToWhatsAppNumber(document.getElementById('wa-user-phone-${u.id}')?.value, '${escJsAttr(u.name || '')}')" style="background:#0284c7;color:#fff;border:none;padding:5px 10px;border-radius:6px;font-weight:800;font-size:0.76rem;cursor:pointer;font-family:'Cairo',sans-serif;">
                         🖼️ إرسال صورة
                       </button>
-                      <button type="button" onclick="sendPdfToWhatsAppNumber(document.getElementById('wa-user-phone-${u.id}')?.value, '${u.name}')" style="background:#16a34a;color:#fff;border:none;padding:5px 10px;border-radius:6px;font-weight:800;font-size:0.76rem;cursor:pointer;font-family:'Cairo',sans-serif;">
+                      <button type="button" onclick="sendPdfToWhatsAppNumber(document.getElementById('wa-user-phone-${u.id}')?.value, '${escJsAttr(u.name || '')}')" style="background:#16a34a;color:#fff;border:none;padding:5px 10px;border-radius:6px;font-weight:800;font-size:0.76rem;cursor:pointer;font-family:'Cairo',sans-serif;">
                         📄 إرسال PDF
                       </button>
                     </div>
@@ -37738,7 +37765,7 @@ function openDebtAgingAndCollectionWindowModal(filterBucket = '') {
                       <button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;font-weight:800;" onclick="sendWhatsAppDebtReminderToClient('${r.partner.id}')">
                         📲 تذكير واتساب
                       </button>
-                      <button type="button" class="btn btn-sm btn-outline" onclick="closeModal(); sendReportViaWhatsAppImage(() => printClientFullStatement('${r.partner.id}'), '${r.partner.phone || ''}', '${r.partner.name || ''}');">
+                      <button type="button" class="btn btn-sm btn-outline" onclick="closeModal(); sendReportViaWhatsAppImage(() => printClientFullStatement('${r.partner.id}'), '${escJsAttr(r.partner.phone || '')}', '${escJsAttr(r.partner.name || '')}');">
                         🖼️ كشف حساب صورة
                       </button>
                     </div>
@@ -46381,6 +46408,15 @@ function printShipmentFullCostingReportPdf(shipmentKey = '', fixedMode = 'prorat
     `,
     false
   );
+}
+
+// v247: Safe JS string escaper for inline onclick HTML attributes (prevents broken clicks on quotes/apostrophes)
+function escJsAttr(str) {
+  return String(str ?? '')
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/"/g, '&quot;')
+    .replace(/\r?\n/g, ' ');
 }
 
 // v241 GLOBAL SAFE-SEARCH ENTER GUARD:

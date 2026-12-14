@@ -8,7 +8,7 @@
 
 const MASTER_BACKUP_SECTIONS = [
   { key: 'cover', title: '1) الغلاف والملخص التنفيذي الشامل للمصنع', icon: '🏛️', desc: 'الأرصدة الكلية للمخازن، البنوك، الخزينة، العهد، الطبالي، العملات، ومديونيات العملاء في صفحة مستقلة' },
-  { key: 'banks', title: '2) البنوك الـ 6 + الحركات البنكية والشيكات + شركات التخليص', icon: '🏦', desc: 'كل تقرير في صفحة مستقلة: أرصدة البنوك الـ 6، آخر الحركات والشيكات، وكشف شركات التخليص الجمركي' },
+  { key: 'banks', title: '2) حسابات البنوك المعتمدة + الحركات البنكية والشيكات + شركات التخليص', icon: '🏦', desc: 'كل تقرير في صفحة مستقلة: أرصدة البنوك بكل العملات، آخر الحركات والشيكات، وكشف شركات التخليص الجمركي' },
   { key: 'treasury', title: '3) خزينة مدير الحسابات (المفتوحة + أرشيف التسويات المقفلة)', icon: '💰', desc: 'صفحة مستقلة للتسوية الجارية المفتوحة + صفحة مستقلة لأرشيف التسويات المقفلة' },
   { key: 'partners_custody', title: '4) عهد الشركاء (عهدة عبد المنعم في صفحة + عهدة وهدان في صفحة)', icon: '👑', desc: 'كل شريك يبدأ من أول صفحة مستقلة بالكامل بدون تداخل بين التقريرين' },
   { key: 'admin_custody', title: '5) مستحقات العمال + عهدة الإداري + قروض العمال + الهوالك الـ 4 أصناف', icon: '💼', desc: 'كل كشف في صفحة مستقلة: مستحقات العمال من أول الشهر، عهدة الإداري، قروض العمال، وتحليل الهوالك' },
@@ -320,8 +320,8 @@ function buildMasterBackupSectionPages(sectionKey, ctx) {
 
     // Page 2A: Bank Accounts Balances ONLY
     pages.push(makePage(
-      '🏦 أرصدة البنوك الـ 6 المعتمدة للشركة',
-      `إجمالي أرصدة البنوك الحالية (ج.م): ${fmtMoney(ctx.totalBankNetBalanceEgp)} | عدد الحسابات: ${accounts.length}`,
+      `🏦 أرصدة البنوك المعتمدة للشركة (${accounts.length} حساب بنكي)`,
+      `إجمالي أرصدة البنوك بالجنيه المصري: ${fmtMoney(ctx.totalBankNetBalanceEgp)} | عدد الحسابات المسجلة: ${accounts.length}`,
       `
         <table class="pdf-report-table">
           <thead>
@@ -358,12 +358,31 @@ function buildMasterBackupSectionPages(sectionKey, ctx) {
       `
     ));
 
-    // Page 2B: Bank Transactions & Checks (Fresh Page)
-    const totRowsDep = +recentBankRows.reduce((s, r) => s + Number(r.depositAmt || 0), 0).toFixed(2);
-    const totRowsWdr = +recentBankRows.reduce((s, r) => s + Number(r.withdrawAmt || 0), 0).toFixed(2);
+    // Page 2B: Bank Transactions & Checks (Fresh Page — Strictly separated by currency: EGP vs USD/EUR!)
+    const fmtBankRowAmt = (amt, cur) => {
+      const n = Number(amt || 0);
+      if (n <= 0) return '—';
+      const c = String(cur || 'EGP').toUpperCase();
+      return c === 'EGP' ? fmtMoney(n) : `${fmtNum(n, 2)} ${c}`;
+    };
+    const depByCur = {};
+    const wdrByCur = {};
+    for (const r of recentBankRows) {
+      const c = String(r.currency || 'EGP').toUpperCase();
+      depByCur[c] = +(Number(depByCur[c] || 0) + Number(r.depositAmt || 0)).toFixed(2);
+      wdrByCur[c] = +(Number(wdrByCur[c] || 0) + Number(r.withdrawAmt || 0)).toFixed(2);
+    }
+    const fmtCurTotals = (map) => {
+      const parts = Object.entries(map)
+        .filter(([, v]) => Number(v) > 0)
+        .map(([c, v]) => (c === 'EGP' ? fmtMoney(v) : `${fmtNum(v, 2)} ${c}`));
+      return parts.length > 0 ? parts.join(' + ') : fmtMoney(0);
+    };
+    const totRowsDepStr = fmtCurTotals(depByCur);
+    const totRowsWdrStr = fmtCurTotals(wdrByCur);
     pages.push(makePage(
       '📋 كشف الحركات البنكية وأرقام الشيكات',
-      `عدد الحركات المعروضة: ${recentBankRows.length} من أصل ${bankRows.length} | إجمالي الإيداعات: ${fmtMoney(totRowsDep)} | إجمالي السحوبات: ${fmtMoney(totRowsWdr)}`,
+      `عدد الحركات المعروضة: ${recentBankRows.length} من أصل ${bankRows.length} | إجمالي الإيداعات: ${totRowsDepStr} | إجمالي السحوبات: ${totRowsWdrStr}`,
       `
         <table class="pdf-report-table">
           <thead>
@@ -373,21 +392,21 @@ function buildMasterBackupSectionPages(sectionKey, ctx) {
             ${recentBankRows.map(r => `
               <tr>
                 <td>${r.date || '—'}</td>
-                <td><strong>${r.bankName || '—'}</strong>${r.bankAccountNumber ? `<br/><small>${r.bankAccountNumber}</small>` : ''}</td>
+                <td><strong>${r.bankName || '—'}</strong>${r.bankAccountNumber ? `<br/><small>${r.bankAccountNumber}</small>` : ''}${r.currency && r.currency !== 'EGP' ? ` <small style="color:#0369a1;font-weight:900;">[${r.currency}]</small>` : ''}</td>
                 <td>${r.checkNumber || '—'}</td>
                 <td>${r.source || '—'}</td>
                 <td style="text-align:right;">${r.description || '—'}</td>
-                <td style="color:#047857;">${r.depositAmt > 0 ? fmtMoney(r.depositAmt) : '—'}</td>
-                <td style="color:#dc2626;">${r.withdrawAmt > 0 ? fmtMoney(r.withdrawAmt) : '—'}</td>
+                <td style="color:#047857;">${fmtBankRowAmt(r.depositAmt, r.currency)}</td>
+                <td style="color:#dc2626;">${fmtBankRowAmt(r.withdrawAmt, r.currency)}</td>
               </tr>
             `).join('') || '<tr><td colspan="7">لا توجد حركات بنكية</td></tr>'}
           </tbody>
           ${recentBankRows.length > 0 ? `
             <tfoot>
               <tr style="background:#f1f5f9;font-weight:900;">
-                <td colspan="5">الإجمالي (${recentBankRows.length} حركة)</td>
-                <td style="color:#047857;">${fmtMoney(totRowsDep)}</td>
-                <td style="color:#dc2626;">${fmtMoney(totRowsWdr)}</td>
+                <td colspan="5">الإجمالي المفصول بالعملة (${recentBankRows.length} حركة)</td>
+                <td style="color:#047857;">${totRowsDepStr}</td>
+                <td style="color:#dc2626;">${totRowsWdrStr}</td>
               </tr>
             </tfoot>
           ` : ''}
@@ -397,8 +416,9 @@ function buildMasterBackupSectionPages(sectionKey, ctx) {
 
     // Page 2C: Customs Agencies Ledger (Fresh Page if agencies exist)
     const customs = ctx.customsLedger;
-    if (customs && Array.isArray(customs.agencySummaries) && customs.agencySummaries.length > 0) {
-      const ags = customs.agencySummaries;
+    const agsList = customs ? (Array.isArray(customs.agencies) ? customs.agencies : (Array.isArray(customs.agencySummaries) ? customs.agencySummaries : [])) : [];
+    if (agsList.length > 0) {
+      const ags = agsList;
       const totAgPaid = +ags.reduce((s, a) => s + Number(a.totalPaid || 0), 0).toFixed(2);
       const totAgInv = +ags.reduce((s, a) => s + Number(a.totalInvoices || 0), 0).toFixed(2);
       const totAgNet = +ags.reduce((s, a) => s + Number(a.netBalance || 0), 0).toFixed(2);

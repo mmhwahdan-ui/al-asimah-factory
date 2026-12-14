@@ -73,9 +73,13 @@ function setFxCurrencyOpeningBalancePrompt(code) {
     alert('⚠️ يرجى إدخال رقم صحيح.');
     return;
   }
+  const nowIso = typeof getMonotonicIso === 'function' ? getMonotonicIso() : new Date().toISOString();
   state.factoryInfo = state.factoryInfo || {};
   state.factoryInfo.fxVaultOpeningBalances = state.factoryInfo.fxVaultOpeningBalances || {};
   state.factoryInfo.fxVaultOpeningBalances[c] = +val.toFixed(2);
+  state.factoryInfo.fxVaultOpeningMeta = state.factoryInfo.fxVaultOpeningMeta || {};
+  state.factoryInfo.fxVaultOpeningMeta[c] = { updatedAt: nowIso, updatedBy: currentUser?.name || '' };
+  state.factoryInfo.fxVaultOpeningUpdatedAt = nowIso;
   saveState(`🏁 ضبط الرصيد الافتتاحي لخزنة العملة (${c}) إلى ${fmtNum(val, 2)} ${c} بواسطة ${currentUser?.name}`);
   refreshActiveFxVaultViews();
 }

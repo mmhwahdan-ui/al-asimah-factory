@@ -1543,18 +1543,20 @@
     const cuSecRow = scTotRow + 2;
     const cuHdrRow = cuSecRow + 1;
     const cuStartRow = cuHdrRow + 1;
-    const cuAgencies = (ctx.customsLedger && Array.isArray(ctx.customsLedger.agenciesSummary)) ? ctx.customsLedger.agenciesSummary : [];
+    const cuAgencies = (ctx.customsLedger && Array.isArray(ctx.customsLedger.agencies))
+      ? ctx.customsLedger.agencies
+      : ((ctx.customsLedger && Array.isArray(ctx.customsLedger.agencySummaries)) ? ctx.customsLedger.agencySummaries : []);
     shFx.setSectionBar(cuSecRow, `4) ملخص حسابات شركات التخليص الجمركي (${cuAgencies.length} شركة)`, 8);
     shFx.setRowHeight(cuHdrRow, 24);
     ['شركة التخليص', 'عدد الحركات', 'إجمالي الدفعات المحولة (+)', 'إجمالي الفواتير المعتمدة (−)', 'صافي الرصيد لدى الشركة', 'الحالة', 'هاتف', 'ملاحظات'].forEach((h, i) => shFx.setStr(cuHdrRow, i + 1, h, ST.HDR));
 
     cuAgencies.forEach((ag, idx) => {
       const r = cuStartRow + idx;
-      const paid = _num(ag.totalPaidAdvance || 0, 2);
-      const inv = _num(ag.totalInvoicesDue || 0, 2);
+      const paid = _num(ag.totalPaid ?? ag.totalPaidAdvance ?? 0, 2);
+      const inv = _num(ag.totalInvoices ?? ag.totalInvoicesDue ?? 0, 2);
       const net = _num(paid - inv, 2);
       shFx.setStr(r, 1, ag.name || '—', ST.TXT);
-      shFx.setNum(r, 2, Math.round(Number(ag.rowsCount || 0)), ST.INT);
+      shFx.setNum(r, 2, Math.round(Number(ag.txCount ?? ag.rowsCount ?? (Array.isArray(ag.rows) ? ag.rows.length : 0))), ST.INT);
       shFx.setNum(r, 3, paid, ST.POS_MONEY);
       shFx.setNum(r, 4, inv, ST.NEG_MONEY);
       shFx.setFormula(r, 5, `ROUND(C${r}-D${r},2)`, net, ST.KPI_MONEY);
