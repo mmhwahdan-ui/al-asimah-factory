@@ -30,6 +30,119 @@
   let cart = [];               // [{ key, thkId, mm, direction, dirAr, gradeId, gradeCode, unitPrice, sheetsCount, lengthCm, widthCm, offerTitle }]
   let showPinModal = false;
 
+  // Mandatory PWA Install + Notifications Gate State (v249)
+  let deferredInstallPrompt = null;
+  let portalSwReg = null;
+  let justInstalledInBrowser = false;
+  let audioOnlyFallbackEnabled = false;
+
+  function isPortalInstalledStandalone() {
+    try {
+      if (window.matchMedia && (
+        window.matchMedia('(display-mode: standalone)').matches ||
+        window.matchMedia('(display-mode: fullscreen)').matches ||
+        window.matchMedia('(display-mode: window-controls-overlay)').matches
+      )) return true;
+      if (window.navigator && window.navigator.standalone === true) return true;
+    } catch (_) {}
+    return false;
+  }
+
+  function getPortalNotificationState() {
+    if (typeof Notification === 'undefined') return 'unsupported';
+    return Notification.permission || 'default'; // 'granted' | 'denied' | 'default'
+  }
+
+  function isPortalNotificationAllowed() {
+    const st = getPortalNotificationState();
+    if (st === 'granted') return true;
+    if (st === 'unsupported') return Boolean(audioOnlyFallbackEnabled);
+    return false;
+  }
+
+  function isPortalRequirementsMet() {
+    return isPortalInstalledStandalone() && isPortalNotificationAllowed();
+  }
+
+  function isIosDevice() {
+    return /iphone|ipad|ipod/i.test(navigator.userAgent || '');
+  }
+
+  function isInAppBrowser() {
+    const ua = navigator.userAgent || '';
+    return /FBAN|FBAV|Instagram|WhatsApp|Line\/|Snapchat|WebView|; wv\)/i.test(ua);
+  }
+
+  async function triggerPortalAppInstall() {
+    unlockPortalAudio();
+    if (deferredInstallPrompt) {
+      try {
+        deferredInstallPrompt.prompt();
+        const choice = await deferredInstallPrompt.userChoice;
+        if (choice && choice.outcome === 'accepted') {
+          justInstalledInBrowser = true;
+          showToast('✅ تم التثبيت! أغلق المتصفح وافتح تطبيق «عملاء العاصمة» من الشاشة الرئيسية الآن.');
+        } else {
+          showToast('⚠️ التثبيت شرط أساسي للدخول — يرجى الضغط على «تثبيت / Install».');
+        }
+        deferredInstallPrompt = null;
+        render();
+      } catch (_) {}
+    } else if (isIosDevice()) {
+      alert('📱 لتثبيت التطبيق على الآيفون (Safari):\n1) اضغط زر المشاركة (⬆️) أسفل الشاشة.\n2) اختر «إضافة إلى الشاشة الرئيسية / Add to Home Screen».\n3) افتح أيقونة «عملاء العاصمة» من الشاشة الرئيسية لإكمال تفعيل الإشعارات والدخول.');
+    } else {
+      alert('📲 لتثبيت التطبيق:\n• إذا كنت داخل واتساب: اضغط النقاط الثلاث (⋮) بالأعلى واختر «الفتح في Chrome».\n• ثم من قائمة Chrome (⋮) اختر «تثبيت التطبيق / Install App» أو «إضافة إلى الشاشة الرئيسية».\n• بعدها افتح التطبيق من أيقونته على الشاشة الرئيسية.');
+    }
+  }
+
+  async function triggerPortalNotificationAllow() {
+    unlockPortalAudio();
+    const st = getPortalNotificationState();
+    if (st === 'unsupported') {
+      audioOnlyFallbackEnabled = true;
+      playLoudApprovalAlertSound(true);
+      showToast('✅ تم تفعيل الإشعار الصوتي داخل التطبيق بنجاح!');
+      render();
+      return;
+    }
+    if (st === 'denied') {
+      alert('🔕 الإشعارات محظورة حالياً في إعدادات المتصفح/الهاتف:\n1) اضغط على أيقونة القفل (🔒) أو إعدادات التطبيق.\n2) اختر «الأذونات / الإشعارات» ثم فعّل «السماح / Allow».\n3) اضغط زر «🔄 إعادة الفحص الآن».');
+      return;
+    }
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm === 'granted') {
+        playLoudApprovalAlertSound(true);
+        showOsNotification('🔔 تم تفعيل إشعارات مصنع العاصمة بنجاح!', 'ستصلك إشعارات فورية بموافقة الحساب والطلبيات والعروض.');
+        showToast('✅ ممتاز! تم السماح بالإشعارات بنجاح.');
+      } else {
+        showToast('⚠️ السماح بالإشعارات شرط أساسي للدخول والتسجيل.');
+      }
+      render();
+    } catch (_) {
+      render();
+    }
+  }
+
+  function showOsNotification(title, body) {
+    try {
+      if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+      if (portalSwReg && typeof portalSwReg.showNotification === 'function') {
+        portalSwReg.showNotification(title, {
+          body,
+          icon: './icons/icon-192.png',
+          badge: './icons/icon-192.png',
+          dir: 'rtl',
+          lang: 'ar',
+          vibrate: [300, 120, 300, 120, 500],
+          requireInteraction: true
+        }).catch(() => {});
+        return;
+      }
+      new Notification(title, { body, icon: './icons/icon-192.png' });
+    } catch (_) {}
+  }
+
   // --------------------------------------------------------------------------
   // 1) PURE-JS SHA-256 (IDENTICAL TO client_portal_admin.js)
   // --------------------------------------------------------------------------
@@ -164,14 +277,10 @@
 
   function fireApprovedClientNotification(info) {
     playLoudApprovalAlertSound(false);
-    try {
-      if ('Notification' in window && Notification.permission === 'granted') {
-        new Notification('🎉 تمت الموافقة وتفعيل حسابك في مصنع العاصمة!', {
-          body: `مبروك ${info.clientName || ''} — كود العميل الخاص بك: ${info.clientCode || ''} — اضغط للدخول الآن!`,
-          icon: './icons/icon-192.png'
-        });
-      }
-    } catch (_) {}
+    showOsNotification(
+      '🎉 تمت الموافقة وتفعيل حسابك في مصنع العاصمة!',
+      `مبروك ${info.clientName || ''} — كود العميل الخاص بك: ${info.clientCode || ''} — اضغط للدخول الآن!`
+    );
   }
 
   // --------------------------------------------------------------------------
@@ -233,6 +342,11 @@
 
   async function handleLoginSubmit(e) {
     if (e) e.preventDefault();
+    if (!isPortalRequirementsMet()) {
+      showToast('⛔ يجب تثبيت التطبيق والسماح بالإشعارات أولاً قبل الدخول.');
+      render();
+      return;
+    }
     unlockPortalAudio();
     const rawId = String(document.getElementById('p-login-id')?.value || '').trim();
     const rawPin = normDigits(document.getElementById('p-login-pin')?.value || '').replace(/\D/g, '');
@@ -285,6 +399,11 @@
 
   async function handleNewClientRegisterSubmit(e) {
     if (e) e.preventDefault();
+    if (!isPortalRequirementsMet()) {
+      showToast('⛔ يجب تثبيت التطبيق والسماح بالإشعارات أولاً قبل التسجيل.');
+      render();
+      return;
+    }
     unlockPortalAudio();
     requestBrowserNotificationPermission();
 
@@ -950,13 +1069,132 @@
     `;
   }
 
+  function renderMandatoryOnboardingGate() {
+    const root = document.getElementById('portal-app');
+    if (!root) return;
+
+    const installed = isPortalInstalledStandalone();
+    const notifState = getPortalNotificationState();
+    const notifOk = isPortalNotificationAllowed();
+    const ios = isIosDevice();
+    const inApp = isInAppBrowser();
+
+    root.innerHTML = `
+      <div class="p-header">
+        <div class="p-brand">
+          <img src="./icons/icon-192.png" alt="Logo" />
+          <div>
+            <div style="font-size:1.12rem;font-weight:900;">مصنع العاصمة للصناعات المتخصصة</div>
+            <div style="font-size:0.78rem;opacity:0.94;">تطبيق عملاء مصنع العاصمة الرسمي</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="p-card" style="max-width:600px;margin:14px auto;border:2px solid #0f766e;">
+        <div style="text-align:center;margin-bottom:14px;">
+          <div style="font-size:2.4rem;">📲🔔</div>
+          <h2 style="margin:4px 0 6px;color:#0f766e;font-size:1.18rem;">خطوتان أساسيتان قبل التسجيل أو الدخول</h2>
+          <p style="margin:0;font-size:0.86rem;font-weight:800;color:#475569;line-height:1.6;">
+            لضمان سرعة الاستخدام ووصول إشعارات الموافقة والأسعار والعروض فوراً، يُشترط إتمام الخطوتين التاليتين أولاً:
+          </p>
+        </div>
+
+        <!-- STEP 1: MANDATORY APP INSTALLATION -->
+        <div style="border:2px solid ${installed ? '#16a34a' : '#0284c7'};background:${installed ? '#f0fdf4' : '#f0f9ff'};border-radius:12px;padding:13px 14px;margin-bottom:12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+            <strong style="font-size:0.96rem;color:${installed ? '#166534' : '#0369a1'};">1️⃣ تثبيت تطبيق «عملاء العاصمة» على جهازك</strong>
+            <span class="p-badge ${installed ? 'b-green' : 'b-amber'}">${installed ? 'مكتمل ✅ (تعمل من التطبيق)' : 'مطلوب أولاً ⏳'}</span>
+          </div>
+
+          ${installed ? `
+            <div style="font-size:0.82rem;font-weight:800;color:#15803d;">
+              ممتاز! أنت الآن داخل تطبيق عملاء مصنع العاصمة المثبّت بنجاح.
+            </div>
+          ` : justInstalledInBrowser ? `
+            <div style="background:#dcfce7;border:1.5px solid #16a34a;border-radius:10px;padding:10px;font-size:0.85rem;font-weight:900;color:#166534;line-height:1.65;">
+              ✅ تم تثبيت التطبيق بنجاح!<br/>
+              أغلق المتصفح الآن، وافتح أيقونة <strong>«عملاء العاصمة»</strong> من الشاشة الرئيسية لجهازك (أو سطح المكتب) لإكمال الخطوة الثانية والدخول.
+            </div>
+          ` : `
+            ${inApp ? `
+              <div style="background:#fef3c7;border:1.5px solid #d97706;border-radius:10px;padding:9px 11px;margin-bottom:8px;font-size:0.82rem;font-weight:900;color:#92400e;line-height:1.6;">
+                ⚠️ أنت فاتح الرابط من داخل متصفح واتساب/فيسبوك.<br/>
+                اضغط النقاط الثلاث <strong>(⋮)</strong> بالأعلى واختر <strong>«الفتح في Chrome»</strong> (أو Safari للآيفون) حتى يظهر زر التثبيت فوراً.
+              </div>
+            ` : ''}
+
+            ${ios ? `
+              <div style="font-size:0.84rem;font-weight:800;color:#0c4a6e;line-height:1.7;margin-bottom:8px;">
+                <strong>📱 طريقة التثبيت على الآيفون (Safari):</strong><br/>
+                1- اضغط زر المشاركة <strong>(⬆️)</strong> أسفل الشاشة.<br/>
+                2- اختر <strong>«إضافة إلى الشاشة الرئيسية / Add to Home Screen»</strong> ثم «إضافة».<br/>
+                3- افتح أيقونة <strong>«عملاء العاصمة»</strong> من الشاشة الرئيسية لإكمال الخطوة الثانية.
+              </div>
+            ` : `
+              <div style="font-size:0.83rem;font-weight:800;color:#0c4a6e;line-height:1.6;margin-bottom:10px;">
+                اضغط الزر بالأسفل لتثبيت التطبيق في ثانية واحدة، وبعد التثبيت افتحه من أيقونته على الشاشة الرئيسية أو سطح المكتب:
+              </div>
+              <button type="button" class="p-btn p-btn-blue" style="width:100%;font-size:0.96rem;padding:11px;" onclick="window._portalApi.installApp()">
+                📲 تثبيت تطبيق «عملاء العاصمة» الآن
+              </button>
+              ${!deferredInstallPrompt ? `
+                <div style="font-size:0.76rem;font-weight:800;color:#475569;margin-top:7px;">
+                  💡 إذا كان التطبيق مثبّتاً لديك بالفعل: أغلِق هذه الصفحة وافتحه مباشرة من أيقونة <strong>«عملاء العاصمة»</strong> على جهازك، أو من قائمة المتصفح (⋮) اختر «تثبيت التطبيق».
+                </div>
+              ` : ''}
+            `}
+          `}
+        </div>
+
+        <!-- STEP 2: MANDATORY NOTIFICATIONS PERMISSION -->
+        <div style="border:2px solid ${notifOk ? '#16a34a' : (installed ? '#d97706' : '#cbd5e1')};background:${notifOk ? '#f0fdf4' : (installed ? '#fffbeb' : '#f8fafc')};border-radius:12px;padding:13px 14px;${!installed ? 'opacity:0.65;' : ''}">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+            <strong style="font-size:0.96rem;color:${notifOk ? '#166534' : '#92400e'};">2️⃣ السماح بالإشعارات الفورية والتنبيه الصوتي</strong>
+            <span class="p-badge ${notifOk ? 'b-green' : (notifState === 'denied' ? 'b-red' : 'b-amber')}">
+              ${notifOk ? 'مفعّل ✅' : (notifState === 'denied' ? 'محظور ❌ — يجب السماح' : 'مطلوب ⏳')}
+            </span>
+          </div>
+
+          ${!installed ? `
+            <div style="font-size:0.82rem;font-weight:800;color:#64748b;">
+              🔒 تُفتح هذه الخطوة تلقائياً فور فتح التطبيق المثبّت من الشاشة الرئيسية.
+            </div>
+          ` : notifOk ? `
+            <div style="font-size:0.82rem;font-weight:800;color:#15803d;">
+              ✅ الإشعارات الفورية مفعّلة بنجاح!
+            </div>
+          ` : `
+            <div style="font-size:0.83rem;font-weight:800;color:#78350f;line-height:1.6;margin-bottom:10px;">
+              ${notifState === 'denied'
+                ? '🔕 قمت برفض الإشعارات سابقاً. لتفعيلها: افتح إعدادات التطبيق/المتصفح (علامة القفل 🔒 بالأعلى أو إعدادات التطبيق على الهاتف) ← الإشعارات ← السماح، ثم اضغط «إعادة الفحص».'
+                : 'اضغط الزر بالأسفل ثم اختر «سماح / Allow» لتصلك إشعارات الموافقة والأسعار والطلبيات فوراً:'}
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="p-btn p-btn-amber" style="flex:1;font-size:0.96rem;padding:11px;" onclick="window._portalApi.allowNotifications()">
+                🔔 السماح بالإشعارات الفورية الآن
+              </button>
+              <button type="button" class="p-btn p-btn-outline p-btn-sm" onclick="window._portalApi.recheckGate()">🔄 إعادة الفحص</button>
+            </div>
+          `}
+        </div>
+      </div>
+    `;
+  }
+
   function render() {
+    if (!isPortalRequirementsMet()) {
+      renderMandatoryOnboardingGate();
+      return;
+    }
     if (clientSession && clientData) renderAuthenticatedPortal();
     else renderAuthOrWaitingScreen();
   }
 
   // Expose safe API for inline buttons
   window._portalApi = {
+    installApp: triggerPortalAppInstall,
+    allowNotifications: triggerPortalNotificationAllow,
+    recheckGate() { render(); showToast('🔄 تم تحديث حالة التثبيت والإشعارات'); },
     setAuthTab(t) { authScreenTab = t; render(); },
     setTab(t) { activeTab = t; render(); },
     setFilter(kind, val) {
@@ -1020,6 +1258,30 @@
       checkPendingRegistrationStatus();
     }
   });
+
+  // PWA install prompt & installed events
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    render();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    justInstalledInBrowser = true;
+    deferredInstallPrompt = null;
+    showToast('✅ تم تثبيت تطبيق «عملاء العاصمة»! افتحه من الشاشة الرئيسية الآن.');
+    render();
+  });
+
+  // Register isolated Client Portal Service Worker scoped STRICTLY to ./portal.html
+  // (never conflicts with internal factory app's sw.js even when Partners test on their own devices!)
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./portal-sw.js?v=249', { scope: './portal.html' })
+        .then((reg) => { portalSwReg = reg; })
+        .catch(() => {});
+    });
+  }
 
   window.addEventListener('load', bootPortal);
 })();

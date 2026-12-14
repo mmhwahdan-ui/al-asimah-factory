@@ -3,7 +3,7 @@
   "short_name": "عملاء العاصمة",
   "description": "بوابة عملاء مصنع العاصمة: أحدث أسعار القشرة الخشبية، العروض الخاصة، وإرسال الطلبيات مباشرة",
   "start_url": "./portal.html",
-  "scope": "./",
+  "scope": "./portal.html",
   "display": "standalone",
   "background_color": "#f8fafc",
   "theme_color": "#0f766e",
