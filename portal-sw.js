@@ -1,9 +1,9 @@
 // Standalone Service Worker for Al-Asimah Client Portal PWA (portal.html)
 // Strictly isolated from internal factory app cache & database.
-const PORTAL_CACHE = 'al-asimah-client-portal-v257';
+const PORTAL_CACHE = 'al-asimah-client-portal-v258';
 const PORTAL_ASSETS = [
   './portal.html',
-  './portal.js?v=257',
+  './portal.js?v=258',
   './portal-manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png'

@@ -659,8 +659,8 @@
     if (subEl) subEl.textContent = fmtPrice(parsed * Number(cart[idx].unitPrice || 0)) + ' ج.م';
     const barSum = document.getElementById('p-matrix-cart-summary');
     if (barSum) {
-      const totSh = cart.reduce((s, it) => s + Number(it.sheetsCount || 0), 0);
-      const totAmt = cart.reduce((s, it) => s + Number(it.sheetsCount || 0) * Number(it.unitPrice || 0), 0);
+      const totSh = cart.reduce((s, it) => s + getCartItemSheets(it), 0);
+      const totAmt = cart.reduce((s, it) => s + getCartItemTotal(it), 0);
       barSum.textContent = `${cart.length} صنف — ${fmtPrice(totSh)} قطعة — الإجمالي التقديري: ${fmtPrice(totAmt)} ج.م`;
     }
   }
@@ -684,11 +684,63 @@
     }
   }
 
+  function getCartItemSheets(it) {
+    if (!it) return 0;
+    if (it.isBundle) return Math.max(1, Number(it.bundleQty || 1)) * Number(it.bundleUnitSheets || 0);
+    return Number(it.sheetsCount || 0);
+  }
+
+  function getCartItemTotal(it) {
+    if (!it) return 0;
+    if (it.isBundle) return +(Math.max(1, Number(it.bundleQty || 1)) * Number(it.bundleUnitTotal || 0)).toFixed(2);
+    return +(Number(it.sheetsCount || 0) * Number(it.unitPrice || 0)).toFixed(2);
+  }
+
   function addOfferToCart(offerId) {
     const off = (clientData?.offers || []).find(o => o.id === offerId);
     if (!off) return;
-    const defQty = getDefaultOrderSheetsForMm(off.mm);
     const k = `offer_${off.id}`;
+    const hasBundleItems = Array.isArray(off.items) && off.items.length > 0 && (off.isBundle || off.items.length > 1 || Number(off.bundleTotalPrice || 0) > 0);
+
+    if (hasBundleItems) {
+      const unitSheets = Number(off.totalSheets || off.items.reduce((s, x) => s + Number(x.sheetsCount || 0), 0));
+      const unitTotal = +Number(off.bundleTotalPrice || off.items.reduce((s, x) => s + Number(x.sheetsCount || 0) * Number(x.offerUnitPrice || 0), 0)).toFixed(2);
+      const ex = cart.find(c => c.key === k && c.isBundle);
+      if (ex) {
+        ex.bundleQty = Number(ex.bundleQty || 1) + 1;
+        ex.sheetsCount = ex.bundleQty * unitSheets;
+      } else {
+        cart.push({
+          key: k,
+          isBundle: true,
+          bundleQty: 1,
+          bundleUnitSheets: unitSheets,
+          bundleUnitTotal: unitTotal,
+          unifiedUnitPrice: Number(off.unifiedUnitPrice || off.offerPrice || (unitSheets > 0 ? +(unitTotal / unitSheets).toFixed(2) : 0)),
+          sheetsCount: unitSheets,
+          unitPrice: unitSheets > 0 ? +(unitTotal / unitSheets).toFixed(2) : 0,
+          offerTitle: off.title || 'باقة عرض مجمّع',
+          bundleItems: off.items.map(sub => ({
+            thkId: sub.thkId || '',
+            mm: Number(sub.mm || 0),
+            direction: sub.direction || 'qas',
+            dirAr: sub.dirAr || (sub.direction === 'sada' ? 'سدا' : 'قص'),
+            gradeId: sub.gradeId || '',
+            gradeCode: String(sub.gradeCode || ''),
+            sheetsCount: Math.max(1, Math.round(Number(sub.sheetsCount || 0))),
+            offerUnitPrice: +Number(sub.offerUnitPrice || off.unifiedUnitPrice || off.offerPrice || 0).toFixed(2),
+            lengthCm: 250,
+            widthCm: 125
+          }))
+        });
+      }
+      activeTab = 'orders';
+      showToast(`🔥 تمت إضافة باقة العرض (${unitSheets} قطعة بإجمالي ${fmtPrice(unitTotal)} ج.م) إلى سلة الطلبية!`);
+      render();
+      return;
+    }
+
+    const defQty = getDefaultOrderSheetsForMm(off.mm);
     const ex = cart.find(c => c.key === k);
     if (ex) {
       ex.sheetsCount = Number(ex.sheetsCount || 0) + defQty;
@@ -713,19 +765,28 @@
     render();
   }
 
+  function stepBundleCartQty(idx, delta) {
+    const it = cart[idx];
+    if (!it || !it.isBundle) return;
+    const nextQty = Math.max(1, Number(it.bundleQty || 1) + Number(delta || 0));
+    it.bundleQty = nextQty;
+    it.sheetsCount = nextQty * Number(it.bundleUnitSheets || 0);
+    render();
+  }
+
   function updateCartField(idx, field, val) {
-    if (!cart[idx]) return;
+    if (!cart[idx] || cart[idx].isBundle) return;
     if (field === 'sheetsCount') cart[idx].sheetsCount = Math.max(1, Math.round(Number(val || 0)));
     else if (field === 'widthCm') cart[idx].widthCm = Math.max(10, Number(val || 125));
     else if (field === 'lengthCm') cart[idx].lengthCm = Math.max(10, Number(val || 250));
     const totEl = document.getElementById('p-cart-grand-total');
     if (totEl) {
-      const sum = cart.reduce((s, it) => s + Number(it.sheetsCount || 0) * Number(it.unitPrice || 0), 0);
+      const sum = cart.reduce((s, it) => s + getCartItemTotal(it), 0);
       totEl.textContent = fmtPrice(sum) + ' ج.م';
     }
     const rowEl = document.getElementById(`p-cart-row-tot-${idx}`);
     if (rowEl) {
-      rowEl.textContent = fmtPrice(Number(cart[idx].sheetsCount || 0) * Number(cart[idx].unitPrice || 0)) + ' ج.م';
+      rowEl.textContent = fmtPrice(getCartItemTotal(cart[idx])) + ' ج.م';
     }
   }
 
@@ -741,7 +802,35 @@
       return;
     }
     if (!clientData || !clientSession) return;
-    const validItems = cart.filter(it => Number(it.sheetsCount || 0) > 0);
+
+    // Expand any locked bundle items into exact detailed per-thickness/per-grade rows for factory warehouse & accounting!
+    const validItems = [];
+    for (const it of cart) {
+      if (!it) continue;
+      if (it.isBundle && Array.isArray(it.bundleItems) && it.bundleItems.length > 0) {
+        const mult = Math.max(1, Math.round(Number(it.bundleQty || 1)));
+        for (const sub of it.bundleItems) {
+          const qty = Math.max(1, Math.round(Number(sub.sheetsCount || 0) * mult));
+          validItems.push({
+            key: `${sub.thkId}__${sub.gradeId}`,
+            thkId: sub.thkId,
+            mm: sub.mm,
+            direction: sub.direction || 'qas',
+            dirAr: sub.dirAr || (sub.direction === 'sada' ? 'سدا' : 'قص'),
+            gradeId: sub.gradeId,
+            gradeCode: sub.gradeCode,
+            unitPrice: +Number(sub.offerUnitPrice || it.unifiedUnitPrice || 0).toFixed(2),
+            sheetsCount: qty,
+            lengthCm: sub.lengthCm || 250,
+            widthCm: sub.widthCm || 125,
+            offerTitle: `${it.offerTitle || 'باقة عرض'}${mult > 1 ? ` (×${mult})` : ''}`
+          });
+        }
+      } else if (Number(it.sheetsCount || 0) > 0) {
+        validItems.push(it);
+      }
+    }
+
     if (validItems.length === 0) {
       alert('⚠️ سلة الطلبية فارغة — أضف صنفاً واحداً على الأقل من الأسعار أو العروض أولاً.');
       return;
@@ -1454,7 +1543,7 @@
       return true;
     });
 
-    const cartTotal = cart.reduce((s, it) => s + Number(it.sheetsCount || 0) * Number(it.unitPrice || 0), 0);
+    const cartTotal = cart.reduce((s, it) => s + getCartItemTotal(it), 0);
 
     let tabBody = '';
 
@@ -1486,7 +1575,7 @@
         if (c && !c.offerTitle && c.key) cartByKey.set(c.key, c);
       }
       const editingCartItem = editingPriceKey ? cartByKey.get(editingPriceKey) : null;
-      const cartSheetsSum = cart.reduce((s, it) => s + Number(it.sheetsCount || 0), 0);
+      const cartSheetsSum = cart.reduce((s, it) => s + getCartItemSheets(it), 0);
 
       tabBody = `
         <div class="p-card">
@@ -1596,34 +1685,62 @@
       `;
     }
 
-    // TAB 2: SPECIAL OFFERS
+    // TAB 2: SPECIAL & BUNDLE OFFERS
     else if (activeTab === 'offers') {
       tabBody = `
         <div class="p-card">
-          <div style="font-weight:900;font-size:1.02rem;color:#b45309;margin-bottom:10px;">🔥 عروض مصنع العاصمة الخاصة</div>
+          <div style="font-weight:900;font-size:1.02rem;color:#b45309;margin-bottom:10px;">🔥 عروض وباقات مصنع العاصمة الخاصة</div>
           ${offers.length === 0
-            ? `<div style="text-align:center;padding:28px;color:#64748b;font-weight:800;">لا توجد عروض خاصة منشورة حالياً — تصفح أحدث الأسعار المخصصة لك في تبويب «أحدث أسعار القشرة».</div>`
+            ? `<div style="text-align:center;padding:28px;color:#64748b;font-weight:800;">لا توجد عروض خاصة منشورة حالياً — تصفح أحدث الأسعار المخصصة لك في تبويب «الأسعار».</div>`
             : `
               <div class="p-grid">
-                ${offers.map(o => `
-                  <div style="border:2px solid #d97706;background:linear-gradient(135deg,#fffbeb,#fef3c7);border-radius:14px;padding:14px;display:flex;flex-direction:column;justify-content:space-between;gap:8px;">
-                    <div>
-                      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-                        <span class="p-badge b-amber">🔥 عرض خاص</span>
-                        ${o.validUntil ? `<small style="font-weight:800;color:#92400e;">ساري حتى: ${esc(o.validUntil)}</small>` : ''}
+                ${offers.map(o => {
+                  const hasItems = Array.isArray(o.items) && o.items.length > 0 && (o.isBundle || o.items.length > 1 || Number(o.bundleTotalPrice || 0) > 0);
+                  const unitP = Number(o.unifiedUnitPrice || o.offerPrice || 0);
+                  return `
+                    <div style="border:2px solid #d97706;background:linear-gradient(135deg,#fffbeb,#fef3c7);border-radius:14px;padding:14px;display:flex;flex-direction:column;justify-content:space-between;gap:8px;">
+                      <div>
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+                          <span class="p-badge b-amber">${hasItems ? '📦 باقة عرض مجمّعة' : '🔥 عرض خاص'}</span>
+                          ${o.validUntil ? `<small style="font-weight:800;color:#92400e;">ساري حتى: ${esc(o.validUntil)}</small>` : ''}
+                        </div>
+                        <h3 style="margin:8px 0 6px;color:#0f172a;font-size:1rem;">${esc(o.title)}</h3>
+                        ${hasItems ? `
+                          <div style="background:rgba(255,255,255,0.85);border:1px solid #fcd34d;border-radius:9px;padding:7px 9px;margin-bottom:8px;display:flex;flex-direction:column;gap:4px;">
+                            ${o.items.map(sub => `
+                              <div style="font-size:0.84rem;font-weight:900;color:#0f172a;display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+                                <span>🪵 <strong>${fmtPrice(sub.sheetsCount)} قطعة</strong> — ${sub.mm} مم (${esc(sub.dirAr)})</span>
+                                <span class="p-badge b-blue">${esc(sub.gradeCode)}</span>
+                              </div>
+                            `).join('')}
+                            <div style="border-top:1px dashed #d97706;padding-top:4px;margin-top:2px;font-size:0.82rem;font-weight:900;color:#0369a1;">
+                              الإجمالي: ${fmtPrice(o.totalSheets || 0)} قطعة
+                            </div>
+                          </div>
+                          <div style="display:flex;flex-direction:column;gap:3px;">
+                            <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;">
+                              <span style="font-size:1.22rem;font-weight:900;color:#15803d;">${fmtPrice(o.bundleTotalPrice || 0)} ج.م <small style="font-size:0.78rem;">للبـاقة كاملة</small></span>
+                              ${Number(o.baseTotalAmount || 0) > Number(o.bundleTotalPrice || 0) ? `<span style="text-decoration:line-through;color:#64748b;font-weight:800;font-size:0.84rem;">${fmtPrice(o.baseTotalAmount)} ج.م</span>` : ''}
+                            </div>
+                            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                              <span style="font-size:0.84rem;font-weight:900;color:#0f766e;">سعر القطعة: ${fmtPrice(unitP)} ج.م</span>
+                              ${o.savingsAmount > 0 ? `<span class="p-badge b-green">وفر ${fmtPrice(o.savingsAmount)} ج.م (${o.discountPct}%)</span>` : (o.discountPct > 0 ? `<span class="p-badge b-green">وفر ${o.discountPct}%</span>` : '')}
+                            </div>
+                          </div>
+                        ` : `
+                          <div style="font-weight:900;color:#0369a1;font-size:0.92rem;">🪵 ${o.mm} مم (${esc(o.dirAr)}) — جودة ${esc(o.gradeCode)}</div>
+                          <div style="margin-top:8px;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;">
+                            <span style="font-size:1.25rem;font-weight:900;color:#15803d;">${fmtPrice(o.offerPrice)} ج.م</span>
+                            ${o.basePrice > o.offerPrice ? `<span style="text-decoration:line-through;color:#64748b;font-weight:800;">${fmtPrice(o.basePrice)} ج.م</span>` : ''}
+                            ${o.discountPct > 0 ? `<span class="p-badge b-green">وفر ${o.discountPct}%</span>` : ''}
+                          </div>
+                        `}
+                        ${o.notes ? `<div style="font-size:0.8rem;color:#78350f;font-weight:800;margin-top:6px;">📌 ${esc(o.notes)}</div>` : ''}
                       </div>
-                      <h3 style="margin:8px 0 4px;color:#0f172a;font-size:1rem;">${esc(o.title)}</h3>
-                      <div style="font-weight:900;color:#0369a1;font-size:0.92rem;">🪵 ${o.mm} مم (${esc(o.dirAr)}) — جودة ${esc(o.gradeCode)}</div>
-                      <div style="margin-top:8px;display:flex;align-items:baseline;gap:8px;">
-                        <span style="font-size:1.25rem;font-weight:900;color:#15803d;">${fmtPrice(o.offerPrice)} ج.م</span>
-                        ${o.basePrice > o.offerPrice ? `<span style="text-decoration:line-through;color:#64748b;font-weight:800;">${fmtPrice(o.basePrice)} ج.م</span>` : ''}
-                        ${o.discountPct > 0 ? `<span class="p-badge b-green">وفر ${o.discountPct}%</span>` : ''}
-                      </div>
-                      ${o.notes ? `<div style="font-size:0.8rem;color:#78350f;font-weight:800;margin-top:6px;">📌 ${esc(o.notes)}</div>` : ''}
+                      <button type="button" class="p-btn p-btn-amber" style="width:100%;" onclick="window._portalApi.addOffer('${esc(o.id)}')">🛒 اطلب هذا العرض الآن</button>
                     </div>
-                    <button type="button" class="p-btn p-btn-amber" style="width:100%;" onclick="window._portalApi.addOffer('${esc(o.id)}')">🛒 اطلب هذا العرض الآن</button>
-                  </div>
-                `).join('')}
+                  `;
+                }).join('')}
               </div>
             `}
         </div>
@@ -1667,16 +1784,44 @@
                   <table>
                     <thead><tr><th>الصنف</th><th>الجودة</th><th>الكمية (قطعة)</th><th>السعر</th><th>الإجمالي</th><th>حذف</th></tr></thead>
                     <tbody>
-                      ${cart.map((it, idx) => `
-                        <tr>
-                          <td><strong>${it.mm} مم (${esc(it.dirAr)})</strong>${it.offerTitle ? `<div style="font-size:0.72rem;color:#b45309;">🔥 ${esc(it.offerTitle)}</div>` : ''}</td>
-                          <td><span class="p-badge b-blue">${esc(it.gradeCode)}</span></td>
-                          <td><input type="number" min="1" class="p-input" style="width:92px;padding:4px 6px;text-align:center;margin:0 auto;" value="${it.sheetsCount}" oninput="window._portalApi.updCart(${idx},'sheetsCount',this.value)" required /></td>
-                          <td><strong>${fmtPrice(it.unitPrice)} ج.م</strong></td>
-                          <td id="p-cart-row-tot-${idx}" style="font-weight:900;color:#047857;">${fmtPrice(it.sheetsCount * it.unitPrice)} ج.م</td>
-                          <td><button type="button" class="p-btn p-btn-danger p-btn-sm" onclick="window._portalApi.remCart(${idx})">✕</button></td>
-                        </tr>
-                      `).join('')}
+                      ${cart.map((it, idx) => {
+                        if (it.isBundle) {
+                          const bQty = Math.max(1, Number(it.bundleQty || 1));
+                          const bTotal = getCartItemTotal(it);
+                          const bSheets = getCartItemSheets(it);
+                          return `
+                            <tr style="background:#fffbeb;">
+                              <td colspan="2" style="text-align:right;">
+                                <div style="font-weight:900;color:#92400e;">📦 ${esc(it.offerTitle || 'باقة عرض مجمّعة')}</div>
+                                <div style="font-size:0.76rem;color:#0f172a;margin-top:3px;">
+                                  ${(it.bundleItems || []).map(sub => `<div>• <strong>${fmtPrice(sub.sheetsCount * bQty)} قطعة</strong> — ${sub.mm} مم (${esc(sub.dirAr)}) — <span class="p-badge b-blue">${esc(sub.gradeCode)}</span></div>`).join('')}
+                                </div>
+                              </td>
+                              <td>
+                                <div style="display:flex;align-items:center;justify-content:center;gap:4px;">
+                                  <button type="button" class="p-btn p-btn-outline p-btn-sm" onclick="window._portalApi.stepBundleQty(${idx},-1)">-</button>
+                                  <strong style="min-width:52px;">${bQty} باقة</strong>
+                                  <button type="button" class="p-btn p-btn-primary p-btn-sm" onclick="window._portalApi.stepBundleQty(${idx},1)">+</button>
+                                </div>
+                                <div style="font-size:0.7rem;color:#0369a1;font-weight:800;margin-top:2px;">(${fmtPrice(bSheets)} قطعة)</div>
+                              </td>
+                              <td><strong>${fmtPrice(it.unifiedUnitPrice || it.unitPrice)} ج.م</strong><div style="font-size:0.68rem;color:#64748b;">للقطعة</div></td>
+                              <td id="p-cart-row-tot-${idx}" style="font-weight:900;color:#047857;">${fmtPrice(bTotal)} ج.م</td>
+                              <td><button type="button" class="p-btn p-btn-danger p-btn-sm" onclick="window._portalApi.remCart(${idx})" title="حذف الباقة كاملة">✕</button></td>
+                            </tr>
+                          `;
+                        }
+                        return `
+                          <tr>
+                            <td><strong>${it.mm} مم (${esc(it.dirAr)})</strong>${it.offerTitle ? `<div style="font-size:0.72rem;color:#b45309;">🔥 ${esc(it.offerTitle)}</div>` : ''}</td>
+                            <td><span class="p-badge b-blue">${esc(it.gradeCode)}</span></td>
+                            <td><input type="number" min="1" class="p-input" style="width:92px;padding:4px 6px;text-align:center;margin:0 auto;" value="${it.sheetsCount}" oninput="window._portalApi.updCart(${idx},'sheetsCount',this.value)" required /></td>
+                            <td><strong>${fmtPrice(it.unitPrice)} ج.م</strong></td>
+                            <td id="p-cart-row-tot-${idx}" style="font-weight:900;color:#047857;">${fmtPrice(it.sheetsCount * it.unitPrice)} ج.م</td>
+                            <td><button type="button" class="p-btn p-btn-danger p-btn-sm" onclick="window._portalApi.remCart(${idx})">✕</button></td>
+                          </tr>
+                        `;
+                      }).join('')}
                     </tbody>
                     <tfoot>
                       <tr style="background:#f0fdf4;font-weight:900;">
@@ -2268,6 +2413,7 @@
     remMatrixItem: removeMatrixItem,
     closeMatrixEditor() { editingPriceKey = ''; render(); },
     addOffer: addOfferToCart,
+    stepBundleQty: stepBundleCartQty,
     updCart: updateCartField,
     remCart: removeCartItem,
     submitOrder: submitClientPortalOrder,
@@ -2378,7 +2524,7 @@
   // (never conflicts with internal factory app's sw.js even when Partners test on their own devices!)
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./portal-sw.js?v=257', { scope: './portal.html' })
+      navigator.serviceWorker.register('./portal-sw.js?v=258', { scope: './portal.html' })
         .then((reg) => { portalSwReg = reg; })
         .catch(() => {});
     });

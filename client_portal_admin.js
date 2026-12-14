@@ -21,6 +21,8 @@ let _portalAdminActiveTab = 'accounts'; // 'accounts' | 'registrations' | 'offer
 let _portalAdminClientSearch = '';
 let _portalAdminStatusFilter = 'all'; // 'all' | 'online' | 'today' | 'enabled' | 'never_logged'
 let _portalClientActivityMap = {};    // { [clientId]: { lastSeenAt, lastSeenMs, loginCount, lastTab, lastTabLabel, device } }
+let _portalDraftOfferPricingMode = 'unified_unit'; // 'unified_unit' | 'bundle_total' | 'per_item'
+let _portalDraftOfferItems = [];       // [{ thkId, gradeId, sheetsCount, customPrice }]
 let _portalPendingRegistrations = [];
 let _portalPendingOrders = [];
 let _portalPendingTransfers = [];
@@ -264,21 +266,46 @@ function getActivePortalOffersPublic() {
   const today = typeof todayStr === 'function' ? todayStr() : new Date().toISOString().slice(0, 10);
   return (cp.offers || [])
     .filter(o => o && o.active !== false && (!o.validUntil || String(o.validUntil) >= today))
-    .map(o => ({
-      id: o.id,
-      title: o.title || 'عرض خاص من مصنع العاصمة',
-      thkId: o.thkId || '',
-      mm: Number(o.mm || 0),
-      direction: o.direction || 'qas',
-      dirAr: o.dirAr || (o.direction === 'sada' ? 'سدا' : 'قص'),
-      gradeId: o.gradeId || '',
-      gradeCode: o.gradeCode || '',
-      basePrice: Number(o.basePrice || 0),
-      offerPrice: Number(o.offerPrice || 0),
-      discountPct: Number(o.discountPct || 0),
-      validUntil: o.validUntil || '',
-      notes: o.notes || ''
-    }));
+    .map(o => {
+      const items = Array.isArray(o.items) && o.items.length > 0
+        ? o.items.map(it => ({
+            thkId: it.thkId || '',
+            mm: Number(it.mm || 0),
+            direction: it.direction || 'qas',
+            dirAr: it.dirAr || (it.direction === 'sada' ? 'سدا' : 'قص'),
+            gradeId: it.gradeId || '',
+            gradeCode: String(it.gradeCode || ''),
+            sheetsCount: Math.max(1, Math.round(Number(it.sheetsCount || 500))),
+            baseUnitPrice: +Number(it.baseUnitPrice || 0).toFixed(2),
+            offerUnitPrice: +Number(it.offerUnitPrice || 0).toFixed(2),
+            lineTotal: +Number(it.lineTotal || (Number(it.sheetsCount || 0) * Number(it.offerUnitPrice || 0))).toFixed(2)
+          }))
+        : [];
+      const isBundle = Boolean(o.isBundle || items.length > 1 || (items.length === 1 && Number(items[0].sheetsCount || 0) > 0 && o.pricingMode));
+      return {
+        id: o.id,
+        title: o.title || 'عرض خاص من مصنع العاصمة',
+        isBundle,
+        pricingMode: o.pricingMode || (isBundle ? 'unified_unit' : 'single'),
+        items,
+        totalSheets: Number(o.totalSheets || items.reduce((s, it) => s + Number(it.sheetsCount || 0), 0)),
+        baseTotalAmount: +Number(o.baseTotalAmount || 0).toFixed(2),
+        bundleTotalPrice: +Number(o.bundleTotalPrice || 0).toFixed(2),
+        unifiedUnitPrice: +Number(o.unifiedUnitPrice || o.offerPrice || 0).toFixed(2),
+        savingsAmount: +Number(o.savingsAmount || 0).toFixed(2),
+        thkId: o.thkId || (items[0]?.thkId || ''),
+        mm: Number(o.mm || items[0]?.mm || 0),
+        direction: o.direction || (items[0]?.direction || 'qas'),
+        dirAr: o.dirAr || (items[0]?.dirAr || (o.direction === 'sada' ? 'سدا' : 'قص')),
+        gradeId: o.gradeId || (items[0]?.gradeId || ''),
+        gradeCode: o.gradeCode || (items[0]?.gradeCode || ''),
+        basePrice: Number(o.basePrice || 0),
+        offerPrice: Number(o.offerPrice || o.unifiedUnitPrice || 0),
+        discountPct: Number(o.discountPct || 0),
+        validUntil: o.validUntil || '',
+        notes: o.notes || ''
+      };
+    });
 }
 
 function buildClientPortalPublicBankAccounts() {
@@ -1106,44 +1133,240 @@ async function portalAdminRejectRegistration(reqId) {
   renderClientPortalAdminModalBody();
 }
 
+function ensurePortalDraftOfferItems() {
+  const thks = typeof getSortedThicknesses === 'function' ? getSortedThicknesses() : (state?.catalog?.thicknesses || []);
+  const grades = Array.isArray(state?.catalog?.grades) ? state.catalog.grades : [];
+  if (!Array.isArray(_portalDraftOfferItems) || _portalDraftOfferItems.length === 0) {
+    const defThk = thks.find(t => Number(t.mm) === 1.5) || thks[0] || { id: '', mm: 1.5 };
+    const defGrd = grades[0] || { id: '' };
+    const defSheets = (Number(defThk.mm) > 0 && Number(defThk.mm) < 1) ? 600 : 500;
+    const baseP = (defThk.id && defGrd.id && typeof getCellUnitPrice === 'function')
+      ? Number(getCellUnitPrice(defThk.id, defGrd.id, defThk.mm, defThk.direction) || 0) : 0;
+    _portalDraftOfferItems = [{
+      thkId: defThk.id || '',
+      gradeId: defGrd.id || '',
+      sheetsCount: defSheets,
+      customPrice: baseP || ''
+    }];
+  }
+  return _portalDraftOfferItems;
+}
+
+function portalAdminAddOfferDraftRow() {
+  const thks = typeof getSortedThicknesses === 'function' ? getSortedThicknesses() : (state?.catalog?.thicknesses || []);
+  const grades = Array.isArray(state?.catalog?.grades) ? state.catalog.grades : [];
+  const items = ensurePortalDraftOfferItems();
+  const last = items[items.length - 1] || {};
+  // Smartly pick next grade for the same thickness (so ABC+ -> C is 1 click!)
+  const lastGrdIdx = grades.findIndex(g => g && g.id === last.gradeId);
+  const nextGrd = grades[(lastGrdIdx + 1) % Math.max(1, grades.length)] || grades[0] || { id: '' };
+  const thkObj = thks.find(t => t && t.id === last.thkId) || thks[0] || { id: '', mm: 1.5 };
+  const baseP = (thkObj.id && nextGrd.id && typeof getCellUnitPrice === 'function')
+    ? Number(getCellUnitPrice(thkObj.id, nextGrd.id, thkObj.mm, thkObj.direction) || 0) : 0;
+  items.push({
+    thkId: thkObj.id || '',
+    gradeId: nextGrd.id || '',
+    sheetsCount: Number(last.sheetsCount || ((Number(thkObj.mm) > 0 && Number(thkObj.mm) < 1) ? 600 : 500)),
+    customPrice: baseP || ''
+  });
+  renderClientPortalAdminModalBody();
+}
+
+function portalAdminRemoveOfferDraftRow(idx) {
+  const items = ensurePortalDraftOfferItems();
+  if (items.length <= 1) return;
+  items.splice(idx, 1);
+  renderClientPortalAdminModalBody();
+}
+
+function portalAdminSetOfferPricingMode(mode) {
+  _portalDraftOfferPricingMode = mode || 'unified_unit';
+  renderClientPortalAdminModalBody();
+}
+
+function portalAdminUpdateOfferDraftRow(idx, field, val) {
+  const items = ensurePortalDraftOfferItems();
+  if (!items[idx]) return;
+  if (field === 'sheetsCount') {
+    items[idx].sheetsCount = Math.max(1, Math.round(Number(val || 0)));
+  } else if (field === 'customPrice') {
+    items[idx].customPrice = Math.max(0, Number(val || 0));
+  } else {
+    items[idx][field] = val;
+    const thks = typeof getSortedThicknesses === 'function' ? getSortedThicknesses() : (state?.catalog?.thicknesses || []);
+    const t = thks.find(x => x && x.id === items[idx].thkId);
+    const bp = (t && items[idx].gradeId && typeof getCellUnitPrice === 'function')
+      ? Number(getCellUnitPrice(t.id, items[idx].gradeId, t.mm, t.direction) || 0) : 0;
+    const hintEl = document.getElementById(`cpa-off-row-base-${idx}`);
+    if (hintEl) hintEl.textContent = bp > 0 ? `${fmtMoney(bp)}` : 'غير مسعّر';
+  }
+  portalAdminRefreshOfferLivePreview();
+}
+
+function portalAdminComputeDraftOfferSummary() {
+  const thks = typeof getSortedThicknesses === 'function' ? getSortedThicknesses() : (state?.catalog?.thicknesses || []);
+  const grades = Array.isArray(state?.catalog?.grades) ? state.catalog.grades : [];
+  const items = ensurePortalDraftOfferItems();
+  const mode = _portalDraftOfferPricingMode || 'unified_unit';
+
+  const unifiedInput = Math.max(0, Number(document.getElementById('cpa-off-unified-price')?.value || 0));
+  const bundleTotalInput = Math.max(0, Number(document.getElementById('cpa-off-bundle-total')?.value || 0));
+
+  let totalSheets = 0;
+  let baseTotalAmount = 0;
+  const resolved = [];
+
+  for (const row of items) {
+    const thk = thks.find(t => t && t.id === row.thkId);
+    const grd = grades.find(g => g && g.id === row.gradeId);
+    if (!thk || !grd) continue;
+    const qty = Math.max(1, Math.round(Number(row.sheetsCount || 500)));
+    const baseUnitPrice = typeof getCellUnitPrice === 'function'
+      ? Number(getCellUnitPrice(thk.id, grd.id, thk.mm, thk.direction) || 0) : 0;
+    totalSheets += qty;
+    baseTotalAmount = +(baseTotalAmount + qty * baseUnitPrice).toFixed(2);
+    resolved.push({
+      thkId: thk.id,
+      mm: Number(thk.mm),
+      direction: thk.direction || 'qas',
+      dirAr: thk.direction === 'sada' ? 'سدا' : 'قص',
+      gradeId: grd.id,
+      gradeCode: grd.code || grd.name,
+      sheetsCount: qty,
+      baseUnitPrice: +baseUnitPrice.toFixed(2),
+      customPrice: Math.max(0, Number(row.customPrice || 0))
+    });
+  }
+
+  let bundleTotalPrice = 0;
+  let unifiedUnitPrice = 0;
+  if (totalSheets > 0) {
+    if (mode === 'unified_unit') {
+      unifiedUnitPrice = +unifiedInput.toFixed(2);
+      bundleTotalPrice = +(unifiedUnitPrice * totalSheets).toFixed(2);
+      resolved.forEach(r => {
+        r.offerUnitPrice = unifiedUnitPrice;
+        r.lineTotal = +(r.sheetsCount * unifiedUnitPrice).toFixed(2);
+      });
+    } else if (mode === 'bundle_total') {
+      bundleTotalPrice = +bundleTotalInput.toFixed(2);
+      unifiedUnitPrice = +(bundleTotalPrice / totalSheets).toFixed(2);
+      let accLine = 0;
+      resolved.forEach((r, i) => {
+        r.offerUnitPrice = unifiedUnitPrice;
+        if (i === resolved.length - 1) {
+          r.lineTotal = +Math.max(0, bundleTotalPrice - accLine).toFixed(2);
+        } else {
+          r.lineTotal = +(r.sheetsCount * unifiedUnitPrice).toFixed(2);
+          accLine = +(accLine + r.lineTotal).toFixed(2);
+        }
+      });
+    } else {
+      resolved.forEach(r => {
+        r.offerUnitPrice = +r.customPrice.toFixed(2);
+        r.lineTotal = +(r.sheetsCount * r.offerUnitPrice).toFixed(2);
+        bundleTotalPrice = +(bundleTotalPrice + r.lineTotal).toFixed(2);
+      });
+      unifiedUnitPrice = +(bundleTotalPrice / totalSheets).toFixed(2);
+    }
+  }
+
+  const savingsAmount = baseTotalAmount > bundleTotalPrice && bundleTotalPrice > 0
+    ? +(baseTotalAmount - bundleTotalPrice).toFixed(2) : 0;
+  const discountPct = baseTotalAmount > 0 && savingsAmount > 0
+    ? +((savingsAmount / baseTotalAmount) * 100).toFixed(1) : 0;
+
+  return { mode, resolved, totalSheets, baseTotalAmount, bundleTotalPrice, unifiedUnitPrice, savingsAmount, discountPct };
+}
+
+function portalAdminRefreshOfferLivePreview() {
+  const box = document.getElementById('cpa-off-live-preview');
+  if (!box) return;
+  const s = portalAdminComputeDraftOfferSummary();
+  if (s.resolved.length === 0 || s.totalSheets <= 0) {
+    box.innerHTML = 'اختر الأصناف وعدد القطع لعرض ملخص الباقة تلقائياً...';
+    return;
+  }
+  box.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+      <div>
+        📦 إجمالي الباقة: <strong>${s.totalSheets.toLocaleString('en-US')} قطعة</strong> (${s.resolved.length} ${s.resolved.length > 1 ? 'أصناف مجمّعة' : 'صنف'}) |
+        سعر الجدول الأصلي: <strong>${fmtMoney(s.baseTotalAmount)}</strong>
+      </div>
+      <div style="font-size:0.92rem;">
+        🔥 سعر العرض: <strong style="color:#15803d;">${s.bundleTotalPrice > 0 ? fmtMoney(s.bundleTotalPrice) : '—'}</strong>
+        ${s.unifiedUnitPrice > 0 ? ` (<strong style="color:#0f766e;">${fmtMoney(s.unifiedUnitPrice)} / قطعة</strong>)` : ''}
+        ${s.savingsAmount > 0 ? ` <span class="badge badge-success">توفير ${fmtMoney(s.savingsAmount)} (-${s.discountPct}%)</span>` : ''}
+      </div>
+    </div>
+  `;
+}
+
 async function portalAdminAddOffer(e) {
   if (e) e.preventDefault();
   if (!canManageClientPortalFull()) {
     alert('⛔ إضافة العروض الخاصة متاحة للشركاء فقط.');
     return;
   }
-  const title = String(document.getElementById('cpa-off-title')?.value || '').trim();
-  const thkId = document.getElementById('cpa-off-thk')?.value || '';
-  const gradeId = document.getElementById('cpa-off-grade')?.value || '';
-  const offerPrice = Math.max(0, Number(document.getElementById('cpa-off-price')?.value || 0));
-  const validUntil = document.getElementById('cpa-off-valid')?.value || '';
-  const notes = String(document.getElementById('cpa-off-notes')?.value || '').trim();
 
-  if (!thkId || !gradeId || offerPrice <= 0) {
-    alert('⚠️ يرجى اختيار التخانة والجودة وإدخال سعر العرض أكبر من صفر.');
+  const summary = portalAdminComputeDraftOfferSummary();
+  if (summary.resolved.length === 0 || summary.totalSheets <= 0) {
+    alert('⚠️ يرجى إضافة صنف واحد على الأقل مع عدد قطع أكبر من صفر.');
     return;
   }
-  const thk = (state?.catalog?.thicknesses || []).find(t => t && t.id === thkId);
-  const grd = (state?.catalog?.grades || []).find(g => g && g.id === gradeId);
-  if (!thk || !grd) return;
+  if (summary.bundleTotalPrice <= 0) {
+    alert('⚠️ يرجى إدخال سعر العرض (سعر موحد للقطعة أو سعر إجمالي للباقة أو أسعار البنود) أكبر من صفر.');
+    return;
+  }
+  if (summary.mode === 'per_item' && summary.resolved.some(r => r.offerUnitPrice <= 0)) {
+    alert('⚠️ يرجى إدخال سعر عرض أكبر من صفر لكل صنف داخل العرض.');
+    return;
+  }
 
-  const basePrice = typeof getCellUnitPrice === 'function' ? Number(getCellUnitPrice(thk.id, grd.id, thk.mm, thk.direction) || 0) : 0;
-  const discountPct = basePrice > offerPrice ? +(((basePrice - offerPrice) / basePrice) * 100).toFixed(1) : 0;
+  const title = String(document.getElementById('cpa-off-title')?.value || '').trim();
+  const validUntil = document.getElementById('cpa-off-valid')?.value || '';
+  const notes = String(document.getElementById('cpa-off-notes')?.value || '').trim();
   const nowIso = typeof getMonotonicIso === 'function' ? getMonotonicIso() : new Date().toISOString();
+
+  const isBundle = summary.resolved.length > 1 || summary.mode === 'bundle_total';
+  const first = summary.resolved[0];
+  const autoTitle = isBundle
+    ? `باقة ${summary.totalSheets} قطعة (${summary.resolved.map(r => `${r.sheetsCount} ${r.mm}مم ${r.gradeCode}`).join(' + ')})`
+    : `عرض خاص: ${first.mm} مم (${first.dirAr}) — ${first.gradeCode}`;
 
   const cp = ensureClientPortalConfig();
   cp.offers.unshift({
     id: 'poff-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6),
-    title: title || `عرض خاص: ${thk.mm} مم (${thk.direction === 'sada' ? 'سدا' : 'قص'}) — ${grd.code}`,
-    thkId: thk.id,
-    mm: Number(thk.mm),
-    direction: thk.direction || 'qas',
-    dirAr: thk.direction === 'sada' ? 'سدا' : 'قص',
-    gradeId: grd.id,
-    gradeCode: grd.code || grd.name,
-    basePrice,
-    offerPrice: +offerPrice.toFixed(2),
-    discountPct,
+    title: title || autoTitle,
+    isBundle,
+    pricingMode: summary.mode,
+    items: summary.resolved.map(r => ({
+      thkId: r.thkId,
+      mm: r.mm,
+      direction: r.direction,
+      dirAr: r.dirAr,
+      gradeId: r.gradeId,
+      gradeCode: r.gradeCode,
+      sheetsCount: r.sheetsCount,
+      baseUnitPrice: r.baseUnitPrice,
+      offerUnitPrice: r.offerUnitPrice,
+      lineTotal: r.lineTotal
+    })),
+    totalSheets: summary.totalSheets,
+    baseTotalAmount: summary.baseTotalAmount,
+    bundleTotalPrice: summary.bundleTotalPrice,
+    unifiedUnitPrice: summary.unifiedUnitPrice,
+    savingsAmount: summary.savingsAmount,
+    // Backwards-compatible fields for single-item display
+    thkId: first.thkId,
+    mm: first.mm,
+    direction: first.direction,
+    dirAr: first.dirAr,
+    gradeId: first.gradeId,
+    gradeCode: first.gradeCode,
+    basePrice: summary.resolved.length === 1 ? first.baseUnitPrice : +(summary.baseTotalAmount / summary.totalSheets).toFixed(2),
+    offerPrice: summary.unifiedUnitPrice,
+    discountPct: summary.discountPct,
     validUntil,
     notes,
     active: true,
@@ -1152,10 +1375,11 @@ async function portalAdminAddOffer(e) {
     createdBy: currentUser?.name || 'الشريك'
   });
   cp.updatedAt = nowIso;
+  _portalDraftOfferItems = [];
 
-  await saveState(`🔥 إضافة عرض خاص جديد على بوابة العملاء: ${thk.mm} مم ${grd.code} بسعر ${offerPrice} ج.م`);
+  await saveState(`🔥 إضافة عرض ${isBundle ? 'مجمّع (' + summary.totalSheets + ' قطعة بإجمالي ' + fmtMoney(summary.bundleTotalPrice) + ')' : 'خاص'} على بوابة العملاء: ${title || autoTitle}`);
   await syncAllEnabledClientsToPortalCloud(true);
-  if (typeof showToast === 'function') showToast('✅ تم نشر العرض الخاص ومزامنته لجميع العملاء المفعّلين فوراً!', 'success');
+  if (typeof showToast === 'function') showToast('✅ تم نشر العرض ومزامنته لجميع العملاء المفعّلين فوراً!', 'success');
   renderClientPortalAdminModalBody();
 }
 
@@ -2290,48 +2514,113 @@ function renderClientPortalAdminModalBody() {
       `;
   }
 
-  // TAB 3: SPECIAL OFFERS MANAGER
+  // TAB 3: SPECIAL & MULTI-ITEM BUNDLE OFFERS MANAGER
   else if (_portalAdminActiveTab === 'offers' && isPartner) {
     const thks = typeof getSortedThicknesses === 'function' ? getSortedThicknesses() : (state?.catalog?.thicknesses || []);
     const grades = Array.isArray(state?.catalog?.grades) ? state.catalog.grades : [];
+    const draftItems = ensurePortalDraftOfferItems();
+    const pMode = _portalDraftOfferPricingMode || 'unified_unit';
     const defaultValid = (() => {
       const d = new Date(); d.setDate(d.getDate() + 7); return d.toISOString().slice(0, 10);
     })();
+
     contentHtml = `
       <form onsubmit="portalAdminAddOffer(event)" style="background:rgba(245,158,11,0.08);border:2px solid #d97706;border-radius:12px;padding:12px 14px;margin-bottom:12px;">
-        <div style="font-weight:900;color:#92400e;margin-bottom:8px;">🔥 إضافة عرض خاص جديد (يظهر فوراً لكل العملاء المفعّلين على البوابة)</div>
-        <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px;">
-          <div class="form-group" style="margin:0;">
-            <label style="font-size:0.76rem;font-weight:800;">التخانة والاتجاه</label>
-            <select id="cpa-off-thk" class="form-control" style="font-weight:800;" onchange="const t=this.value,g=document.getElementById('cpa-off-grade')?.value;if(typeof getCellUnitPrice==='function'){const p=getCellUnitPrice(t,g);const el=document.getElementById('cpa-off-base-hint');if(el)el.textContent='سعر الجدول: '+p+' ج.م';}">
-              ${thks.map(t => `<option value="${t.id}">${t.mm} مم (${t.direction === 'sada' ? 'سدا' : 'قص'})</option>`).join('')}
-            </select>
-          </div>
-          <div class="form-group" style="margin:0;">
-            <label style="font-size:0.76rem;font-weight:800;">الجودة</label>
-            <select id="cpa-off-grade" class="form-control" style="font-weight:800;" onchange="const g=this.value,t=document.getElementById('cpa-off-thk')?.value;if(typeof getCellUnitPrice==='function'){const p=getCellUnitPrice(t,g);const el=document.getElementById('cpa-off-base-hint');if(el)el.textContent='سعر الجدول: '+p+' ج.م';}">
-              ${grades.map(g => `<option value="${g.id}">${g.code || g.name}</option>`).join('')}
-            </select>
-          </div>
-          <div class="form-group" style="margin:0;">
-            <label style="font-size:0.76rem;font-weight:900;color:#047857;">سعر العرض للقطعة (ج.م)</label>
-            <input id="cpa-off-price" type="number" step="0.5" min="1" class="form-control" style="font-weight:900;border-color:#059669;" placeholder="مثال: 95" required />
-            <small id="cpa-off-base-hint" style="font-size:0.7rem;color:#92400e;font-weight:800;"></small>
-          </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+          <div style="font-weight:900;color:#92400e;">🔥 إنشاء عرض خاص أو باقة مجمّعة (صنف واحد أو أكثر من جودة وتخانة بعدد قطع محدد)</div>
+          <button type="button" class="btn btn-sm" style="background:#0f766e;color:#fff;font-weight:900;" onclick="portalAdminAddOfferDraftRow()">➕ إضافة صنف آخر للعرض</button>
+        </div>
+
+        <div class="table-responsive" style="margin-bottom:10px;">
+          <table style="font-size:0.82rem;margin:0;background:var(--bg-surface);" data-no-auto-total="1">
+            <thead>
+              <tr>
+                <th style="width:36px;">#</th>
+                <th>التخانة والاتجاه</th>
+                <th>الجودة</th>
+                <th style="width:110px;">عدد القطع</th>
+                <th style="width:100px;">سعر الجدول</th>
+                ${pMode === 'per_item' ? '<th style="width:115px;">سعر العرض للقطعة</th>' : ''}
+                <th style="width:46px;">حذف</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${draftItems.map((row, idx) => {
+                const tObj = thks.find(t => t && t.id === row.thkId) || thks[0];
+                const baseP = (tObj && row.gradeId && typeof getCellUnitPrice === 'function')
+                  ? Number(getCellUnitPrice(tObj.id, row.gradeId, tObj.mm, tObj.direction) || 0) : 0;
+                return `
+                  <tr>
+                    <td><strong>${idx + 1}</strong></td>
+                    <td>
+                      <select class="form-control" style="font-weight:800;padding:4px 6px;" onchange="portalAdminUpdateOfferDraftRow(${idx},'thkId',this.value)">
+                        ${thks.map(t => `<option value="${t.id}" ${t.id === row.thkId ? 'selected' : ''}>${t.mm} مم (${t.direction === 'sada' ? 'سدا' : 'قص'})</option>`).join('')}
+                      </select>
+                    </td>
+                    <td>
+                      <select class="form-control" style="font-weight:800;padding:4px 6px;" onchange="portalAdminUpdateOfferDraftRow(${idx},'gradeId',this.value)">
+                        ${grades.map(g => `<option value="${g.id}" ${g.id === row.gradeId ? 'selected' : ''}>${g.code || g.name}</option>`).join('')}
+                      </select>
+                    </td>
+                    <td>
+                      <input type="number" min="1" class="form-control" style="font-weight:900;text-align:center;padding:4px 6px;" value="${row.sheetsCount || 500}" oninput="portalAdminUpdateOfferDraftRow(${idx},'sheetsCount',this.value)" required />
+                    </td>
+                    <td id="cpa-off-row-base-${idx}" style="font-weight:800;color:#64748b;">${baseP > 0 ? fmtMoney(baseP) : 'غير مسعّر'}</td>
+                    ${pMode === 'per_item' ? `
+                      <td>
+                        <input type="number" step="0.5" min="1" class="form-control" style="font-weight:900;text-align:center;padding:4px 6px;border-color:#059669;" value="${row.customPrice || ''}" placeholder="ج.م" oninput="portalAdminUpdateOfferDraftRow(${idx},'customPrice',this.value)" required />
+                      </td>
+                    ` : ''}
+                    <td>
+                      ${draftItems.length > 1
+                        ? `<button type="button" class="btn btn-sm btn-danger" style="padding:2px 7px;" onclick="portalAdminRemoveOfferDraftRow(${idx})">✕</button>`
+                        : '—'}
+                    </td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
+          <strong style="font-size:0.8rem;color:#92400e;">طريقة تسعير العرض:</strong>
+          <button type="button" class="btn btn-sm ${pMode === 'unified_unit' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="portalAdminSetOfferPricingMode('unified_unit')">💰 سعر موحّد للقطعة (الوش)</button>
+          <button type="button" class="btn btn-sm ${pMode === 'bundle_total' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="portalAdminSetOfferPricingMode('bundle_total')">📦 سعر إجمالي للباقة كلها</button>
+          <button type="button" class="btn btn-sm ${pMode === 'per_item' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="portalAdminSetOfferPricingMode('per_item')">🎯 سعر مختلف لكل صنف</button>
+        </div>
+
+        <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px;margin-bottom:10px;">
+          ${pMode === 'unified_unit' ? `
+            <div class="form-group" style="margin:0;">
+              <label style="font-size:0.78rem;font-weight:900;color:#047857;">💰 السعر الموحّد للقطعة (ج.م) *</label>
+              <input id="cpa-off-unified-price" type="number" step="0.5" min="1" class="form-control" style="font-weight:900;border-color:#059669;" placeholder="مثال: 120" oninput="portalAdminRefreshOfferLivePreview()" required />
+            </div>
+          ` : pMode === 'bundle_total' ? `
+            <div class="form-group" style="margin:0;">
+              <label style="font-size:0.78rem;font-weight:900;color:#047857;">📦 السعر الإجمالي للباقة كلها (ج.م) *</label>
+              <input id="cpa-off-bundle-total" type="number" step="1" min="1" class="form-control" style="font-weight:900;border-color:#059669;" placeholder="مثال: 120000" oninput="portalAdminRefreshOfferLivePreview()" required />
+            </div>
+          ` : ''}
           <div class="form-group" style="margin:0;">
             <label style="font-size:0.76rem;font-weight:800;">ساري حتى تاريخ</label>
             <input id="cpa-off-valid" type="date" class="form-control" value="${defaultValid}" />
           </div>
           <div class="form-group" style="margin:0;">
             <label style="font-size:0.76rem;font-weight:800;">عنوان العرض (اختياري)</label>
-            <input id="cpa-off-title" type="text" class="form-control" placeholder="مثال: عرض الأسبوع للكاش" />
+            <input id="cpa-off-title" type="text" class="form-control" placeholder="مثال: عرض الـ 1000 وش مجمّع" />
           </div>
           <div class="form-group" style="margin:0;">
             <label style="font-size:0.76rem;font-weight:800;">ملاحظة / شرط (اختياري)</label>
             <input id="cpa-off-notes" type="text" class="form-control" placeholder="ساري في حالة الكاش فقط" />
           </div>
         </div>
-        <div style="margin-top:8px;text-align:left;">
+
+        <div id="cpa-off-live-preview" style="background:#fff;border:1.5px dashed #059669;border-radius:10px;padding:8px 12px;margin-bottom:8px;font-size:0.82rem;font-weight:800;color:#0f172a;">
+          أدخل سعر العرض لرؤية حساب الإجمالي والتوفير تلقائياً...
+        </div>
+
+        <div style="text-align:left;">
           <button type="submit" class="btn" style="background:linear-gradient(135deg,#d97706,#b45309);color:#fff;font-weight:900;">🔥 نشر العرض على البوابة الآن</button>
         </div>
       </form>
@@ -2341,22 +2630,37 @@ function renderClientPortalAdminModalBody() {
         : `
           <div class="table-responsive">
             <table style="font-size:0.83rem;" data-no-auto-total="1">
-              <thead><tr><th>العنوان</th><th>الصنف</th><th>الأساسي</th><th>سعر العرض</th><th>ساري حتى</th><th>الحالة</th><th>إجراء</th></tr></thead>
+              <thead><tr><th>العنوان</th><th>الأصناف والكميات</th><th>سعر القطعة</th><th>إجمالي الباقة</th><th>ساري حتى</th><th>الحالة</th><th>إجراء</th></tr></thead>
               <tbody>
-                ${cp.offers.map(o => `
-                  <tr style="${o.active === false ? 'opacity:0.5;' : ''}">
-                    <td><strong>${o.title}</strong>${o.notes ? `<div style="font-size:0.73rem;color:var(--text-muted);">${o.notes}</div>` : ''}</td>
-                    <td><strong>${o.mm} مم (${o.dirAr}) — ${o.gradeCode}</strong></td>
-                    <td>${o.basePrice > 0 ? fmtMoney(o.basePrice) : '—'}</td>
-                    <td style="font-weight:900;color:#047857;">${fmtMoney(o.offerPrice)}${o.discountPct > 0 ? ` <small>(-${o.discountPct}%)</small>` : ''}</td>
-                    <td>${o.validUntil || 'مفتوح'}</td>
-                    <td>${o.active !== false ? '<span class="badge badge-success">ساري ✅</span>' : '<span class="badge badge-warning">متوقف</span>'}</td>
-                    <td>
-                      <button type="button" class="btn btn-sm btn-outline" onclick="portalAdminToggleOrDeleteOffer('${o.id}', false)">${o.active !== false ? '⏸️ إيقاف' : '▶️ تفعيل'}</button>
-                      <button type="button" class="btn btn-sm btn-danger" onclick="portalAdminToggleOrDeleteOffer('${o.id}', true)">🗑️</button>
-                    </td>
-                  </tr>
-                `).join('')}
+                ${cp.offers.map(o => {
+                  const hasItems = Array.isArray(o.items) && o.items.length > 0;
+                  const itemsHtml = hasItems
+                    ? o.items.map(it => `<div style="font-size:0.78rem;">• <strong>${it.sheetsCount} قطعة</strong> — ${it.mm} مم (${it.dirAr}) — <span class="badge badge-info">${it.gradeCode}</span>${o.pricingMode === 'per_item' ? ` (${fmtMoney(it.offerUnitPrice)})` : ''}</div>`).join('')
+                    : `<strong>${o.mm} مم (${o.dirAr}) — ${o.gradeCode}</strong>`;
+                  return `
+                    <tr style="${o.active === false ? 'opacity:0.5;' : ''}">
+                      <td style="text-align:right;">
+                        <strong>${o.title}</strong>
+                        ${o.isBundle ? ' <span class="badge badge-warning">📦 باقة مجمّعة</span>' : ''}
+                        ${o.notes ? `<div style="font-size:0.73rem;color:var(--text-muted);">${o.notes}</div>` : ''}
+                      </td>
+                      <td style="text-align:right;">${itemsHtml}</td>
+                      <td style="font-weight:900;color:#047857;">
+                        ${fmtMoney(o.unifiedUnitPrice || o.offerPrice)}
+                        ${o.discountPct > 0 ? `<div style="font-size:0.72rem;color:#15803d;">وفر ${o.discountPct}%</div>` : ''}
+                      </td>
+                      <td style="font-weight:900;color:#0f766e;">
+                        ${o.bundleTotalPrice > 0 ? `${fmtMoney(o.bundleTotalPrice)}<div style="font-size:0.72rem;color:var(--text-muted);">(${o.totalSheets} قطعة)</div>` : 'حسب الكمية'}
+                      </td>
+                      <td>${o.validUntil || 'مفتوح'}</td>
+                      <td>${o.active !== false ? '<span class="badge badge-success">ساري ✅</span>' : '<span class="badge badge-warning">متوقف</span>'}</td>
+                      <td>
+                        <button type="button" class="btn btn-sm btn-outline" onclick="portalAdminToggleOrDeleteOffer('${o.id}', false)">${o.active !== false ? '⏸️ إيقاف' : '▶️ تفعيل'}</button>
+                        <button type="button" class="btn btn-sm btn-danger" onclick="portalAdminToggleOrDeleteOffer('${o.id}', true)">🗑️</button>
+                      </td>
+                    </tr>
+                  `;
+                }).join('')}
               </tbody>
             </table>
           </div>
