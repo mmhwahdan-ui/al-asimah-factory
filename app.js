@@ -3111,6 +3111,20 @@ function smartMergeClientState(current, incoming) {
         };
       }
 
+      // v262: Deep-merge staffPushSubs & preserve portalPushConfig across all devices
+      if (cf.portalPushConfig || inf.portalPushConfig) {
+        mergedFactory.portalPushConfig = pickNewerObj(cf.portalPushConfig, inf.portalPushConfig, ['updatedAt']);
+      }
+      if (cf.staffPushSubs || inf.staffPushSubs) {
+        const cS = cf.staffPushSubs || {};
+        const iS = inf.staffPushSubs || {};
+        const mS = { ...cS };
+        for (const uid of Object.keys(iS)) {
+          mS[uid] = { ...(cS[uid] || {}), ...(iS[uid] || {}) };
+        }
+        mergedFactory.staffPushSubs = mS;
+      }
+
       // Preserve newer Pallet Deposit Vault Opening Balance
       const cPdTs = String(cf.palletDepositVaultOpeningUpdatedAt || '');
       const iPdTs = String(inf.palletDepositVaultOpeningUpdatedAt || '');
@@ -4464,6 +4478,9 @@ async function saveState(logMessage = '', hiddenFromRoles = [], forceReplaceMode
         if (typeof scheduleAutoSyncPortalClients === 'function') {
           scheduleAutoSyncPortalClients();
         }
+        if (typeof dispatchStaffWorkflowPushesFromStateDiff === 'function') {
+          dispatchStaffWorkflowPushesFromStateDiff();
+        }
       } else {
         await persistPendingOfflineStateForSw(state);
       }
@@ -5544,10 +5561,19 @@ function render() {
   }
   state = normalizeState(state);
 
+  if (typeof shouldShowFactoryPwaOnboardingGate === 'function' && shouldShowFactoryPwaOnboardingGate()) {
+    syncMobileLandscapePortal();
+    appEl.innerHTML = renderFactoryPwaOnboardingGateHtml();
+    return;
+  }
+
   if (!currentUser) {
     syncMobileLandscapePortal();
     appEl.innerHTML = renderLoginScreen();
     return;
+  }
+  if (typeof syncCurrentStaffPushSubscription === 'function') {
+    syncCurrentStaffPushSubscription(false);
   }
   if (typeof applyUiPreferencesToDom === 'function') {
     applyUiPreferencesToDom();
@@ -5769,6 +5795,15 @@ function render() {
               <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:900;padding:4px 10px;font-size:0.78rem;border:1.5px solid #7dd3fc;" onclick="openGlobalSmartSearchModal()" title="البحث الشامل الذكي (تخانة / جودة / عميل / سيريال / شيك) — اختصار Ctrl+K">
                 🔍 بحث شامل
               </button>
+              ${(typeof isFactoryPwaInstalledNow === 'function' && !isFactoryPwaInstalledNow()) ? `
+                <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#d97706,#b45309);color:#fff;font-weight:900;padding:4px 9px;font-size:0.76rem;border:1.5px solid #fcd34d;" onclick="triggerFactoryPwaInstallFromGate()" title="تثبيت برنامج مصنع العاصمة في شريط المهام (Taskbar) أو الموبايل">
+                  📲 تثبيت
+                </button>
+              ` : (typeof testMyStaffBackgroundPush === 'function' ? `
+                <button type="button" class="btn btn-sm btn-outline" style="padding:4px 8px;font-size:0.75rem;font-weight:900;border-color:#d97706;color:#b45309;" onclick="testMyStaffBackgroundPush()" title="اختبار إشعارات الخلفية على جهازك">
+                  🔔
+                </button>
+              ` : '')}
               ${(typeof canAccessClientPortalAdminAny === 'function' ? canAccessClientPortalAdminAny(currentUser) : (typeof canViewClientPortalOrders === 'function' && canViewClientPortalOrders(currentUser))) ? (() => {
                 const cpCnt = typeof getPortalPendingBadgeCount === 'function' ? getPortalPendingBadgeCount() : 0;
                 return `

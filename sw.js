@@ -1,4 +1,4 @@
-const CACHE_NAME = 'al-asimah-factory-v261';
+const CACHE_NAME = 'al-asimah-factory-v262';
 const META_CACHE_NAME = 'al-asimah-sw-meta-v1';
 const FIREBASE_DEFAULT_URL = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean.json';
 
@@ -23,8 +23,9 @@ const ASSETS = [
   './monthly_audit_radar.js?v=252',
   './view_persistence.js?v=252',
   './interactive_excel_export.js?v=252',
-  './client_portal_admin.js?v=261',
-  './app.js?v=260',
+  './client_portal_admin.js?v=262',
+  './factory_push_pwa.js?v=262',
+  './app.js?v=262',
   './manifest.webmanifest',
   './icons/logo.svg',
   './icons/icon-192.png',
@@ -540,7 +541,43 @@ self.addEventListener('periodicsync', (event) => {
 });
 
 self.addEventListener('push', (event) => {
-  event.waitUntil(checkCloudForBackgroundNotifications());
+  event.waitUntil((async () => {
+    let payload = null;
+    try {
+      if (event.data) {
+        const parsed = event.data.json();
+        if (parsed && typeof parsed === 'object' && (parsed.title || parsed.body)) {
+          payload = parsed;
+        }
+      }
+    } catch (_) {
+      try {
+        const txt = event.data ? event.data.text() : '';
+        if (txt) payload = { title: '🏭 نظام مصنع العاصمة', body: txt };
+      } catch (__) {}
+    }
+
+    if (payload) {
+      await self.registration.showNotification(payload.title || '🏭 نظام مصنع العاصمة', {
+        body: payload.body || 'يوجد إجراء جديد بانتظارك في نظام مصنع العاصمة',
+        icon: './icons/icon-192.png',
+        badge: './icons/icon-192.png',
+        dir: 'rtl',
+        lang: 'ar',
+        vibrate: [300, 120, 300, 120, 450],
+        requireInteraction: true,
+        renotify: true,
+        tag: payload.tag || ('al-asimah-staff-' + Date.now()),
+        data: {
+          targetTab: payload.targetTab || 'dashboard',
+          targetChatChannel: payload.targetChatChannel || ''
+        }
+      });
+      return;
+    }
+
+    await checkCloudForBackgroundNotifications();
+  })());
 });
 
 self.addEventListener('notificationclick', (event) => {

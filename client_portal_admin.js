@@ -1021,6 +1021,73 @@ async function fetchPortalPendingQueues(forceRenderBadge = true) {
 
     _portalLastQueueFetchAt = Date.now();
 
+    // Notify staff via true background push for brand-new portal incoming events (deduped via localStorage)
+    if (typeof sendStaffBackgroundPushToUsers === 'function' && typeof getFactoryStaffUserIdsByRoleFilter === 'function') {
+      try {
+        const seenKey = 'al_asimah_portal_pushed_ids_v1';
+        const seenArr = JSON.parse(localStorage.getItem(seenKey) || '[]');
+        const seenSet = new Set(Array.isArray(seenArr) ? seenArr : []);
+        const isFirstSeed = seenSet.size === 0;
+        let seenChanged = false;
+
+        const partnerIds = getFactoryStaffUserIdsByRoleFilter(u => typeof isFullAdmin === 'function' && isFullAdmin(u));
+        const accountsIds = getFactoryStaffUserIdsByRoleFilter(u => (typeof isAccountsManagerRole === 'function' && isAccountsManagerRole(u)) || u.roleKey === 'accountant' || u.id === 'u-4');
+        const whAdminIds = getFactoryStaffUserIdsByRoleFilter(u => (typeof isWarehouseKeeperOnly === 'function' && isWarehouseKeeperOnly(u)) || (typeof isAdminManagerRole === 'function' && isAdminManagerRole(u)));
+
+        for (const r of _portalPendingRegistrations) {
+          if (!seenSet.has(r.reqId)) {
+            seenSet.add(r.reqId); seenChanged = true;
+            if (!isFirstSeed) {
+              sendStaffBackgroundPushToUsers(partnerIds, {
+                title: '🆕 طلب تسجيل عميل جديد على البوابة',
+                body: `${r.companyName || r.contactName || 'عميل جديد'} (${r.phone || ''}) بانتظار التكويد`,
+                targetTab: 'dashboard', tag: `preg-${r.reqId}`
+              }, false).catch(() => {});
+            }
+          }
+        }
+        for (const o of _portalPendingOrders) {
+          if (!seenSet.has(o.reqId)) {
+            seenSet.add(o.reqId); seenChanged = true;
+            if (!isFirstSeed) {
+              sendStaffBackgroundPushToUsers([...partnerIds, ...accountsIds], {
+                title: '📦 طلبية جديدة واردة من عميل عبر البوابة!',
+                body: `العميل: ${o.clientName || ''} — ${o.totalSheets || 0} قطعة بإجمالي ${Number(o.totalAmount || 0).toLocaleString('en-US')} ج.م`,
+                targetTab: 'dashboard', tag: `pord-${o.reqId}`
+              }, false).catch(() => {});
+            }
+          }
+        }
+        for (const t of _portalPendingTransfers) {
+          if (!seenSet.has(t.reqId)) {
+            seenSet.add(t.reqId); seenChanged = true;
+            if (!isFirstSeed) {
+              sendStaffBackgroundPushToUsers([...partnerIds, ...accountsIds], {
+                title: '💳 إبلاغ تحويل بنكي جديد من عميل (بصورة إيصال)',
+                body: `${t.clientName || ''} — المبلغ: ${Number(t.amount || 0).toLocaleString('en-US')} ج.م (${t.bankName || ''})`,
+                targetTab: 'dashboard', tag: `ptrf-${t.reqId}`
+              }, false).catch(() => {});
+            }
+          }
+        }
+        for (const p of _portalPendingPalletReturns) {
+          if (!seenSet.has(p.reqId)) {
+            seenSet.add(p.reqId); seenChanged = true;
+            if (!isFirstSeed) {
+              sendStaffBackgroundPushToUsers([...partnerIds, ...whAdminIds, ...accountsIds], {
+                title: '🪵 إشعار إرجاع بالتات خشبية من عميل',
+                body: `${p.clientName || ''} — عدد (${p.palletsCount || 0}) طبلية متوقع وصولها ${p.expectedDate || 'مع السيارة القادمة'}`,
+                targetTab: 'dashboard', tag: `ppal-${p.reqId}`
+              }, false).catch(() => {});
+            }
+          }
+        }
+        if (seenChanged) {
+          localStorage.setItem(seenKey, JSON.stringify(Array.from(seenSet).slice(-150)));
+        }
+      } catch (_) {}
+    }
+
     if (forceRenderBadge) {
       const cnt = getPortalPendingBadgeCount();
       const topBadge = document.getElementById('topbar-portal-badge-cnt');
