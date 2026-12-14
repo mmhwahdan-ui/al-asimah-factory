@@ -1069,11 +1069,80 @@ let _qcpsState = {
   discountPct: 0,
   discountDisplayMode: 'net_only', // 'net_only' | 'show_breakdown'
   basket: [], // [{ key, thkId, mm, direction, dirAr, gradeId, gradeCode, unitSheetPrice }]
+  pickedThkIds: new Set(),
+  pickedGradeIds: new Set(),
   clientId: '',
   clientName: '',
   clientPhone: '',
   noteText: 'المقاس القياسي: 250×125 سم — الأسعار تسليم أرض المصنع (بالجنيه المصري للقطعة)'
 };
+
+function qcpsGetCatalogThicknesses() {
+  return (typeof getSortedThicknesses === 'function' ? getSortedThicknesses() : (state?.catalog?.thicknesses || []))
+    .filter(Boolean);
+}
+
+function qcpsGetCatalogGrades() {
+  return (Array.isArray(state?.catalog?.grades) ? state.catalog.grades : []).filter(Boolean);
+}
+
+function qcpsToggleChipThk(thkId) {
+  if (_qcpsState.pickedThkIds.has(thkId)) _qcpsState.pickedThkIds.delete(thkId);
+  else _qcpsState.pickedThkIds.add(thkId);
+  renderQuickClientPriceShareBody();
+}
+
+function qcpsToggleChipGrade(gradeId) {
+  if (_qcpsState.pickedGradeIds.has(gradeId)) _qcpsState.pickedGradeIds.delete(gradeId);
+  else _qcpsState.pickedGradeIds.add(gradeId);
+  renderQuickClientPriceShareBody();
+}
+
+function qcpsClearChipSelection() {
+  _qcpsState.pickedThkIds.clear();
+  _qcpsState.pickedGradeIds.clear();
+  renderQuickClientPriceShareBody();
+}
+
+function qcpsGetChipMatchedPricedRows() {
+  const hasThk = _qcpsState.pickedThkIds.size > 0;
+  const hasGrd = _qcpsState.pickedGradeIds.size > 0;
+  if (!hasThk && !hasGrd) return [];
+
+  const allPriced = queryUnsoldFinishedVeneerStock('', true)
+    .filter(r => Number(r.unitSheetPrice || 0) > 0 && (!_qcpsState.inStockOnly || Number(r.sheets || 0) > 0));
+
+  return allPriced.filter(r => {
+    const okThk = !hasThk || _qcpsState.pickedThkIds.has(r.thkId);
+    const okGrd = !hasGrd || _qcpsState.pickedGradeIds.has(r.gradeId);
+    return okThk && okGrd;
+  });
+}
+
+function qcpsAddChipSelectionToBasket() {
+  const matched = qcpsGetChipMatchedPricedRows();
+  if (matched.length === 0) {
+    alert('⚠️ اختر تخانة واحدة أو أكثر، أو جودة واحدة أو أكثر (مسعّرة في الجدول) ثم اضغط إضافة.');
+    return;
+  }
+  let added = 0;
+  for (const r of matched) {
+    const k = _qcpsRowKey(r);
+    if (!_qcpsIsInBasket(k)) {
+      _qcpsState.basket.push(_qcpsMakeBasketItemFromRow(r));
+      added++;
+    }
+  }
+  // Reset chip selection right after adding so user can immediately tap the next combo!
+  _qcpsState.pickedThkIds.clear();
+  _qcpsState.pickedGradeIds.clear();
+  if (typeof showToast === 'function') {
+    showToast(added > 0
+      ? `✅ تمت إضافة (${added}) صنف إلى كارت العميل (الإجمالي الآن: ${_qcpsState.basket.length})`
+      : 'ℹ️ هذه الأصناف مضافة بالفعل في كارت العميل', added > 0 ? 'success' : 'info');
+  }
+  renderQuickClientPriceShareBody();
+}
 
 function _qcpsRowKey(r) {
   return `${r.thkId || r.mm}__${r.direction || 'qas'}__${r.gradeId || r.gradeCode}`;
@@ -1371,75 +1440,134 @@ function renderQuickClientPriceShareBody() {
   const container = document.getElementById('qcps-live-body');
   if (!container) return;
 
-  const searchRows = _qcpsGetMatchingPricedRows();
+  const thks = qcpsGetCatalogThicknesses();
+  const grades = qcpsGetCatalogGrades();
+  const chipMatched = qcpsGetChipMatchedPricedRows();
+  const chipNewCount = chipMatched.filter(r => !_qcpsIsInBasket(_qcpsRowKey(r))).length;
+  const hasChipPick = _qcpsState.pickedThkIds.size > 0 || _qcpsState.pickedGradeIds.size > 0;
+  const searchRows = _qcpsState.query.trim() ? _qcpsGetMatchingPricedRows() : [];
   const basket = Array.isArray(_qcpsState.basket) ? _qcpsState.basket : [];
   const disc = Math.min(100, Math.max(0, Number(_qcpsState.discountPct || 0)));
-  const unaddedCount = searchRows.filter(r => !_qcpsIsInBasket(_qcpsRowKey(r))).length;
+  const unaddedSearchCount = searchRows.filter(r => !_qcpsIsInBasket(_qcpsRowKey(r))).length;
 
   container.innerHTML = `
-    <!-- PANEL A: SEARCH RESULTS TO PICK & ADD TO BASKET (NEVER WIPES PREVIOUS BASKET!) -->
-    <div style="background:var(--bg-surface);border:1.5px solid #0284c7;border-radius:10px;padding:9px 11px;margin-bottom:10px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:7px;">
-        <div style="font-weight:900;color:#0369a1;font-size:0.88rem;">
-          🔍 نتائج البحث المتاحة للإضافة (${searchRows.length} صنف مسعّر${_qcpsState.query ? ` لـ «${_qcpsState.query}»` : ''})
+    <!-- PANEL A: ONE-TAP MULTI-SELECT THICKNESS & QUALITY PICKER (ZERO TYPING!) -->
+    <div style="background:rgba(2,132,199,0.05);border:2px solid #0284c7;border-radius:12px;padding:11px 12px;margin-bottom:10px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+        <div style="font-weight:900;color:#0369a1;font-size:0.92rem;">
+          ⚡ اختيار سريع باللمس (اختر تخانة أو أكثر + جودة أو أكثر — أو العكس — ثم اضغط إضافة)
         </div>
-        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-          <label style="display:flex;align-items:center;gap:4px;font-size:0.76rem;font-weight:800;cursor:pointer;margin:0;padding:2px 8px;background:var(--bg-elevated);border:1px solid var(--border-color);border-radius:6px;">
-            <input type="checkbox" ${_qcpsState.inStockOnly ? 'checked' : ''} onchange="_qcpsState.inStockOnly=this.checked;renderQuickClientPriceShareBody();" />
-            <span>المتاح بالمخزن فقط</span>
-          </label>
-          ${searchRows.length > 0 ? `
-            <button type="button" class="btn btn-sm" style="background:#0284c7;color:#fff;font-weight:900;padding:3px 10px;" onclick="qcpsAddAllSearchResultsToBasket()">
-              ➕ أضف كل نتائج البحث للكارت (${unaddedCount > 0 ? unaddedCount : searchRows.length})
-            </button>
-          ` : ''}
+        <label style="display:flex;align-items:center;gap:4px;font-size:0.76rem;font-weight:800;cursor:pointer;margin:0;padding:2px 8px;background:var(--bg-surface);border:1px solid var(--border-color);border-radius:6px;">
+          <input type="checkbox" ${_qcpsState.inStockOnly ? 'checked' : ''} onchange="_qcpsState.inStockOnly=this.checked;renderQuickClientPriceShareBody();" />
+          <span>المتاح بالمخزن فقط</span>
+        </label>
+      </div>
+
+      <!-- Thickness Chips (Multi-Select) -->
+      <div style="margin-bottom:8px;">
+        <div style="font-size:0.78rem;font-weight:900;color:#0f172a;margin-bottom:5px;">
+          1️⃣ اختر التخانة (يمكن اختيار أكثر من تخانة — أو اتركها فارغة لكل التخانات):
+        </div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap;">
+          ${thks.map(t => {
+            const active = _qcpsState.pickedThkIds.has(t.id);
+            const dirAr = t.direction === 'sada' ? 'سدا' : 'قص';
+            const safeId = String(t.id).replace(/'/g, "\\'");
+            return `
+              <button type="button" class="btn btn-sm" style="padding:5px 10px;font-size:0.8rem;font-weight:900;border-radius:8px;transition:all 0.12s;${active ? 'background:#16a34a;color:#fff;border:2px solid #15803d;box-shadow:0 2px 6px rgba(22,163,74,0.3);' : 'background:var(--bg-surface);color:var(--text-main);border:1.5px solid #cbd5e1;'}" onclick="qcpsToggleChipThk('${safeId}')">
+                ${active ? '✅ ' : ''}${t.mm} مم (${dirAr})
+              </button>
+            `;
+          }).join('')}
         </div>
       </div>
 
-      ${searchRows.length > 0 ? `
-        <div class="table-responsive" style="max-height:200px;overflow-y:auto;border:1px solid #cbd5e1;border-radius:8px;">
-          <table style="font-size:0.83rem;margin:0;" data-no-auto-total="1">
-            <thead>
-              <tr>
-                <th>التخانة والاتجاه</th>
-                <th>الجودة</th>
-                <th>سعر القطعة (ج.م)</th>
-                <th style="width:130px;">إضافة للكارت</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${searchRows.map(r => {
-                const key = _qcpsRowKey(r);
-                const inBasket = _qcpsIsInBasket(key);
-                const safeKey = key.replace(/'/g, "\\'");
-                return `
-                  <tr style="${inBasket ? 'background:rgba(16,185,129,0.09);' : ''}">
-                    <td><strong>${r.mm} مم (${r.dirAr})</strong></td>
-                    <td><span class="badge badge-info" style="font-weight:900;">${r.gradeCode}</span></td>
-                    <td style="font-weight:900;color:#0369a1;">${_qcpsFormatPriceClean(r.unitSheetPrice)} ج.م</td>
-                    <td style="text-align:center;">
-                      <button type="button" class="btn btn-sm" style="padding:3px 10px;font-weight:900;${inBasket ? 'background:#0f766e;color:#fff;' : 'background:#16a34a;color:#fff;'}" onclick="qcpsAddOrRemoveSingleRow('${safeKey}')">
-                        ${inBasket ? '✅ مضاف (إزالة)' : '➕ أضف للكارت'}
-                      </button>
-                    </td>
-                  </tr>
-                `;
-              }).join('')}
-            </tbody>
-          </table>
+      <!-- Grade Chips (Multi-Select) -->
+      <div style="margin-bottom:10px;">
+        <div style="font-size:0.78rem;font-weight:900;color:#0f172a;margin-bottom:5px;">
+          2️⃣ اختر الجودة (يمكن اختيار أكثر من جودة — أو اتركها فارغة لكل الجودات):
         </div>
-      ` : `
-        <div style="text-align:center;padding:12px;color:#92400e;font-weight:800;font-size:0.83rem;">
-          ⚠️ لا توجد أصناف مسعّرة مطابقة لـ «${_qcpsState.query}» — جرّب كتابة تخانة مثل (1.5 r) أو (1 سدا abc+).
+        <div style="display:flex;gap:5px;flex-wrap:wrap;">
+          ${grades.map(g => {
+            const active = _qcpsState.pickedGradeIds.has(g.id);
+            const gLabel = g.code || g.name || '—';
+            const safeId = String(g.id).replace(/'/g, "\\'");
+            return `
+              <button type="button" class="btn btn-sm" style="padding:5px 12px;font-size:0.82rem;font-weight:900;border-radius:8px;transition:all 0.12s;${active ? 'background:#0284c7;color:#fff;border:2px solid #0369a1;box-shadow:0 2px 6px rgba(2,132,199,0.3);' : 'background:var(--bg-surface);color:#0369a1;border:1.5px solid #93c5fd;'}" onclick="qcpsToggleChipGrade('${safeId}')">
+                ${active ? '✅ ' : ''}${gLabel}
+              </button>
+            `;
+          }).join('')}
         </div>
-      `}
+      </div>
+
+      <!-- Add Selection Bar -->
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding-top:8px;border-top:1px dashed rgba(2,132,199,0.35);">
+        <div style="font-size:0.8rem;font-weight:800;color:${hasChipPick && chipMatched.length > 0 ? '#166534' : 'var(--text-muted)'};flex:1;min-width:200px;">
+          ${!hasChipPick
+            ? '👆 اضغط على أي تخانة و/أو أي جودة أعلاه لتجهيزها للإضافة'
+            : chipMatched.length > 0
+              ? `🎯 جاهز للإضافة: ${chipMatched.slice(0, 6).map(r => `<strong>${r.mm} ${r.dirAr} ${r.gradeCode}</strong> (${_qcpsFormatPriceClean(r.unitSheetPrice)} ج)`).join(' • ')}${chipMatched.length > 6 ? ` ... (+${chipMatched.length - 6} آخرين)` : ''}`
+              : '⚠️ لا توجد أسعار مسجلة للتشكيلة المختارة حالياً'}
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          ${hasChipPick ? `
+            <button type="button" class="btn btn-sm btn-outline" style="font-weight:800;" onclick="qcpsClearChipSelection()">🧹 مسح التحديد</button>
+          ` : ''}
+          <button type="button" class="btn" style="background:linear-gradient(135deg,#16a34a,#15803d);color:#fff;font-weight:900;padding:7px 16px;font-size:0.88rem;${chipMatched.length === 0 ? 'opacity:0.5;' : 'box-shadow:0 2px 8px rgba(21,128,61,0.3);'}" onclick="qcpsAddChipSelectionToBasket()">
+            ➕ إضافة المحدد للكارت (${chipNewCount > 0 ? chipNewCount : chipMatched.length} صنف)
+          </button>
+        </div>
+      </div>
     </div>
+
+    ${_qcpsState.query.trim() ? `
+      <!-- OPTIONAL TEXT SEARCH RESULTS (WHEN USER TYPED IN SEARCH BOX) -->
+      <div style="background:var(--bg-surface);border:1.5px solid #cbd5e1;border-radius:10px;padding:8px 10px;margin-bottom:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+          <div style="font-weight:900;color:#334155;font-size:0.84rem;">
+            🔍 نتائج البحث النصي عن «${_qcpsState.query}» (${searchRows.length} صنف)
+          </div>
+          ${searchRows.length > 0 ? `
+            <button type="button" class="btn btn-sm" style="background:#0284c7;color:#fff;font-weight:900;padding:2px 10px;" onclick="qcpsAddAllSearchResultsToBasket()">
+              ➕ إضافة كل نتائج البحث (${unaddedSearchCount > 0 ? unaddedSearchCount : searchRows.length})
+            </button>
+          ` : ''}
+        </div>
+        ${searchRows.length > 0 ? `
+          <div class="table-responsive" style="max-height:160px;overflow-y:auto;border:1px solid #cbd5e1;border-radius:8px;">
+            <table style="font-size:0.82rem;margin:0;" data-no-auto-total="1">
+              <thead><tr><th>التخانة والاتجاه</th><th>الجودة</th><th>سعر القطعة</th><th style="width:120px;">إجراء</th></tr></thead>
+              <tbody>
+                ${searchRows.map(r => {
+                  const key = _qcpsRowKey(r);
+                  const inBasket = _qcpsIsInBasket(key);
+                  const safeKey = key.replace(/'/g, "\\'");
+                  return `
+                    <tr style="${inBasket ? 'background:rgba(16,185,129,0.09);' : ''}">
+                      <td><strong>${r.mm} مم (${r.dirAr})</strong></td>
+                      <td><span class="badge badge-info" style="font-weight:900;">${r.gradeCode}</span></td>
+                      <td style="font-weight:900;color:#0369a1;">${_qcpsFormatPriceClean(r.unitSheetPrice)} ج.م</td>
+                      <td style="text-align:center;">
+                        <button type="button" class="btn btn-sm" style="padding:2px 9px;font-weight:900;${inBasket ? 'background:#0f766e;color:#fff;' : 'background:#16a34a;color:#fff;'}" onclick="qcpsAddOrRemoveSingleRow('${safeKey}')">
+                          ${inBasket ? '✅ مضاف (إزالة)' : '➕ أضف'}
+                        </button>
+                      </td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        ` : `<div style="text-align:center;padding:8px;color:#92400e;font-weight:800;font-size:0.8rem;">لا توجد نتائج مطابقة للبحث النصي.</div>`}
+      </div>
+    ` : ''}
 
     <!-- PANEL B: PERSISTENT CLIENT PRICE BASKET (MIX ANY THICKNESSES/GRADES!) -->
     <div style="background:rgba(15,118,110,0.06);border:2px solid #0f766e;border-radius:10px;padding:9px 11px;margin-bottom:10px;">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:7px;">
         <div style="font-weight:900;color:#0f766e;font-size:0.92rem;">
-          🛒 الأصناف المختارة في كارت العميل (${basket.length} صنف) — لا تُمسح عند تغيير البحث ✅
+          🛒 كارت أسعار العميل (${basket.length} صنف مضاف) — يمكنك تعديل أي سعر أو حذف أي سطر
         </div>
         ${basket.length > 0 ? `
           <button type="button" class="btn btn-sm btn-outline" style="border-color:#dc2626;color:#dc2626;font-weight:900;padding:2px 9px;" onclick="qcpsClearBasket()">
@@ -1485,7 +1613,7 @@ function renderQuickClientPriceShareBody() {
         </div>
       ` : `
         <div style="text-align:center;padding:12px;color:var(--text-muted);font-weight:800;font-size:0.84rem;">
-          الكارت فارغ حالياً — اضغط <strong>(➕ أضف للكارت)</strong> على أي صنف أعلاه لتجميعه في صورة واحدة للعميل.
+          الكارت فارغ حالياً — اضغط على التخانة والجودة أعلاه ثم اضغط <strong>(➕ إضافة المحدد للكارت)</strong>.
         </div>
       `}
     </div>
@@ -1517,12 +1645,15 @@ function openQuickClientPriceShareModal(initialQuery = '') {
   }
 
   _qcpsState.query = String(initialQuery ?? _globalSearchQuery ?? '').trim();
-  _qcpsState.inStockOnly = false; // Default: ALL priced items matching the search query!
+  _qcpsState.inStockOnly = false;
   _qcpsState.discountPct = 0;
+  _qcpsState.pickedThkIds.clear();
+  _qcpsState.pickedGradeIds.clear();
 
-  // Pre-fill basket with matching priced rows ONLY when user arrived with a specific search query (e.g. "1.3" or "1.5 r ، 1 مم سدا abc+")
+  // Pre-fill basket with matching priced rows when user arrived from a specific search (e.g. "1.3")
   if (_qcpsState.query) {
     _qcpsState.basket = _qcpsGetMatchingPricedRows(_qcpsState.query).map(_qcpsMakeBasketItemFromRow);
+    _qcpsState.query = ''; // Keep text search box clean since chips are primary picker!
   } else {
     _qcpsState.basket = [];
   }
@@ -1535,83 +1666,70 @@ function openQuickClientPriceShareModal(initialQuery = '') {
   const modalRoot = document.getElementById('modal-root');
   if (!modalRoot) return;
 
-  const quickThks = ['0.7', '1', '1.2', '1.3', '1.5', '1.6', '1.7'];
-  const quickGrades = ['ABC+', 'C+', 'C', 'P-C', 'R', 'B'];
-
   modalRoot.innerHTML = `
     <div id="qcps-modal" class="modal-backdrop" onclick="if(event.target===this)closeModal()">
       <div class="modal-box" style="max-width:960px;max-height:92vh;overflow-y:auto;">
         <div class="card-header" style="border-bottom:2.5px solid #15803d;padding-bottom:10px;margin-bottom:10px;">
           <div>
             <div class="card-title" style="color:#166534;font-size:1.12rem;">
-              📤 إرسال كارت أسعار (صورة واتساب) للعميل — تجميع أصناف متعددة بسهولة
+              📤 إرسال كارت أسعار (صورة واتساب) للعميل — اختيار مباشر بالتخانة والجودة
             </div>
             <small style="color:var(--text-muted);font-weight:700;">
-              ابحث عن أي صنف وأضفه للكارت بدون مسح السابق، أو اكتب عدة أصناف بفاصلة مثل: <strong>1.5 r ، 1 سدا abc+</strong>
+              المس أي تخانة أو أكثر + أي جودة أو أكثر (أو العكس) ثم اضغط «إضافة للكارت» بدون كتابة
             </small>
           </div>
           <div style="display:flex;gap:6px;align-items:center;">
-            <button type="button" class="btn btn-sm btn-outline" style="font-weight:800;border-color:#0284c7;color:#0369a1;" onclick="openGlobalSmartSearchModal(_qcpsState.query)">↩️ رجوع للبحث الشامل</button>
+            <button type="button" class="btn btn-sm btn-outline" style="font-weight:800;border-color:#0284c7;color:#0369a1;" onclick="openGlobalSmartSearchModal(_globalSearchQuery)">↩️ رجوع للبحث الشامل</button>
             <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕ إغلاق</button>
           </div>
         </div>
 
-        <!-- Row 1: Multi-Search + Quick Chips + Discount % + Display Mode -->
-        <div style="background:rgba(21,128,61,0.06);border:1.5px solid #16a34a;border-radius:10px;padding:10px 12px;margin-bottom:10px;">
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:8px;">
-            <div class="form-group" style="margin:0;grid-column:span 2;">
-              <label style="font-weight:900;font-size:0.8rem;color:#166534;">🔍 ابحث عن صنف لإضافته (أو افصل بين الأصناف بفاصلة «،»)</label>
-              <div style="display:flex;gap:6px;">
-                <input id="qcps-query-input" type="text" class="form-control" style="font-weight:900;border-color:#16a34a;" placeholder="مثال: 1.5 r   أو   1 سدا abc+   أو معاً: 1.5 r ، 1 سدا abc+" value="${String(_qcpsState.query || '').replace(/"/g, '&quot;')}" oninput="_qcpsState.query=this.value;renderQuickClientPriceShareBody();" />
-                <button type="button" class="btn btn-sm btn-outline" style="font-weight:800;" onclick="qcpsQuickFilterChip('')">🧹 مسح</button>
-              </div>
-            </div>
-
-            <div class="form-group" style="margin:0;">
-              <label style="font-weight:900;font-size:0.8rem;color:#b45309;">📉 خصم نسبة مئوية (%) — اختياري</label>
-              <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
-                <input id="qcps-discount-input" type="number" step="0.5" min="0" max="100" class="form-control" style="font-weight:900;border-color:#d97706;text-align:center;max-width:86px;" value="${_qcpsState.discountPct}" oninput="_qcpsState.discountPct=Math.min(100,Math.max(0,Number(this.value||0)));renderQuickClientPriceShareBody();" />
-                ${[0, 2, 3, 5, 10].map(pct => `<button type="button" class="btn btn-sm btn-outline" style="padding:2px 7px;font-size:0.72rem;font-weight:900;" onclick="_qcpsState.discountPct=${pct};const el=document.getElementById('qcps-discount-input');if(el)el.value=${pct};renderQuickClientPriceShareBody();">${pct}%</button>`).join('')}
-              </div>
-            </div>
-
-            <div class="form-group" style="margin:0;">
-              <label style="font-weight:900;font-size:0.8rem;color:#0369a1;">🎛️ طريقة إظهار الخصم للعميل</label>
-              <select id="qcps-discount-mode" class="form-control" style="font-weight:800;border-color:#0284c7;" onchange="_qcpsState.discountDisplayMode=this.value;renderQuickClientPriceSharePreviewOnly();">
-                <option value="net_only" ${_qcpsState.discountDisplayMode === 'net_only' ? 'selected' : ''}>🎯 السعر النهائي الصافي فقط (بدون إظهار الخصم)</option>
-                <option value="show_breakdown" ${_qcpsState.discountDisplayMode === 'show_breakdown' ? 'selected' : ''}>📊 إظهار السعر الأساسي + الخصم (%) + السعر بعد الخصم</option>
-              </select>
+        <!-- Discount % + Display Mode + Optional Quick Search -->
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:10px;background:rgba(21,128,61,0.06);border:1.5px solid #16a34a;border-radius:10px;padding:9px 12px;margin-bottom:10px;">
+          <div class="form-group" style="margin:0;">
+            <label style="font-weight:900;font-size:0.79rem;color:#b45309;">📉 خصم نسبة مئوية (%) — اختياري</label>
+            <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
+              <input id="qcps-discount-input" type="number" step="0.5" min="0" max="100" class="form-control" style="font-weight:900;border-color:#d97706;text-align:center;max-width:78px;" value="${_qcpsState.discountPct}" oninput="_qcpsState.discountPct=Math.min(100,Math.max(0,Number(this.value||0)));renderQuickClientPriceShareBody();" />
+              ${[0, 2, 3, 5, 10].map(pct => `<button type="button" class="btn btn-sm btn-outline" style="padding:2px 7px;font-size:0.72rem;font-weight:900;" onclick="_qcpsState.discountPct=${pct};const el=document.getElementById('qcps-discount-input');if(el)el.value=${pct};renderQuickClientPriceShareBody();">${pct}%</button>`).join('')}
             </div>
           </div>
 
-          <!-- Quick One-Tap Filter Chips -->
-          <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;padding-top:6px;border-top:1px dashed rgba(21,128,61,0.3);">
-            <small style="font-weight:900;color:#166534;margin-left:3px;">⚡ سريع:</small>
-            ${quickThks.map(th => `<button type="button" class="btn btn-sm btn-outline" style="padding:1px 7px;font-size:0.72rem;font-weight:900;background:#fff;" onclick="qcpsQuickFilterChip('${th}')">${th} مم</button>`).join('')}
-            <small style="font-weight:900;color:#166534;margin:0 3px;">|</small>
-            ${quickGrades.map(gr => `<button type="button" class="btn btn-sm btn-outline" style="padding:1px 7px;font-size:0.72rem;font-weight:900;border-color:#059669;color:#047857;background:#fff;" onclick="qcpsQuickFilterChip('${gr}')">${gr}</button>`).join('')}
+          <div class="form-group" style="margin:0;">
+            <label style="font-weight:900;font-size:0.79rem;color:#0369a1;">🎛️ طريقة إظهار الخصم للعميل</label>
+            <select id="qcps-discount-mode" class="form-control" style="font-weight:800;border-color:#0284c7;" onchange="_qcpsState.discountDisplayMode=this.value;renderQuickClientPriceSharePreviewOnly();">
+              <option value="net_only" ${_qcpsState.discountDisplayMode === 'net_only' ? 'selected' : ''}>🎯 السعر النهائي الصافي فقط (بدون إظهار الخصم)</option>
+              <option value="show_breakdown" ${_qcpsState.discountDisplayMode === 'show_breakdown' ? 'selected' : ''}>📊 إظهار السعر الأساسي + الخصم (%) + السعر بعد الخصم</option>
+            </select>
+          </div>
+
+          <div class="form-group" style="margin:0;">
+            <label style="font-weight:900;font-size:0.79rem;color:#166534;">🔍 بحث نصي إضافي (اختياري)</label>
+            <div style="display:flex;gap:5px;">
+              <input id="qcps-query-input" type="text" class="form-control" style="font-weight:800;border-color:#16a34a;" placeholder="مثال: 1.5 r ، 1 سدا abc+" value="" oninput="_qcpsState.query=this.value;renderQuickClientPriceShareBody();" />
+              <button type="button" class="btn btn-sm btn-outline" style="font-weight:800;" onclick="qcpsQuickFilterChip('')">🧹</button>
+            </div>
           </div>
         </div>
 
-        <!-- Row 2: Optional Client Picker & Note -->
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;background:var(--bg-elevated);border:1px solid var(--border-color);border-radius:10px;padding:9px 12px;margin-bottom:10px;">
+        <!-- Optional Client Picker & Note -->
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:9px;background:var(--bg-elevated);border:1px solid var(--border-color);border-radius:10px;padding:9px 12px;margin-bottom:10px;">
           <div class="form-group" style="margin:0;">
-            <label style="font-weight:800;font-size:0.78rem;">👤 اختر عميل مسجل (يسحب الرقم تلقائياً)</label>
+            <label style="font-weight:800;font-size:0.77rem;">👤 اختر عميل مسجل (يسحب الرقم تلقائياً)</label>
             <select class="form-control" style="font-weight:800;" onchange="qcpsOnClientDropdownChange(this.value)">
               <option value="">— عميل غير مسجل / اختيار يدوي —</option>
               ${clients.map(c => `<option value="${c.id}" ${c.id === _qcpsState.clientId ? 'selected' : ''}>[${c.code || 'CL'}] ${c.name}${c.phone ? ' — ' + c.phone : ''}</option>`).join('')}
             </select>
           </div>
           <div class="form-group" style="margin:0;">
-            <label style="font-weight:800;font-size:0.78rem;">✍️ اسم العميل في الكارت (اختياري)</label>
+            <label style="font-weight:800;font-size:0.77rem;">✍️ اسم العميل في الكارت (اختياري)</label>
             <input id="qcps-client-name" type="text" class="form-control" style="font-weight:800;" placeholder="مثال: مصنع الفراعنة" value="${String(_qcpsState.clientName || '').replace(/"/g, '&quot;')}" oninput="_qcpsState.clientName=this.value;renderQuickClientPriceSharePreviewOnly();" />
           </div>
           <div class="form-group" style="margin:0;">
-            <label style="font-weight:800;font-size:0.78rem;">📱 رقم واتساب العميل (اختياري)</label>
+            <label style="font-weight:800;font-size:0.77rem;">📱 رقم واتساب العميل (اختياري)</label>
             <input id="qcps-client-phone" type="text" dir="ltr" class="form-control" style="font-weight:800;" placeholder="010xxxxxxxx" value="${String(_qcpsState.clientPhone || '').replace(/"/g, '&quot;')}" oninput="_qcpsState.clientPhone=this.value;" />
           </div>
           <div class="form-group" style="margin:0;grid-column:1 / -1;">
-            <label style="font-weight:800;font-size:0.78rem;">📌 ملاحظة أسفل الأسعار (اختياري)</label>
+            <label style="font-weight:800;font-size:0.77rem;">📌 ملاحظة أسفل الأسعار (اختياري)</label>
             <input id="qcps-note-input" type="text" class="form-control" style="font-weight:700;" value="${String(_qcpsState.noteText || '').replace(/"/g, '&quot;')}" oninput="_qcpsState.noteText=this.value;renderQuickClientPriceSharePreviewOnly();" />
           </div>
         </div>
