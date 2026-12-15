@@ -18914,16 +18914,17 @@ function openNewPartnerModal(returnToOrderModal = false) {
 
   modalRoot.innerHTML = `
     <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
-      <div class="modal-box" style="max-width:680px;">
+      <div class="modal-box" style="max-width:760px;max-height:92vh;overflow-y:auto;">
         <div class="card-header">
           <div>
-            <div class="card-title">🤝 إضافة عميل جديد بالكود والحسابات الافتتاحية (مالية + بالتات)</div>
-            <small style="color:var(--text-muted);">يمكنك تحديد كود العميل المميز، ورصيده المالي الافتتاحي (عليه/له)، ورصيد البالتات المسلمة له أو المستلمة منه</small>
+            <div class="card-title">🤝 إضافة عميل جديد بالكود وكامل البيانات والحسابات الافتتاحية (مالية + بالتات)</div>
+            <small style="color:var(--text-muted);">يمكنك إدخال كامل بيانات العميل والتواصل والبطاقة الضريبية وأسماء الشهرة ورصيده الافتتاحي</small>
           </div>
           <button class="btn btn-sm btn-outline" onclick="closeModal()">✕</button>
         </div>
 
         <form onsubmit="submitNewPartnerModal(event, ${Boolean(returnToOrderModal)})">
+          <div style="font-weight:900;color:var(--primary);font-size:0.88rem;margin:4px 0 8px;">📋 1) البيانات الأساسية والتواصل:</div>
           <div class="form-grid">
             <div class="form-group">
               <label style="color:var(--primary);font-weight:800;">🏷️ كود العميل المميز</label>
@@ -18934,22 +18935,41 @@ function openNewPartnerModal(returnToOrderModal = false) {
               <input id="pt-name" class="form-control" placeholder="اكتب اسم العميل أو الشركة..." required autofocus />
             </div>
             <div class="form-group">
-              <label>📞 رقم الهاتف</label>
+              <label>👤 الشخص المسؤول</label>
+              <input id="pt-contact" class="form-control" placeholder="اسم مسؤول المشتريات / الحسابات" />
+            </div>
+            <div class="form-group">
+              <label>📞 رقم الهاتف / واتساب الأساسي</label>
               <input id="pt-phone" class="form-control" placeholder="010xxxxxxxx" />
+            </div>
+            <div class="form-group">
+              <label>📱 رقم هاتف إضافي (اختياري)</label>
+              <input id="pt-phone2" class="form-control" placeholder="رقم آخر للتواصل أو المندوب" />
             </div>
             <div class="form-group">
               <label>📍 المدينة / المنطقة الصناعية</label>
               <input id="pt-city" class="form-control" placeholder="مثال: دمياط الجديدة / العاشر / بدر" />
             </div>
+            <div class="form-group" style="grid-column: 1 / -1;">
+              <label>🏠 العنوان التفصيلي</label>
+              <input id="pt-address" class="form-control" placeholder="الشارع / القطعة / المنطقة الصناعية..." />
+            </div>
             <div class="form-group">
-              <label>👤 الشخص المسؤول</label>
-              <input id="pt-contact" class="form-control" placeholder="اسم مسؤول المشتريات / الحسابات" />
+              <label>🧾 رقم البطاقة الضريبية (اختياري)</label>
+              <input id="pt-tax-card" class="form-control" placeholder="مثال: 123-456-789" />
             </div>
             <div class="form-group">
               <label>📅 تاريخ فتح الحساب</label>
               <input id="pt-date" type="date" class="form-control" value="${todayStr()}" />
             </div>
+            <div class="form-group" style="grid-column: 1 / -1;">
+              <label>🔖 أسماء بديلة / أسماء شهرة للبحث (اختياري — افصل بينها بفاصلة)</label>
+              <input id="pt-aliases" class="form-control" placeholder="مثال: اسم الشهرة أو اسم المصنع المختصر..." />
+            </div>
+          </div>
 
+          <div style="font-weight:900;color:#0f766e;font-size:0.88rem;margin:12px 0 8px;">💰 2) الأرصدة الافتتاحية وحد الائتمان والبالتات:</div>
+          <div class="form-grid">
             <div class="form-group">
               <label style="color:var(--danger);font-weight:800;">مديونية افتتاحية على العميل للمصنع (عليه ج.م)</label>
               <input id="pt-open-debit" type="number" step="0.5" min="0" class="form-control" value="0" />
@@ -18958,7 +18978,10 @@ function openNewPartnerModal(returnToOrderModal = false) {
               <label style="color:var(--success);font-weight:800;">رصيد دائن / مستحقات افتتاحية للعميل (له ج.م)</label>
               <input id="pt-open-credit" type="number" step="0.5" min="0" class="form-control" value="0" />
             </div>
-
+            <div class="form-group">
+              <label style="color:#0369a1;font-weight:800;">💳 حد الائتمان المسموح (ج.م)</label>
+              <input id="pt-credit-limit" type="number" step="1000" min="0" class="form-control" value="500000" />
+            </div>
             <div class="form-group">
               <label style="color:var(--accent);font-weight:800;">🪵 بالتات خشبية مسلمة للعميل سابقاً (عدد)</label>
               <input id="pt-open-plt-del" type="number" min="0" class="form-control" value="0" />
@@ -18969,12 +18992,12 @@ function openNewPartnerModal(returnToOrderModal = false) {
             </div>
             <div class="form-group">
               <label style="color:#b45309;font-weight:800;">💰 قيمة البالتة الواحدة للعميل (ج.م)</label>
-              <input id="pt-plt-price" type="number" step="0.5" min="0" class="form-control" value="${getWoodenPalletUnitPrice()}" placeholder="مثال: 250" />
+              <input id="pt-plt-price" type="number" step="0.5" min="0" class="form-control" value="${getWoodenPalletUnitPrice()}" placeholder="مثال: 500" />
             </div>
 
             <div class="form-group" style="grid-column: 1 / -1;">
-              <label>ملاحظات إضافية على حساب العميل</label>
-              <input id="pt-notes" class="form-control" placeholder="ملاحظات التعامل والائتمان..." />
+              <label>📝 ملاحظات إضافية على حساب العميل</label>
+              <textarea id="pt-notes" class="form-control" rows="2" placeholder="ملاحظات التعامل والائتمان..."></textarea>
             </div>
           </div>
 
@@ -18997,11 +19020,17 @@ function submitNewPartnerModal(e, returnToOrderModal = false) {
   const code = (document.getElementById('pt-code')?.value || '').trim();
   const name = (document.getElementById('pt-name')?.value || '').trim();
   const phone = (document.getElementById('pt-phone')?.value || '').trim();
+  const phone2 = (document.getElementById('pt-phone2')?.value || '').trim();
   const city = (document.getElementById('pt-city')?.value || '').trim();
+  const address = (document.getElementById('pt-address')?.value || '').trim();
   const contactPerson = (document.getElementById('pt-contact')?.value || '').trim();
+  const taxCardNumber = (document.getElementById('pt-tax-card')?.value || '').trim();
+  const aliasesRaw = (document.getElementById('pt-aliases')?.value || '').trim();
+  const aliases = aliasesRaw ? aliasesRaw.split(/[،,\/]+/).map(s => s.trim()).filter(Boolean) : [];
   const entryDate = document.getElementById('pt-date')?.value || todayStr();
   const openingDebit = Math.max(0, Number(document.getElementById('pt-open-debit')?.value || 0));
   const openingCredit = Math.max(0, Number(document.getElementById('pt-open-credit')?.value || 0));
+  const creditLimit = Math.max(0, Number(document.getElementById('pt-credit-limit')?.value ?? 500000));
   const openingPalletsDelivered = Math.max(0, Number(document.getElementById('pt-open-plt-del')?.value || 0));
   const openingPalletsReceived = Math.max(0, Number(document.getElementById('pt-open-plt-rec')?.value || 0));
   const palletUnitPrice = Math.max(0, Number(document.getElementById('pt-plt-price')?.value ?? getWoodenPalletUnitPrice()));
@@ -19023,7 +19052,11 @@ function submitNewPartnerModal(e, returnToOrderModal = false) {
     name,
     contactPerson,
     phone,
+    phone2,
     city,
+    address,
+    taxCardNumber,
+    aliases,
     entryDate,
     openingDebit,
     openingCredit,
@@ -19031,7 +19064,7 @@ function submitNewPartnerModal(e, returnToOrderModal = false) {
     openingPalletsReceived,
     palletUnitPrice,
     balance: +(openingDebit - openingCredit).toFixed(2),
-    creditLimit: 500000,
+    creditLimit,
     notes,
     updatedAt: now
   };
@@ -27713,24 +27746,86 @@ function openEditPartnerModal(clientId) {
   const m = computeClientMetrics(pt);
   const currentPltPrice = getWoodenPalletUnitPrice(pt);
   const currentFinalPallets = Math.max(0, Number(m.netPalletsAtClient || 0));
+  const escAttr = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const aliasesStr = Array.isArray(pt.aliases) ? pt.aliases.join(' ، ') : '';
+  const entryDateVal = String(pt.entryDate || '').slice(0, 10);
+  const creditLimitVal = Number(pt.creditLimit ?? 500000);
 
   modalRoot.innerHTML = `
     <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
-      <div class="modal-box" style="max-width:600px;">
+      <div class="modal-box" style="max-width:760px;max-height:92vh;overflow-y:auto;">
         <div class="card-header">
-          <div class="card-title">✏️ تعديل بيانات العميل وحساب القشرة وحساب البالتات النهائي (${pt.code || 'CL'} - ${pt.name})</div>
+          <div>
+            <div class="card-title">✏️ تعديل كامل بيانات العميل وحساب القشرة والبالتات (${escAttr(pt.code || 'CL')} - ${escAttr(pt.name)})</div>
+            <small style="color:var(--text-muted);">يمكنك استكمال أو تعديل كافة بيانات التواصل والبطاقة الضريبية وأسماء الشهرة والأرصدة الافتتاحية والملاحظات</small>
+          </div>
           <button class="btn btn-sm btn-outline" onclick="closeModal()">✕</button>
         </div>
         <form onsubmit="submitEditPartnerModal(event, '${pt.id}')">
+          <div style="font-weight:900;color:var(--primary);font-size:0.88rem;margin:4px 0 8px;">📋 1) البيانات الأساسية والتواصل والتكويد:</div>
           <div class="form-grid">
-            <div class="form-group"><label>كود العميل</label><input id="ept-code" class="form-control" value="${pt.code || ''}" required /></div>
-            <div class="form-group"><label>اسم العميل</label><input id="ept-name" class="form-control" value="${pt.name || ''}" required /></div>
-            <div class="form-group"><label>رقم التليفون</label><input id="ept-phone" class="form-control" value="${pt.phone || ''}" /></div>
-            <div class="form-group"><label>المدينة / العنوان</label><input id="ept-city" class="form-control" value="${pt.city || ''}" /></div>
-            <div class="form-group"><label style="color:var(--danger);font-weight:800;">مديونية قشرة افتتاحية (عليه - ج.م)</label><input id="ept-debit" type="number" step="0.5" min="0" class="form-control" value="${m.openingDebit || 0}" /></div>
-            <div class="form-group"><label style="color:var(--success);font-weight:800;">رصيد قشرة دائن افتتاحي (له - ج.م)</label><input id="ept-credit" type="number" step="0.5" min="0" class="form-control" value="${m.openingCredit || 0}" /></div>
+            <div class="form-group">
+              <label style="color:var(--primary);font-weight:800;">🏷️ كود العميل</label>
+              <input id="ept-code" class="form-control" value="${escAttr(pt.code || '')}" required style="font-weight:800;border-color:var(--primary);" />
+            </div>
+            <div class="form-group">
+              <label style="font-weight:800;">🏢 اسم العميل / الشركة / المصنع</label>
+              <input id="ept-name" class="form-control" value="${escAttr(pt.name || '')}" required style="font-weight:800;" />
+            </div>
+            <div class="form-group">
+              <label>👤 الشخص المسؤول</label>
+              <input id="ept-contact" class="form-control" value="${escAttr(pt.contactPerson || '')}" placeholder="اسم مسؤول المشتريات / الحسابات" />
+            </div>
+            <div class="form-group">
+              <label>📞 رقم التليفون / واتساب الأساسي</label>
+              <input id="ept-phone" class="form-control" value="${escAttr(pt.phone || '')}" placeholder="010xxxxxxxx" />
+            </div>
+            <div class="form-group">
+              <label>📱 رقم تليفون إضافي (اختياري)</label>
+              <input id="ept-phone2" class="form-control" value="${escAttr(pt.phone2 || '')}" placeholder="رقم آخر للتواصل أو المندوب" />
+            </div>
+            <div class="form-group">
+              <label>📍 المدينة / المنطقة الصناعية</label>
+              <input id="ept-city" class="form-control" value="${escAttr(pt.city || '')}" placeholder="مثال: دمياط الجديدة / العاشر / بدر" />
+            </div>
+            <div class="form-group" style="grid-column: 1 / -1;">
+              <label>🏠 العنوان التفصيلي</label>
+              <input id="ept-address" class="form-control" value="${escAttr(pt.address || '')}" placeholder="الشارع / القطعة / المنطقة الصناعية..." />
+            </div>
+            <div class="form-group">
+              <label>🧾 رقم البطاقة الضريبية (اختياري)</label>
+              <input id="ept-tax-card" class="form-control" value="${escAttr(pt.taxCardNumber || '')}" placeholder="مثال: 123-456-789" />
+            </div>
+            <div class="form-group">
+              <label>📅 تاريخ فتح الحساب</label>
+              <input id="ept-date" type="date" class="form-control" value="${escAttr(entryDateVal)}" />
+            </div>
+            <div class="form-group" style="grid-column: 1 / -1;">
+              <label>🔖 أسماء بديلة / أسماء شهرة للبحث (افصل بينها بفاصلة)</label>
+              <input id="ept-aliases" class="form-control" value="${escAttr(aliasesStr)}" placeholder="مثال: اسم الشهرة أو الكود السابق..." />
+            </div>
+          </div>
+
+          <div style="font-weight:900;color:#0f766e;font-size:0.88rem;margin:12px 0 8px;">💰 2) الأرصدة الافتتاحية وحد الائتمان:</div>
+          <div class="form-grid">
+            <div class="form-group">
+              <label style="color:var(--danger);font-weight:800;">مديونية قشرة افتتاحية (عليه - ج.م)</label>
+              <input id="ept-debit" type="number" step="0.5" min="0" class="form-control" value="${m.openingDebit || 0}" />
+            </div>
+            <div class="form-group">
+              <label style="color:var(--success);font-weight:800;">رصيد قشرة دائن افتتاحي (له - ج.م)</label>
+              <input id="ept-credit" type="number" step="0.5" min="0" class="form-control" value="${m.openingCredit || 0}" />
+            </div>
+            <div class="form-group">
+              <label style="color:#0369a1;font-weight:800;">💳 حد الائتمان المسموح (ج.م)</label>
+              <input id="ept-credit-limit" type="number" step="1000" min="0" class="form-control" value="${creditLimitVal}" />
+            </div>
+          </div>
+
+          <div style="font-weight:900;color:#6d28d9;font-size:0.88rem;margin:12px 0 8px;">🪵 3) حساب البالتات والملاحظات:</div>
+          <div class="form-grid">
             <div class="form-group" style="grid-column: 1 / -1;background:rgba(124,58,237,0.07);border:1.5px solid #7c3aed;border-radius:10px;padding:10px 12px;">
-              <label style="color:#6d28d9;font-weight:900;">🔒 حساب البالتات المستقل للعميل (الرصيد النهائي لعدد البالتات طرف العميل — غير قابل للإضافة أو الخصم):</label>
+              <label style="color:#6d28d9;font-weight:900;">🔒 حساب البالتات المستقل للعميل (الرصيد النهائي لعدد البالتات طرف العميل):</label>
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px;">
                 <div>
                   <small style="font-weight:800;display:block;margin-bottom:3px;">🪵 الرصيد النهائي للبالتات طرف العميل</small>
@@ -27742,10 +27837,15 @@ function openEditPartnerModal(clientId) {
                 </div>
               </div>
             </div>
+            <div class="form-group" style="grid-column: 1 / -1;">
+              <label>📝 ملاحظات إضافية على حساب العميل</label>
+              <textarea id="ept-notes" class="form-control" rows="2" placeholder="ملاحظات التعامل والائتمان والشحن...">${escAttr(pt.notes || '')}</textarea>
+            </div>
           </div>
+
           <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px;">
             <button type="button" class="btn btn-outline" onclick="closeModal()">إلغاء</button>
-            <button type="submit" class="btn btn-primary">💾 حفظ تعديل بيانات العميل</button>
+            <button type="submit" class="btn btn-primary">💾 حفظ تعديل كامل بيانات العميل</button>
           </div>
         </form>
       </div>
@@ -27763,8 +27863,18 @@ function submitEditPartnerModal(e, clientId) {
   if (!pt) return;
   pt.code = (document.getElementById('ept-code')?.value || pt.code).trim();
   pt.name = (document.getElementById('ept-name')?.value || pt.name).trim();
-  pt.phone = (document.getElementById('ept-phone')?.value || pt.phone).trim();
-  pt.city = (document.getElementById('ept-city')?.value || pt.city).trim();
+  pt.contactPerson = (document.getElementById('ept-contact')?.value ?? '').trim();
+  pt.phone = (document.getElementById('ept-phone')?.value ?? '').trim();
+  pt.phone2 = (document.getElementById('ept-phone2')?.value ?? '').trim();
+  pt.city = (document.getElementById('ept-city')?.value ?? '').trim();
+  pt.address = (document.getElementById('ept-address')?.value ?? '').trim();
+  pt.taxCardNumber = (document.getElementById('ept-tax-card')?.value ?? '').trim();
+  const eDateVal = (document.getElementById('ept-date')?.value ?? '').trim();
+  if (eDateVal) pt.entryDate = eDateVal;
+  const aliasesRaw = (document.getElementById('ept-aliases')?.value ?? '').trim();
+  pt.aliases = aliasesRaw ? aliasesRaw.split(/[،,\/]+/).map(s => s.trim()).filter(Boolean) : [];
+  pt.notes = (document.getElementById('ept-notes')?.value ?? '').trim();
+  pt.creditLimit = Math.max(0, Number(document.getElementById('ept-credit-limit')?.value ?? pt.creditLimit ?? 500000));
   pt.openingDebit = Math.max(0, Number(document.getElementById('ept-debit')?.value || 0));
   pt.openingCredit = Math.max(0, Number(document.getElementById('ept-credit')?.value || 0));
   const finalPallets = Math.max(0, Math.round(Number(document.getElementById('ept-final-pallets')?.value ?? pt.finalNetPallets ?? pt.openingPalletsDelivered ?? 0)));
