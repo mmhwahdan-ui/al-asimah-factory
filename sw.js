@@ -1,4 +1,4 @@
-const CACHE_NAME = 'al-asimah-factory-v267';
+const CACHE_NAME = 'al-asimah-factory-v268';
 const META_CACHE_NAME = 'al-asimah-sw-meta-v1';
 const FIREBASE_DEFAULT_URL = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean.json';
 
@@ -25,7 +25,7 @@ const ASSETS = [
   './interactive_excel_export.js?v=252',
   './client_portal_admin.js?v=265',
   './factory_push_pwa.js?v=262',
-  './app.js?v=267',
+  './app.js?v=268',
   './manifest.webmanifest',
   './icons/logo.svg',
   './icons/icon-192.png',
@@ -52,24 +52,19 @@ self.addEventListener('activate', (event) => {
       const oldKeys = keys.filter((k) => k !== CACHE_NAME && k !== META_CACHE_NAME && !k.startsWith('al-asimah-client-portal-'));
       await Promise.all(oldKeys.map((k) => caches.delete(k)));
       await self.clients.claim();
-      if (oldKeys.length > 0) {
-        const clientList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-        for (const client of clientList) {
-          try {
-            client.postMessage({ type: 'FORCE_RELOAD_V83' });
-            if (client.navigate) {
-              await client.navigate(client.url);
-            }
-          } catch (_) {}
-        }
-      }
     })()
   );
 });
 
 self.addEventListener('fetch', (event) => {
   const reqUrl = event.request.url || '';
-  if (reqUrl.includes('/api/') || reqUrl.includes('firebaseio.com') || reqUrl.includes('al-asimah-local')) {
+  if (
+    reqUrl.includes('/api/') ||
+    reqUrl.includes('firebaseio.com') ||
+    reqUrl.includes('al-asimah-local') ||
+    reqUrl.includes('workers.dev') ||
+    reqUrl.includes('portal.html')
+  ) {
     return;
   }
   if (event.request.method !== 'GET') return;
@@ -97,27 +92,45 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // HTML Navigation (index.html): Network-First with fast 2.5s timeout so slow mobile networks never stall!
+  // v268 HARDENED HTML Navigation (index.html):
+  // Never abort a cold load into undefined (which caused Chrome PWA ERR_FAILED!).
+  // Only apply fast timeout when a cached copy is already guaranteed available.
   event.respondWith(
     (async () => {
-      const controller = typeof AbortController === 'function' ? new AbortController() : null;
-      const timer = controller ? setTimeout(() => { try { controller.abort(); } catch (_) {} }, 2500) : null;
+      const cachedHit =
+        (await caches.match(event.request, { ignoreSearch: false })) ||
+        (await caches.match(event.request, { ignoreSearch: true })) ||
+        (await caches.match('./index.html'));
+
+      const controller = (cachedHit && typeof AbortController === 'function') ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => { try { controller.abort(); } catch (_) {} }, 5000) : null;
       try {
-        const res = await fetch(event.request, { cache: 'no-cache', signal: controller ? controller.signal : undefined });
+        const netReq = new Request(event.request.url, { cache: 'no-cache', credentials: 'same-origin' });
+        const res = await fetch(netReq, controller ? { signal: controller.signal } : undefined);
         if (timer) clearTimeout(timer);
         if (res && res.ok) {
           const clone = res.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone)).catch(() => {});
           return res;
         }
+        if (cachedHit) return cachedHit;
+        return res;
       } catch (_) {
         if (timer) clearTimeout(timer);
       }
-      const cached = await caches.match(event.request, { ignoreSearch: false });
-      if (cached) return cached;
-      const cachedIgnoreSearch = await caches.match(event.request, { ignoreSearch: true });
-      if (cachedIgnoreSearch) return cachedIgnoreSearch;
-      return caches.match('./index.html');
+
+      if (cachedHit) return cachedHit;
+
+      // Final direct network retry (without custom Request/Abort) before returning a clean recovery page
+      try {
+        const directRes = await fetch(event.request);
+        if (directRes) return directRes;
+      } catch (_) {}
+
+      return new Response(
+        '<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>مصنع العاصمة</title></head><body style="font-family:Tahoma,Arial,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;background:#f8fafc;color:#0f172a;text-align:center;padding:24px;"><div style="font-size:2.4rem;margin-bottom:10px;">🏭</div><h2 style="margin:0 0 8px;">تعذر الاتصال بالخادم مؤقتاً</h2><p style="color:#475569;margin:0 0 18px;">تأكد من اتصال الإنترنت ثم اضغط إعادة المحاولة</p><button onclick="location.reload()" style="background:#0f766e;color:#fff;border:none;border-radius:10px;padding:12px 24px;font-size:1rem;font-weight:bold;cursor:pointer;">🔄 إعادة المحاولة الآن</button></body></html>',
+        { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+      );
     })()
   );
 });
