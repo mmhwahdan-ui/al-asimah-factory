@@ -2069,6 +2069,45 @@ function submitAccountsTreasuryTxForm(e) {
     });
   }
 
+  // Auto-link 1b (v269): Manual receipt in Accounts Treasury from Admin Manager custody -> auto-deduct from Admin Custody as received return!
+  if (analysisKey === 'custody' && direction === 'in' && custodyTarget === 'admin_manager') {
+    const pendingMatch = (state.adminCustodyTransactions || []).find(
+      t => t && (t.categoryKey === 'return_to_company_treasury' || t.isTreasuryTransfer) &&
+        t.treasuryTransferStatus !== 'received' && !t.linkedAccountsTreasuryTxId &&
+        Math.abs(Number(t.amount || 0) - amount) < 0.01
+    );
+    if (pendingMatch) {
+      linkedAdminCustodyTxId = pendingMatch.id;
+      pendingMatch.treasuryTransferStatus = 'received';
+      pendingMatch.linkedAccountsTreasuryTxId = txId;
+      pendingMatch.treasuryReceivedBy = currentUser?.name || 'مدير الحسابات';
+      pendingMatch.treasuryReceivedAt = now;
+      pendingMatch.treasuryReceivedDate = date;
+      pendingMatch.updatedAt = now;
+    } else {
+      linkedAdminCustodyTxId = uid('admcust');
+      state.adminCustodyTransactions = state.adminCustodyTransactions || [];
+      state.adminCustodyTransactions.unshift({
+        id: linkedAdminCustodyTxId,
+        date,
+        direction: 'out',
+        categoryKey: 'return_to_company_treasury',
+        categoryLabel: '🏦↩️ رد / توريد عهدة إلى خزينة الشركة (عهدة مدير الحسابات)',
+        isTreasuryTransfer: true,
+        treasuryTransferStatus: 'received',
+        linkedAccountsTreasuryTxId: txId,
+        treasuryReceivedBy: currentUser?.name || 'مدير الحسابات',
+        treasuryReceivedAt: now,
+        treasuryReceivedDate: date,
+        amount,
+        notes: `${description}${voucherNo && voucherNo !== 'بدون' ? ' (مستند ' + voucherNo + ')' : ''}`,
+        createdBy: currentUser?.name || 'مدير الحسابات',
+        createdAt: now,
+        updatedAt: now
+      });
+    }
+  }
+
   // Auto-link 2: Custody disbursed to OR returned from Partner (م. عبدالمنعم / م. محمد وهدان)
   if (analysisKey === 'custody' && (custodyTarget === 'abdelmonem' || custodyTarget === 'wahdan')) {
     const pProf = getPartnerProfileByKey(custodyTarget);
@@ -2527,8 +2566,19 @@ function deleteAccountsTreasuryTx(txId) {
   state.accountsTreasuryTransactions = (state.accountsTreasuryTransactions || []).filter(t => t && t.id !== tx.id);
 
   if (tx.linkedAdminCustodyTxId) {
-    state.deletedIds.push(tx.linkedAdminCustodyTxId);
-    state.adminCustodyTransactions = (state.adminCustodyTransactions || []).filter(a => a && a.id !== tx.linkedAdminCustodyTxId);
+    const linkedAdm = (state.adminCustodyTransactions || []).find(a => a && a.id === tx.linkedAdminCustodyTxId);
+    if (linkedAdm && (linkedAdm.categoryKey === 'return_to_company_treasury' || linkedAdm.isTreasuryTransfer)) {
+      // Revert the Admin Manager's return back to 'in_transit' instead of silently erasing their dispatch record
+      linkedAdm.treasuryTransferStatus = 'in_transit';
+      linkedAdm.linkedAccountsTreasuryTxId = '';
+      linkedAdm.treasuryReceivedBy = '';
+      linkedAdm.treasuryReceivedAt = '';
+      linkedAdm.treasuryReceivedDate = '';
+      linkedAdm.updatedAt = getMonotonicIso(linkedAdm.updatedAt);
+    } else {
+      state.deletedIds.push(tx.linkedAdminCustodyTxId);
+      state.adminCustodyTransactions = (state.adminCustodyTransactions || []).filter(a => a && a.id !== tx.linkedAdminCustodyTxId);
+    }
   }
   if (tx.linkedPartnerCustodyTxId) {
     state.deletedIds.push(tx.linkedPartnerCustodyTxId);
@@ -2549,6 +2599,99 @@ function deleteAccountsTreasuryTx(txId) {
   recalculateAccountsTreasurySettlementChain();
   saveState(`🗑️ حذف بند من تسوية خزينة مدير الحسابات: ${tx.description} (${fmtMoney(tx.amount)})`);
   openAccountsManagerBreakEvenWindowModal('treasury_settlement');
+}
+
+// v269: Step 2 of Admin Custody Return -> Accounts Manager / Accountant / Partners confirms receipt into Company Treasury
+function getPendingAdminCustodyReturnsToTreasury() {
+  return (state?.adminCustodyTransactions || []).filter(tx =>
+    tx && tx.direction === 'out' &&
+    (tx.categoryKey === 'return_to_company_treasury' || tx.isTreasuryTransfer) &&
+    tx.treasuryTransferStatus !== 'received' &&
+    !tx.linkedAccountsTreasuryTxId
+  );
+}
+
+function confirmAdminCustodyReturnIntoTreasury(adminTxId) {
+  if (!canEditAccountsTreasurySettlement(currentUser)) {
+    alert('⛔ تأكيد استلام رد العهدة في خزينة الشركة متاح لمدير الحسابات والمحاسب والشركاء فقط.');
+    return;
+  }
+  const admTx = (state?.adminCustodyTransactions || []).find(t => t && t.id === adminTxId);
+  if (!admTx) return;
+  if (admTx.treasuryTransferStatus === 'received' || admTx.linkedAccountsTreasuryTxId) {
+    alert('ℹ️ تم تأكيد استلام هذا المبلغ في خزينة الشركة بالفعل.');
+    return;
+  }
+  const amt = Math.max(0, Number(admTx.amount || 0));
+  if (!confirm(`✅ تأكيد استلام رد عهدة المدير الإداري في خزينة الشركة:\n\n• المبلغ: ${fmtMoney(amt)}\n• تاريخ الإرسال: ${admTx.date}\n• المرسل: ${admTx.createdBy || 'المدير الإداري'}\n${admTx.notes ? '• ملاحظات: ' + admTx.notes + '\n' : ''}\nسيتم إضافة المبلغ فوراً كوارد في تسوية خزينة مدير الحسابات الجارية وإشعار المدير الإداري والشركاء.`)) {
+    return;
+  }
+  const now = getMonotonicIso();
+  const recDate = todayStr();
+  const newAtTxId = uid('attx');
+  const voucherNo = `RET-ADM-${String(Date.now()).slice(-5)}`;
+
+  state.accountsTreasuryTransactions = state.accountsTreasuryTransactions || [];
+  state.accountsTreasuryTransactions.push({
+    id: newAtTxId,
+    date: recDate,
+    direction: 'in',
+    amount: +amt.toFixed(2),
+    voucherNo,
+    analysisKey: 'custody',
+    analysisLabel: 'عهد',
+    expenseSubCategoryKey: '',
+    partnerKey: 'admin_manager',
+    partnerName: '',
+    bankAccountId: '',
+    bankName: '',
+    bankAccountNumber: '',
+    bankCurrency: 'EGP',
+    bankFxAmount: 0,
+    bankFxRate: 0,
+    checkNumber: '',
+    fxCurrency: '',
+    fxAmount: 0,
+    fxRate: 0,
+    workerName: '',
+    loanMonths: 0,
+    description: `استلام رد عهدة من المدير الإداري (${admTx.createdBy || 'المدير الإداري'} — مرسل بتاريخ ${admTx.date})${admTx.notes ? ' — ' + admTx.notes : ''}`,
+    linkedAdminCustodyTxId: admTx.id,
+    linkedPartnerCustodyTxId: '',
+    settlementId: '',
+    settlementCode: '',
+    isSettled: false,
+    isPartnerApproved: false,
+    createdBy: currentUser?.name || 'مدير الحسابات',
+    createdAt: now,
+    updatedAt: now
+  });
+
+  admTx.treasuryTransferStatus = 'received';
+  admTx.linkedAccountsTreasuryTxId = newAtTxId;
+  admTx.treasuryReceivedBy = currentUser?.name || 'مدير الحسابات';
+  admTx.treasuryReceivedAt = now;
+  admTx.treasuryReceivedDate = recDate;
+  admTx.updatedAt = now;
+
+  if (typeof recalculateAccountsTreasurySettlementChain === 'function') {
+    recalculateAccountsTreasurySettlementChain();
+  }
+  if (typeof sendStaffBackgroundPushToUsers === 'function' && typeof getFactoryStaffUserIdsByRoleFilter === 'function') {
+    const notifyIds = getFactoryStaffUserIdsByRoleFilter(u => u && (u.roleKey === 'ceo' || u.roleKey === 'projects_manager' || u.roleKey === 'admin_manager'));
+    sendStaffBackgroundPushToUsers(notifyIds, {
+      title: '✅ تم استلام رد العهدة في خزينة الشركة',
+      body: `أكّد ${currentUser?.name || 'مدير الحسابات'} استلام مبلغ ${fmtMoney(amt)} في خزينة الشركة (رد عهدة المدير الإداري)`,
+      tag: `adm-ret-ok-${admTx.id}`
+    }, true);
+  }
+
+  saveState(`🏦✅ تأكيد استلام رد عهدة من المدير الإداري بمبلغ ${fmtMoney(amt)} في خزينة مدير الحسابات (مستند ${voucherNo}) بواسطة ${currentUser?.name}`);
+  if (document.getElementById('at-direction')) {
+    openAccountsManagerBreakEvenWindowModal('treasury_settlement');
+  } else {
+    openAdminCustodyAndTimesheetWindowModal('custody');
+  }
 }
 
 function editAccountsTreasuryOpeningBalanceByPartner() {
@@ -3812,8 +3955,19 @@ function submitEditPartnerCustodyTxForm(e, txId) {
   state.deletedIds = Array.isArray(state.deletedIds) ? state.deletedIds : [];
 
   if (tx.linkedAdminCustodyTxId) {
-    state.deletedIds.push(tx.linkedAdminCustodyTxId);
-    state.adminCustodyTransactions = (state.adminCustodyTransactions || []).filter(a => a && a.id !== tx.linkedAdminCustodyTxId);
+    const linkedAdm = (state.adminCustodyTransactions || []).find(a => a && a.id === tx.linkedAdminCustodyTxId);
+    if (linkedAdm && (linkedAdm.categoryKey === 'return_to_company_treasury' || linkedAdm.isTreasuryTransfer)) {
+      // Revert the Admin Manager's return back to 'in_transit' instead of silently erasing their dispatch record
+      linkedAdm.treasuryTransferStatus = 'in_transit';
+      linkedAdm.linkedAccountsTreasuryTxId = '';
+      linkedAdm.treasuryReceivedBy = '';
+      linkedAdm.treasuryReceivedAt = '';
+      linkedAdm.treasuryReceivedDate = '';
+      linkedAdm.updatedAt = getMonotonicIso(linkedAdm.updatedAt);
+    } else {
+      state.deletedIds.push(tx.linkedAdminCustodyTxId);
+      state.adminCustodyTransactions = (state.adminCustodyTransactions || []).filter(a => a && a.id !== tx.linkedAdminCustodyTxId);
+    }
   }
   if (tx.linkedAccountsTreasuryTxId) {
     state.deletedIds.push(tx.linkedAccountsTreasuryTxId);
@@ -4017,8 +4171,19 @@ function deletePartnerCustodyTx(txId) {
   state.partnerCustodyTransactions = (state.partnerCustodyTransactions || []).filter(t => t && t.id !== tx.id);
 
   if (tx.linkedAdminCustodyTxId) {
-    state.deletedIds.push(tx.linkedAdminCustodyTxId);
-    state.adminCustodyTransactions = (state.adminCustodyTransactions || []).filter(a => a && a.id !== tx.linkedAdminCustodyTxId);
+    const linkedAdm = (state.adminCustodyTransactions || []).find(a => a && a.id === tx.linkedAdminCustodyTxId);
+    if (linkedAdm && (linkedAdm.categoryKey === 'return_to_company_treasury' || linkedAdm.isTreasuryTransfer)) {
+      // Revert the Admin Manager's return back to 'in_transit' instead of silently erasing their dispatch record
+      linkedAdm.treasuryTransferStatus = 'in_transit';
+      linkedAdm.linkedAccountsTreasuryTxId = '';
+      linkedAdm.treasuryReceivedBy = '';
+      linkedAdm.treasuryReceivedAt = '';
+      linkedAdm.treasuryReceivedDate = '';
+      linkedAdm.updatedAt = getMonotonicIso(linkedAdm.updatedAt);
+    } else {
+      state.deletedIds.push(tx.linkedAdminCustodyTxId);
+      state.adminCustodyTransactions = (state.adminCustodyTransactions || []).filter(a => a && a.id !== tx.linkedAdminCustodyTxId);
+    }
   }
   if (tx.linkedAccountsTreasuryTxId) {
     state.deletedIds.push(tx.linkedAccountsTreasuryTxId);
@@ -4448,6 +4613,38 @@ function renderAccountsTreasurySettlementTabHtml() {
           </button>
         </div>
       </div>
+
+      <!-- v269: Pending Incoming Admin Custody Returns Banner -->
+      ${(() => {
+        const pendingReturns = typeof getPendingAdminCustodyReturnsToTreasury === 'function' ? getPendingAdminCustodyReturnsToTreasury() : [];
+        if (pendingReturns.length === 0) return '';
+        const pendingTot = pendingReturns.reduce((s, r) => s + Number(r.amount || 0), 0);
+        return `
+          <div style="background:linear-gradient(135deg,rgba(245,158,11,0.14),rgba(15,118,110,0.08));border:2.5px solid #d97706;border-radius:12px;padding:11px 14px;margin-bottom:11px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+              <strong style="color:#92400e;font-size:0.92rem;">
+                🚚 نقدية مُرسلة من عهدة المدير الإداري في الطريق إلى خزينة الشركة (${pendingReturns.length} حركة — إجمالي ${fmtMoney(pendingTot)}):
+              </strong>
+              <span class="badge" style="background:#d97706;color:#fff;font-weight:900;">بانتظار تأكيد الاستلام الفعلي</span>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:6px;">
+              ${pendingReturns.map(r => `
+                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;background:var(--bg-card);padding:8px 11px;border-radius:9px;border:1.5px solid #fcd34d;">
+                  <div style="font-size:0.84rem;">
+                    <strong>📅 ${r.date}</strong> — <strong style="color:#0f766e;font-size:0.95rem;">${fmtMoney(r.amount)}</strong>
+                    <span style="color:var(--text-muted);font-weight:700;"> (المرسل: ${r.createdBy || 'المدير الإداري'}${r.notes ? ' — ' + r.notes : ''})</span>
+                  </div>
+                  ${canEdit ? `
+                    <button type="button" class="btn btn-sm btn-success" style="font-weight:900;padding:5px 12px;" onclick="confirmAdminCustodyReturnIntoTreasury('${r.id}')">
+                      ✅ تأكيد استلام ${fmtMoney(r.amount)} في الخزينة الآن
+                    </button>
+                  ` : ''}
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      })()}
 
       <!-- Organized Settlement Selector Bar (Dropdown + Quick Open + Trash Restore) -->
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:var(--bg-card);padding:8px 10px;border-radius:10px;border:1px solid var(--border-color);margin-bottom:10px;">

@@ -39150,6 +39150,7 @@ const ADMIN_CUSTODY_EXPENSE_CATEGORIES = [
   { key: 'admin_water', label: '1️⃣1️⃣ المياه' },
   { key: 'pallet_deposit_refund_admin', label: '1️⃣2️⃣ رد تأمين الطبالي' },
   { key: 'worker_housing_gas_cylinders', label: '1️⃣3️⃣ أنابيب بوتاجاز لسكن العمال' },
+  { key: 'return_to_company_treasury', label: '🏦↩️ رد / توريد عهدة إلى خزينة الشركة (عهدة مدير الحسابات)', isTreasuryTransfer: true },
   { key: 'opening_deficit_carryover', label: '⏮️ عجز / مديونية عهدة مرحّلة سابقة للمدير الإداري (قبل البرنامج)', isCarryover: true },
   { key: 'settlement_deficit_carryover', label: '🔄 عجز عهدة مرحّل أوتوماتيك من التسوية السابقة (مستحق للمدير الإداري)', isCarryover: true }
 ];
@@ -39985,6 +39986,7 @@ function computeAdminCustodyAndTimesheetMetrics(monthFilter = '', settlementScop
     const amt = Math.max(0, Number(tx.amount || 0));
     const isCarryoverIn = tx.categoryKey === 'opening_balance' || tx.categoryKey === 'settlement_carryover';
     const isCarryoverDeficitOut = tx.categoryKey === 'opening_deficit_carryover' || tx.categoryKey === 'settlement_deficit_carryover';
+    const isTreasuryReturnOut = tx.categoryKey === 'return_to_company_treasury' || Boolean(tx.isTreasuryTransfer);
     if (tx.direction === 'in') {
       if (tx.categoryKey === 'scrap_sale') {
         monthScrapSalesEgp += amt;
@@ -39999,7 +40001,7 @@ function computeAdminCustodyAndTimesheetMetrics(monthFilter = '', settlementScop
       monthTotalExpenses += amt;
       if (isCarryoverDeficitOut) {
         monthCarryoverDeficitOutflows += amt;
-      } else {
+      } else if (!isTreasuryReturnOut) {
         monthOperatingExpensesOnly += amt;
       }
       const catEntry = expensesByCategory.get(tx.categoryKey) || expensesByCategory.get('overtime_timesheet');
@@ -40946,6 +40948,14 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                         ${tx.notes || '-'}
                         ${formatScrapWeightBadgeText(tx) ? ` <span class="badge badge-info">الوزن: ${formatScrapWeightBadgeText(tx)}</span>` : ''}
                         ${(tx.receiptMethod === 'bank_check' || tx.checkNumber || tx.bankAccountNumber) ? `<br/><span class="badge" style="background:#0f766e;color:#fff;font-size:0.7rem;">🏦 ${tx.bankName || 'بنك'}${tx.bankAccountNumber ? ` | حساب: ${tx.bankAccountNumber}` : ''}${tx.checkNumber ? ` | شيك رقم: ${tx.checkNumber}` : ''}</span>` : ''}
+                        ${(tx.categoryKey === 'return_to_company_treasury' || tx.isTreasuryTransfer) ? (() => {
+                          const isRec = tx.treasuryTransferStatus === 'received' || Boolean(tx.linkedAccountsTreasuryTxId);
+                          const canConf = typeof canEditAccountsTreasurySettlement === 'function' && canEditAccountsTreasurySettlement(currentUser);
+                          if (isRec) {
+                            return `<br/><span class="badge badge-success" style="font-size:0.7rem;margin-top:2px;">✅ تم الاستلام في خزينة الشركة (${tx.treasuryReceivedBy || 'مدير الحسابات'}${tx.treasuryReceivedDate ? ' — ' + tx.treasuryReceivedDate : ''})</span>`;
+                          }
+                          return `<br/><span class="badge" style="background:#d97706;color:#fff;font-size:0.7rem;margin-top:2px;">🚚 في الطريق لخزينة الشركة — بانتظار تأكيد مدير الحسابات</span>${canConf ? ` <button type="button" class="btn btn-sm btn-success" style="padding:1px 7px;font-size:0.7rem;font-weight:900;margin-top:2px;" onclick="confirmAdminCustodyReturnIntoTreasury('${tx.id}')">✅ تأكيد الاستلام بالخزينة</button>` : ''}`;
+                        })() : ''}
                       </td>
                       <td><strong style="color:#16a34a;">${tx.direction === 'in' ? '+ ' + fmtMoney(tx.amount) : '—'}</strong></td>
                       <td><strong style="color:#dc2626;">${tx.direction === 'out' ? '- ' + fmtMoney(tx.amount) : '—'}</strong></td>
@@ -42440,13 +42450,23 @@ function submitAdminCustodyTransactionForm(e) {
     shipmentLabel = matchedShp ? `${matchedShp.supplierName} (${matchedShp.containersCount} حاوية)` : '';
   }
 
+  const isTreasuryReturnOut = direction === 'out' && categoryKey === 'return_to_company_treasury';
+  const newAdminTxId = uid('admcust');
   state.adminCustodyTransactions = state.adminCustodyTransactions || [];
   state.adminCustodyTransactions.unshift({
-    id: uid('admcust'),
+    id: newAdminTxId,
     date,
     direction,
     categoryKey,
     categoryLabel,
+    ...(isTreasuryReturnOut ? {
+      isTreasuryTransfer: true,
+      treasuryTransferStatus: 'in_transit',
+      linkedAccountsTreasuryTxId: '',
+      treasuryReceivedBy: '',
+      treasuryReceivedAt: '',
+      treasuryReceivedDate: ''
+    } : {}),
     ...(isScrapSaleIn ? {
       scrapCategoryKey,
       scrapCategoryLabel,
@@ -42471,13 +42491,23 @@ function submitAdminCustodyTransactionForm(e) {
     updatedAt: now
   });
 
+  if (isTreasuryReturnOut && typeof sendStaffBackgroundPushToUsers === 'function' && typeof getFactoryStaffUserIdsByRoleFilter === 'function') {
+    const targetIds = getFactoryStaffUserIdsByRoleFilter(u => u && (u.roleKey === 'ceo' || u.roleKey === 'projects_manager' || u.roleKey === 'accounts_manager' || u.roleKey === 'accountant'));
+    sendStaffBackgroundPushToUsers(targetIds, {
+      title: '🚚 رد عهدة في الطريق لخزينة الشركة',
+      body: `أرسل ${currentUser?.name || 'المدير الإداري'} مبلغ ${fmtMoney(amount)} من عهدة المدير الإداري إلى خزينة الشركة — بانتظار تأكيد الاستلام`,
+      tag: `adm-ret-${newAdminTxId}`
+    }, true);
+  }
+
   const bankLogExtra = isBankCheckCustody
     ? ` [شيك رقم ${checkNumber || '—'} من ${bankAccObj ? `${bankAccObj.bankName} — حساب ${bankAccObj.accountNumber}` : 'البنك'}]`
     : '';
   const scrapLogExtra = isScrapSaleIn && scrapCategoryLabel
     ? ` [${scrapCategoryLabel}${quantityKg > 0 ? ` — ${fmtNum(quantityKg, 0)} كجم` : ''}]`
     : '';
-  saveState(`💼 ${direction === 'in' ? 'إضافة وارد لعهدة المدير الإداري' : 'صرف من عهدة المدير الإداري'}: (${categoryLabel})${scrapLogExtra} بمبلغ ${fmtMoney(amount)}${bankLogExtra}${notes ? ' — ' + notes : ''}`);
+  const transferLogExtra = isTreasuryReturnOut ? ' [🚚 في الطريق لخزينة الشركة — بانتظار تأكيد مدير الحسابات]' : '';
+  saveState(`💼 ${direction === 'in' ? 'إضافة وارد لعهدة المدير الإداري' : 'صرف من عهدة المدير الإداري'}: (${categoryLabel})${scrapLogExtra} بمبلغ ${fmtMoney(amount)}${bankLogExtra}${transferLogExtra}${notes ? ' — ' + notes : ''}`);
   openAdminCustodyAndTimesheetWindowModal('custody', date.slice(0, 7));
 }
 
@@ -42813,6 +42843,14 @@ function deleteAdminCustodyTransaction(txId) {
   state.deletedIds = state.deletedIds || [];
   state.deletedIds.push(txId);
   state.adminCustodyTransactions = (state.adminCustodyTransactions || []).filter(x => x.id !== txId);
+
+  if (tx.linkedAccountsTreasuryTxId) {
+    state.deletedIds.push(tx.linkedAccountsTreasuryTxId);
+    state.accountsTreasuryTransactions = (state.accountsTreasuryTransactions || []).filter(a => a && a.id !== tx.linkedAccountsTreasuryTxId);
+    if (typeof recalculateAccountsTreasurySettlementChain === 'function') {
+      recalculateAccountsTreasurySettlementChain();
+    }
+  }
 
   if (isLocked || tx.carriedFromSettlementId) {
     recalculateAdminCustodySettlementChain();
@@ -46119,7 +46157,7 @@ function computeShipmentDetailedCostingMetrics(shipmentKey, fixedMode = 'prorate
   // 1) Admin Custody Operating Expenses (All 12 categories, excluding carryovers) + Firewood Tonnage + Scrap Sales Deduction
   const adminCatMap = new Map();
   for (const c of getAdminCustodyExpenseCategories()) {
-    if (c.isCarryover) continue;
+    if (c.isCarryover || c.isTreasuryTransfer) continue;
     adminCatMap.set(c.key, { ...c, totalAmount: 0, totalTon: 0, count: 0, txs: [] });
   }
 
@@ -46137,7 +46175,7 @@ function computeShipmentDetailedCostingMetrics(shipmentKey, fixedMode = 'prorate
       if (!tx) continue;
       const d = String(tx.date || '').slice(0, 10);
       if (!d || d < startStr || d > endStr) continue;
-      if (tx.isCarryover || tx.categoryKey === 'opening_balance' || tx.categoryKey === 'settlement_carryover' || tx.categoryKey === 'opening_deficit_carryover' || tx.categoryKey === 'settlement_deficit_carryover') continue;
+      if (tx.isCarryover || tx.isTreasuryTransfer || tx.categoryKey === 'return_to_company_treasury' || tx.categoryKey === 'opening_balance' || tx.categoryKey === 'settlement_carryover' || tx.categoryKey === 'opening_deficit_carryover' || tx.categoryKey === 'settlement_deficit_carryover') continue;
 
       const info = weightsByDate.get(d);
       const w = info ? Number(info.wMap.get(shp.shipmentKey) ?? 1) : 1;

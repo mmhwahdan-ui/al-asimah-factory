@@ -298,7 +298,7 @@ function computeMonthlyPnlMetrics(monthStr = '') {
     }
   });
   (state?.adminCustodyTransactions || []).forEach(t => {
-    if (t && t.direction === 'out' && !t.isCarryover && String(t.date || '').slice(0, 7) === mStr) {
+    if (t && t.direction === 'out' && !t.isCarryover && !t.isTreasuryTransfer && t.categoryKey !== 'return_to_company_treasury' && String(t.date || '').slice(0, 7) === mStr) {
       checkPriorPeriodOutflow('عهدة الإداري', t.date, t.amount, `${t.categoryLabel || ''} ${t.notes || ''} ${t.description || ''}`);
     }
   });
@@ -1799,8 +1799,8 @@ function computeExecutiveDailyBriefing(dateStr = '') {
   const bankDirectTxs = (state?.companyBankDirectTransactions || []).filter(t => t && String(t.date || '').slice(0, 10) === d);
   const bankDirectOut = +bankDirectTxs.filter(t => t.direction === 'out').reduce((s, t) => s + Number(t.amount || 0), 0).toFixed(2);
 
-  // Admin custody scrap sales & firewood on date d
-  const adminTxs = (state?.adminCustodyTransactions || []).filter(t => t && String(t.date || '').slice(0, 10) === d && Number(t.amount || 0) > 0 && !t.isCarryover);
+  // Admin custody scrap sales & firewood on date d (exclude internal treasury transfers from expenses)
+  const adminTxs = (state?.adminCustodyTransactions || []).filter(t => t && String(t.date || '').slice(0, 10) === d && Number(t.amount || 0) > 0 && !t.isCarryover && !t.isTreasuryTransfer && t.categoryKey !== 'return_to_company_treasury');
   const adminIn = +adminTxs.filter(t => t.direction === 'in').reduce((s, t) => s + Number(t.amount || 0), 0).toFixed(2);
   const adminOut = +adminTxs.filter(t => t.direction === 'out').reduce((s, t) => s + Number(t.amount || 0), 0).toFixed(2);
   const scrapTodayTxs = adminTxs.filter(t => t.categoryKey === 'scrap_sale');
