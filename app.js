@@ -16834,20 +16834,25 @@ function openAccountantReleaseModal(orderId) {
               <input id="rel-date" type="date" class="form-control" value="${todayStr()}" required />
             </div>
             <div class="form-group">
-              <label>المبلغ المدفوع / المسدد من العميل الآن (ج.م)</label>
-              <input id="rel-paid" type="number" step="0.5" min="0" class="form-control" value="${ord.netTotalAmount || 0}" oninput="updateAccountantReleasePreview(${ord.netTotalAmount || 0}, ${clientMetrics.netDebt || 0})" required style="font-weight:800;border-color:var(--success);" />
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;">
+                <label style="margin:0;">المبلغ المدفوع / المسدد من العميل الآن (ج.م)</label>
+                <button type="button" class="btn btn-sm btn-outline" style="padding:1px 7px;font-size:0.72rem;font-weight:900;border-color:#059669;color:#047857;" onclick="const p=document.getElementById('rel-paid');const m=document.getElementById('rel-method');if(p)p.value='${ord.netTotalAmount || 0}';if(m&&m.value.includes('آجل'))m.value='نقدي بالخزينة';onAccountantReleaseMethodChange(${ord.netTotalAmount || 0}, ${clientMetrics.netDebt || 0});">
+                  💵 سداد كامل (${fmtMoney(ord.netTotalAmount || 0)})
+                </button>
+              </div>
+              <input id="rel-paid" type="number" step="0.5" min="0" class="form-control" value="0" oninput="const m=document.getElementById('rel-method');if(Number(this.value||0)>0 && m && m.value.includes('آجل')){m.value='نقدي بالخزينة';}updateAccountantReleasePreview(${ord.netTotalAmount || 0}, ${clientMetrics.netDebt || 0})" required style="font-weight:800;border-color:var(--success);" />
             </div>
             <div class="form-group">
               <label>طريقة الدفع / حساب الاستلام</label>
-              <select id="rel-method" class="form-control" onchange="const b=document.getElementById('rel-bank-account-box');if(b)b.style.display=(this.value==='تحويل بنكي')?'block':'none';">
+              <select id="rel-method" class="form-control" onchange="onAccountantReleaseMethodChange(${ord.netTotalAmount || 0}, ${clientMetrics.netDebt || 0})">
+                <option value="آجل على حساب مديونية العميل" selected>📒 آجل على حساب مديونية العميل (الافتراضي الآمن — 0 مدفوع الآن)</option>
                 <option value="نقدي بالخزينة">💵 نقدي بالخزينة (استُلم فعلياً في خزينة مدير الحسابات الآن)</option>
                 <option value="نقدي مع سائق العميل — حافظة تسليم المدير الإداري للخزينة">💼🚚 نقدي مع سائق العميل (يستلمه المدير الإداري عند التحميل — حافظة تسليم للخزينة)</option>
                 <option value="تحويل بنكي">🏦 تحويل بنكي</option>
                 <option value="تحويل لم. عبدالمنعم">👤 تحويل / تسليم لم. عبدالمنعم (يدخل عهدة م. عبدالمنعم)</option>
                 <option value="تحويل لم. محمد وهدان">👤 تحويل / تسليم لم. محمد وهدان (يدخل عهدة م. وهدان)</option>
                 <option value="تحويل فودافون كاش — المدير الإداري (إسلام)">📱 تحويل / فودافون كاش — المدير الإداري (إسلام)</option>
-                <option value="شيك بنكي">📝 شيك بنكي تحت التحصيل</option>
-                <option value="آجل على حساب مديونية العميل">📒 آجل على حساب مديونية العميل</option>
+                <option value="شيك بنكي">📝 شيك بنكي تحت التحصيل (لا يُخصم من المديونية إلا بعد التحصيل)</option>
               </select>
             </div>
             <div id="rel-bank-account-box" class="form-group" style="display:none;grid-column:1 / -1;background:rgba(15,118,110,0.08);border:1.5px solid #0f766e;border-radius:10px;padding:10px 12px;">
@@ -16890,16 +16895,30 @@ function openAccountantReleaseModal(orderId) {
   updateAccountantReleasePreview(ord.netTotalAmount || 0, clientMetrics.netDebt || 0);
 }
 
+function onAccountantReleaseMethodChange(orderNet, prevDebt) {
+  const method = document.getElementById('rel-method')?.value || '';
+  const bankBox = document.getElementById('rel-bank-account-box');
+  if (bankBox) bankBox.style.display = (method === 'تحويل بنكي') ? 'block' : 'none';
+  const paidEl = document.getElementById('rel-paid');
+  if (paidEl && method.includes('آجل')) {
+    paidEl.value = 0;
+  }
+  updateAccountantReleasePreview(orderNet, prevDebt);
+}
+
 function updateAccountantReleasePreview(orderNet, prevDebt) {
-  const paid = Number(document.getElementById('rel-paid')?.value || 0);
+  const method = document.getElementById('rel-method')?.value || '';
+  const rawPaid = Number(document.getElementById('rel-paid')?.value || 0);
+  const isDeferredOrPending = method.includes('آجل') || method === 'شيك بنكي' || method.includes('حافظة تسليم') || method.includes('مع سائق');
+  const paid = isDeferredOrPending ? 0 : rawPaid;
   const remainingOnOrder = +(Number(orderNet) - paid).toFixed(2);
   const newClientNetDebt = +(Number(prevDebt) + remainingOnOrder).toFixed(2);
   const box = document.getElementById('rel-live-preview');
   if (box) {
     box.innerHTML = `
       <div class="calc-preview-item"><span>صافي الطلبية</span><strong>${fmtMoney(orderNet)}</strong></div>
-      <div class="calc-preview-item"><span>المسدد الآن</span><strong style="color:var(--success);">${fmtMoney(paid)}</strong></div>
-      <div class="calc-preview-item"><span>المتبقي من هذه الطلبية</span><strong style="color:${remainingOnOrder > 0 ? 'var(--danger)' : 'var(--success)'};">${fmtMoney(remainingOnOrder)}</strong></div>
+      <div class="calc-preview-item"><span>المسدد فعلياً الآن</span><strong style="color:var(--success);">${fmtMoney(paid)}</strong></div>
+      <div class="calc-preview-item"><span>المتبقي على حساب العميل</span><strong style="color:${remainingOnOrder > 0 ? 'var(--danger)' : 'var(--success)'};">${fmtMoney(remainingOnOrder)}</strong></div>
       <div class="calc-preview-item"><span>إجمالي مديونية العميل بعد الطلبية</span><strong style="color:${newClientNetDebt > 0 ? 'var(--danger)' : 'var(--success)'};">${newClientNetDebt >= 0 ? 'عليه: ' + fmtMoney(newClientNetDebt) : 'له: ' + fmtMoney(Math.abs(newClientNetDebt))}</strong></div>
     `;
   }
@@ -16916,11 +16935,18 @@ function submitAccountantRelease(e, orderId) {
 
   const relDate = document.getElementById('rel-date')?.value || todayStr();
   const paidAmount = Math.max(0, Number(document.getElementById('rel-paid')?.value || 0));
-  const paymentMethod = document.getElementById('rel-method')?.value || 'نقدي بالخزينة';
+  const paymentMethod = document.getElementById('rel-method')?.value || 'آجل على حساب مديونية العميل';
   const relNotes = (document.getElementById('rel-notes')?.value || '').trim();
   const netTotal = Number(ord.netTotalAmount || 0);
   const isCarDriverCashHandover = paymentMethod.includes('حافظة تسليم') || paymentMethod.includes('مع سائق');
-  const effectiveRelPaidAmount = isCarDriverCashHandover ? 0 : paidAmount;
+  const isDeferredCredit = paymentMethod.includes('آجل');
+  const isUncollectedCheck = paymentMethod === 'شيك بنكي';
+  // v266 GUARD: Never deduct debt immediately on deferred credit, uncollected checks, or driver cash handover!
+  const effectiveRelPaidAmount = (isCarDriverCashHandover || isDeferredCredit || isUncollectedCheck) ? 0 : paidAmount;
+  if (isUncollectedCheck && paidAmount > 0) {
+    const okChk = confirm(`📝 تنبيه: الشيك البنكي بمبلغ (${fmtMoney(paidAmount)}) لا يُخصم من مديونية العميل إلا بعد التحصيل الفعلي من شاشة «شيكات تحت التحصيل».\n\nسيتم اعتماد الطلبية حالياً بمدفوع (0 ج.م) على الفاتورة لحين تسجيل وتحصيل الشيك. هل تريد المتابعة؟`);
+    if (!okChk) return;
+  }
   const remainingDebt = +(netTotal - effectiveRelPaidAmount).toFixed(2);
   const now = new Date().toISOString();
 

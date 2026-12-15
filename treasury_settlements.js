@@ -1685,6 +1685,7 @@ function onTreasuryAnalysisKeyChanged() {
   const fxBox = document.getElementById('at-fx-box');
   const loanBox = document.getElementById('at-loan-box');
   const partnerCurBox = document.getElementById('at-partner-cur-box');
+  const clientLinkBox = document.getElementById('at-client-link-box');
 
   if (expBox) expBox.style.display = aKey === 'expenses' ? 'block' : 'none';
   if (custBox) custBox.style.display = aKey === 'custody' ? 'block' : 'none';
@@ -1692,9 +1693,11 @@ function onTreasuryAnalysisKeyChanged() {
   const dirEl = document.getElementById('at-direction');
   if (dirEl && aKey === 'fx_buy') dirEl.value = 'out';
   if (dirEl && aKey === 'fx_sell') dirEl.value = 'in';
+  const effectiveDir = dirEl ? dirEl.value : dir;
   if (fxBox) fxBox.style.display = (aKey === 'fx_vault' || aKey === 'fx_buy' || aKey === 'fx_sell') ? 'block' : 'none';
   if (loanBox) loanBox.style.display = aKey === 'worker_loans' ? 'block' : 'none';
   if (partnerCurBox) partnerCurBox.style.display = aKey === 'partners_current' ? 'block' : 'none';
+  if (clientLinkBox) clientLinkBox.style.display = (aKey === 'clients' && effectiveDir === 'in') ? 'block' : 'none';
 
   const bankLbl = document.getElementById('at-bank-dir-hint');
   if (bankLbl) {
@@ -1702,6 +1705,26 @@ function onTreasuryAnalysisKeyChanged() {
       ? '🏦 إيداع بنكي من الخزينة إلى حساب البنك (يُنقص الخزينة ويزيد البنك)'
       : '🏦 سحب شيك / نقدية من البنك إلى الخزينة (يزيد الخزينة ويُنقص البنك)';
   }
+}
+
+function filterTreasuryClientLinkSelectLive(query) {
+  const sel = document.getElementById('at-client-id');
+  if (!sel) return;
+  const q = String(query || '').trim();
+  const clients = (state?.partners || []).filter(p => p && p.type !== 'supplier')
+    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'));
+  const matched = !q ? clients : clients.filter(c => {
+    const extra = `${Array.isArray(c.aliases) ? c.aliases.join(' ') : ''} ${c.contactPerson || ''}`;
+    if (typeof matchesClientSearchQuery === 'function') {
+      return matchesClientSearchQuery(c.code, c.name, c.phone, c.city, extra, q);
+    }
+    return `${c.code || ''} ${c.name || ''} ${c.phone || ''} ${extra}`.toLowerCase().includes(q.toLowerCase());
+  });
+  const prev = sel.value;
+  sel.innerHTML = `<option value="">-- اختر العميل لخصم الدفعة من مديونيته أوتوماتيكياً (${matched.length}) --</option>` +
+    matched.map(c => `<option value="${c.id}">[${c.code || 'CL'}] ${c.name}${c.phone ? ' — ' + c.phone : ''}</option>`).join('');
+  if (matched.some(c => c.id === prev)) sel.value = prev;
+  else if (q && matched.length > 0) sel.value = matched[0].id;
 }
 
 function recalcTreasuryFxEgpLive() {
@@ -1985,6 +2008,47 @@ function submitAccountsTreasuryTxForm(e) {
   const txId = uid('attx');
   let linkedAdminCustodyTxId = '';
   let linkedPartnerCustodyTxId = '';
+  let linkedClientTxId = '';
+  let linkedClientId = '';
+  let linkedClientName = '';
+
+  // Auto-link 4 (v266): Client payment received directly in Accounts Treasury -> auto-deduct from Client Account!
+  if (analysisKey === 'clients' && direction === 'in') {
+    const chosenClientId = (document.getElementById('at-client-id')?.value || '').trim();
+    const chosenClient = chosenClientId ? (state.partners || []).find(p => p && p.id === chosenClientId) : null;
+    if (!chosenClient) {
+      const okUnlinked = confirm('⚠️ تنبيه محاسبي هام:\n\nأنت تسجل «استلام دفعة عملاء» في خزينة مدير الحسابات بدون اختيار اسم العميل.\nإذا لم تختر العميل، لن يُخصم المبلغ من كشف حساب العميل!\n\nاضغط «إلغاء» لاختيار اسم العميل أولاً، أو «موافق» للمتابعة كقيد خزينة فقط.');
+      if (!okUnlinked) return;
+    } else {
+      linkedClientId = chosenClient.id;
+      linkedClientName = chosenClient.name;
+      linkedClientTxId = uid('fin');
+      state.financialTransactions = state.financialTransactions || [];
+      state.financialTransactions.unshift({
+        id: linkedClientTxId,
+        accountType: 'veneer',
+        type: 'client_payment',
+        typeLabel: 'سند تحصيل دفعة من عميل',
+        date,
+        partnerId: chosenClient.id,
+        partnerName: chosenClient.name,
+        totalAmount: amount,
+        paidAmount: amount,
+        remainingAmount: 0,
+        paymentMethod: 'نقدي / تحويل — خزينة الحسابات',
+        voucherNo: (voucherNo && voucherNo !== 'بدون' && voucherNo !== '0') ? voucherNo : `RCV-AT-${String(Date.now()).slice(-5)}`,
+        description: `${description} (مربوط أوتوماتيكياً بقيد خزينة مدير الحسابات)`,
+        linkedTreasuryTxId: txId,
+        createdBy: currentUser?.name || 'مدير الحسابات',
+        approvedBy: currentUser?.name || 'مدير الحسابات',
+        createdAt: now,
+        updatedAt: now
+      });
+      if (typeof recalculateClientAccountChainFromOpeningBalance === 'function') {
+        recalculateClientAccountChainFromOpeningBalance(chosenClient.id, false);
+      }
+    }
+  }
 
   // Auto-link 1: Disbursement of custody from Accounts Manager -> Admin Manager (adds custody feed directly into Admin Manager ledger!)
   if (analysisKey === 'custody' && direction === 'out' && custodyTarget === 'admin_manager') {
@@ -2067,6 +2131,9 @@ function submitAccountsTreasuryTxForm(e) {
     description,
     linkedAdminCustodyTxId,
     linkedPartnerCustodyTxId,
+    linkedClientTxId,
+    linkedClientId,
+    linkedClientName,
     settlementId: targetSettlement ? targetSettlement.id : '',
     settlementCode: targetSettlement ? targetSettlement.code : '',
     isSettled: Boolean(targetSettlement),
@@ -2470,6 +2537,13 @@ function deleteAccountsTreasuryTx(txId) {
   if (tx.linkedFxVaultTxId) {
     state.deletedIds.push(tx.linkedFxVaultTxId);
     state.fxVaultTransactions = (state.fxVaultTransactions || []).filter(fx => fx && fx.id !== tx.linkedFxVaultTxId);
+  }
+  if (tx.linkedClientTxId) {
+    state.deletedIds.push(tx.linkedClientTxId);
+    state.financialTransactions = (state.financialTransactions || []).filter(f => f && f.id !== tx.linkedClientTxId);
+    if (tx.linkedClientId && typeof recalculateClientAccountChainFromOpeningBalance === 'function') {
+      recalculateClientAccountChainFromOpeningBalance(tx.linkedClientId, false);
+    }
   }
 
   recalculateAccountsTreasurySettlementChain();
@@ -4506,6 +4580,17 @@ function renderAccountsTreasurySettlementTabHtml() {
                 <option value="wahdan">👑 وهدان (عهدة الشريك)</option>
                 <option value="accountant">📋 المحاسب (إسلام / عهدة المحاسب)</option>
                 <option value="other">أخرى</option>
+              </select>
+            </div>
+
+            <div id="at-client-link-box" class="form-group" style="margin:0;grid-column:span 2;display:none;background:rgba(2,132,199,0.08);border:1.5px solid #0284c7;border-radius:8px;padding:7px 9px;">
+              <label style="font-weight:900;font-size:0.78rem;color:#0369a1;margin-bottom:4px;display:block;">
+                👤 ربط الدفعة بحساب العميل (يُخصم أوتوماتيكياً من مديونية العميل فور الحفظ):
+              </label>
+              <input id="at-client-search" type="text" class="form-control" placeholder="🔍 ابحث باسم العميل أو الكود (مثل 103 أو محمود عاطف)..." oninput="filterTreasuryClientLinkSelectLive(this.value)" style="margin-bottom:4px;padding:4px 8px;font-size:0.76rem;border-color:#0284c7;" autocomplete="off" />
+              <select id="at-client-id" class="form-control" style="font-weight:800;border-color:#0284c7;">
+                <option value="">-- اختر العميل لخصم الدفعة من مديونيته أوتوماتيكياً --</option>
+                ${(state?.partners || []).filter(p => p && p.type !== 'supplier').sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar')).map(c => `<option value="${c.id}">[${c.code || 'CL'}] ${c.name}${c.phone ? ' — ' + c.phone : ''}</option>`).join('')}
               </select>
             </div>
 

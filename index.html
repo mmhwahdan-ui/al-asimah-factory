@@ -21,7 +21,7 @@
   <link rel="stylesheet" href="./styles.css?v=252" />
   <script>
     (function() {
-      var TARGET_VER = 'v265';
+      var TARGET_VER = 'v266';
       var rawState = localStorage.getItem('al_asimah_factory_v1_state') || '';
       if (rawState.indexOf('\uFFFD') !== -1 || rawState.indexOf('lcnt-mwkktok3-fwvs') !== -1 || rawState.indexOf('2026-11-17T19:36:39.295Z') !== -1 || rawState.indexOf('2026-11-17T19:41:06.134Z') !== -1) {
         localStorage.removeItem('al_asimah_factory_v1_state');
@@ -65,7 +65,7 @@
   <div id="print-area"></div>
 
   <script src="./ui_customizer.js?v=252"></script>
-  <script src="./treasury_settlements.js?v=252"></script>
+  <script src="./treasury_settlements.js?v=266"></script>
   <script src="./bank_customs_ledger.js?v=252"></script>
   <script src="./pallet_deposit_vault.js?v=264"></script>
   <script src="./fx_currency_vault.js?v=252"></script>
@@ -82,7 +82,7 @@
   <script src="./interactive_excel_export.js?v=252"></script>
   <script src="./client_portal_admin.js?v=265"></script>
   <script src="./factory_push_pwa.js?v=262"></script>
-  <script src="./app.js?v=265"></script>
+  <script src="./app.js?v=266"></script>
   <script>
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('message', (e) => {
@@ -91,7 +91,7 @@
         }
       });
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=265').then(reg => {
+        navigator.serviceWorker.register('./sw.js?v=266').then(reg => {
           reg.update();
         }).catch(() => {});
       });
