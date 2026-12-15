@@ -859,10 +859,14 @@ function formatCompactOrderItemsHtml(items = [], opts = {}) {
 
 function buildCompactOrderInvoiceDescription(ord) {
   if (!ord) return '';
-  const items = Array.isArray(ord.items) ? ord.items : [];
+  const bm = typeof computeOrderBillableLoadedMetrics === 'function' ? computeOrderBillableLoadedMetrics(ord) : null;
+  const items = (bm && bm.isPartiallyLoaded) ? bm.billableItems : (Array.isArray(ord.items) ? ord.items : []);
   const lines = items.map((it, idx) => formatCompactOrderItemText(it, idx, true));
-  const discAmt = Number(ord.discountAmount || 0);
+  const discAmt = (bm && bm.isPartiallyLoaded) ? Number(bm.billableDiscount || 0) : Number(ord.discountAmount || 0);
   if (discAmt > 0) lines.push(`خصم: ${fmtMoney(discAmt)}`);
+  if (bm && bm.isPartiallyLoaded) {
+    lines.push(`⏳ محمّل فعلياً: ${fmtNum(bm.totalLoadedSheets, 0)} من ${fmtNum(bm.totalOrderedSheets, 0)} قطعة (متبقي ${fmtNum(bm.totalRemainingSheets, 0)} لم يُحمّل بعد — يتحدث تلقائياً مع باقي التحميل)`);
+  }
   return lines.join('\n');
 }
 
@@ -877,12 +881,17 @@ function formatFinancialTxDescriptionHtml(tx, isPdf = false) {
       )
     );
     if (matchedOrd && Array.isArray(matchedOrd.items) && matchedOrd.items.length > 0) {
-      const itemsHtml = formatCompactOrderItemsHtml(matchedOrd.items, { includePrice: true, isPdf });
-      const discAmt = Number(matchedOrd.discountAmount || 0);
+      const bm = typeof computeOrderBillableLoadedMetrics === 'function' ? computeOrderBillableLoadedMetrics(matchedOrd) : null;
+      const itemsToRender = (bm && bm.isPartiallyLoaded) ? bm.billableItems : matchedOrd.items;
+      const itemsHtml = formatCompactOrderItemsHtml(itemsToRender, { includePrice: true, isPdf });
+      const discAmt = (bm && bm.isPartiallyLoaded) ? Number(bm.billableDiscount || 0) : Number(matchedOrd.discountAmount || 0);
       const discHtml = discAmt > 0
         ? `<div style="margin-top:3px;font-weight:800;color:#b91c1c;${isPdf ? 'font-size:11px;' : 'font-size:0.73rem;'}">خصم: ${fmtMoney(discAmt)}</div>`
         : '';
-      return `${itemsHtml}${discHtml}`;
+      const partialHtml = (bm && bm.isPartiallyLoaded)
+        ? `<div style="margin-top:3px;font-weight:800;color:#b45309;${isPdf ? 'font-size:10.5px;' : 'font-size:0.72rem;'}">⏳ محمّل فعلياً: ${fmtNum(bm.totalLoadedSheets, 0)} من ${fmtNum(bm.totalOrderedSheets, 0)} قطعة (متبقي ${fmtNum(bm.totalRemainingSheets, 0)} لم يُحمّل بعد — يتحدث السطر تلقائياً مع باقي التحميل)</div>`
+        : '';
+      return `${itemsHtml}${discHtml}${partialHtml}`;
     }
   }
   let raw = String(tx.description || tx.typeLabel || '-').trim();
@@ -5242,7 +5251,13 @@ function computeOrderPaidAmount(ord, clientObj = null, stateRef = null) {
     matchClient(tx) &&
     ((ord.id && tx.orderId === ord.id) || (!tx.orderId && ord.orderNumber && tx.voucherNo === `INV-${ord.orderNumber}`))
   );
-  const invPaid = Number(linkedInv?.paidAmount ?? ord.financialSettlement?.paidAmount ?? 0);
+  const hasStandaloneAdvPayment = (sObj.financialTransactions || []).some(tx =>
+    tx && (tx.type === 'client_payment' || tx.type === 'receipt') &&
+    tx.isOrderAdvancePayment && ord.id && tx.orderId === ord.id
+  );
+  const invPaid = hasStandaloneAdvPayment
+    ? Number(linkedInv?.paidAmount || 0)
+    : Number(linkedInv?.paidAmount ?? ord.financialSettlement?.paidAmount ?? 0);
 
   // 2) Check standalone client_payment / receipt vouchers linked to this order
   // or paid by a client with 0 opening balance & 0 prior orders on/after this order's date
@@ -9047,6 +9062,136 @@ function getOrderLoadingSummary(ord) {
     isFullyLoaded: totalOrderedSheets > 0 && totalRemainingSheets === 0,
     isPartiallyLoaded: totalLoadedSheets > 0 && totalRemainingSheets > 0,
     dispatchesCount
+  };
+}
+
+// v267: Delivery-based revenue/debt recognition (single source of truth):
+// Normal orders only charge the client's account for sheets ACTUALLY LOADED onto a vehicle
+// (updating the single order invoice row progressively as partial trips load).
+// Historical/old executed orders (skipWarehouseDeduction / isOldExecutedOrder) remain billed in full.
+function computeOrderBillableLoadedMetrics(ord) {
+  if (!ord) {
+    return {
+      requiresDeliveryBilling: true,
+      isUnloaded: true,
+      isPartiallyLoaded: false,
+      isFullyBilled: false,
+      totalOrderedSheets: 0,
+      totalLoadedSheets: 0,
+      totalRemainingSheets: 0,
+      billableSubtotal: 0,
+      billableDiscount: 0,
+      billableDelivery: 0,
+      billableNet: 0,
+      billableItems: [],
+      lastDispatchDate: ''
+    };
+  }
+  const loadSum = getOrderLoadingSummary(ord);
+  const st = ord.stage || ord.status;
+  const requiresDeliveryBilling = !ord.isOldExecutedOrder && !ord.skipWarehouseDeduction;
+  const isLegacyFullComplete = (st === 'completed' || ord.stockDeducted) && !ord.hasPartialDispatchTracking;
+  const dispatches = Array.isArray(ord.carDispatches) && ord.carDispatches.length > 0
+    ? ord.carDispatches
+    : (ord.carDispatchVoucher ? [ord.carDispatchVoucher] : []);
+  const lastDispatchDate = dispatches.length > 0
+    ? (dispatches[dispatches.length - 1]?.dispatchDate || ord.date || '')
+    : (ord.date || '');
+
+  // Full billing: old/historical orders, legacy completed orders, or 100% loaded orders
+  if (!requiresDeliveryBilling || isLegacyFullComplete || loadSum.isFullyLoaded) {
+    const fullNet = Math.max(0, +Number(ord.netTotalAmount || 0).toFixed(2));
+    return {
+      requiresDeliveryBilling,
+      isUnloaded: false,
+      isPartiallyLoaded: false,
+      isFullyBilled: true,
+      totalOrderedSheets: loadSum.totalOrderedSheets,
+      totalLoadedSheets: loadSum.totalOrderedSheets,
+      totalRemainingSheets: 0,
+      billableSubtotal: +Number(ord.subtotalAmount || fullNet).toFixed(2),
+      billableDiscount: +Number(ord.discountAmount || 0).toFixed(2),
+      billableDelivery: ord.deliveryMode === 'paid_delivery' ? +Number(ord.deliveryCost || 0).toFixed(2) : 0,
+      billableNet: fullNet,
+      billableItems: Array.isArray(ord.items) ? ord.items : [],
+      lastDispatchDate
+    };
+  }
+
+  // Unloaded: 0 sheets loaded onto any vehicle yet -> 0 debt added to client's account!
+  if (loadSum.totalLoadedSheets <= 0) {
+    return {
+      requiresDeliveryBilling: true,
+      isUnloaded: true,
+      isPartiallyLoaded: false,
+      isFullyBilled: false,
+      totalOrderedSheets: loadSum.totalOrderedSheets,
+      totalLoadedSheets: 0,
+      totalRemainingSheets: loadSum.totalRemainingSheets,
+      billableSubtotal: 0,
+      billableDiscount: 0,
+      billableDelivery: 0,
+      billableNet: 0,
+      billableItems: [],
+      lastDispatchDate: ''
+    };
+  }
+
+  // Partially loaded: compute exact net amount ONLY for loaded sheets (with order discount & proportional delivery)
+  const billableItems = [];
+  let loadedSubtotal = 0;
+  let fullItemsSubtotal = 0;
+  for (const it of (ord.items || [])) {
+    if (!it) continue;
+    const req = Math.max(0, Number(it.sheetsCount || 0));
+    const disp = Math.min(req, Math.max(0, Number(it.dispatchedSheetsCount || 0)));
+    const pr = Math.max(0, Number(it.unitPrice || 0));
+    fullItemsSubtotal += +(req * pr).toFixed(2);
+    if (disp > 0) {
+      const lineTot = +(disp * pr).toFixed(2);
+      loadedSubtotal += lineTot;
+      billableItems.push({
+        ...it,
+        sheetsCount: disp,
+        totalItemAmount: lineTot
+      });
+    }
+  }
+  loadedSubtotal = +loadedSubtotal.toFixed(2);
+  const baseFullSubtotal = Math.max(1, Number(ord.subtotalAmount || fullItemsSubtotal || 1));
+
+  let billableDiscount = 0;
+  if (ord.discountType === 'percent') {
+    const pct = Math.min(100, Math.max(0, Number(ord.discountValue ?? ord.discountPercent ?? 0)));
+    billableDiscount = +((loadedSubtotal * pct) / 100).toFixed(2);
+  } else {
+    const fullDisc = Math.max(0, Number(ord.discountAmount || 0));
+    const ratio = Math.min(1, loadedSubtotal / baseFullSubtotal);
+    billableDiscount = Math.min(loadedSubtotal, +(fullDisc * ratio).toFixed(2));
+  }
+
+  let billableDelivery = 0;
+  if (ord.deliveryMode === 'paid_delivery') {
+    const fullDeliv = Math.max(0, Number(ord.deliveryCost || 0));
+    const ratio = Math.min(1, loadedSubtotal / baseFullSubtotal);
+    billableDelivery = +(fullDeliv * ratio).toFixed(2);
+  }
+
+  const billableNet = Math.max(0, +(loadedSubtotal - billableDiscount + billableDelivery).toFixed(2));
+  return {
+    requiresDeliveryBilling: true,
+    isUnloaded: false,
+    isPartiallyLoaded: true,
+    isFullyBilled: false,
+    totalOrderedSheets: loadSum.totalOrderedSheets,
+    totalLoadedSheets: loadSum.totalLoadedSheets,
+    totalRemainingSheets: loadSum.totalRemainingSheets,
+    billableSubtotal: loadedSubtotal,
+    billableDiscount,
+    billableDelivery,
+    billableNet,
+    billableItems,
+    lastDispatchDate
   };
 }
 
@@ -16880,7 +17025,7 @@ function openAccountantReleaseModal(orderId) {
           <div id="rel-live-preview" class="calc-preview-box"></div>
 
           <div style="background:rgba(22,163,74,0.08);border:1px solid rgba(22,163,74,0.3);padding:10px 14px;border-radius:10px;margin-top:12px;font-size:0.84rem;">
-            🚚 <strong>تنبيه:</strong> بمجرد الضغط على زر الموافقة أدناه، سيتم إثبات الفاتورة في حسابات العميل ويظهر <strong>أمر فوري لأمين المخزن والمدير الإداري</strong> بصرف الطلبية وعمل إذن صرف للسيارة التي ستقوم بتحميل البضاعة.
+            🚚 <strong>نظام القيد بالتحميل الفعلي:</strong> لن تُضاف مديونية هذه الطلبية على حساب العميل الآن — ستُضاف تلقائياً <strong>فقط عند تحميل السيارة فعلياً</strong> (وبقيمة الكمية المحمّلة في كل نقلة في سطر واحد يتحدث تلقائياً). وأي مبلغ يسدده العميل الآن يُقيد فوراً كـ <strong>دفعة مقدمة لصالحه</strong>.
           </div>
 
           <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px;">
@@ -16915,11 +17060,12 @@ function updateAccountantReleasePreview(orderNet, prevDebt) {
   const newClientNetDebt = +(Number(prevDebt) + remainingOnOrder).toFixed(2);
   const box = document.getElementById('rel-live-preview');
   if (box) {
+    const immediateBalanceBeforeLoad = +(Number(prevDebt) - paid).toFixed(2);
     box.innerHTML = `
-      <div class="calc-preview-item"><span>صافي الطلبية</span><strong>${fmtMoney(orderNet)}</strong></div>
-      <div class="calc-preview-item"><span>المسدد فعلياً الآن</span><strong style="color:var(--success);">${fmtMoney(paid)}</strong></div>
-      <div class="calc-preview-item"><span>المتبقي على حساب العميل</span><strong style="color:${remainingOnOrder > 0 ? 'var(--danger)' : 'var(--success)'};">${fmtMoney(remainingOnOrder)}</strong></div>
-      <div class="calc-preview-item"><span>إجمالي مديونية العميل بعد الطلبية</span><strong style="color:${newClientNetDebt > 0 ? 'var(--danger)' : 'var(--success)'};">${newClientNetDebt >= 0 ? 'عليه: ' + fmtMoney(newClientNetDebt) : 'له: ' + fmtMoney(Math.abs(newClientNetDebt))}</strong></div>
+      <div class="calc-preview-item"><span>إجمالي الطلبية (تُقيد عند التحميل)</span><strong>${fmtMoney(orderNet)}</strong></div>
+      <div class="calc-preview-item"><span>الدفعة المسددة الآن (مقدم)</span><strong style="color:var(--success);">${fmtMoney(paid)}</strong></div>
+      <div class="calc-preview-item"><span>رصيد العميل فوراً قبل التحميل</span><strong style="color:${immediateBalanceBeforeLoad > 0 ? 'var(--danger)' : 'var(--success)'};">${immediateBalanceBeforeLoad >= 0 ? 'عليه: ' + fmtMoney(immediateBalanceBeforeLoad) : 'له: ' + fmtMoney(Math.abs(immediateBalanceBeforeLoad))}</strong></div>
+      <div class="calc-preview-item"><span>رصيد العميل المتوقع بعد التحميل الكامل</span><strong style="color:${newClientNetDebt > 0 ? 'var(--danger)' : 'var(--success)'};">${newClientNetDebt >= 0 ? 'عليه: ' + fmtMoney(newClientNetDebt) : 'له: ' + fmtMoney(Math.abs(newClientNetDebt))}</strong></div>
     `;
   }
 }
@@ -16981,33 +17127,39 @@ function submitAccountantRelease(e, orderId) {
     ? `تحويل بنكي — ${relBankAccObj.bankName} (${relBankAccObj.accountNumber})`
     : paymentMethod;
 
-  // Record the official sales invoice in client's financial transactions
-  const newRelFinTx = {
-    id: uid('fin'),
-    voucherNo: `INV-${ord.orderNumber}`,
-    orderId: ord.id,
-    orderNumber: ord.orderNumber,
-    date: relDate,
-    type: 'sales_invoice',
-    typeLabel: 'فاتورة مبيعات طلبية قشرة',
-    partnerId: ord.clientId,
-    partnerName: ord.clientName,
-    description: buildCompactOrderInvoiceDescription(ord),
-    totalAmount: netTotal,
-    paidAmount: effectiveRelPaidAmount,
-    remainingAmount: Math.max(0, remainingDebt),
-    paymentMethod: finalRelMethod,
-    bankAccountId: relBankAccObj ? relBankAccObj.id : '',
-    bankName: relBankAccObj ? relBankAccObj.bankName : '',
-    bankAccountNumber: relBankAccObj ? relBankAccObj.accountNumber : '',
-    checkNumber: relTransferRef,
-    createdBy: currentUser.name,
-    approvedBy: currentUser.name,
-    updatedAt: now
-  };
-  state.financialTransactions.unshift(newRelFinTx);
-
+  // v267 DELIVERY-BASED BILLING:
+  // Do NOT add the order debt (sales_invoice) to client account at release time (0 sheets loaded yet!).
+  // The single sales_invoice row is created/updated automatically in submitVehicleDispatchVoucher for ONLY the loaded quantity.
+  // If the client pays an advance now (effectiveRelPaidAmount > 0), record it immediately as a standalone client_payment credit!
   if (effectiveRelPaidAmount > 0) {
+    const newAdvPayTx = {
+      id: uid('fin'),
+      accountType: 'veneer',
+      voucherNo: `RCV-ADV-${ord.orderNumber}`,
+      orderId: ord.id,
+      orderNumber: ord.orderNumber,
+      isOrderAdvancePayment: true,
+      date: relDate,
+      type: 'client_payment',
+      typeLabel: 'سند تحصيل — دفعة مقدمة على طلبية',
+      partnerId: ord.clientId,
+      partnerName: ord.clientName,
+      description: `دفعة مقدمة على الطلبية (${ord.orderNumber})${relNotes ? ' — ' + relNotes : ''}`,
+      totalAmount: effectiveRelPaidAmount,
+      paidAmount: effectiveRelPaidAmount,
+      remainingAmount: 0,
+      paymentMethod: finalRelMethod,
+      bankAccountId: relBankAccObj ? relBankAccObj.id : '',
+      bankName: relBankAccObj ? relBankAccObj.bankName : '',
+      bankAccountNumber: relBankAccObj ? relBankAccObj.accountNumber : '',
+      checkNumber: relTransferRef,
+      createdBy: currentUser.name,
+      approvedBy: currentUser.name,
+      updatedAt: now
+    };
+    state.financialTransactions = state.financialTransactions || [];
+    state.financialTransactions.unshift(newAdvPayTx);
+
     const isPartnerOrAdminRel = paymentMethod.includes('عبدالمنعم') || paymentMethod.includes('عبد المنعم') || paymentMethod.includes('وهدان') || paymentMethod.includes('إسلام') || paymentMethod.includes('اسلام');
     if (paymentMethod.includes('بنك')) {
       state.treasuryBalances.bankAccount = Number(state.treasuryBalances.bankAccount || 0) + effectiveRelPaidAmount;
@@ -17019,12 +17171,16 @@ function submitAccountantRelease(e, orderId) {
     // v185: Auto-sync cash receipts into Accounts Manager Treasury Settlement (and partner/admin transfers into their respective custody!)
     if (typeof autoSyncClientPaymentToTreasuryAndPartnerCustody === 'function') {
       const clientObjRel = (state.partners || []).find(p => p && (p.id === ord.clientId || p.name === ord.clientName)) || { id: ord.clientId || '', name: ord.clientName || 'عميل' };
-      autoSyncClientPaymentToTreasuryAndPartnerCustody(newRelFinTx, clientObjRel, ord);
+      autoSyncClientPaymentToTreasuryAndPartnerCustody(newAdvPayTx, clientObjRel, ord);
     }
   }
 
+  if (ord.clientId) {
+    recalculateClientAccountChainFromOpeningBalance(ord.clientId, false);
+  }
+
   closeModal();
-  saveState(`💳 اعتماد المحاسب (${currentUser.name}) لإذن صرف الطلبية (${ord.orderNumber}) للعميل ${ord.clientName} بعد عمل حساباته — 🚚 صدر أمر فوري لأمين المخزن والمدير الإداري بصرف الطلبية وعمل إذن صرف للسيارة`);
+  saveState(`💳 اعتماد المحاسب (${currentUser.name}) لإذن صرف الطلبية (${ord.orderNumber}) للعميل ${ord.clientName}${effectiveRelPaidAmount > 0 ? ` — مع قيد دفعة مقدمة لصالح العميل بمبلغ ${fmtMoney(effectiveRelPaidAmount)}` : ''} — 🚚 ستُقيد قيمة البضاعة على حساب العميل تلقائياً عند التحميل الفعلي على السيارة`);
 }
 
 // STAGE 4 -> COMPLETED (or Partial Multi-Trip Dispatch): Warehouse Keeper / Admin Manager issues Vehicle Dispatch Voucher & Deducts Loaded Stock Immediately & Records Remaining Balance for Client
@@ -17657,6 +17813,13 @@ async function submitVehicleDispatchVoucher(e, orderId) {
     ord.stockDeducted = false;
   }
   ord.updatedAt = now;
+
+  // v267 DELIVERY-BASED BILLING: Create or update the single sales_invoice row in client's ledger
+  // for ONLY the quantity actually loaded onto vehicles so far, then recalculate client's live account!
+  syncOrderLinkedFinancialInvoice(ord, ord.orderNumber, now);
+  if (ord.clientId) {
+    recalculateClientAccountChainFromOpeningBalance(ord.clientId, false);
+  }
 
   const tripIdxToPrint = ord.carDispatches.length - 1;
   // v173 CRITICAL FIX: ALWAYS save & sync to Firebase Cloud BEFORE entering print mode so the permit is guaranteed stored on cloud before printing/closing!
@@ -28349,7 +28512,10 @@ function submitEditFinancialTxModal(e, txId) {
 function syncOrderLinkedFinancialInvoice(ord, oldOrderNumber = '', nowIso = '') {
   if (!ord) return;
   const now = nowIso || getMonotonicIso(ord.updatedAt);
-  const net = Number(ord.netTotalAmount || 0);
+  const bm = typeof computeOrderBillableLoadedMetrics === 'function'
+    ? computeOrderBillableLoadedMetrics(ord)
+    : { isUnloaded: false, isPartiallyLoaded: false, billableNet: Number(ord.netTotalAmount || 0), totalLoadedSheets: Number(ord.totalSheetsCount || 0), totalOrderedSheets: Number(ord.totalSheetsCount || 0), lastDispatchDate: ord.date || todayStr() };
+  const billableNet = Number(bm.billableNet || 0);
   const oldNum = oldOrderNumber || ord.orderNumber;
   const desc = buildCompactOrderInvoiceDescription(ord);
 
@@ -28361,15 +28527,72 @@ function syncOrderLinkedFinancialInvoice(ord, oldOrderNumber = '', nowIso = '') 
     return false;
   });
 
+  // v267 DELIVERY-BASED BILLING:
+  // If 0 sheets have been loaded onto any vehicle yet, remove any premature sales_invoice
+  // (after safely preserving any paidAmount into a standalone client_payment so zero money is ever lost!).
+  if (bm.isUnloaded || billableNet <= 0) {
+    if (matchingTxs.length > 0) {
+      for (const tx of matchingTxs) {
+        const oldPaid = Number(tx.paidAmount || 0);
+        if (oldPaid > 0) {
+          const alreadyMigrated = (state.financialTransactions || []).some(
+            p => p && p.type === 'client_payment' && p.orderId === ord.id && p.isOrderAdvancePayment && Math.abs(Number(p.paidAmount || 0) - oldPaid) < 0.01
+          );
+          if (!alreadyMigrated) {
+            state.financialTransactions.unshift({
+              id: uid('fin'),
+              accountType: 'veneer',
+              voucherNo: `RCV-ADV-${ord.orderNumber}`,
+              orderId: ord.id,
+              orderNumber: ord.orderNumber,
+              isOrderAdvancePayment: true,
+              date: tx.date || ord.financialSettlement?.date || ord.date || todayStr(),
+              type: 'client_payment',
+              typeLabel: 'سند تحصيل — دفعة مقدمة على طلبية',
+              partnerId: tx.partnerId || ord.clientId,
+              partnerName: tx.partnerName || ord.clientName,
+              description: `دفعة مقدمة على الطلبية (${ord.orderNumber}) — قبل التحميل`,
+              totalAmount: oldPaid,
+              paidAmount: oldPaid,
+              remainingAmount: 0,
+              paymentMethod: tx.paymentMethod || ord.financialSettlement?.paymentMethod || 'تحويل بنكي',
+              bankAccountId: tx.bankAccountId || '',
+              bankName: tx.bankName || '',
+              bankAccountNumber: tx.bankAccountNumber || '',
+              checkNumber: tx.checkNumber || '',
+              createdBy: tx.createdBy || currentUser?.name || 'الإدارة',
+              approvedBy: tx.approvedBy || currentUser?.name || 'الإدارة',
+              updatedAt: now
+            });
+          }
+        }
+        markRecordIdDeleted(tx.id);
+      }
+      const delIds = new Set(matchingTxs.map(t => t.id));
+      state.financialTransactions = (state.financialTransactions || []).filter(t => !delIds.has(t.id));
+    }
+    return;
+  }
+
   if (matchingTxs.length > 0) {
     const primaryTx = matchingTxs[0];
     primaryTx.orderId = ord.id;
+    primaryTx.orderNumber = ord.orderNumber;
     primaryTx.voucherNo = `INV-${ord.orderNumber}`;
     primaryTx.partnerId = ord.clientId || primaryTx.partnerId;
     primaryTx.partnerName = ord.clientName || primaryTx.partnerName;
-    primaryTx.totalAmount = net;
-    primaryTx.remainingAmount = Math.max(0, +(net - Number(primaryTx.paidAmount || 0)).toFixed(2));
+    primaryTx.totalAmount = billableNet;
+    primaryTx.remainingAmount = Math.max(0, +(billableNet - Number(primaryTx.paidAmount || 0)).toFixed(2));
     primaryTx.description = desc;
+    primaryTx.typeLabel = bm.isPartiallyLoaded
+      ? `فاتورة تحميل جزئي (${fmtNum(bm.totalLoadedSheets, 0)}/${fmtNum(bm.totalOrderedSheets, 0)} ق)`
+      : 'فاتورة مبيعات طلبية قشرة';
+    primaryTx.isPartiallyBilled = Boolean(bm.isPartiallyLoaded);
+    primaryTx.loadedSheetsCount = bm.totalLoadedSheets;
+    primaryTx.orderedSheetsCount = bm.totalOrderedSheets;
+    if (bm.lastDispatchDate && bm.requiresDeliveryBilling) {
+      primaryTx.date = bm.lastDispatchDate;
+    }
     primaryTx.updatedAt = getMonotonicIso(primaryTx.updatedAt || now);
 
     if (matchingTxs.length > 1) {
@@ -28377,23 +28600,32 @@ function syncOrderLinkedFinancialInvoice(ord, oldOrderNumber = '', nowIso = '') 
       dupIds.forEach(id => markRecordIdDeleted(id));
       state.financialTransactions = (state.financialTransactions || []).filter(t => !dupIds.has(t.id));
     }
-  } else if (ord.financialSettlement || ord.stage === 'ready_for_car_dispatch' || ord.stage === 'completed') {
-    const paidAmt = Number(ord.financialSettlement?.paidAmount || 0);
+  } else if (ord.financialSettlement || ord.stage === 'ready_for_car_dispatch' || ord.stage === 'completed' || ord.isOldExecutedOrder) {
+    const hasStandaloneAdv = (state.financialTransactions || []).some(
+      p => p && (p.type === 'client_payment' || p.type === 'receipt') && p.orderId === ord.id && p.isOrderAdvancePayment
+    );
+    const paidAmt = hasStandaloneAdv ? 0 : Number(ord.financialSettlement?.paidAmount || 0);
     state.financialTransactions = state.financialTransactions || [];
     state.financialTransactions.unshift({
       id: uid('fin'),
       voucherNo: `INV-${ord.orderNumber}`,
       orderId: ord.id,
-      date: ord.financialSettlement?.date || ord.date || todayStr(),
+      orderNumber: ord.orderNumber,
+      date: bm.lastDispatchDate || ord.financialSettlement?.date || ord.date || todayStr(),
       type: 'sales_invoice',
-      typeLabel: 'فاتورة مبيعات طلبية قشرة',
+      typeLabel: bm.isPartiallyLoaded
+        ? `فاتورة تحميل جزئي (${fmtNum(bm.totalLoadedSheets, 0)}/${fmtNum(bm.totalOrderedSheets, 0)} ق)`
+        : 'فاتورة مبيعات طلبية قشرة',
       partnerId: ord.clientId,
       partnerName: ord.clientName,
       description: desc,
-      totalAmount: net,
+      totalAmount: billableNet,
       paidAmount: paidAmt,
-      remainingAmount: Math.max(0, +(net - paidAmt).toFixed(2)),
-      paymentMethod: ord.financialSettlement?.paymentMethod || 'آجل على حساب مديونية العميل',
+      remainingAmount: Math.max(0, +(billableNet - paidAmt).toFixed(2)),
+      paymentMethod: hasStandaloneAdv ? 'آجل / تسوية من رصيد العميل' : (ord.financialSettlement?.paymentMethod || 'آجل على حساب مديونية العميل'),
+      isPartiallyBilled: Boolean(bm.isPartiallyLoaded),
+      loadedSheetsCount: bm.totalLoadedSheets,
+      orderedSheetsCount: bm.totalOrderedSheets,
       createdBy: currentUser?.name || 'الإدارة',
       approvedBy: currentUser?.name || 'الإدارة',
       updatedAt: now
@@ -28401,8 +28633,9 @@ function syncOrderLinkedFinancialInvoice(ord, oldOrderNumber = '', nowIso = '') 
   }
 
   if (ord.financialSettlement) {
-    ord.financialSettlement.netTotal = net;
-    ord.financialSettlement.remainingDebt = +(net - Number(ord.financialSettlement.paidAmount || 0)).toFixed(2);
+    ord.financialSettlement.netTotal = Number(ord.netTotalAmount || billableNet);
+    ord.financialSettlement.billableLoadedNet = billableNet;
+    ord.financialSettlement.remainingDebt = +(billableNet - Number(ord.financialSettlement.paidAmount || 0)).toFixed(2);
   }
 }
 
