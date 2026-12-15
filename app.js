@@ -459,6 +459,15 @@ function canEditFinancialAndClientRecords(user = currentUser) {
   return false;
 }
 
+function canEditClientPalletDeposit(user = currentUser) {
+  if (!user) return false;
+  if (isFullAdmin(user)) return true;
+  if (user.roleKey === 'accountant' || user.id === 'u-4') return true;
+  if (isAccountsManagerRole(user)) return true;
+  if (canEditFinancialAndClientRecords(user)) return true;
+  return false;
+}
+
 // 6) صلاحية تعديل أسعار القطع في جدول الأسعار بالمخزن (ممنوعة عن مدير الحسابات وأمين المخزن والمدير الإداري)
 function canEditWarehousePrices(user = currentUser) {
   if (!user) return false;
@@ -6688,6 +6697,7 @@ function openClientActionsWindowModal(clientId) {
   if (!pt) return;
   const m = computeClientMetrics(pt);
   const canEditFin = canEditFinancialAndClientRecords(currentUser);
+  const canEditPalletDep = canEditClientPalletDeposit(currentUser);
   const isExec = isFullAdmin(currentUser);
   const canIssueOrders = canIssuePrepOrders(currentUser);
   const modalRoot = document.getElementById('modal-root');
@@ -6734,7 +6744,9 @@ function openClientActionsWindowModal(clientId) {
                 <div class="hub-option-sub">إضافة شيك بنكي للعميل ومتابعة تحصيله (${m.pendingChecks.length} شيك حالي)</div>
               </div>
             </button>
+          ` : ''}
 
+          ${canEditPalletDep ? `
             <button type="button" class="hub-option-card" onclick="closeModal(); openClientPalletMovementModal('${pt.id}');">
               <div class="hub-option-icon" style="background:linear-gradient(135deg,#0f766e,#115e59);">🪵</div>
               <div class="hub-option-info">
@@ -6827,6 +6839,7 @@ function openClientActionsWindowModal(clientId) {
 
 function openAccountingToolsWindowModal() {
   const canEditFin = canEditFinancialAndClientRecords(currentUser);
+  const canEditPalletDep = canEditClientPalletDeposit(currentUser);
   const isExec = isFullAdmin(currentUser);
   const defaultPalletPrice = getWoodenPalletUnitPrice();
   const modalRoot = document.getElementById('modal-root');
@@ -19418,7 +19431,7 @@ function submitClientPayment(e, clientId) {
 // DEDICATED PALLET DEPOSIT ACCOUNT MODAL (حساب تأمين البالتات للعملاء)
 // ============================================================================
 function openPalletDepositAccountModal(preselectedClientId = '', defaultOpType = 'pallet_deposit_payment') {
-  if (!canEditFinancialAndClientRecords(currentUser)) {
+  if (!canEditClientPalletDeposit(currentUser)) {
     alert('⛔ عفواً، حسابك مخصص للاطلاع والطباعة وإرسال الواتساب فقط — غير مسموح بتعديل حساب تأمين البالتات.');
     return;
   }
@@ -20245,7 +20258,7 @@ function printChecksUnderCollectionReportPdf() {
 
 // CLIENT WOODEN PALLETS MOVEMENT & BALANCE ADJUSTMENT MODAL (تسجيل تسليم / استلام بالتات أو ضبط الرصيد النهائي للعميل)
 function openClientPalletMovementModal(clientId) {
-  if (!canEditFinancialAndClientRecords(currentUser)) {
+  if (!canEditClientPalletDeposit(currentUser)) {
     alert('⛔ عفواً، حسابك مخصص للاطلاع والطباعة وإرسال الواتساب فقط — غير مسموح بتعديل أرصدة البالتات.');
     return;
   }

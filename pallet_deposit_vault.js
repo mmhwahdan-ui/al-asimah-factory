@@ -32,9 +32,13 @@ function canViewPalletDepositVault(user = currentUser) {
   return false;
 }
 
-// Backward-compatible alias
+// Allow Partners, Admin Manager, Accountant & Accounts Manager to record new pallet deposit / return movements
 function canInputPalletDepositVault(user = currentUser) {
-  return canManagePalletDepositVault(user);
+  if (!user) return false;
+  if (canManagePalletDepositVault(user)) return true;
+  if (typeof isAccountsManagerRole === 'function' && isAccountsManagerRole(user)) return true;
+  if (user.roleKey === 'accountant' || user.id === 'u-4') return true;
+  return false;
 }
 
 function getPalletDepositVaultOpeningBalance() {
@@ -338,8 +342,8 @@ function prefillPalletDepositVaultForm(mode, clientId, suggestedAmount = 0, sugg
 
 function submitPalletDepositVaultTxForm(e) {
   if (e) e.preventDefault();
-  if (!canManagePalletDepositVault(currentUser)) {
-    alert('⛔ الإضافة والتحصيل والرد واستلام الطبالي متاحة للشركاء (عبد المنعم / وهدان) والمدير الإداري فقط!');
+  if (!canInputPalletDepositVault(currentUser)) {
+    alert('⛔ الإضافة والتحصيل والرد واستلام الطبالي متاحة للشركاء والمدير الإداري والمحاسب ومدير الحسابات فقط!');
     return;
   }
   const date = document.getElementById('pdv-date')?.value || (typeof todayStr === 'function' ? todayStr() : new Date().toISOString().slice(0, 10));
@@ -1126,6 +1130,7 @@ function renderPalletDepositVaultTabHtml() {
   }
   const m = computePalletDepositVaultMetrics();
   const canManage = canManagePalletDepositVault(currentUser);
+  const canInput = canInputPalletDepositVault(currentUser);
   const isPartner = typeof isFullAdmin === 'function' && isFullAdmin(currentUser);
   const clients = (state?.partners || []).filter(p => p && p.type !== 'supplier').sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'));
   const defaultPalletPrice = Number(state?.catalog?.woodenPalletUnitPrice || 500);
@@ -1224,8 +1229,8 @@ function renderPalletDepositVaultTabHtml() {
         </div>
       </div>
 
-      <!-- Unified Entry Form (Partners & Admin Manager ONLY!) -->
-      ${canManage ? `
+      <!-- Unified Entry Form (Partners, Admin Manager, Accountant & Accounts Manager) -->
+      ${canInput ? `
         <form onsubmit="submitPalletDepositVaultTxForm(event)" style="background:var(--bg-card);border:1.5px solid #7c3aed;border-radius:10px;padding:10px 12px;margin-bottom:12px;">
           <div style="font-weight:900;color:#5b21b6;font-size:0.88rem;margin-bottom:8px;">
             ➕ اختر نوع العملية وسجّل الحركة مباشرة:
