@@ -775,7 +775,9 @@ function filterPalletVaultClientSelectLive(query) {
   const clients = (state?.partners || []).filter(p => p && p.type !== 'supplier').sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'));
   const matched = !q
     ? clients
-    : clients.filter(c => normalizePalletSearchArabic(getClientSearchHaystackText(c)).includes(q));
+    : clients.filter(c => typeof matchesSmartSearchTokens === 'function'
+      ? matchesSmartSearchTokens(getClientSearchHaystackText(c), query)
+      : normalizePalletSearchArabic(getClientSearchHaystackText(c)).includes(q));
   const prevVal = sel.value;
   sel.innerHTML = (matched.length === 0
     ? `<option value="">❌ لا يوجد عميل/مصنع مطابق — ${typeof isFullAdmin === 'function' && isFullAdmin(currentUser) ? 'اضغط 👑➕ تكويد عميل جديد' : 'جرّب اسم آخر'}</option>`
@@ -827,8 +829,10 @@ function filterPalletVaultSummaryTableLive(query) {
   const rows = document.querySelectorAll('tr[data-pdv-client-row="1"]');
   let shown = 0;
   rows.forEach(tr => {
-    const hay = normalizePalletSearchArabic(tr.getAttribute('data-pdv-hay') || '');
-    const ok = !q || hay.includes(q);
+    const rawHay = tr.getAttribute('data-pdv-hay') || '';
+    const ok = !q || (typeof matchesSmartSearchTokens === 'function'
+      ? matchesSmartSearchTokens(rawHay, query)
+      : normalizePalletSearchArabic(rawHay).includes(q));
     tr.style.display = ok ? '' : 'none';
     if (ok) shown++;
   });
@@ -1706,7 +1710,9 @@ function filterMergeClientDropdown(which, query) {
   if (!sel) return;
   const q = normalizePalletSearchArabic(query);
   const clients = (state?.partners || []).filter(p => p && p.type !== 'supplier').sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'));
-  const matched = !q ? clients : clients.filter(c => normalizePalletSearchArabic(getClientSearchHaystackText(c)).includes(q));
+  const matched = !q ? clients : clients.filter(c => typeof matchesSmartSearchTokens === 'function'
+    ? matchesSmartSearchTokens(getClientSearchHaystackText(c), query)
+    : normalizePalletSearchArabic(getClientSearchHaystackText(c)).includes(q));
   const prev = sel.value;
   sel.innerHTML = (matched.length === 0
     ? '<option value="">❌ لا يوجد عميل مطابق</option>'

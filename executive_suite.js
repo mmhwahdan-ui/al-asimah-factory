@@ -750,8 +750,8 @@ function executeGlobalSmartSearch(rawQuery = '') {
 
   const showFin = typeof canSeeFinancialPrices === 'function' && canSeeFinancialPrices();
 
-  // 2) Clients / Partners
-  const clients = (state?.partners || []).filter(p => p && matchesText(`${p.code || ''} ${p.name || ''} ${p.phone || ''}`)).slice(0, 15).map(pt => {
+  // 2) Clients / Partners (including city, contactPerson, and merged aliases)
+  const clients = (state?.partners || []).filter(p => p && matchesText(`${p.code || ''} ${p.name || ''} ${p.phone || ''} ${p.city || ''} ${p.contactPerson || ''} ${Array.isArray(p.aliases) ? p.aliases.join(' ') : ''}`)).slice(0, 15).map(pt => {
     const cm = typeof computeClientMetrics === 'function' ? computeClientMetrics(pt) : { netDebt: 0, netPalletsAtClient: 0 };
     return { ...pt, netDebt: Number(cm.netDebt || 0), netPallets: Number(cm.netPalletsAtClient || 0) };
   });
@@ -2084,7 +2084,7 @@ function openExecutiveDailyBriefingModal(dateOverride = '') {
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
             <button type="button" class="btn btn-sm btn-outline" onclick="openExecutiveDailyBriefingModal('${prevDay}')">◀ أمس</button>
-            <input type="date" class="form-control" style="width:auto;font-weight:900;padding:4px 8px;" value="${_execDailyBriefingDate}" onchange="openExecutiveDailyBriefingModal(this.value)" />
+            <input type="date" class="form-control" style="width:auto;font-weight:900;padding:4px 8px;" value="${_execDailyBriefingDate}" onchange="handleSafeDateFilterChange(this, (v) => openExecutiveDailyBriefingModal(v))" />
             <button type="button" class="btn btn-sm btn-outline" onclick="openExecutiveDailyBriefingModal('${todayStr()}')">اليوم</button>
             ${nextDay <= todayStr() ? `<button type="button" class="btn btn-sm btn-outline" onclick="openExecutiveDailyBriefingModal('${nextDay}')">التالي ▶</button>` : ''}
             <button type="button" class="btn btn-sm btn-primary" onclick="printExecutiveDailyBriefingPdf('${_execDailyBriefingDate}')">🖨️ طباعة PDF</button>

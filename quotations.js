@@ -239,43 +239,36 @@ function renderPriceQuotationsWindowDOM(preselectedClientId = '') {
   }
 }
 
-function renderPriceQuotationsListHtml(allQuotes) {
-  const qNorm = String(_pqSearchQuery || '').trim().toLowerCase();
-  const filtered = allQuotes.filter(q => {
+function filterPriceQuotationsListItems(allQuotes) {
+  const qRaw = String(_pqSearchQuery || '').trim();
+  return (allQuotes || []).filter(q => {
     const st = getEffectiveQuotationStatus(q);
     if (_pqStatusFilter !== 'all' && st !== _pqStatusFilter) return false;
-    if (qNorm) {
-      const hay = `${q.quoteNumber || ''} ${q.clientName || ''} ${q.clientPhone || ''} ${q.convertedOrderNumber || ''}`.toLowerCase();
-      if (!hay.includes(qNorm)) return false;
+    if (qRaw) {
+      const hay = `${q.quoteNumber || ''} ${q.clientName || ''} ${q.clientCode || ''} ${q.clientPhone || ''} ${q.convertedOrderNumber || ''} ${q.quoteDate || ''}`;
+      if (typeof matchesSmartSearchTokens === 'function') {
+        if (!matchesSmartSearchTokens(hay, qRaw)) return false;
+      } else if (!hay.toLowerCase().includes(qRaw.toLowerCase())) {
+        return false;
+      }
     }
     return true;
   });
+}
 
-  return `
-    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;background:var(--bg-elevated);padding:10px 12px;border-radius:10px;border:1px solid var(--border-color);">
-      <input type="text" class="form-control" style="flex:1;min-width:220px;font-weight:800;" value="${String(_pqSearchQuery || '').replace(/"/g, '&quot;')}" placeholder="🔍 ابحث برقم العرض أو اسم العميل أو رقم التليفون..." oninput="_pqSearchQuery=this.value;renderPriceQuotationsWindowDOM()" />
-      <div style="display:flex;gap:5px;flex-wrap:wrap;">
-        ${[
-          ['all', 'الكل'],
-          ['pending', '🟡 بانتظار الرد'],
-          ['converted', '✅ محوّل لطلبية'],
-          ['expired', '⏳ منتهي'],
-          ['rejected', '❌ مرفوض']
-        ].map(([k, lbl]) => `
-          <button type="button" class="btn btn-sm ${_pqStatusFilter === k ? 'btn-primary' : 'btn-outline'}" style="font-weight:800;" onclick="_pqStatusFilter='${k}';renderPriceQuotationsWindowDOM()">${lbl}</button>
-        `).join('')}
-      </div>
-    </div>
-
-    ${filtered.length === 0 ? `
+function buildPriceQuotationsTableBodyHtml(filtered) {
+  if (!filtered || filtered.length === 0) {
+    return `
       <div style="text-align:center;padding:34px 16px;background:var(--bg-card);border:1.5px dashed var(--border-color);border-radius:12px;">
         <div style="font-size:2rem;margin-bottom:6px;">📄</div>
-        <div style="font-weight:900;font-size:1rem;margin-bottom:6px;">لا توجد عروض أسعار في هذا الفلتر حالياً</div>
+        <div style="font-weight:900;font-size:1rem;margin-bottom:6px;">لا توجد عروض أسعار مطابقة في هذا الفلتر حالياً</div>
         <button type="button" class="btn btn-success" style="font-weight:900;margin-top:6px;" onclick="_pqEditingId='';_pqDraftItems=[createDefaultQuotationItem()];_pqActiveSubTab='form';renderPriceQuotationsWindowDOM()">
           ➕ إنشاء أول عرض سعر الآن
         </button>
       </div>
-    ` : `
+    `;
+  }
+  return `
       <div class="table-responsive">
         <table style="font-size:0.82rem;">
           <thead>
@@ -360,7 +353,42 @@ function renderPriceQuotationsListHtml(allQuotes) {
           </tbody>
         </table>
       </div>
-    `}
+  `;
+}
+
+function handlePriceQuotationsSearchInput(val) {
+  _pqSearchQuery = String(val || '');
+  const box = document.getElementById('pq-quotes-list-results');
+  if (!box) return;
+  const allQuotes = [...(state?.priceQuotations || [])].sort((a, b) =>
+    String(b.updatedAt || b.createdAt || b.quoteDate || '').localeCompare(String(a.updatedAt || a.createdAt || a.quoteDate || ''))
+  );
+  const filtered = filterPriceQuotationsListItems(allQuotes);
+  box.innerHTML = buildPriceQuotationsTableBodyHtml(filtered);
+}
+
+function renderPriceQuotationsListHtml(allQuotes) {
+  const filtered = filterPriceQuotationsListItems(allQuotes);
+
+  return `
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;background:var(--bg-elevated);padding:10px 12px;border-radius:10px;border:1px solid var(--border-color);">
+      <input id="pq-search-input" type="text" class="form-control" style="flex:1;min-width:220px;font-weight:800;" value="${String(_pqSearchQuery || '').replace(/"/g, '&quot;')}" placeholder="🔍 ابحث برقم العرض أو اسم العميل أو رقم التليفون..." oninput="handlePriceQuotationsSearchInput(this.value)" autocomplete="off" />
+      <div style="display:flex;gap:5px;flex-wrap:wrap;">
+        ${[
+          ['all', 'الكل'],
+          ['pending', '🟡 بانتظار الرد'],
+          ['converted', '✅ محوّل لطلبية'],
+          ['expired', '⏳ منتهي'],
+          ['rejected', '❌ مرفوض']
+        ].map(([k, lbl]) => `
+          <button type="button" class="btn btn-sm ${_pqStatusFilter === k ? 'btn-primary' : 'btn-outline'}" style="font-weight:800;" onclick="_pqStatusFilter='${k}';renderPriceQuotationsWindowDOM()">${lbl}</button>
+        `).join('')}
+      </div>
+    </div>
+
+    <div id="pq-quotes-list-results">
+      ${buildPriceQuotationsTableBodyHtml(filtered)}
+    </div>
   `;
 }
 

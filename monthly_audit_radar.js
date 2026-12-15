@@ -1049,7 +1049,7 @@ function openMonthlyAuditRadarModal(ymInput = '', subTab = '') {
             <small style="color:var(--text-muted);font-weight:700;">رقابة فورية على إدخال البيانات لكل مستخدم وكشف النواقص قبل إقفال الحسابات وقائمة الأرباح والخسائر</small>
           </div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-            <input type="month" class="form-control" style="width:155px;font-weight:900;padding:4px 8px;" value="${d.ym}" onchange="openMonthlyAuditRadarModal(this.value, _monthlyAuditActiveSubTab)" />
+            <input type="month" class="form-control" style="width:155px;font-weight:900;padding:4px 8px;" value="${d.ym}" onchange="handleSafeDateFilterChange(this, (v) => openMonthlyAuditRadarModal(v, _monthlyAuditActiveSubTab))" />
             <button type="button" class="btn btn-sm btn-primary" onclick="printMonthlyAuditRadarPdf('${d.ym}')">🖨️ طباعة PDF</button>
             <button type="button" class="btn btn-sm" style="background:#0284c7;color:#fff;font-weight:800;" onclick="sendReportViaWhatsAppImage(() => printMonthlyAuditRadarPdf('${d.ym}'))">🖼️ واتساب صورة</button>
             <button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;font-weight:800;" onclick="copyMonthlyAuditMissingSummaryToWhatsApp('${d.ym}')">💬 واتساب النواقص</button>

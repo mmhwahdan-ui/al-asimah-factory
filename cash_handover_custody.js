@@ -267,22 +267,36 @@ function filterCashHandoverClientDropdown(query) {
   const sel = document.getElementById('chnd-client-id');
   const statusEl = document.getElementById('chnd-client-search-status');
   if (!sel) return;
-  const q = String(query || '').trim().toLowerCase();
+  const q = String(query || '').trim();
   const clients = (state?.partners || []).filter(p => p && p.type !== 'supplier');
   if (!q) {
+    Array.from(sel.options).forEach(opt => { opt.hidden = false; });
     if (statusEl) statusEl.innerHTML = '';
     return;
   }
-  const matched = clients.filter(c =>
-    `${c.code || ''} ${c.name || ''} ${c.phone || ''}`.toLowerCase().includes(q)
-  );
-  if (matched.length > 0) {
+  const qCompact = (typeof normalizeSmartSearchText === 'function' ? normalizeSmartSearchText(q) : q.toLowerCase()).replace(/[\s\-_]/g, '');
+  let exactMatch = null;
+  const matched = clients.filter(c => {
+    const cCodeCompact = (typeof normalizeSmartSearchText === 'function' ? normalizeSmartSearchText(c.code || '') : String(c.code || '').toLowerCase()).replace(/[\s\-_]/g, '');
+    if (qCompact && (cCodeCompact === qCompact || cCodeCompact === `cl${qCompact}`)) exactMatch = c;
+    const extra = `${Array.isArray(c.aliases) ? c.aliases.join(' ') : ''} ${c.contactPerson || ''}`;
+    if (typeof matchesClientSearchQuery === 'function') {
+      return matchesClientSearchQuery(c.code, c.name, c.phone, c.city, extra, q);
+    }
+    return `${c.code || ''} ${c.name || ''} ${c.phone || ''} ${extra}`.toLowerCase().includes(q.toLowerCase());
+  });
+  const matchedSet = new Set(matched.map(c => c.id));
+  Array.from(sel.options).forEach(opt => {
+    opt.hidden = Boolean(opt.value) && !matchedSet.has(opt.value);
+  });
+  const chosen = exactMatch || matched[0] || null;
+  if (chosen) {
     const prev = sel.value;
-    sel.value = matched[0].id;
-    if (prev !== matched[0].id) {
+    sel.value = chosen.id;
+    if (prev !== chosen.id) {
       try { sel.dispatchEvent(new Event('change', { bubbles: true })); } catch (_) {}
     }
-    if (statusEl) statusEl.innerHTML = `<span class="badge badge-success">✅ ${matched[0].code || 'CL'} — ${matched[0].name} (${matched.length} مطابق)</span>`;
+    if (statusEl) statusEl.innerHTML = `<span class="badge badge-success">✅ ${chosen.code || 'CL'} — ${chosen.name} (${matched.length} مطابق)</span>`;
   } else if (statusEl) {
     statusEl.innerHTML = `<span class="badge badge-danger">⚠️ لا يوجد عميل مطابق</span>`;
   }

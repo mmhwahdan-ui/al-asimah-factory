@@ -7577,6 +7577,7 @@ function renderChatAndTasksTab() {
 // ============================================================================
 let qaActiveGateway = 'reports'; // 'add' | 'deduct' | 'reports'
 let qaSelectedClientId = '';
+let qaQuickClientSearchQuery = '';
 
 function setQuickAccessGateway(gw) {
   if (gw === 'add' || gw === 'deduct' || gw === 'reports') {
@@ -8018,16 +8019,158 @@ function runQuickAccessActionById(actionId) {
   }
 }
 
+function getQuickAccessClientsList() {
+  return (state?.partners || [])
+    .filter(p => p && p.type !== 'supplier')
+    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'));
+}
+
+function getQuickAccessFilteredClients(query = qaQuickClientSearchQuery) {
+  const all = getQuickAccessClientsList();
+  const q = String(query || '').trim();
+  if (!q) return { all, matched: all, exactMatch: null };
+  const qCompact = normalizeSmartSearchText(q).replace(/[\s\-_]/g, '');
+  let exactMatch = null;
+  const matched = all.filter(c => {
+    const aliasesStr = Array.isArray(c.aliases) ? c.aliases.join(' ') : '';
+    const extra = `${aliasesStr} ${c.contactPerson || ''} ${c.taxId || ''}`;
+    const cCodeCompact = normalizeSmartSearchText(c.code || '').replace(/[\s\-_]/g, '');
+    if (qCompact && (cCodeCompact === qCompact || cCodeCompact === `cl${qCompact}`)) {
+      exactMatch = c;
+    }
+    return matchesClientSearchQuery(c.code, c.name, c.phone, c.city, extra, q);
+  });
+  return { all, matched, exactMatch };
+}
+
+function buildQuickAccessClientSummaryHtml(clientId) {
+  if (!clientId) return '';
+  const c = (state?.partners || []).find(p => p && p.id === clientId);
+  if (!c) return '';
+  const cm = typeof computeClientMetrics === 'function' ? computeClientMetrics(c) : null;
+  const netDebt = Number(cm?.veneerNetDebt ?? cm?.netDebt ?? 0);
+  const netPallets = Number(cm?.netPalletsAtClient ?? 0);
+  const debtColor = netDebt > 0 ? '#dc2626' : netDebt < 0 ? '#15803d' : '#475569';
+  const debtLabel = netDebt > 0
+    ? `عليه: ${fmtMoney(netDebt)}`
+    : netDebt < 0
+      ? `له: ${fmtMoney(Math.abs(netDebt))}`
+      : 'خالص (0 ج.م)';
+  const aliasHint = Array.isArray(c.aliases) && c.aliases.length > 0 ? ` — (${c.aliases.join(' / ')})` : '';
+  return `
+    <div style="margin-top:8px;padding:7px 11px;border-radius:9px;background:var(--bg-card);border:1.5px solid #93c5fd;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;font-size:0.83rem;">
+      <div style="font-weight:900;color:#1e3a8a;">
+        ✅ [${c.code || 'CL'}] ${c.name}${aliasHint}${c.phone ? ` · 📞 ${c.phone}` : ''}
+      </div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+        <span style="font-weight:900;color:${debtColor};">💰 رصيد القشرة: ${debtLabel}</span>
+        <span style="font-weight:900;color:#b45309;">🪵 البالتات: ${fmtNum(netPallets, 0)} بالتة</span>
+      </div>
+    </div>
+  `;
+}
+
+function renderQuickAccessClientMatchesChipsHtml(matched, query) {
+  const q = String(query || '').trim();
+  if (!q) return '';
+  if (matched.length === 0) {
+    return `<div style="margin-top:6px;font-size:0.8rem;font-weight:800;color:#dc2626;">⚠️ لا يوجد عميل مطابق لـ «${q.replace(/</g, '&lt;')}» — جرّب الاسم أو جزء منه أو الكود أو الموبايل.</div>`;
+  }
+  const top = matched.slice(0, 8);
+  return `
+    <div style="margin-top:7px;display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
+      <span style="font-size:0.75rem;font-weight:900;color:#1e40af;">نتائج (${matched.length}):</span>
+      ${top.map(c => {
+        const isSel = qaSelectedClientId === c.id;
+        return `<button type="button" class="btn btn-sm ${isSel ? 'btn-primary' : 'btn-outline'}" style="padding:3px 9px;font-size:0.77rem;font-weight:800;${isSel ? 'background:#1d4ed8;border-color:#1d4ed8;color:#fff;' : ''}" onclick="selectQuickAccessClientById('${c.id}')">[${c.code || 'CL'}] ${c.name}</button>`;
+      }).join('')}
+      ${matched.length > 8 ? `<span style="font-size:0.73rem;color:var(--text-muted);font-weight:700;">+${matched.length - 8} آخرين بالقائمة</span>` : ''}
+    </div>
+  `;
+}
+
+function handleQuickAccessClientSearchInput(val) {
+  qaQuickClientSearchQuery = String(val || '');
+  const { all, matched, exactMatch } = getQuickAccessFilteredClients(qaQuickClientSearchQuery);
+  const sel = document.getElementById('qa-quick-client-select');
+  const matchesBox = document.getElementById('qa-quick-client-matches');
+  const summaryBox = document.getElementById('qa-quick-client-summary');
+  const clearBtn = document.getElementById('qa-quick-client-search-clear');
+  const qTrim = qaQuickClientSearchQuery.trim();
+
+  if (qTrim) {
+    if (exactMatch) {
+      qaSelectedClientId = exactMatch.id;
+    } else if (matched.length === 1) {
+      qaSelectedClientId = matched[0].id;
+    } else if (matched.length > 0 && !matched.some(c => c.id === qaSelectedClientId)) {
+      qaSelectedClientId = matched[0].id;
+    } else if (matched.length === 0) {
+      qaSelectedClientId = '';
+    }
+  }
+
+  if (sel) {
+    const listToShow = qTrim ? matched : all;
+    sel.innerHTML = (listToShow.length === 0
+      ? `<option value="">❌ لا يوجد عميل مطابق</option>`
+      : (!qTrim ? `<option value="">-- اختر اسم العميل من هنا (${all.length}) --</option>` : '') +
+        listToShow.map(c => {
+          const aliasTxt = Array.isArray(c.aliases) && c.aliases.length > 0 ? ` — ${c.aliases.join(' / ')}` : '';
+          return `<option value="${c.id}" ${qaSelectedClientId === c.id ? 'selected' : ''}>[${c.code || 'CL'}] ${c.name}${aliasTxt}</option>`;
+        }).join(''));
+    sel.value = qaSelectedClientId || '';
+  }
+  if (matchesBox) matchesBox.innerHTML = renderQuickAccessClientMatchesChipsHtml(matched, qaQuickClientSearchQuery);
+  if (summaryBox) summaryBox.innerHTML = buildQuickAccessClientSummaryHtml(qaSelectedClientId);
+  if (clearBtn) clearBtn.style.display = qTrim ? 'inline-flex' : 'none';
+}
+
+function selectQuickAccessClientById(cid) {
+  qaSelectedClientId = cid || '';
+  const sel = document.getElementById('qa-quick-client-select');
+  if (sel && Array.from(sel.options).some(o => o.value === qaSelectedClientId)) {
+    sel.value = qaSelectedClientId;
+  }
+  const { matched } = getQuickAccessFilteredClients(qaQuickClientSearchQuery);
+  const matchesBox = document.getElementById('qa-quick-client-matches');
+  const summaryBox = document.getElementById('qa-quick-client-summary');
+  if (matchesBox) matchesBox.innerHTML = renderQuickAccessClientMatchesChipsHtml(matched, qaQuickClientSearchQuery);
+  if (summaryBox) summaryBox.innerHTML = buildQuickAccessClientSummaryHtml(qaSelectedClientId);
+}
+
+function clearQuickAccessClientSearch() {
+  const inp = document.getElementById('qa-quick-client-search');
+  if (inp) {
+    inp.value = '';
+    inp.focus();
+  }
+  handleQuickAccessClientSearchInput('');
+}
+
+function handleQuickAccessClientSearchKeydown(ev) {
+  if (ev && ev.key === 'Enter') {
+    ev.preventDefault();
+    if (qaSelectedClientId) {
+      openQuickAccessClientAction('statement');
+    }
+  }
+}
+
 function openQuickAccessClientAction(mode = 'statement') {
   const sel = document.getElementById('qa-quick-client-select');
-  const cid = sel ? sel.value : qaSelectedClientId;
+  const cid = (sel && sel.value) ? sel.value : qaSelectedClientId;
   if (!cid) {
-    alert('⚠️ يرجى اختيار اسم العميل أولاً من القائمة.');
+    alert('⚠️ يرجى البحث عن العميل أو اختياره أولاً من القائمة.');
+    const inp = document.getElementById('qa-quick-client-search');
+    if (inp) inp.focus();
     return;
   }
   qaSelectedClientId = cid;
   if (mode === 'payment') {
     openClientPaymentModal(cid);
+  } else if (mode === 'actions' && typeof openClientActionsWindowModal === 'function') {
+    openClientActionsWindowModal(cid);
   } else if (mode === 'quotation' && typeof openPriceQuotationsWindowModal === 'function') {
     openPriceQuotationsWindowModal('form', '', cid);
   } else {
@@ -8132,20 +8275,38 @@ function renderQuickAccessHomeTab() {
           ${activeGw === 'add' ? '🟢 بوابة الإضافة والتسجيل السريع:' : activeGw === 'deduct' ? '🔴 بوابة الخصم والصرف والاعتماد:' : '🔵 بوابة التقارير والاطلاع الفوري:'}
         </div>
 
-        ${activeGw === 'reports' && canSeeFinancialPrices(currentUser) ? `
+        ${activeGw === 'reports' && canSeeFinancialPrices(currentUser) ? (() => {
+          const { all: qaAllClients, matched: qaMatchedClients } = getQuickAccessFilteredClients(qaQuickClientSearchQuery);
+          const qaListToShow = (qaQuickClientSearchQuery || '').trim() ? qaMatchedClients : qaAllClients;
+          const canEditClientFin = typeof canEditFinancialAndClientRecords === 'function' ? canEditFinancialAndClientRecords(currentUser) : !isReadOnly;
+          return `
           <div style="background:rgba(29,78,216,0.07);border:2px solid #1d4ed8;border-radius:12px;padding:12px;margin-bottom:14px;">
             <div style="font-weight:900;color:#1e3a8a;font-size:0.95rem;margin-bottom:8px;">
-              👤 وصول مباشر لحساب أي عميل بضغطة واحدة (بدون فتح صفحة العملاء):
+              👤 وصول مباشر لحساب أي عميل بضغطة واحدة (بحث فوري بالاسم أو الكود أو التليفون أو الاسم البديل):
             </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-              <select id="qa-quick-client-select" class="form-control" style="flex:1;min-width:240px;font-size:0.95rem;padding:9px 12px;" onchange="qaSelectedClientId=this.value;">
-                <option value="">-- اختر اسم العميل من هنا --</option>
-                ${clientsList.map(c => `<option value="${c.id}" ${qaSelectedClientId === c.id ? 'selected' : ''}>${c.name}${c.code ? ` (${c.code})` : ''}</option>`).join('')}
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
+              <div style="position:relative;flex:1.2;min-width:230px;display:flex;align-items:center;gap:5px;">
+                <input id="qa-quick-client-search" type="text" class="form-control" style="flex:1;font-size:0.95rem;font-weight:800;padding:9px 12px;border:2px solid #2563eb;" placeholder="🔍 ابحث بالاسم أو الكود (مثل 116 أو الفراعنة أو الخواجه)..." value="${String(qaQuickClientSearchQuery || '').replace(/"/g, '&quot;')}" oninput="handleQuickAccessClientSearchInput(this.value)" onkeydown="handleQuickAccessClientSearchKeydown(event)" autocomplete="off" />
+                <button id="qa-quick-client-search-clear" type="button" class="btn btn-sm btn-outline" style="padding:8px 10px;font-weight:900;display:${(qaQuickClientSearchQuery || '').trim() ? 'inline-flex' : 'none'};" onclick="clearQuickAccessClientSearch()" title="مسح البحث">✕</button>
+              </div>
+              <select id="qa-quick-client-select" class="form-control" style="flex:1;min-width:220px;font-size:0.93rem;font-weight:800;padding:9px 12px;" onchange="selectQuickAccessClientById(this.value)">
+                ${!(qaQuickClientSearchQuery || '').trim() ? `<option value="">-- اختر اسم العميل من هنا (${qaAllClients.length}) --</option>` : ''}
+                ${qaListToShow.length === 0 ? `<option value="">❌ لا يوجد عميل مطابق</option>` : qaListToShow.map(c => {
+                  const aliasTxt = Array.isArray(c.aliases) && c.aliases.length > 0 ? ` — ${c.aliases.join(' / ')}` : '';
+                  return `<option value="${c.id}" ${qaSelectedClientId === c.id ? 'selected' : ''}>[${c.code || 'CL'}] ${c.name}${aliasTxt}</option>`;
+                }).join('')}
               </select>
+            </div>
+            <div id="qa-quick-client-matches">${renderQuickAccessClientMatchesChipsHtml(qaMatchedClients, qaQuickClientSearchQuery)}</div>
+            <div id="qa-quick-client-summary">${buildQuickAccessClientSummaryHtml(qaSelectedClientId)}</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:9px;">
               <button type="button" class="btn btn-primary" style="font-weight:900;padding:9px 16px;" onclick="openQuickAccessClientAction('statement')">
                 📄 فتح كشف حساب العميل
               </button>
-              ${!isReadOnly ? `
+              <button type="button" class="btn" style="background:linear-gradient(135deg,#0f766e,#115e59);color:#fff;font-weight:900;padding:9px 16px;" onclick="openQuickAccessClientAction('actions')">
+                ⚡ إجراءات العميل (بالتات / تأمين / شيكات)
+              </button>
+              ${canEditClientFin ? `
                 <button type="button" class="btn btn-success" style="font-weight:900;padding:9px 16px;" onclick="openQuickAccessClientAction('payment')">
                   💵 تسجيل تحصيل من العميل
                 </button>
@@ -8157,7 +8318,7 @@ function renderQuickAccessHomeTab() {
               ` : ''}
             </div>
           </div>
-        ` : ''}
+        `; })() : ''}
 
         ${currentActions.length === 0 ? `
           <div style="text-align:center;padding:18px;color:var(--text-muted);font-weight:800;">
@@ -10682,18 +10843,18 @@ function renderProductionLogTableSection() {
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             ${prodLogPeriodMode === 'daily' ? `
               <label style="font-size:0.8rem;font-weight:800;">اختر اليوم:</label>
-              <input type="date" class="form-control" style="padding:4px 10px;font-weight:800;border-color:var(--primary);" value="${prodLogSelectedDate}" onchange="prodLogSelectedDate=this.value; render();" />
+              <input type="date" class="form-control" style="padding:4px 10px;font-weight:800;border-color:var(--primary);" value="${prodLogSelectedDate}" onchange="handleSafeDateFilterChange(this, (v) => { prodLogSelectedDate=v; render(); })" />
             ` : prodLogPeriodMode === 'weekly' ? `
               <label style="font-size:0.8rem;font-weight:800;">نهاية الأسبوع (7 أيام حتى تاريخ):</label>
-              <input type="date" class="form-control" style="padding:4px 10px;font-weight:800;border-color:var(--primary);" value="${prodLogSelectedDate}" onchange="prodLogSelectedDate=this.value; render();" />
+              <input type="date" class="form-control" style="padding:4px 10px;font-weight:800;border-color:var(--primary);" value="${prodLogSelectedDate}" onchange="handleSafeDateFilterChange(this, (v) => { prodLogSelectedDate=v; render(); })" />
             ` : prodLogPeriodMode === 'monthly' ? `
               <label style="font-size:0.8rem;font-weight:800;">اختر الشهر:</label>
-              <input type="month" class="form-control" style="padding:4px 10px;font-weight:800;border-color:var(--primary);" value="${prodLogSelectedMonth}" onchange="prodLogSelectedMonth=this.value; render();" />
+              <input type="month" class="form-control" style="padding:4px 10px;font-weight:800;border-color:var(--primary);" value="${prodLogSelectedMonth}" onchange="handleSafeDateFilterChange(this, (v) => { prodLogSelectedMonth=v; render(); })" />
             ` : prodLogPeriodMode === 'custom' ? `
               <label style="font-size:0.8rem;font-weight:800;">من:</label>
-              <input type="date" class="form-control" style="padding:4px 8px;font-weight:800;" value="${prodLogCustomFrom}" onchange="prodLogCustomFrom=this.value; render();" />
+              <input type="date" class="form-control" style="padding:4px 8px;font-weight:800;" value="${prodLogCustomFrom}" onchange="handleSafeDateFilterChange(this, (v) => { prodLogCustomFrom=v; render(); })" />
               <label style="font-size:0.8rem;font-weight:800;">إلى:</label>
-              <input type="date" class="form-control" style="padding:4px 8px;font-weight:800;" value="${prodLogCustomTo}" onchange="prodLogCustomTo=this.value; render();" />
+              <input type="date" class="form-control" style="padding:4px 8px;font-weight:800;" value="${prodLogCustomTo}" onchange="handleSafeDateFilterChange(this, (v) => { prodLogCustomTo=v; render(); })" />
             ` : ''}
           </div>
         </div>
@@ -11071,9 +11232,9 @@ function renderWarehouseMovements() {
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <label style="font-size:0.8rem;font-weight:700;">من تاريخ:</label>
-          <input type="date" class="form-control" style="padding:5px 10px;" value="${movementDateFilterFrom}" onchange="movementDateFilterFrom=this.value; render();" />
+          <input type="date" class="form-control" style="padding:5px 10px;" value="${movementDateFilterFrom}" onchange="handleSafeDateFilterChange(this, (v) => { movementDateFilterFrom=v; render(); }, { allowEmpty: true })" />
           <label style="font-size:0.8rem;font-weight:700;">إلى تاريخ:</label>
-          <input type="date" class="form-control" style="padding:5px 10px;" value="${movementDateFilterTo}" onchange="movementDateFilterTo=this.value; render();" />
+          <input type="date" class="form-control" style="padding:5px 10px;" value="${movementDateFilterTo}" onchange="handleSafeDateFilterChange(this, (v) => { movementDateFilterTo=v; render(); }, { allowEmpty: true })" />
           ${(movementDateFilterFrom || movementDateFilterTo) ? `
             <button class="btn btn-sm btn-outline" onclick="movementDateFilterFrom=''; movementDateFilterTo=''; render();">إلغاء الفلتر</button>
           ` : ''}
@@ -11135,17 +11296,137 @@ function renderWarehouseMovements() {
 let clientSearchQuery = '';
 let ordersSearchQuery = '';
 
-function matchesClientSearchQuery(code, name, phone, city, extraText, rawQuery) {
-  if (!rawQuery || !rawQuery.trim()) return true;
-  const normAr = (s) => String(s || '').replace(/[٠-٩]/g, ch => '0123456789'['٠١٢٣٤٥٦٧٨٩'.indexOf(ch)]).toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
-  const q = normAr(rawQuery.trim());
-  const qNorm = q.replace(/[\s\-_]/g, '');
-  const fields = [code || '', name || '', phone || '', city || '', extraText || ''];
-  return fields.some(f => {
-    const low = normAr(f);
-    const norm = low.replace(/[\s\-_]/g, '');
-    return low.includes(q) || (qNorm.length > 0 && norm.includes(qNorm));
+// ============================================================================
+// v264: UNIFIED SMART SEARCH ENGINE + GLOBAL SAFE DATE/MONTH INPUT GUARD
+// ============================================================================
+function normalizeSmartSearchText(str) {
+  return String(str || '')
+    .replace(/[٠-٩]/g, ch => '0123456789'['٠١٢٣٤٥٦٧٨٩'.indexOf(ch)])
+    .replace(/[۰-۹]/g, ch => '0123456789'['۰۱۲۳۴۵۶۷۸۹'.indexOf(ch)])
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .toLowerCase()
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/[ىئ]/g, 'ي')
+    .replace(/ؤ/g, 'و')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+window.normalizeSmartSearchText = normalizeSmartSearchText;
+
+function matchesSmartSearchTokens(haystackText, rawQuery) {
+  const qNorm = normalizeSmartSearchText(rawQuery);
+  if (!qNorm) return true;
+  const hayNorm = normalizeSmartSearchText(haystackText);
+  if (!hayNorm) return false;
+  if (hayNorm.includes(qNorm)) return true;
+  const hayCompact = hayNorm.replace(/[\s\-_\/\\]/g, '');
+  const qCompact = qNorm.replace(/[\s\-_\/\\]/g, '');
+  if (qCompact && hayCompact.includes(qCompact)) return true;
+  const tokens = qNorm.split(' ').filter(Boolean);
+  if (tokens.length <= 1) return false;
+  return tokens.every(tok => {
+    if (hayNorm.includes(tok)) return true;
+    const tokCompact = tok.replace(/[\s\-_\/\\]/g, '');
+    return tokCompact.length > 0 && hayCompact.includes(tokCompact);
   });
+}
+window.matchesSmartSearchTokens = matchesSmartSearchTokens;
+
+// Prevents Chrome/Edge `<input type="date">` / `<input type="month">` from re-rendering
+// after the 1st digit of a 2-digit day/month (e.g. typing "15" or "12") or partial year ("0002").
+// Mouse/touch calendar popup clicks still apply immediately with 0ms delay!
+function handleSafeDateFilterChange(inputEl, applyFn, opts = {}) {
+  if (!inputEl || typeof applyFn !== 'function') return;
+  const val = String(inputEl.value || '').trim();
+  const isMonth = inputEl.type === 'month';
+  const allowEmpty = Boolean(opts && opts.allowEmpty);
+
+  if (inputEl._dateDebounceTimer) {
+    clearTimeout(inputEl._dateDebounceTimer);
+    inputEl._dateDebounceTimer = null;
+  }
+
+  if (!val) {
+    if (!allowEmpty) return;
+    inputEl._pendingDateApply = null;
+    applyFn('');
+    return;
+  }
+
+  // Reject incomplete/intermediate years while typing (e.g. "0002-12-15")
+  const validPattern = isMonth
+    ? /^(19|20)\d{2}-(0[1-9]|1[0-2])$/
+    : /^(19|20)\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+  if (!validPattern.test(val)) return;
+
+  const lastKeyTs = Number(inputEl._lastDateKeyTs || 0);
+  const isTypingViaKeyboard = (Date.now() - lastKeyTs) < 1100;
+
+  const commit = () => {
+    if (inputEl._dateDebounceTimer) {
+      clearTimeout(inputEl._dateDebounceTimer);
+      inputEl._dateDebounceTimer = null;
+    }
+    const latestVal = String(inputEl.value || '').trim();
+    inputEl._pendingDateApply = null;
+    if (!latestVal && !allowEmpty) return;
+    if (latestVal && !validPattern.test(latestVal)) return;
+    if (inputEl._lastAppliedDateVal === latestVal) return;
+    inputEl._lastAppliedDateVal = latestVal;
+    applyFn(latestVal);
+  };
+
+  inputEl._pendingDateApply = commit;
+
+  if (!isTypingViaKeyboard) {
+    // Calendar popup click — apply immediately!
+    commit();
+    return;
+  }
+
+  // Keyboard typing (e.g. typing 2-digit day 15 or month 12): wait briefly until typing pauses, Enter, or blur!
+  inputEl._dateDebounceTimer = setTimeout(() => {
+    commit();
+  }, Number(opts.delayMs || 950));
+}
+window.handleSafeDateFilterChange = handleSafeDateFilterChange;
+
+if (!window.__safeDateInputGuardBound) {
+  window.__safeDateInputGuardBound = true;
+  document.addEventListener('keydown', (e) => {
+    const el = e.target;
+    if (!el || el.tagName !== 'INPUT' || (el.type !== 'date' && el.type !== 'month')) return;
+    const k = e.key || '';
+    if (k === 'Enter') {
+      if (typeof el._pendingDateApply === 'function') {
+        e.preventDefault();
+        el._pendingDateApply();
+      }
+      return;
+    }
+    if (/^[0-9٠-٩۰-۹]$/.test(k) || k === 'ArrowUp' || k === 'ArrowDown' || k === 'ArrowLeft' || k === 'ArrowRight' || k === 'Backspace' || k === 'Delete') {
+      el._lastDateKeyTs = Date.now();
+      if (el._dateDebounceTimer) {
+        clearTimeout(el._dateDebounceTimer);
+        el._dateDebounceTimer = null;
+      }
+    }
+  }, true);
+
+  document.addEventListener('blur', (e) => {
+    const el = e.target;
+    if (!el || el.tagName !== 'INPUT' || (el.type !== 'date' && el.type !== 'month')) return;
+    if (typeof el._pendingDateApply === 'function') {
+      el._pendingDateApply();
+    }
+  }, true);
+}
+
+function matchesClientSearchQuery(code, name, phone, city, extraText, rawQuery) {
+  if (!rawQuery || !String(rawQuery).trim()) return true;
+  const combined = `${code || ''} ${name || ''} ${phone || ''} ${city || ''} ${extraText || ''}`;
+  return matchesSmartSearchTokens(combined, rawQuery);
 }
 
 function updateClientsDirectoryFooterTotals() {
@@ -11226,13 +11507,12 @@ function handleWorkerRosterSearchInput(val) {
   _workerRosterSearchQuery = String(val || '');
   const tbody = document.getElementById('worker-roster-tbody');
   if (!tbody) return;
-  const q = normalizeArabicAiText(_workerRosterSearchQuery).trim().toLowerCase();
   const rows = tbody.querySelectorAll('tr[data-worker-search]');
   const emptyRow = document.getElementById('worker-roster-empty-row');
   let visibleCount = 0;
   rows.forEach(tr => {
     const hay = tr.getAttribute('data-search-hay') || '';
-    const matched = !q || hay.includes(q);
+    const matched = matchesSmartSearchTokens(hay, _workerRosterSearchQuery);
     tr.style.display = matched ? '' : 'none';
     if (matched) {
       visibleCount += 1;
@@ -11273,7 +11553,7 @@ function handleLogSerialSearchInput(val) {
     const ser = tr.getAttribute('data-serial') || '';
     const cnt = tr.getAttribute('data-container') || '';
     const sup = tr.getAttribute('data-supplier') || '';
-    const matched = !q || ser.includes(q) || cnt.includes(q) || sup.includes(q);
+    const matched = matchesSmartSearchTokens(`${ser} ${cnt} ${sup}`, logSerialSearchQuery);
     tr.style.display = matched ? '' : 'none';
     if (matched) {
       visibleCount += 1;
@@ -11323,13 +11603,18 @@ function handleOrderModalClientSearch(val) {
     if (statusEl) statusEl.innerHTML = '';
     return;
   }
-  // Find best match (exact code match first, then partial match)
-  const qNorm = q.toLowerCase().replace(/[\s\-_]/g, '');
+  // Find best match (exact code match first, then smart Arabic/token/alias match)
+  const qNorm = normalizeSmartSearchText(q).replace(/[\s\-_]/g, '');
   let exactMatch = null;
   const matchedClients = clients.filter(c => {
-    const cCodeNorm = String(c.code || '').toLowerCase().replace(/[\s\-_]/g, '');
+    const cCodeNorm = normalizeSmartSearchText(c.code || '').replace(/[\s\-_]/g, '');
     if (cCodeNorm === qNorm || cCodeNorm === `cl${qNorm}`) exactMatch = c;
-    return matchesClientSearchQuery(c.code, c.name, c.phone, c.city, '', q);
+    const extra = `${Array.isArray(c.aliases) ? c.aliases.join(' ') : ''} ${c.contactPerson || ''}`;
+    return matchesClientSearchQuery(c.code, c.name, c.phone, c.city, extra, q);
+  });
+  const matchedSet = new Set(matchedClients.map(c => c.id));
+  Array.from(sel.options).forEach(opt => {
+    opt.hidden = Boolean(opt.value) && !matchedSet.has(opt.value);
   });
 
   const chosen = exactMatch || matchedClients[0] || null;
@@ -30704,7 +30989,7 @@ function openShipmentsPeriodicReportsModal(mode = '', scopeVal = '') {
           </select>
         ` : `
           <strong style="font-size:0.85rem;">📅 اختر الشهر:</strong>
-          <input type="month" class="form-control" style="max-width:185px;font-weight:900;" value="${_shpReportMonth}" onchange="openShipmentsPeriodicReportsModal('monthly', this.value)" />
+          <input type="month" class="form-control" style="max-width:185px;font-weight:900;" value="${_shpReportMonth}" onchange="handleSafeDateFilterChange(this, (v) => openShipmentsPeriodicReportsModal('monthly', v))" />
         `}
         <small style="color:var(--text-muted);font-weight:700;">يعرض جميع الرسائل التي دخلت المخزن أو تم التشغيل منها خلال (${periodPrefix}) مع الإجماليات</small>
       </div>
@@ -36604,7 +36889,7 @@ function openDailyFactorySummaryWindowModal(selectedDate = '', subTab = '', user
             </small>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-            <input type="date" class="form-control" style="max-width:155px;font-weight:800;border-color:#d97706;" value="${s.date}" onchange="openDailyFactorySummaryWindowModal(this.value, '${dailySummaryActiveSubTab}', '${dailySummaryUserFilterId}')" />
+            <input type="date" class="form-control" style="max-width:155px;font-weight:800;border-color:#d97706;" value="${s.date}" onchange="handleSafeDateFilterChange(this, (v) => openDailyFactorySummaryWindowModal(v, '${dailySummaryActiveSubTab}', '${dailySummaryUserFilterId}'))" />
             <button type="button" class="btn btn-sm btn-outline" onclick="openDailyFactorySummaryWindowModal(todayStr(), '${dailySummaryActiveSubTab}', '${dailySummaryUserFilterId}')">اليوم</button>
             <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕</button>
           </div>
@@ -37087,35 +37372,34 @@ function renderGlobalQuickSearchResults() {
   }
 
   const matchedClients = (state?.partners || []).filter(p =>
-    p && p.type !== 'supplier' && (
-      normalizeArabicAiText(p.name || '').toLowerCase().includes(q) ||
-      String(p.code || '').toLowerCase().includes(q) ||
-      String(p.phone || '').toLowerCase().includes(q)
+    p && p.type !== 'supplier' && matchesClientSearchQuery(
+      p.code,
+      p.name,
+      p.phone,
+      p.city,
+      `${Array.isArray(p.aliases) ? p.aliases.join(' ') : ''} ${p.contactPerson || ''}`,
+      globalQuickSearchQuery
     )
   ).slice(0, 10);
 
   const matchedOrders = (state?.productionOrders || []).filter(o =>
-    o && (
-      String(o.orderNumber || '').toLowerCase().includes(q) ||
-      normalizeArabicAiText(o.clientName || '').toLowerCase().includes(q) ||
-      String(o.clientCode || '').toLowerCase().includes(q) ||
-      String(o.carDispatchVoucher?.carPlateNumber || '').toLowerCase().includes(q) ||
-      normalizeArabicAiText(o.carDispatchVoucher?.driverName || '').toLowerCase().includes(q)
+    o && matchesSmartSearchTokens(
+      `${o.orderNumber || ''} ${o.clientName || ''} ${o.clientCode || ''} ${o.carDispatchVoucher?.carPlateNumber || ''} ${o.carDispatchVoucher?.driverName || ''}`,
+      globalQuickSearchQuery
     )
   ).slice(0, 12);
 
   const matchedLogs = (state?.logItems || []).filter(l =>
-    l && (
-      String(l.serialNumber || '').toLowerCase().includes(q) ||
-      String(l.containerNumber || '').toLowerCase().includes(q)
+    l && matchesSmartSearchTokens(
+      `${l.serialNumber || ''} ${l.containerNumber || ''} ${l.supplierName || ''}`,
+      globalQuickSearchQuery
     )
   ).slice(0, 12);
 
   const matchedChecks = showPrices ? (state?.checksUnderCollection || []).filter(c =>
-    c && (
-      String(c.checkNumber || '').toLowerCase().includes(q) ||
-      normalizeArabicAiText(c.clientName || '').toLowerCase().includes(q) ||
-      normalizeArabicAiText(c.bankName || '').toLowerCase().includes(q)
+    c && matchesSmartSearchTokens(
+      `${c.checkNumber || ''} ${c.clientName || ''} ${c.bankName || ''}`,
+      globalQuickSearchQuery
     )
   ).slice(0, 8) : [];
 
@@ -39963,7 +40247,7 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
           <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;background:var(--bg-elevated);padding:8px 12px;border-radius:10px;margin:6px 0;border:1px solid var(--border-color);">
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
               <label style="font-weight:900;color:#5b21b6;font-size:0.85rem;">📅 شهر المتابعة والتقفيل:</label>
-              <input type="month" class="form-control" style="max-width:160px;font-weight:900;border-color:#7c3aed;padding:4px 8px;" value="${_adminCustodySelectedMonth === 'all' ? getCurrentYearMonthStr() : _adminCustodySelectedMonth}" onchange="openAdminCustodyAndTimesheetWindowModal('', this.value)" />
+              <input type="month" class="form-control" style="max-width:160px;font-weight:900;border-color:#7c3aed;padding:4px 8px;" value="${_adminCustodySelectedMonth === 'all' ? getCurrentYearMonthStr() : _adminCustodySelectedMonth}" onchange="handleSafeDateFilterChange(this, (v) => openAdminCustodyAndTimesheetWindowModal('', v))" />
               <button type="button" class="btn btn-sm ${_adminCustodySelectedMonth === 'all' ? 'btn-primary' : 'btn-outline'}" onclick="openAdminCustodyAndTimesheetWindowModal('', 'all')">كل الشهور</button>
               <button type="button" class="btn btn-sm ${_adminCustodySelectedMonth === getCurrentYearMonthStr() ? 'btn-primary' : 'btn-outline'}" onclick="openAdminCustodyAndTimesheetWindowModal('', '${getCurrentYearMonthStr()}')">الشهر الحالي</button>
             </div>
@@ -40460,7 +40744,7 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                       ${selectedDayName}${selectedDayIsFriday ? ' (جمعة — إضافي)' : ''}
                     </span>
                     <strong style="font-size:0.8rem;color:#0f172a;">التاريخ/</strong>
-                    <input id="ts-paper-day-date" type="date" class="form-control" style="max-width:138px;padding:2px 6px;height:26px;font-weight:900;border-color:#0f172a;font-size:0.8rem;" value="${_timesheetSelectedDayDate}" onchange="onTimesheetPaperDateChanged(this.value)" />
+                    <input id="ts-paper-day-date" type="date" class="form-control" style="max-width:138px;padding:2px 6px;height:26px;font-weight:900;border-color:#0f172a;font-size:0.8rem;" value="${_timesheetSelectedDayDate}" onchange="handleSafeDateFilterChange(this, (v) => onTimesheetPaperDateChanged(v))" />
                   </div>
                 </div>
 
@@ -43107,7 +43391,7 @@ function openWorkerEarlySettlementModal(workerId, monthStr = '', forceSettlement
           </small>
         </div>
         <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-          <input type="month" class="form-control" style="max-width:145px;padding:3px 6px;font-weight:900;border-color:#059669;" value="${st.monthStr}" onchange="openWorkerEarlySettlementModal('${st.workerId}', this.value)" />
+          <input type="month" class="form-control" style="max-width:145px;padding:3px 6px;font-weight:900;border-color:#059669;" value="${st.monthStr}" onchange="handleSafeDateFilterChange(this, (v) => openWorkerEarlySettlementModal('${st.workerId}', v))" />
           <button type="button" class="btn btn-sm btn-outline" style="font-weight:900;" onclick="closeWorkerEarlySettlementModal()">✕ إغلاق</button>
         </div>
       </div>
@@ -43839,7 +44123,7 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;background:var(--bg-elevated);padding:10px 14px;border-radius:12px;margin:12px 0;border:1px solid var(--border-color);">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <label style="font-weight:900;color:#047857;font-size:0.88rem;">📅 شهر الميزانية ونقطة التعادل:</label>
-            <input type="month" class="form-control" style="max-width:170px;font-weight:900;border-color:#059669;" value="${_acctExpSelectedMonth === 'all' ? getCurrentYearMonthStr() : _acctExpSelectedMonth}" onchange="openAccountsManagerBreakEvenWindowModal('', this.value)" />
+            <input type="month" class="form-control" style="max-width:170px;font-weight:900;border-color:#059669;" value="${_acctExpSelectedMonth === 'all' ? getCurrentYearMonthStr() : _acctExpSelectedMonth}" onchange="handleSafeDateFilterChange(this, (v) => openAccountsManagerBreakEvenWindowModal('', v))" />
             <button type="button" class="btn btn-sm ${_acctExpSelectedMonth === getCurrentYearMonthStr() ? 'btn-primary' : 'btn-outline'}" onclick="openAccountsManagerBreakEvenWindowModal('', '${getCurrentYearMonthStr()}')">الشهر الحالي</button>
             <button type="button" class="btn btn-sm ${_acctExpSelectedMonth === 'all' ? 'btn-primary' : 'btn-outline'}" onclick="openAccountsManagerBreakEvenWindowModal('', 'all')">كل الشهور</button>
           </div>
