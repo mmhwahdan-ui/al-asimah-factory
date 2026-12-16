@@ -7120,6 +7120,30 @@ function openVeneerMatrixPrintWindowModal() {
           </button>
 
           ${showPrices ? `
+            <button type="button" class="hub-option-card" style="border-color:#0284c7;background:rgba(2,132,199,0.06);" onclick="closeModal(); printCustomerPriceListOnlyPdf();">
+              <div class="hub-option-icon" style="background:linear-gradient(135deg,#0284c7,#0369a1);">💲</div>
+              <div class="hub-option-info">
+                <div class="hub-option-title">طباعة لستة الأسعار للعملاء (سعر فقط بدون كميات)</div>
+                <div class="hub-option-sub">جدول الأسعار الكامل للفرخ فقط بختم المصنع — بدون أي كميات أو تقييم مخزن</div>
+              </div>
+            </button>
+
+            <button type="button" class="hub-option-card" style="border-color:#16a34a;background:rgba(22,163,74,0.06);" onclick="closeModal(); sendReportViaWhatsAppImage(printCustomerPriceListOnlyPdf);">
+              <div class="hub-option-icon" style="background:linear-gradient(135deg,#16a34a,#15803d);">🖼️</div>
+              <div class="hub-option-info">
+                <div class="hub-option-title">إرسال لستة الأسعار واتساب (صورة — سعر فقط)</div>
+                <div class="hub-option-sub">مشاركة لستة الأسعار الرسمية بدون كميات كصورة واضحة على واتساب</div>
+              </div>
+            </button>
+
+            <button type="button" class="hub-option-card" style="border-color:#25D366;background:rgba(37,211,102,0.06);" onclick="closeModal(); sendReportViaWhatsApp(printCustomerPriceListOnlyPdf);">
+              <div class="hub-option-icon" style="background:linear-gradient(135deg,#25D366,#128C7E);">📄</div>
+              <div class="hub-option-info">
+                <div class="hub-option-title">إرسال لستة الأسعار واتساب (PDF — سعر فقط)</div>
+                <div class="hub-option-sub">مشاركة لستة الأسعار الرسمية بدون كميات كملف PDF على واتساب</div>
+              </div>
+            </button>
+
             <button type="button" class="hub-option-card" onclick="closeModal(); printVeneerPricesMatrixPdf();">
               <div class="hub-option-icon" style="background:linear-gradient(135deg,#0f766e,#115e59);">💰</div>
               <div class="hub-option-info">
@@ -9869,6 +9893,17 @@ function renderFinishedVeneerWarehouse() {
         ${canSeeVeneerSalePrices() ? `
         <div id="veneer-price-matrix-anchor" style="margin-bottom:6px;font-weight:800;font-size:0.9rem;color:var(--accent);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
           <span>${canSeeFinancialPrices() ? '2️⃣ جدول الأسعار: تسعير القطعة الواحدة (الفرخ) وقيمة الأرصدة والمبيعات اللحظية' : '2️⃣ جدول أسعار بيع القشرة التامة (سعر القطعة / الفرخ بالجنيه — للعرض فقط)'}</span>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
+            <button type="button" class="btn btn-sm btn-primary" style="font-weight:900;padding:4px 10px;" onclick="printCustomerPriceListOnlyPdf()" title="طباعة لستة الأسعار الرسمية للعملاء — أسعار فقط بدون أي كميات">
+              🖨️ طباعة لستة الأسعار (سعر فقط)
+            </button>
+            <button type="button" class="btn btn-sm" style="background:#0284c7;color:#fff;font-weight:900;padding:4px 10px;" onclick="sendReportViaWhatsAppImage(printCustomerPriceListOnlyPdf)" title="إرسال لستة الأسعار كصورة واتساب للعملاء">
+              🖼️ واتساب صورة
+            </button>
+            <button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;font-weight:900;padding:4px 10px;" onclick="sendReportViaWhatsApp(printCustomerPriceListOnlyPdf)" title="إرسال لستة الأسعار كملف PDF واتساب للعملاء">
+              📄 واتساب PDF
+            </button>
+          </div>
         </div>
         <div class="matrix-wrapper">
           <table class="${tableClass}">
@@ -26886,6 +26921,100 @@ function printVeneerQuantitiesMatrixPdf() {
     `نطاق الفلتر: ${woodLabel} — مقاس الفرخ القياسي: 250×125 سم${reportShowAreaM2 ? ' (3.125 م²)' : ''}`,
     buildVeneerQuantitiesMatrixPrintHtml(),
     true
+  );
+}
+
+function buildCustomerPriceListOnlyPrintHtml() {
+  const thicknesses = getSortedThicknesses();
+  const grades = Array.isArray(state.catalog?.grades) ? state.catalog.grades : [];
+  const stampSrc = typeof getFactoryStampSrc === 'function' ? getFactoryStampSrc() : '';
+  const factoryName = state.factoryInfo?.name || 'مصنع العاصمة للصناعات المتخصصة';
+
+  const pricedRows = [];
+  for (const t of thicknesses) {
+    if (!t) continue;
+    const cellPrices = grades.map(g => {
+      const p = Number(getCellUnitPrice(t.id, g.id, t.mm, t.direction) || 0);
+      return p > 0 ? p : 0;
+    });
+    if (cellPrices.some(p => p > 0)) {
+      pricedRows.push({ t, cellPrices });
+    }
+  }
+
+  const rowsHtml = pricedRows.length === 0
+    ? `<tr><td colspan="${grades.length + 1}" style="padding:20px;text-align:center;color:#64748b;font-weight:800;">لا توجد أسعار مسجلة في جدول الأسعار حالياً.</td></tr>`
+    : pricedRows.map(({ t, cellPrices }) => {
+        const isSada = t.direction === 'sada';
+        return `
+          <tr>
+            <td style="background:${isSada ? '#e0f2fe' : '#fef3c7'};font-weight:900;font-size:14.5px;text-align:right;white-space:nowrap;padding:11px 10px;border:1.5px solid #475569;color:#0f172a;">
+              ${t.mm} مم (${isSada ? 'سدا' : 'قص'})
+            </td>
+            ${cellPrices.map(p => `
+              <td style="text-align:center;padding:11px 6px;border:1.5px solid #64748b;font-size:15.5px;font-weight:900;color:${p > 0 ? '#0f172a' : '#94a3b8'};background:${p > 0 ? '#ffffff' : '#f8fafc'};">
+                ${p > 0 ? `${fmtNum(p, p % 1 === 0 ? 0 : 2)} <span style="font-size:11.5px;font-weight:800;color:#0f766e;">ج.م</span>` : '—'}
+              </td>
+            `).join('')}
+          </tr>
+        `;
+      }).join('');
+
+  return `
+    <div dir="rtl" style="flex:1;display:flex;flex-direction:column;justify-content:space-between;gap:14px;">
+      <div>
+        <table class="pdf-report-table" style="width:100%;border-collapse:collapse;table-layout:fixed;margin-top:4px;">
+          <thead>
+            <tr>
+              <th style="width:18%;text-align:right;padding:12px 10px;font-size:14px;font-weight:900;background:#0f766e;color:#ffffff;border:1.5px solid #0f172a;">
+                التخانة \\ الجودة
+              </th>
+              ${grades.map(g => `
+                <th style="text-align:center;padding:12px 6px;font-size:14px;font-weight:900;background:#e2e8f0;color:#0f172a;border:1.5px solid #475569;">
+                  ${g.code || g.name}
+                </th>
+              `).join('')}
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml}
+          </tbody>
+        </table>
+      </div>
+
+      <div>
+        <div dir="rtl" style="padding:10px 14px;border:1.5px solid #0f766e;border-radius:10px;background:#f0fdfa;font-size:12.5px;font-weight:800;color:#115e59;line-height:1.7;margin-bottom:12px;">
+          📌 <strong>ملاحظات الأسعار:</strong><br/>
+          • المقاس القياسي للفرخ: <strong>250 × 125 سم</strong> — الأسعار الموضحة بالجنيه المصري للفرخ الواحد.<br/>
+          • التسليم: أرض المصنع (ك 44 طريق بلبيس القاهرة الصحراوي) — الأسعار سارية بتاريخ الإصدار وقابلة للتحديث.
+        </div>
+
+        <div dir="rtl" style="display:flex;justify-content:space-between;align-items:flex-end;gap:14px;">
+          <div style="font-size:12.5px;font-weight:900;color:#334155;">
+            📅 تاريخ الإصدار: <strong>${todayStr()}</strong>
+          </div>
+          <div style="text-align:center;min-width:220px;">
+            ${stampSrc ? `<img src="${stampSrc}" alt="ختم المصنع" style="max-height:145px;max-width:230px;width:auto;height:auto;object-fit:contain;margin-bottom:5px;" />` : ''}
+            <div style="font-weight:900;font-size:13px;color:#0f172a;">إدارة المبيعات — ${factoryName}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function printCustomerPriceListOnlyPdf() {
+  _lastActiveReportGeneratorFn = printCustomerPriceListOnlyPdf;
+  if (!canSeeVeneerSalePrices()) {
+    alert('⛔ غير مصرح بعرض أو طباعة أسعار البيع.');
+    return;
+  }
+  triggerOfficialReportPdf(
+    '💲 قائمة أسعار القشرة الخشبية المعتمدة (سعر الفرخ بالجنيه المصري)',
+    `قشرة حور بلجيكي مقاس قياسي 250×125 سم — إصدار بتاريخ ${todayStr()}`,
+    buildCustomerPriceListOnlyPrintHtml(),
+    false,
+    { hidePrintMeta: true, hideInternalFooter: true, fullA4Page: true }
   );
 }
 
