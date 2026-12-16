@@ -1577,22 +1577,27 @@ function renderQuickClientPriceShareBody() {
     <div style="background:rgba(15,118,110,0.06);border:2px solid #0f766e;border-radius:10px;padding:9px 11px;margin-bottom:10px;">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:7px;">
         <div style="font-weight:900;color:#0f766e;font-size:0.92rem;">
-          🛒 كارت أسعار العميل (${basket.length} صنف مضاف) — يمكنك تعديل أي سعر أو حذف أي سطر
+          🛒 كارت أسعار العميل (${basket.length} صنف مضاف) — يمكنك تعديل التخانة أو السعر مباشرةً أو إضافة بند مخصص
         </div>
-        ${basket.length > 0 ? `
-          <button type="button" class="btn btn-sm btn-outline" style="border-color:#dc2626;color:#dc2626;font-weight:900;padding:2px 9px;" onclick="qcpsClearBasket()">
-            🗑️ تفريغ الكارت
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <button type="button" class="btn btn-sm btn-primary" style="font-weight:900;padding:2px 10px;" onclick="qcpsAddCustomPriceBasketItem()">
+            ➕ إضافة تخانة وسعر مخصص
           </button>
-        ` : ''}
+          ${basket.length > 0 ? `
+            <button type="button" class="btn btn-sm btn-outline" style="border-color:#dc2626;color:#dc2626;font-weight:900;padding:2px 9px;" onclick="qcpsClearBasket()">
+              🗑️ تفريغ الكارت
+            </button>
+          ` : ''}
+        </div>
       </div>
 
       ${basket.length > 0 ? `
-        <div class="table-responsive" style="max-height:210px;overflow-y:auto;border:1px solid #99f6e4;border-radius:8px;background:var(--bg-surface);">
+        <div class="table-responsive" style="max-height:220px;overflow-y:auto;border:1px solid #99f6e4;border-radius:8px;background:var(--bg-surface);">
           <table style="font-size:0.84rem;margin:0;" data-no-auto-total="1">
             <thead>
               <tr>
                 <th style="width:36px;">#</th>
-                <th>التخانة والاتجاه</th>
+                <th>التخانة والاتجاه (قابلة للتعديل)</th>
                 <th>الجودة</th>
                 <th>السعر الأساسي (قابل للتعديل)</th>
                 ${disc > 0 ? `<th style="background:#047857;color:#fff;">بعد خصم ${disc}%</th>` : ''}
@@ -1606,7 +1611,16 @@ function renderQuickClientPriceShareBody() {
                 return `
                   <tr>
                     <td><strong>${idx + 1}</strong></td>
-                    <td><strong>${it.mm} مم (${it.dirAr})</strong></td>
+                    <td>
+                      <div style="display:inline-flex;gap:4px;align-items:center;justify-content:center;">
+                        <input type="number" step="0.05" min="0.1" class="form-control" style="width:66px;padding:2px 5px;font-weight:900;text-align:center;border-color:#0f766e;" value="${it.mm}" oninput="qcpsUpdateBasketItemThickness('${safeKey}', this.value, null)" title="تعديل التخانة بالمليمتر" />
+                        <span style="font-size:0.74rem;font-weight:800;">مم</span>
+                        <select class="form-control" style="width:58px;padding:2px 4px;font-size:0.76rem;font-weight:800;" onchange="qcpsUpdateBasketItemThickness('${safeKey}', null, this.value)">
+                          <option value="qas" ${it.direction !== 'sada' ? 'selected' : ''}>قص</option>
+                          <option value="sada" ${it.direction === 'sada' ? 'selected' : ''}>سدا</option>
+                        </select>
+                      </div>
+                    </td>
                     <td><span class="badge badge-info" style="font-weight:900;">${it.gradeCode}</span></td>
                     <td>
                       <input type="number" step="0.5" min="0" class="form-control" style="width:92px;padding:2px 6px;font-weight:900;text-align:center;margin:0 auto;border-color:#0284c7;" value="${it.unitSheetPrice}" oninput="qcpsUpdateBasketItemPrice('${safeKey}', this.value)" />
@@ -1645,6 +1659,40 @@ function renderQuickClientPriceShareBody() {
   `;
 
   renderQuickClientPriceSharePreviewOnly();
+}
+
+function qcpsUpdateBasketItemThickness(key, newMm, newDir) {
+  const it = (_qcpsState.basket || []).find(b => b.key === key);
+  if (!it) return;
+  if (newMm !== null && newMm !== undefined) {
+    const mmNum = Math.max(0.1, Number(newMm || 0));
+    if (mmNum > 0) it.mm = mmNum;
+  }
+  if (newDir !== null && newDir !== undefined) {
+    it.direction = newDir === 'sada' ? 'sada' : 'qas';
+    it.dirAr = it.direction === 'sada' ? 'سدا' : 'قص';
+  }
+  renderQuickClientPriceSharePreviewOnly();
+}
+
+function qcpsAddCustomPriceBasketItem() {
+  const grades = qcpsGetCatalogGrades();
+  const g0 = grades[0] || { id: 'gr-custom', code: 'ABC+', name: 'ABC+' };
+  const customKey = `custom-${Date.now()}-${Math.floor(Math.random() * 999)}`;
+  _qcpsState.basket = Array.isArray(_qcpsState.basket) ? _qcpsState.basket : [];
+  _qcpsState.basket.push({
+    key: customKey,
+    thkId: customKey,
+    mm: 1.5,
+    direction: 'qas',
+    dirAr: 'قص',
+    gradeId: g0.id,
+    gradeCode: g0.code || g0.name || 'ABC+',
+    gradeName: g0.name || g0.code || 'ABC+',
+    unitSheetPrice: 0,
+    sheets: 0
+  });
+  renderQuickClientPriceShareBody();
 }
 
 function openQuickClientPriceShareModal(initialQuery = '') {
@@ -1725,7 +1773,8 @@ function openQuickClientPriceShareModal(initialQuery = '') {
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:9px;background:var(--bg-elevated);border:1px solid var(--border-color);border-radius:10px;padding:9px 12px;margin-bottom:10px;">
           <div class="form-group" style="margin:0;">
             <label style="font-weight:800;font-size:0.77rem;">👤 اختر عميل مسجل (يسحب الرقم تلقائياً)</label>
-            <select class="form-control" style="font-weight:800;" onchange="qcpsOnClientDropdownChange(this.value)">
+            <input id="qcps-client-search" type="text" class="form-control" style="padding:4px 8px;font-size:0.78rem;font-weight:800;margin-bottom:4px;border-color:#0284c7;" placeholder="🔍 ابحث باسم العميل أو الكود..." oninput="if(typeof filterClientSelectDropdownLive==='function'){filterClientSelectDropdownLive('qcps-client-select', this.value, { keepSpecialValues: [''], autoSelectFirst: true, triggerChange: true });}" autocomplete="off" />
+            <select id="qcps-client-select" class="form-control" style="font-weight:800;" onchange="qcpsOnClientDropdownChange(this.value)">
               <option value="">— عميل غير مسجل / اختيار يدوي —</option>
               ${clients.map(c => `<option value="${c.id}" ${c.id === _qcpsState.clientId ? 'selected' : ''}>[${c.code || 'CL'}] ${c.name}${c.phone ? ' — ' + c.phone : ''}</option>`).join('')}
             </select>

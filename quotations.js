@@ -118,28 +118,66 @@ function createDefaultQuotationItem() {
   };
 }
 
+function calculateQuotationDefaultPallets(items = []) {
+  const list = Array.isArray(items) ? items : [];
+  if (typeof calculateDefaultWoodenPalletsForItems === 'function') {
+    return calculateDefaultWoodenPalletsForItems(list);
+  }
+  let total = 0;
+  for (const it of list) {
+    if (!it) continue;
+    const sh = Math.max(0, Number(it.sheetsCount || 0));
+    if (sh <= 0) continue;
+    const thk = Number(it.thicknessMm || 0);
+    const perBundle = (thk > 0 && thk < 1) ? 600 : 500;
+    total += Math.ceil(sh / perBundle) * 2;
+  }
+  return total;
+}
+
+function syncQuotationAutoPalletsCount(forceAuto = false) {
+  const cntEl = document.getElementById('pq-pallets-count');
+  const hintEl = document.getElementById('pq-pallets-auto-hint');
+  const autoCount = calculateQuotationDefaultPallets(_pqDraftItems || []);
+  if (hintEl) {
+    hintEl.innerHTML = `تلقائي: <strong>${autoCount}</strong> بالتة <button type="button" class="btn btn-sm btn-outline" style="padding:0 5px;font-size:0.68rem;font-weight:900;margin-right:3px;" onclick="window._pqPalletsManualOverride=false;syncQuotationAutoPalletsCount(true);recalcQuotationFormPreview();">🔄 ضبط تلقائي</button>`;
+  }
+  if (cntEl && (forceAuto || !window._pqPalletsManualOverride)) {
+    cntEl.value = autoCount;
+  }
+}
+
 function computePriceQuotationTotals(opts = {}) {
   const items = Array.isArray(opts.items) ? opts.items : [];
   let totalSheets = 0;
-  let subtotal = 0;
+  let subtotalIncl = 0;
   for (const it of items) {
     const sh = Math.max(0, Number(it.sheetsCount || 0));
     const pr = Math.max(0, Number(it.unitPrice || 0));
     totalSheets += sh;
-    subtotal += +(sh * pr).toFixed(2);
+    subtotalIncl += +(sh * pr).toFixed(2);
   }
-  subtotal = +subtotal.toFixed(2);
+  subtotalIncl = +subtotalIncl.toFixed(2);
 
   const discountType = opts.discountType === 'percent' ? 'percent' : 'amount';
   const discountValue = Math.max(0, Number(opts.discountValue || 0));
-  const discountAmount = discountType === 'percent'
-    ? +Math.min(subtotal, (subtotal * Math.min(100, discountValue)) / 100).toFixed(2)
-    : +Math.min(subtotal, discountValue).toFixed(2);
+  const discountIncl = discountType === 'percent'
+    ? +Math.min(subtotalIncl, (subtotalIncl * Math.min(100, discountValue)) / 100).toFixed(2)
+    : +Math.min(subtotalIncl, discountValue).toFixed(2);
 
-  const netAfterDiscount = +Math.max(0, subtotal - discountAmount).toFixed(2);
+  const netInclAfterDiscount = +Math.max(0, subtotalIncl - discountIncl).toFixed(2);
   const includeVat = Boolean(opts.includeVat);
-  const vatRate = includeVat ? (Number(opts.vatRate || 14) || 14) : 0;
-  const vatAmount = includeVat ? +((netAfterDiscount * vatRate) / 100).toFixed(2) : 0;
+  const vatRate = includeVat ? Math.max(0, Number(opts.vatRate ?? 14)) : 0;
+  const vatDivisor = (includeVat && vatRate > 0) ? (1 + (vatRate / 100)) : 1;
+
+  // v270 VAT-INCLUSIVE EXTRACTION:
+  // Veneer prices are already VAT-inclusive! When VAT is enabled on a quotation,
+  // extract VAT out of each piece price (/ 1.14) and display it aggregated at the bottom
+  // so the final veneer total stays 100% equal to the inclusive price!
+  const subtotal = (includeVat && vatRate > 0) ? +(subtotalIncl / vatDivisor).toFixed(2) : subtotalIncl;
+  const discountAmount = (includeVat && vatRate > 0) ? +(discountIncl / vatDivisor).toFixed(2) : discountIncl;
+  const netAfterDiscount = (includeVat && vatRate > 0) ? +(netInclAfterDiscount / vatDivisor).toFixed(2) : netInclAfterDiscount;
+  const vatAmount = (includeVat && vatRate > 0) ? +(netInclAfterDiscount - netAfterDiscount).toFixed(2) : 0;
 
   const deliveryCost = opts.deliveryMode === 'paid_delivery' ? Math.max(0, Number(opts.deliveryCost || 0)) : 0;
 
@@ -148,17 +186,22 @@ function computePriceQuotationTotals(opts = {}) {
   const palletUnitPrice = includePalletDeposit ? Math.max(0, Number(opts.palletUnitPrice || 500)) : 0;
   const palletDepositTotal = includePalletDeposit ? +(palletsCount * palletUnitPrice).toFixed(2) : 0;
 
-  const grandTotal = +(netAfterDiscount + vatAmount + deliveryCost + palletDepositTotal).toFixed(2);
+  // Final total = VAT-inclusive net veneer (= netAfterDiscount + vatAmount) + delivery + pallet deposit
+  const grandTotal = +(netInclAfterDiscount + deliveryCost + palletDepositTotal).toFixed(2);
 
   return {
     totalSheets,
     subtotal,
+    subtotalIncl,
     discountType,
     discountValue,
     discountAmount,
+    discountIncl,
     netAfterDiscount,
+    netInclAfterDiscount,
     includeVat,
     vatRate,
+    vatDivisor,
     vatAmount,
     deliveryCost,
     includePalletDeposit,
@@ -414,7 +457,9 @@ function renderPriceQuotationFormHtml(preselectedClientId = '') {
   const includeVat = Boolean(existing?.includeVat);
   const vatRate = Number(existing?.vatRate || 14);
   const includePalletDeposit = Boolean(existing?.includePalletDeposit);
-  const palletsCount = Number(existing?.palletsCount || 1);
+  const autoPalletsDefault = calculateQuotationDefaultPallets(_pqDraftItems || []);
+  const palletsCount = existing ? Number(existing.palletsCount || 0) : autoPalletsDefault;
+  window._pqPalletsManualOverride = Boolean(existing && Number(existing.palletsCount || 0) > 0);
   const palletUnitPrice = Number(existing?.palletUnitPrice || (typeof getWoodenPalletUnitPrice === 'function' ? getWoodenPalletUnitPrice() : 500));
   const deliveryMode = existing?.deliveryMode || 'ex_factory';
   const deliveryCost = Number(existing?.deliveryCost || 0);
@@ -463,6 +508,10 @@ function renderPriceQuotationFormHtml(preselectedClientId = '') {
                 ➕ تكويد عميل جديد بالكود الآن
               </button>
             </div>
+            <div style="display:flex;gap:6px;align-items:center;margin-bottom:5px;flex-wrap:wrap;">
+              <input id="pq-client-search" type="text" class="form-control" style="flex:1;min-width:210px;padding:6px 10px;font-weight:800;border-color:#0284c7;" placeholder="🔍 ابحث باسم العميل أو الكود أو الموبايل أو الاسم البديل..." oninput="if(typeof filterClientSelectDropdownLive==='function'){filterClientSelectDropdownLive('pq-client-select', this.value, { statusId: 'pq-client-search-badge', keepSpecialValues: ['__new__'], autoSelectFirst: true, triggerChange: true });}" autocomplete="off" />
+              <span id="pq-client-search-badge" style="font-size:0.74rem;font-weight:800;"></span>
+            </div>
             <select id="pq-client-select" class="form-control" style="font-weight:900;border-color:#0284c7;" onchange="onQuotationClientSelectionChanged(this.value)">
               <option value="__new__" ${isNewClientMode ? 'selected' : ''}>🟡 عميل محتمل (بدون تكويد الآن — يتكوّد تلقائياً عند الموافقة والتحويل لطلبية)</option>
               ${clients.map(c => `<option value="${c.id}" ${selectedClientId === c.id ? 'selected' : ''}>[${c.code || 'CL'}] ${c.name}${c.phone ? ` — ${c.phone}` : ''}</option>`).join('')}
@@ -499,25 +548,29 @@ function renderPriceQuotationFormHtml(preselectedClientId = '') {
           <!-- Optional VAT -->
           <div style="background:var(--bg-card);border:1.5px solid #0284c7;border-radius:10px;padding:10px 12px;">
             <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:900;color:#0369a1;margin:0;">
-              <input id="pq-include-vat" type="checkbox" ${includeVat ? 'checked' : ''} style="transform:scale(1.25);" onchange="document.getElementById('pq-vat-box').style.display=this.checked?'flex':'none';recalcQuotationFormPreview();" />
-              <span>🧾 إضافة ضريبة القيمة المضافة (اختياري)</span>
+              <input id="pq-include-vat" type="checkbox" ${includeVat ? 'checked' : ''} style="transform:scale(1.25);" onchange="document.getElementById('pq-vat-box').style.display=this.checked?'block':'none';renderQuotationDraftItemsTable();recalcQuotationFormPreview();" />
+              <span>🧾 إظهار ضريبة القيمة المضافة مجمّعة (تُخصم تلقائياً من سعر القطعة الشامل)</span>
             </label>
-            <div id="pq-vat-box" style="display:${includeVat ? 'flex' : 'none'};gap:8px;align-items:center;margin-top:8px;">
-              <label style="margin:0;font-weight:800;font-size:0.8rem;">نسبة الضريبة (%):</label>
-              <input id="pq-vat-rate" type="number" step="0.5" min="0" max="50" class="form-control" style="max-width:95px;font-weight:900;" value="${vatRate}" oninput="recalcQuotationFormPreview()" />
+            <div id="pq-vat-box" style="display:${includeVat ? 'block' : 'none'};margin-top:8px;">
+              <div style="display:flex;gap:8px;align-items:center;">
+                <label style="margin:0;font-weight:800;font-size:0.8rem;">نسبة الضريبة (%):</label>
+                <input id="pq-vat-rate" type="number" step="0.5" min="0" max="50" class="form-control" style="max-width:95px;font-weight:900;" value="${vatRate}" oninput="renderQuotationDraftItemsTable();recalcQuotationFormPreview();" />
+              </div>
+              <small style="display:block;color:#0369a1;font-weight:800;font-size:0.72rem;margin-top:4px;">💡 أسعار القشرة شاملة الضريبة — يتم قسمة سعر القطعة على (1 + النسبة) وإظهار الضريبة مجمّعة بالأسفل بدون زيادة الإجمالي.</small>
             </div>
           </div>
 
           <!-- Optional Pallet Deposit -->
           <div style="background:var(--bg-card);border:1.5px solid #b45309;border-radius:10px;padding:10px 12px;">
             <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:900;color:#92400e;margin:0;">
-              <input id="pq-include-pallets" type="checkbox" ${includePalletDeposit ? 'checked' : ''} style="transform:scale(1.25);" onchange="document.getElementById('pq-pallets-box').style.display=this.checked?'grid':'none';recalcQuotationFormPreview();" />
-              <span>🪵 إضافة تأمين البالتات الخشبية (اختياري)</span>
+              <input id="pq-include-pallets" type="checkbox" ${includePalletDeposit ? 'checked' : ''} style="transform:scale(1.25);" onchange="document.getElementById('pq-pallets-box').style.display=this.checked?'grid':'none';if(this.checked){syncQuotationAutoPalletsCount(false);}recalcQuotationFormPreview();" />
+              <span>🪵 إضافة تأمين البالتات الخشبية (تلقائي: 2 بالتة/500 فرخ و 2 بالتة/600 لـ 0.7 مم)</span>
             </label>
             <div id="pq-pallets-box" style="display:${includePalletDeposit ? 'grid' : 'none'};grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;">
               <div>
-                <label style="margin:0;font-weight:800;font-size:0.76rem;">عدد البالتات</label>
-                <input id="pq-pallets-count" type="number" min="0" step="1" class="form-control" value="${palletsCount}" style="font-weight:900;" oninput="recalcQuotationFormPreview()" />
+                <label style="margin:0;font-weight:800;font-size:0.76rem;">عدد البالتات (قابل للتعديل)</label>
+                <input id="pq-pallets-count" type="number" min="0" step="1" class="form-control" value="${palletsCount}" style="font-weight:900;border-color:#d97706;" oninput="window._pqPalletsManualOverride=true;recalcQuotationFormPreview()" />
+                <div id="pq-pallets-auto-hint" style="font-size:0.71rem;color:#92400e;font-weight:800;margin-top:3px;">تلقائي: <strong>${autoPalletsDefault}</strong> بالتة</div>
               </div>
               <div>
                 <label style="margin:0;font-weight:800;font-size:0.76rem;">تأمين البالتة (ج.م)</label>
@@ -840,13 +893,22 @@ function onQuotationDraftItemChanged(idx, field, val) {
     }
   } else if (field === 'sheetsCount') {
     it.sheetsCount = Math.max(0, Number(val || 0));
+    const includeVat = Boolean(document.getElementById('pq-include-vat')?.checked);
+    const vatRate = includeVat ? Math.max(0, Number(document.getElementById('pq-vat-rate')?.value || 14)) : 0;
+    const div = (includeVat && vatRate > 0) ? (1 + vatRate / 100) : 1;
     const totCell = document.getElementById(`pq-row-total-${idx}`);
-    if (totCell) totCell.textContent = fmtMoney(+(it.sheetsCount * Number(it.unitPrice || 0)).toFixed(2));
+    if (totCell) totCell.textContent = fmtMoney(+((it.sheetsCount * Number(it.unitPrice || 0)) / div).toFixed(2));
   } else if (field === 'unitPrice') {
     it.unitPrice = Math.max(0, Number(val || 0));
+    const includeVat = Boolean(document.getElementById('pq-include-vat')?.checked);
+    const vatRate = includeVat ? Math.max(0, Number(document.getElementById('pq-vat-rate')?.value || 14)) : 0;
+    const div = (includeVat && vatRate > 0) ? (1 + vatRate / 100) : 1;
     const totCell = document.getElementById(`pq-row-total-${idx}`);
-    if (totCell) totCell.textContent = fmtMoney(+(Number(it.sheetsCount || 0) * it.unitPrice).toFixed(2));
+    if (totCell) totCell.textContent = fmtMoney(+((Number(it.sheetsCount || 0) * it.unitPrice) / div).toFixed(2));
+    const exVatHint = document.getElementById(`pq-row-exvat-${idx}`);
+    if (exVatHint && includeVat && vatRate > 0) exVatHint.textContent = `قبل الضريبة: ${fmtMoney(+(it.unitPrice / div).toFixed(2))}`;
   }
+  syncQuotationAutoPalletsCount(false);
   recalcQuotationFormPreview();
 }
 
@@ -858,6 +920,9 @@ function renderQuotationDraftItemsTable() {
   const dims = typeof getPresetVeneerDimensions === 'function'
     ? getPresetVeneerDimensions()
     : [{ lengthCm: 250, widthCm: 125, isStandard: true }];
+  const includeVat = Boolean(document.getElementById('pq-include-vat')?.checked);
+  const vatRate = includeVat ? Math.max(0, Number(document.getElementById('pq-vat-rate')?.value || 14)) : 0;
+  const vatDiv = (includeVat && vatRate > 0) ? (1 + vatRate / 100) : 1;
 
   box.innerHTML = `
     <table style="font-size:0.8rem;">
@@ -866,18 +931,20 @@ function renderQuotationDraftItemsTable() {
           <th>#</th>
           <th>البيان</th>
           <th>المقاس (سم)</th>
-          <th>التخانة والاتجاه</th>
+          <th>التخانة والاتجاه (قابل للتغيير)</th>
           <th>الجودة</th>
           <th>الكمية (فرخ)</th>
-          <th>سعر الفرخ (ج.م)</th>
-          <th>الإجمالي</th>
+          <th>${includeVat ? 'سعر الفرخ الشامل (ج.م)' : 'سعر الفرخ (ج.م)'}</th>
+          <th>${includeVat ? 'الإجمالي (قبل الضريبة)' : 'الإجمالي'}</th>
           <th>حذف</th>
         </tr>
       </thead>
       <tbody>
         ${(_pqDraftItems || []).map((it, idx) => {
           const dimVal = `${it.lengthCm || 250}x${it.widthCm || 125}`;
-          const rowTot = +(Number(it.sheetsCount || 0) * Number(it.unitPrice || 0)).toFixed(2);
+          const inclTot = +(Number(it.sheetsCount || 0) * Number(it.unitPrice || 0)).toFixed(2);
+          const rowTot = (includeVat && vatRate > 0) ? +(inclTot / vatDiv).toFixed(2) : inclTot;
+          const exVatUnit = (includeVat && vatRate > 0) ? +(Number(it.unitPrice || 0) / vatDiv).toFixed(2) : Number(it.unitPrice || 0);
           return `
             <tr>
               <td><strong>${idx + 1}</strong></td>
@@ -894,10 +961,13 @@ function renderQuotationDraftItemsTable() {
               </td>
               <td>
                 ${sortedThk.length > 0 && !it.customThkMode ? `
-                  <select class="form-control" style="min-width:145px;font-weight:800;" onchange="onQuotationDraftItemChanged(${idx}, 'thicknessId', this.value)">
-                    ${sortedThk.map(t => `<option value="${t.id}" ${it.thicknessId === t.id ? 'selected' : ''}>${t.mm} مم (${t.direction === 'sada' ? 'سدا' : 'قص'})</option>`).join('')}
-                    <option value="__custom__">➕ تخانة أخرى غير مسجلة (مم)...</option>
-                  </select>
+                  <div style="display:flex;gap:4px;align-items:center;">
+                    <select class="form-control" style="min-width:130px;font-weight:800;" onchange="onQuotationDraftItemChanged(${idx}, 'thicknessId', this.value)">
+                      ${sortedThk.map(t => `<option value="${t.id}" ${it.thicknessId === t.id ? 'selected' : ''}>${t.mm} مم (${t.direction === 'sada' ? 'سدا' : 'قص'})</option>`).join('')}
+                      <option value="__custom__">➕ تخانة أخرى غير مسجلة (مم)...</option>
+                    </select>
+                    <button type="button" class="btn btn-sm btn-outline" style="padding:3px 6px;font-size:0.72rem;border-color:#7c3aed;color:#6d28d9;font-weight:900;" onclick="onQuotationDraftItemChanged(${idx}, 'toggleCustomThk')" title="تعديل التخانة يدوياً بالمليمتر">✏️</button>
+                  </div>
                 ` : `
                   <div style="display:flex;flex-direction:column;gap:3px;">
                     <div style="display:flex;gap:4px;align-items:center;">
@@ -922,6 +992,7 @@ function renderQuotationDraftItemsTable() {
               </td>
               <td>
                 <input type="number" min="0" step="0.5" class="form-control" style="width:102px;font-weight:900;text-align:center;border-color:#0284c7;color:#0369a1;" value="${it.unitPrice}" oninput="onQuotationDraftItemChanged(${idx}, 'unitPrice', this.value)" />
+                ${includeVat && vatRate > 0 ? `<small id="pq-row-exvat-${idx}" style="display:block;color:#0369a1;font-weight:800;font-size:0.69rem;margin-top:2px;text-align:center;">قبل الضريبة: ${fmtMoney(exVatUnit)}</small>` : ''}
               </td>
               <td id="pq-row-total-${idx}" style="font-weight:900;color:#047857;white-space:nowrap;">${fmtMoney(rowTot)}</td>
               <td>
@@ -933,6 +1004,7 @@ function renderQuotationDraftItemsTable() {
       </tbody>
     </table>
   `;
+  syncQuotationAutoPalletsCount(false);
 }
 
 function readQuotationFormPayload() {
@@ -1002,13 +1074,13 @@ function recalcQuotationFormPreview() {
   const words = typeof numberToArabicTafqeet === 'function' ? numberToArabicTafqeet(t.grandTotal) : '';
   box.innerHTML = `
     <div class="calc-preview-item"><span>إجمالي الأفرخ</span><strong>${fmtNum(t.totalSheets, 0)} فرخ</strong></div>
-    <div class="calc-preview-item"><span>إجمالي القشرة</span><strong>${fmtMoney(t.subtotal)}</strong></div>
-    ${t.discountAmount > 0 ? `<div class="calc-preview-item"><span>الخصم</span><strong style="color:#dc2626;">− ${fmtMoney(t.discountAmount)}</strong></div>` : ''}
-    ${t.includeVat ? `<div class="calc-preview-item"><span>ضريبة القيمة المضافة (${t.vatRate}%)</span><strong style="color:#0369a1;">+ ${fmtMoney(t.vatAmount)}</strong></div>` : ''}
+    <div class="calc-preview-item"><span>${t.includeVat ? 'إجمالي القشرة (قبل الضريبة)' : 'إجمالي القشرة'}</span><strong>${fmtMoney(t.subtotal)}</strong></div>
+    ${t.discountAmount > 0 ? `<div class="calc-preview-item"><span>${t.includeVat ? 'الخصم (قبل الضريبة)' : 'الخصم'}</span><strong style="color:#dc2626;">− ${fmtMoney(t.discountAmount)}</strong></div>` : ''}
+    ${t.includeVat ? `<div class="calc-preview-item"><span>ضريبة القيمة المضافة (${t.vatRate}% — مجمّعة)</span><strong style="color:#0369a1;">+ ${fmtMoney(t.vatAmount)}</strong></div>` : ''}
     ${t.deliveryCost > 0 ? `<div class="calc-preview-item"><span>النولون / التوصيل</span><strong>+ ${fmtMoney(t.deliveryCost)}</strong></div>` : ''}
     ${t.includePalletDeposit && t.palletDepositTotal > 0 ? `<div class="calc-preview-item"><span>تأمين البالتات (${t.palletsCount} بالتة × ${fmtNum(t.palletUnitPrice, 0)})</span><strong style="color:#b45309;">+ ${fmtMoney(t.palletDepositTotal)}</strong></div>` : ''}
     <div class="calc-preview-item" style="border:2px solid #047857;background:rgba(5,150,105,0.08);border-radius:10px;padding:8px 12px;">
-      <span style="color:#047857;font-weight:900;">💎 الإجمالي النهائي لعرض السعر</span>
+      <span style="color:#047857;font-weight:900;">💎 الإجمالي النهائي لعرض السعر${t.includeVat ? ' (شامل الضريبة)' : ''}</span>
       <strong style="color:#047857;font-size:1.18rem;">${fmtMoney(t.grandTotal)}</strong>
     </div>
     ${words ? `<div style="grid-column:1 / -1;font-size:0.8rem;font-weight:800;color:#0369a1;">✍️ فقط: ${words}</div>` : ''}
@@ -1186,10 +1258,12 @@ function printPriceQuotationPdf(quoteId) {
     .map(ln => `<div style="margin-top:2px;">${ln}</div>`)
     .join('');
 
+  const vatDiv = (t.includeVat && t.vatRate > 0) ? (1 + t.vatRate / 100) : 1;
   const itemsRowsHtml = (q.items || []).map((it, idx) => {
     const sh = Number(it.sheetsCount || 0);
-    const pr = Number(it.unitPrice || 0);
-    const lineTot = +(sh * pr).toFixed(2);
+    const prIncl = Number(it.unitPrice || 0);
+    const prShown = (t.includeVat && t.vatRate > 0) ? +(prIncl / vatDiv).toFixed(2) : prIncl;
+    const lineTot = (t.includeVat && t.vatRate > 0) ? +((sh * prIncl) / vatDiv).toFixed(2) : +(sh * prIncl).toFixed(2);
     return `
       <tr>
         <td><strong>${idx + 1}</strong></td>
@@ -1198,7 +1272,7 @@ function printPriceQuotationPdf(quoteId) {
         <td><strong>${it.thicknessMm || 1.5} مم</strong> (${it.direction === 'sada' ? 'سدا' : 'قص'})</td>
         <td><strong>${it.gradeCode || it.gradeName || '—'}</strong></td>
         <td><strong>${fmtNum(sh, 0)}</strong></td>
-        <td style="color:#0369a1;font-weight:900;">${fmtMoney(pr)}</td>
+        <td style="color:#0369a1;font-weight:900;">${fmtMoney(prShown)}</td>
         <td style="color:#047857;font-weight:900;">${fmtMoney(lineTot)}</td>
       </tr>
     `;
@@ -1227,8 +1301,8 @@ function printPriceQuotationPdf(quoteId) {
           <th>التخانة والاتجاه</th>
           <th>الجودة</th>
           <th>الكمية (فرخ)</th>
-          <th>سعر الفرخ (ج.م)</th>
-          <th>الإجمالي (ج.م)</th>
+          <th>${t.includeVat ? 'سعر الفرخ (قبل الضريبة)' : 'سعر الفرخ (ج.م)'}</th>
+          <th>${t.includeVat ? 'الإجمالي (قبل الضريبة)' : 'الإجمالي (ج.م)'}</th>
         </tr>
       </thead>
       <tbody>
@@ -1236,7 +1310,7 @@ function printPriceQuotationPdf(quoteId) {
       </tbody>
       <tfoot>
         <tr style="background:#f1f5f9;font-weight:900;">
-          <td colspan="5" style="text-align:center;">إجمالي قيمة الأصناف (${fmtNum(t.totalSheets, 0)} فرخ)</td>
+          <td colspan="5" style="text-align:center;">${t.includeVat ? `إجمالي قيمة الأصناف قبل الضريبة (${fmtNum(t.totalSheets, 0)} فرخ)` : `إجمالي قيمة الأصناف (${fmtNum(t.totalSheets, 0)} فرخ)`}</td>
           <td>${fmtNum(t.totalSheets, 0)}</td>
           <td>—</td>
           <td>${fmtMoney(t.subtotal)}</td>

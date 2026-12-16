@@ -11574,6 +11574,73 @@ function matchesClientSearchQuery(code, name, phone, city, extraText, rawQuery) 
   return matchesSmartSearchTokens(combined, rawQuery);
 }
 
+// v270: Universal live client <select> filter used across the ENTIRE system
+// (Quotations, Quick Price Share, Pallet Deposits, Checks, WhatsApp, Price Adjustments, etc.)
+function filterClientSelectDropdownLive(selectId, rawQuery, opts = {}) {
+  const sel = document.getElementById(selectId);
+  if (!sel) return;
+  const q = String(rawQuery || '').trim();
+  const specialSet = new Set(Array.isArray(opts.keepSpecialValues) ? opts.keepSpecialValues : ['', '__new__']);
+  const statusEl = opts.statusId ? document.getElementById(opts.statusId) : null;
+  const clientsById = new Map((state?.partners || []).filter(p => p && p.type !== 'supplier').map(c => [c.id, c]));
+  const qCompact = normalizeSmartSearchText(q).replace(/[\s\-_]/g, '');
+
+  let exactVal = '';
+  let firstMatchedVal = '';
+  let matchCount = 0;
+
+  Array.from(sel.options).forEach(opt => {
+    const val = String(opt.value || '');
+    if (specialSet.has(val)) {
+      opt.hidden = false;
+      return;
+    }
+    if (!q) {
+      opt.hidden = false;
+      matchCount++;
+      return;
+    }
+    const c = clientsById.get(val);
+    let ok = false;
+    if (c) {
+      const extra = `${Array.isArray(c.aliases) ? c.aliases.join(' ') : ''} ${c.contactPerson || ''} ${c.phone2 || ''} ${c.taxCardNumber || ''} ${opt.textContent || ''}`;
+      ok = matchesClientSearchQuery(c.code, c.name, c.phone, c.city, extra, q);
+      const codeCompact = normalizeSmartSearchText(c.code || '').replace(/[\s\-_]/g, '');
+      if (ok && qCompact && (codeCompact === qCompact || codeCompact === `cl${qCompact}`)) {
+        exactVal = val;
+      }
+    } else {
+      ok = matchesSmartSearchTokens(opt.textContent || '', q);
+    }
+    opt.hidden = !ok;
+    if (ok) {
+      matchCount++;
+      if (!firstMatchedVal) firstMatchedVal = val;
+    }
+  });
+
+  if (q && opts.autoSelectFirst) {
+    const chosen = exactVal || firstMatchedVal;
+    if (chosen && sel.value !== chosen) {
+      sel.value = chosen;
+      if (opts.triggerChange) {
+        try { sel.dispatchEvent(new Event('change', { bubbles: true })); } catch (_) {}
+      }
+    }
+  }
+
+  if (statusEl) {
+    if (!q) {
+      statusEl.innerHTML = '';
+    } else if (matchCount > 0) {
+      statusEl.innerHTML = `<span class="badge badge-success">✅ ${matchCount} مطابق</span>`;
+    } else {
+      statusEl.innerHTML = `<span class="badge badge-danger">⚠️ لا يوجد مطابق</span>`;
+    }
+  }
+}
+window.filterClientSelectDropdownLive = filterClientSelectDropdownLive;
+
 function updateClientsDirectoryFooterTotals() {
   const tbody = document.getElementById('clients-directory-tbody');
   const tfoot = document.getElementById('clients-directory-tfoot');
@@ -17184,6 +17251,9 @@ function submitAccountantRelease(e, orderId) {
 }
 
 // STAGE 4 -> COMPLETED (or Partial Multi-Trip Dispatch): Warehouse Keeper / Admin Manager issues Vehicle Dispatch Voucher & Deducts Loaded Stock Immediately & Records Remaining Balance for Client
+// v270 Unified Wooden Pallets Rule across the entire system:
+// - Thickness < 1 mm (e.g. 0.7 mm): every 600 sheets = 2 wooden pallets
+// - Thickness >= 1 mm: every 500 sheets = 2 wooden pallets
 function calculateDefaultPalletsForCarItem(thicknessMm, sheetsCount) {
   const sh = Math.max(0, Number(sheetsCount || 0));
   if (sh <= 0) return 0;
@@ -17191,6 +17261,17 @@ function calculateDefaultPalletsForCarItem(thicknessMm, sheetsCount) {
   const perBundle = (thk > 0 && thk < 1) ? 600 : 500;
   return Math.ceil(sh / perBundle) * 2;
 }
+window.calculateDefaultPalletsForCarItem = calculateDefaultPalletsForCarItem;
+
+function calculateDefaultWoodenPalletsForItems(items = []) {
+  let total = 0;
+  for (const it of (Array.isArray(items) ? items : [])) {
+    if (!it) continue;
+    total += calculateDefaultPalletsForCarItem(it.thicknessMm, it.sheetsCount);
+  }
+  return total;
+}
+window.calculateDefaultWoodenPalletsForItems = calculateDefaultWoodenPalletsForItems;
 
 function isInternalVoucherRequiredOnCarDispatch() {
   const flag = state?.factoryInfo?.requireInternalVoucherOnCarDispatch;
@@ -19968,6 +20049,10 @@ function openPalletDepositAccountModal(preselectedClientId = '', defaultOpType =
           <div class="form-grid">
             <div class="form-group" style="grid-column: 1 / -1;">
               <label style="color:#6d28d9;font-weight:800;">🤝 العميل</label>
+              <div style="display:flex;gap:6px;align-items:center;margin-bottom:5px;">
+                <input id="pdep-client-search" type="text" class="form-control" style="flex:1;padding:5px 9px;font-weight:800;border-color:#7c3aed;" placeholder="🔍 ابحث باسم العميل أو الكود أو الموبايل..." oninput="filterClientSelectDropdownLive('pdep-client', this.value, { statusId: 'pdep-client-search-badge', autoSelectFirst: true, triggerChange: true })" autocomplete="off" />
+                <span id="pdep-client-search-badge" style="font-size:0.74rem;font-weight:800;"></span>
+              </div>
               <select id="pdep-client" class="form-control" required style="font-weight:800;border-color:#7c3aed;" onchange="onPalletDepositClientChange(this.value)">
                 ${clients.map(c => {
                   const cm = computeClientMetrics(c);
@@ -20311,6 +20396,10 @@ function openNewCheckUnderCollectionModal(preselectedClientId = '') {
           <div class="form-grid">
             <div class="form-group" style="grid-column: 1 / -1;">
               <label style="color:var(--primary);font-weight:800;">🤝 العميل صاحب الشيك</label>
+              <div style="display:flex;gap:6px;align-items:center;margin-bottom:5px;">
+                <input id="chk-client-search" type="text" class="form-control" style="flex:1;padding:5px 9px;font-weight:800;border-color:var(--primary);" placeholder="🔍 ابحث باسم العميل أو الكود أو الموبايل..." oninput="filterClientSelectDropdownLive('chk-client', this.value, { statusId: 'chk-client-search-badge', autoSelectFirst: true })" autocomplete="off" />
+                <span id="chk-client-search-badge" style="font-size:0.74rem;font-weight:800;"></span>
+              </div>
               <select id="chk-client" class="form-control" required style="font-weight:800;border-color:var(--primary);">
                 ${clients.length === 0 ? `<option value="">يرجى إضافة عميل أولاً</option>` : ''}
                 ${clients.map(c => {
@@ -24576,6 +24665,7 @@ function openWhatsAppPdfShareModal(presetPhone = '', presetRecipientName = '', d
         <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));gap:8px;align-items:end;">
           <div>
             <label style="font-size:0.76rem;font-weight:800;display:block;margin-bottom:3px;">اختر عميل من النظام (يتعبأ رقمه تلقائياً):</label>
+            <input id="wa-client-search" type="text" class="form-control" style="padding:4px 8px;font-size:0.78rem;font-weight:800;margin-bottom:4px;border-color:#0284c7;" placeholder="🔍 ابحث باسم العميل أو الكود..." oninput="filterClientSelectDropdownLive('wa-client-select', this.value, { keepSpecialValues: [''], autoSelectFirst: true, triggerChange: true })" autocomplete="off" />
             <select id="wa-client-select" class="form-control" style="padding:6px 8px;font-weight:800;" onchange="const opt=this.options[this.selectedIndex]; document.getElementById('wa-custom-phone-input').value=opt.getAttribute('data-phone')||''; document.getElementById('wa-custom-name-input').value=opt.getAttribute('data-name')||'';">
               <option value="" data-phone="" data-name="">-- اختر العميل (اختياري) --</option>
               ${allClients.map(c => `<option value="${c.id}" data-phone="${c.phone || ''}" data-name="${c.name || ''}" ${(presetRecipientName && c.name === presetRecipientName) ? 'selected' : ''}>[${c.code || 'CL'}] ${c.name} (${c.phone || 'بدون رقم'})</option>`).join('')}
@@ -28785,9 +28875,10 @@ function openClientPiecePriceAdjustmentModal(preselectedClientId = '', focusOrde
         <!-- Client Selection & Current Account Status Banner -->
         <div style="background:var(--bg-elevated);padding:14px 16px;border-radius:12px;margin:12px 0;border:1px solid var(--border-color);">
           <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
-            <div style="display:flex;align-items:center;gap:10px;flex:1;min-width:260px;">
+            <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:260px;flex-wrap:wrap;">
               <label style="font-weight:900;white-space:nowrap;color:var(--primary);">👤 اختر العميل:</label>
-              <select id="pp-adj-client-select" class="form-control" style="font-weight:800;max-width:360px;border-color:var(--primary);" onchange="openClientPiecePriceAdjustmentModal(this.value)">
+              <input id="pp-adj-client-search" type="text" class="form-control" style="max-width:210px;padding:5px 9px;font-weight:800;border-color:#0284c7;" placeholder="🔍 بحث بالاسم أو الكود..." oninput="filterClientSelectDropdownLive('pp-adj-client-select', this.value, { autoSelectFirst: false })" autocomplete="off" />
+              <select id="pp-adj-client-select" class="form-control" style="font-weight:800;max-width:300px;border-color:var(--primary);" onchange="openClientPiecePriceAdjustmentModal(this.value)">
                 ${allClients.map(c => `<option value="${c.id}" ${c.id === selectedClient.id ? 'selected' : ''}>[${c.code || 'CL'}] ${c.name} (${c.city || '-'})</option>`).join('')}
               </select>
               <button type="button" class="btn btn-sm btn-outline" onclick="openClientFullHistoryModal('${selectedClient.id}')">📂 فتح كشف حساب العميل</button>
