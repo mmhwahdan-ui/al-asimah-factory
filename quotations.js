@@ -621,15 +621,15 @@ function renderPriceQuotationFormHtml(preselectedClientId = '') {
             <button type="button" class="btn btn-sm btn-outline" style="padding:2px 7px;font-size:0.72rem;font-weight:800;" onclick="appendQuotationTermLine('تأمين البالتات الخشبية يُرد بالكامل فور إرجاع البالتات سليمة.')">+ رد تأمين البالتات</button>
           </div>
         </div>
-        <textarea id="pq-terms" rows="4" class="form-control" style="font-weight:700;line-height:1.6;" placeholder="اكتب شروط عرض السعر هنا (كل شرط في سطر)...">${termsText}</textarea>
+        <textarea id="pq-terms" rows="6" class="form-control" style="width:100%;display:block;box-sizing:border-box;min-height:150px;padding:10px 12px;font-size:0.9rem;font-weight:700;line-height:1.75;resize:vertical;" placeholder="اكتب شروط عرض السعر هنا (كل شرط في سطر)...">${termsText}</textarea>
 
-        <div style="margin-top:10px;">
-          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:800;font-size:0.84rem;color:#0f766e;">
+        <div style="margin-top:12px;">
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:800;font-size:0.86rem;color:#0f766e;">
             <input id="pq-show-banks" type="checkbox" ${showBankAccounts ? 'checked' : ''} onchange="document.getElementById('pq-banks-wrap').style.display=this.checked?'block':'none';" />
             <span>🏦 إظهار أرقام حسابات البنوك للشركة في عرض السعر</span>
           </label>
           <div id="pq-banks-wrap" style="margin-top:6px;display:${showBankAccounts ? 'block' : 'none'};">
-            <textarea id="pq-bank-accounts" rows="2" class="form-control" style="font-size:0.82rem;font-weight:700;">${bankAccountsText}</textarea>
+            <textarea id="pq-bank-accounts" rows="3" class="form-control" style="width:100%;display:block;box-sizing:border-box;min-height:88px;padding:10px 12px;font-size:0.88rem;font-weight:700;line-height:1.7;resize:vertical;">${bankAccountsText}</textarea>
           </div>
         </div>
 

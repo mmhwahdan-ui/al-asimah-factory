@@ -3319,6 +3319,11 @@ body.is-printing-mode #mobile-landscape-portal {
   max-width: 100%;
   box-sizing: border-box;
 }
+textarea.form-control {
+  width: 100%;
+  display: block;
+  box-sizing: border-box;
+}
 .at-entry-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
