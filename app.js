@@ -3287,6 +3287,9 @@ function smartMergeClientState(current, incoming) {
     merged[key] = smartMergeListClient(current[key], incoming[key], delSet, key === 'users' ? 0 : minResetTs);
   }
   merged.deletedIds = Array.from(delSet).slice(-4000);
+  if (typeof mergeWhatsAppBridgeStateClient === 'function') {
+    merged.whatsappBridge = mergeWhatsAppBridgeStateClient(current.whatsappBridge, incoming.whatsappBridge);
+  }
   return normalizeState(merged);
 }
 
@@ -3640,8 +3643,15 @@ async function runLiveCloudPollTick() {
     if (window._isSavingState) return;
     if (fresh && fresh.users) {
       const mergedFresh = state && state.users ? smartMergeClientState(state, fresh) : fresh;
+      const stripVolatile = (obj) => {
+        if (!obj || typeof obj !== 'object') return obj;
+        if (!obj.whatsappBridge) return obj;
+        const { bridgeHeartbeatAt, ...restBridge } = obj.whatsappBridge;
+        return { ...obj, whatsappBridge: restBridge };
+      };
       const oldJson = JSON.stringify(state);
       const newJson = JSON.stringify(mergedFresh);
+      const uiChanged = JSON.stringify(stripVolatile(state)) !== JSON.stringify(stripVolatile(mergedFresh));
       if (oldJson !== newJson) {
         const prevLogs = state?.auditLogs || [];
         const prevChats = state?.chatMessages || [];
@@ -3652,6 +3662,12 @@ async function runLiveCloudPollTick() {
         state = mergedFresh;
         localStorage.setItem(STORAGE_KEY, newJson);
         updateUndoBaselineSnapshot(state);
+        if (!uiChanged) {
+          // Only silent bridge heartbeat timestamp changed -> skip full DOM re-render so scroll never jumps!
+          isOnline = true;
+          updateSyncIndicator();
+          return;
+        }
         const nextActiveWorkersSig = (state?.workerRoster || []).filter(w => w && w.active !== false).map(w => w.id).sort().join(',');
         if (prevActiveWorkersSig !== nextActiveWorkersSig && document.getElementById('admin-custody-modal-root')) {
           const actId = document.activeElement?.id || '';
@@ -3665,8 +3681,10 @@ async function runLiveCloudPollTick() {
           checkIncomingNotifications(prevLogs, state.auditLogs || [], prevChats, state.chatMessages || [], prevOrders, state.productionOrders || [], prevReturns, state.salesReturns || []);
         }
         if ((chatsChanged && activeTab === 'chat') || isSafeToAutoRenderFromPoll()) {
+          const prevChatBox = document.getElementById('chat-messages-scroll');
+          const wasNearBottom = !prevChatBox || (prevChatBox.scrollHeight - prevChatBox.scrollTop - prevChatBox.clientHeight) < 120;
           render();
-          if (chatsChanged && activeTab === 'chat') {
+          if (chatsChanged && activeTab === 'chat' && wasNearBottom) {
             setTimeout(() => {
               const box = document.getElementById('chat-messages-scroll');
               if (box) box.scrollTop = box.scrollHeight;
@@ -3676,7 +3694,7 @@ async function runLiveCloudPollTick() {
           renderLiveBannerDOM();
           if (window._pendingPollRenderTimer) clearTimeout(window._pendingPollRenderTimer);
           window._pendingPollRenderTimer = setTimeout(() => {
-            if (isSafeToAutoRenderFromPoll() || activeTab === 'chat') render();
+            if (isSafeToAutoRenderFromPoll()) render();
           }, 2200);
         }
       }
@@ -5698,6 +5716,10 @@ function render() {
   if (prevMobileLandscapeShell) {
     window._savedMobileLandscapeScrollTop = prevMobileLandscapeShell.scrollTop;
   }
+  const prevChatMessagesBox = document.getElementById('chat-messages-scroll');
+  const savedChatMessagesScroll = prevChatMessagesBox ? prevChatMessagesBox.scrollTop : null;
+  const prevChatChannelsBox = document.getElementById('chat-channels-scroll');
+  const savedChatChannelsScroll = prevChatChannelsBox ? prevChatChannelsBox.scrollTop : null;
   const savedSidebarScroll = Number(window._savedSidebarScrollTop || 0);
   const savedMobileLandscapeScroll = Number(window._savedMobileLandscapeScrollTop || 0);
   const savedWindowScrollY = typeof window !== 'undefined' ? (window.scrollY || window.pageYOffset || 0) : 0;
@@ -6034,13 +6056,29 @@ function render() {
     newMobileLandscapeShell.scrollTop = savedMobileLandscapeScroll;
   }
 
+  const newChatMessagesBox = document.getElementById('chat-messages-scroll');
+  if (newChatMessagesBox && savedChatMessagesScroll !== null) {
+    newChatMessagesBox.scrollTop = savedChatMessagesScroll;
+  }
+  const newChatChannelsBox = document.getElementById('chat-channels-scroll');
+  if (newChatChannelsBox && savedChatChannelsScroll !== null) {
+    newChatChannelsBox.scrollTop = savedChatChannelsScroll;
+  }
+  if (typeof window !== 'undefined' && savedWindowScrollY > 0) {
+    window.scrollTo(0, savedWindowScrollY);
+  }
+
   if (focusedId) {
     const restoredEl = document.getElementById(focusedId);
     if (restoredEl) {
       if (focusedVal !== null && restoredEl.value !== focusedVal) {
         restoredEl.value = focusedVal;
       }
-      restoredEl.focus();
+      try {
+        restoredEl.focus({ preventScroll: true });
+      } catch (_) {
+        restoredEl.focus();
+      }
       try {
         const len = restoredEl.value.length;
         restoredEl.setSelectionRange(focusedSelStart ?? len, focusedSelEnd ?? len);
@@ -7363,12 +7401,39 @@ function insertQuickChatTemplate(text, msgType = 'task', linkedTab = '') {
   }
 }
 
-function sendChatMessage(e) {
+async function sendChatMessage(e) {
   e.preventDefault();
   if (!currentUser) return;
   const inputEl = document.getElementById('chat-text-input');
-  const text = (inputEl?.value || '').trim();
-  if (!text) return;
+  const sendBtn = document.getElementById('chat-send-submit-btn');
+  const rawText = (inputEl?.value || '').trim();
+  const pendingAtt = typeof getPendingChatAttachment === 'function' ? getPendingChatAttachment() : null;
+  if (!rawText && !pendingAtt) return;
+
+  let uploadedAttachment = null;
+  if (pendingAtt && typeof uploadPendingChatAttachment === 'function') {
+    const oldBtnHtml = sendBtn ? sendBtn.innerHTML : '';
+    if (sendBtn) { sendBtn.disabled = true; sendBtn.innerHTML = '⏳ جاري رفع الملف...'; }
+    try {
+      uploadedAttachment = await uploadPendingChatAttachment();
+    } catch (uploadErr) {
+      if (typeof showToast === 'function') {
+        showToast(`⚠️ ${uploadErr.message || 'تعذر رفع الملف'}`, 'warning');
+      } else {
+        alert(uploadErr.message || 'تعذر رفع الملف');
+      }
+      if (sendBtn) { sendBtn.disabled = false; sendBtn.innerHTML = oldBtnHtml; }
+      return;
+    }
+    if (sendBtn) { sendBtn.disabled = false; sendBtn.innerHTML = oldBtnHtml; }
+  }
+
+  const text = rawText || (uploadedAttachment
+    ? (uploadedAttachment.kind === 'image' ? '🖼️ صورة مرفقة'
+      : uploadedAttachment.kind === 'pdf' ? `📄 ملف PDF: ${uploadedAttachment.fileName}`
+      : uploadedAttachment.kind === 'audio' ? '🎙️ رسالة صوتية'
+      : `📎 ملف مرفق: ${uploadedAttachment.fileName}`)
+    : '');
 
   const msgType = document.getElementById('chat-msg-type')?.value || chatMsgType || 'message';
   const assignedToId = document.getElementById('chat-assigned-user')?.value || '';
@@ -7408,6 +7473,8 @@ function sendChatMessage(e) {
     recipientUserId: effectiveTargetUserId,
     msgType, // 'message' | 'task' | 'urgent'
     text,
+    attachment: uploadedAttachment || undefined,
+    waOutboundPending: true,
     assignedToUserId: effectiveTargetUserId,
     assignedToUserName: assignedUser ? assignedUser.name : '',
     taskStatus: msgType === 'task' ? 'pending' : '',
@@ -7424,6 +7491,7 @@ function sendChatMessage(e) {
   markChatMessagesSeen([newMsg], true);
   markNotifIdsSeen([newMsg.id]);
   if (inputEl) inputEl.value = '';
+  if (typeof clearPendingChatAttachment === 'function') clearPendingChatAttachment();
 
   const logPrefix = msgType === 'task' ? '📌 تكليف مهمة عمل جديدة' : msgType === 'urgent' ? '🚨 تنبيه عاجل' : '💬 رسالة عمل';
   addPendingOfflineOperation(`${logPrefix} في (${channelLabel})`);
@@ -7501,6 +7569,7 @@ function renderChatAndTasksTab() {
   };
 
   return `
+    ${typeof renderChatWhatsAppStatusBar === 'function' ? renderChatWhatsAppStatusBar() : ''}
     <div class="chat-layout">
       <!-- Right Panel: Channels & Direct 8 Users Accounts -->
       <div class="chat-channels-panel">
@@ -7509,7 +7578,7 @@ function renderChatAndTasksTab() {
           <small style="color:var(--text-muted);font-size:0.75rem;">مهام معلقة: <strong>${pendingTasksCount}</strong> | مكتملة: <strong>${completedTasksCount}</strong></small>
         </div>
 
-        <div style="overflow-y:auto;flex:1;">
+        <div id="chat-channels-scroll" style="overflow-y:auto;flex:1;">
           ${channels.map(ch => {
             const count = allMsgs.filter(m => m.channel === ch.id && m.msgType === 'task' && m.taskStatus !== 'completed').length;
             return `
@@ -7537,7 +7606,7 @@ function renderChatAndTasksTab() {
                 <div style="display:flex;align-items:center;gap:8px;overflow:hidden;">
                   <div class="user-avatar" style="width:28px;height:28px;flex-shrink:0;font-size:0.78rem;background:${u.avatarColor || '#0f766e'};">${u.name.charAt(0)}</div>
                   <div style="overflow:hidden;text-align:right;">
-                    <div style="font-size:0.84rem;font-weight:800;">${u.name}</div>
+                    <div style="font-size:0.84rem;font-weight:800;">${u.name} ${typeof renderUserWhatsAppDot === 'function' ? renderUserWhatsAppDot(u) : ''}</div>
                     <small style="color:var(--text-muted);font-size:0.68rem;font-weight:500;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:155px;">
                       ${lastMsg ? `💬 ${lastMsg.senderId === currentUser.id ? 'أنت: ' : ''}${lastMsg.text}` : u.roleTitle}
                     </small>
@@ -7593,6 +7662,7 @@ function renderChatAndTasksTab() {
                     ${isTask ? `<span class="badge badge-info">📌 مهمة عمل</span>` : ''}
                     ${isUrgent ? `<span class="badge badge-danger">🚨 عاجل</span>` : ''}
                     ${m.channel && m.channel.startsWith('dm_') ? `<span class="badge" style="background:#7c3aed;color:#fff;">🔒 محادثة خاصة</span>` : ''}
+                    ${typeof renderChatWhatsAppBadges === 'function' ? renderChatWhatsAppBadges(m) : ''}
                   </div>
                   <small style="color:var(--text-muted);font-size:0.72rem;">
                     ${fmtDate(m.createdAt)} — ${fmtTime(m.createdAt, false)}
@@ -7600,6 +7670,7 @@ function renderChatAndTasksTab() {
                 </div>
 
                 <div style="font-size:0.95rem;font-weight:700;line-height:1.6;margin-bottom:8px;white-space:pre-wrap;">${m.text}</div>
+                ${typeof renderChatMessageAttachment === 'function' ? renderChatMessageAttachment(m) : ''}
 
                 <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
                   <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
@@ -7661,10 +7732,16 @@ function renderChatAndTasksTab() {
             </select>
           </div>
 
-          <div style="display:flex;gap:8px;">
-            <input id="chat-text-input" class="form-control" style="flex:1;font-weight:700;" placeholder="اكتب رسالتك أو تفاصيل المهمة هنا واضغط إرسال..." required />
-            <button type="submit" class="btn btn-primary" style="padding:10px 24px;">
-              📤 إرسال وتنبيه صوتي
+          <div id="chat-attachment-preview" style="display:${typeof getPendingChatAttachment === 'function' && getPendingChatAttachment() ? 'flex' : 'none'};align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;margin-bottom:8px;border-radius:10px;background:var(--bg-elevated);border:1px dashed var(--primary);">${typeof renderPendingChatAttachmentPreviewHtml === 'function' ? renderPendingChatAttachmentPreviewHtml() : ''}</div>
+
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <input type="file" id="chat-file-input" style="display:none;" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv,audio/*,video/*" onchange="onChatAttachmentPicked(this)" />
+            <button type="button" class="btn btn-outline" style="padding:10px 14px;font-weight:800;white-space:nowrap;" title="إرفاق صورة أو ملف PDF أو مستند أو صوت" onclick="document.getElementById('chat-file-input')?.click()">
+              📎 صورة / ملف
+            </button>
+            <input id="chat-text-input" class="form-control" style="flex:1;min-width:180px;font-weight:700;" placeholder="اكتب رسالتك أو أرفق صورة/ملف واضغط إرسال..." />
+            <button type="submit" id="chat-send-submit-btn" class="btn btn-primary" style="padding:10px 24px;">
+              📤 إرسال
             </button>
           </div>
         </form>
