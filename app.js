@@ -15450,7 +15450,10 @@ function submitNewClientOrderPrep(e, andPrintPdf = false, explicitExitMode = '')
     clientName: clientObj.name,
     clientPhone: clientObj.phone || '',
     requestedBy: currentUser.name,
+    requestedById: currentUser.id,
     requestedByRole: currentUser.roleKey,
+    createdBy: currentUser.name,
+    createdById: currentUser.id,
     items: collected.items,
     totalSheetsCount: collected.totalSheetsCount,
     totalAreaM2: collected.totalAreaM2,
@@ -17333,7 +17336,7 @@ function submitAccountantRelease(e, orderId) {
   }
 
   closeModal();
-  saveState(`💳 اعتماد المحاسب (${currentUser.name}) لإذن صرف الطلبية (${ord.orderNumber}) للعميل ${ord.clientName}${effectiveRelPaidAmount > 0 ? ` — مع قيد دفعة مقدمة لصالح العميل بمبلغ ${fmtMoney(effectiveRelPaidAmount)}` : ''} — 🚚 ستُقيد قيمة البضاعة على حساب العميل تلقائياً عند التحميل الفعلي على السيارة`);
+  saveState(`💳 اعتماد حسابات الصرف بواسطة (${currentUser.name}) للطلبية (${ord.orderNumber}) للعميل ${ord.clientName}${effectiveRelPaidAmount > 0 ? ` — مع قيد دفعة مقدمة لصالح العميل بمبلغ ${fmtMoney(effectiveRelPaidAmount)}` : ''} — 🚚 ستُقيد قيمة البضاعة على حساب العميل تلقائياً عند التحميل الفعلي على السيارة`);
 }
 
 // STAGE 4 -> COMPLETED (or Partial Multi-Trip Dispatch): Warehouse Keeper / Admin Manager issues Vehicle Dispatch Voucher & Deducts Loaded Stock Immediately & Records Remaining Balance for Client
@@ -28813,8 +28816,8 @@ function syncOrderLinkedFinancialInvoice(ord, oldOrderNumber = '', nowIso = '') 
       isPartiallyBilled: Boolean(bm.isPartiallyLoaded),
       loadedSheetsCount: bm.totalLoadedSheets,
       orderedSheetsCount: bm.totalOrderedSheets,
-      createdBy: currentUser?.name || 'الإدارة',
-      approvedBy: currentUser?.name || 'الإدارة',
+      createdBy: ord.accountantReleaseBy || ord.financialSettlement?.approvedBy || ord.executiveApprovedBy || ord.requestedBy || currentUser?.name || 'الإدارة',
+      approvedBy: ord.accountantReleaseBy || ord.financialSettlement?.approvedBy || ord.executiveApprovedBy || currentUser?.name || 'الإدارة',
       updatedAt: now
     });
   }
@@ -36684,27 +36687,32 @@ function resolveDailySummaryUserId(actorId = '', actorName = '', fallbackRoleKey
   }
   const cleanName = String(actorName || '').trim();
   if (cleanName) {
+    const norm = cleanName.replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').trim();
+    // Never falsely map system/automatic strings (e.g. "تلقائي (الرصيد متوفر بالمخزن)") to a human user!
+    if (norm.includes('تلقائي') || norm === 'النظام' || norm === 'الاداره' || norm === 'عام') {
+      return 'system_other';
+    }
     const exact = users.find(u => u && (String(u.name || '').trim() === cleanName || String(u.roleTitle || '').trim() === cleanName));
     if (exact) return exact.id;
-    const norm = cleanName.replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه');
     const roleHint =
       (norm.includes('عبدالمنعم') || norm.includes('عبد المنعم') || norm.includes('المدير التنفيذي')) ? 'ceo' :
       (norm.includes('وهدان') || norm.includes('مدير المشروعات')) ? 'projects_manager' :
-      (norm.includes('مدير الحسابات')) ? 'accounts_manager' :
+      (norm.includes('مدير الحسابات')) ? 'accounting_manager' :
       (norm.includes('المحاسب') || norm.includes('محاسب') || norm.includes('اسلام')) ? 'accountant' :
       (norm.includes('المدير الاداري') || norm.includes('الاداري')) ? 'admin_manager' :
-      (norm.includes('امين المخزن') || norm.includes('المخزن')) ? 'warehouse_keeper' :
+      (norm.includes('امين المخزن') || norm.includes('امين المخازن')) ? 'warehouse_keeper' :
       (norm.includes('مدير التشغيل') || norm.includes('التشغيل')) ? 'operations_manager' :
       (norm.includes('الاطلاع')) ? 'reserve_user' : '';
     if (roleHint) {
-      const byHint = users.find(u => u && u.roleKey === roleHint);
+      const byHint = users.find(u => u && (u.roleKey === roleHint || (roleHint === 'accounting_manager' && u.roleKey === 'accounts_manager')));
       if (byHint) return byHint.id;
     }
     const partial = users.find(u => u && u.name && (cleanName.includes(u.name) || u.name.includes(cleanName)));
     if (partial) return partial.id;
   }
   if (fallbackRoleKey) {
-    const byRole = users.find(u => u && u.roleKey === fallbackRoleKey);
+    const normFallback = fallbackRoleKey === 'accounts_manager' ? 'accounting_manager' : fallbackRoleKey;
+    const byRole = users.find(u => u && (u.roleKey === normFallback || (normFallback === 'accounting_manager' && u.roleKey === 'accounts_manager')));
     if (byRole) return byRole.id;
   }
   return 'system_other';
@@ -36802,61 +36810,94 @@ function computePartnersDailyActivityByUser(dateStr) {
     }
   }
 
-  // 3. Production Orders (إصدار + اعتماد مالي + اعتماد تنفيذي + صرف سيارة/مخزن)
+  // 3. Production Orders (إصدار + موافقة شركاء + تجهيز مخزن + اعتماد حسابات الصرف + جميع نقلات تحميل السيارات)
   for (const o of (state?.productionOrders || [])) {
     if (!o) continue;
     const createdTs = o.createdAt || o.date || '';
     if (matchesDailySummaryDate(o.date, d) || matchesDailySummaryDate(o.createdAt, d)) {
-      pushStructured(o.createdById, o.createdBy, 'accountant', {
-        sortIso: createdTs,
-        category: '📋 إصدار طلبية / أمر تجهيز',
-        color: '#0284c7',
-        details: `طلبية (${o.orderNumber || '—'}) للعميل: ${o.clientName || '—'} (${fmtNum(o.totalSheetsCount || 0, 0)} قطعة)`,
-        metric: fmtMoney(o.netTotalAmount || 0)
-      });
+      pushStructured(
+        o.createdById || o.requestedById || '',
+        o.requestedBy || o.createdBy || '',
+        o.requestedByRole || '',
+        {
+          sortIso: createdTs,
+          category: '📋 إصدار طلبية / أمر تجهيز',
+          color: '#0284c7',
+          details: `طلبية (${o.orderNumber || '—'}) للعميل: ${o.clientName || '—'} (${fmtNum(o.totalSheetsCount || 0, 0)} قطعة)`,
+          metric: fmtMoney(o.netTotalAmount || 0)
+        }
+      );
     }
-    if (o.approvals?.financial?.approved && matchesDailySummaryDate(o.approvals.financial.approvedAt, d)) {
-      pushStructured(o.approvals.financial.approvedById, o.approvals.financial.approvedBy, 'accountant', {
-        sortIso: o.approvals.financial.approvedAt,
-        category: '✅ اعتماد مالي لطلبية',
-        color: '#10b981',
-        details: `اعتماد مالي للطلبية (${o.orderNumber || '—'}) — العميل: ${o.clientName || '—'}`,
-        metric: fmtMoney(o.netTotalAmount || 0)
-      });
-    }
-    if (o.approvals?.executive?.approved && matchesDailySummaryDate(o.approvals.executive.approvedAt, d)) {
-      pushStructured(o.approvals.executive.approvedById, o.approvals.executive.approvedBy, 'ceo', {
-        sortIso: o.approvals.executive.approvedAt,
-        category: '👑 اعتماد تنفيذي لطلبية',
+    const execAt = o.executiveApprovedAt || o.approvals?.executive?.approvedAt || '';
+    const execBy = o.executiveApprovedBy || o.approvals?.executive?.approvedBy || '';
+    if (execAt && execBy && matchesDailySummaryDate(execAt, d)) {
+      pushStructured(o.executiveApprovedById || o.approvals?.executive?.approvedById || '', execBy, '', {
+        sortIso: execAt,
+        category: '👑 موافقة الشركاء على طلبية',
         color: '#d97706',
         details: `اعتماد تنفيذي للطلبية (${o.orderNumber || '—'}) — العميل: ${o.clientName || '—'}`,
         metric: fmtMoney(o.netTotalAmount || 0)
       });
     }
-    const dispDate = o.carDispatchVoucher?.dispatchDate || o.approvals?.warehouse?.approvedAt || '';
-    if (o.carDispatchVoucher && matchesDailySummaryDate(dispDate, d)) {
+    const whPrepAt = o.warehousePrepApprovedAt || '';
+    const whPrepBy = o.warehousePrepApprovedBy || '';
+    if (whPrepAt && whPrepBy && !String(whPrepBy).includes('تلقائي') && matchesDailySummaryDate(whPrepAt, d)) {
+      pushStructured(o.warehousePrepApprovedById || '', whPrepBy, '', {
+        sortIso: whPrepAt,
+        category: '📦 موافقة تجهيز طلبية بالمخزن',
+        color: '#0f766e',
+        details: `تأكيد تجهيز الطلبية (${o.orderNumber || '—'}) — العميل: ${o.clientName || '—'}`,
+        metric: `${fmtNum(o.totalSheetsCount || 0, 0)} قطعة`
+      });
+    }
+    const accRelAt = o.accountantReleaseAt || o.approvals?.financial?.approvedAt || '';
+    const accRelBy = o.accountantReleaseBy || o.approvals?.financial?.approvedBy || '';
+    if (accRelAt && accRelBy && matchesDailySummaryDate(accRelAt, d)) {
+      pushStructured(o.accountantReleaseById || o.approvals?.financial?.approvedById || '', accRelBy, '', {
+        sortIso: accRelAt,
+        category: '✅ اعتماد حسابات صرف طلبية',
+        color: '#10b981',
+        details: `اعتماد حسابات الصرف للطلبية (${o.orderNumber || '—'}) — العميل: ${o.clientName || '—'}`,
+        metric: fmtMoney(o.netTotalAmount || 0)
+      });
+    }
+    const trips = Array.isArray(o.carDispatches) && o.carDispatches.length > 0
+      ? o.carDispatches
+      : (o.carDispatchVoucher ? [o.carDispatchVoucher] : []);
+    for (const trip of trips) {
+      if (!trip) continue;
+      const dispDate = trip.dispatchDate || trip.dispatchedAt || '';
+      if (!matchesDailySummaryDate(dispDate, d)) continue;
       pushStructured(
-        o.carDispatchVoucher.dispatchedById || o.approvals?.warehouse?.approvedById,
-        o.carDispatchVoucher.dispatchedBy || o.approvals?.warehouse?.approvedBy,
+        trip.dispatchedById || '',
+        trip.dispatchedBy || '',
         'warehouse_keeper',
         {
-          sortIso: o.approvals?.warehouse?.approvedAt || dispDate,
+          sortIso: trip.dispatchedAt || dispDate,
           category: '🚚 صرف سيارة / إذن خروج',
           color: '#ea580c',
-          details: `صرف سيارة (${o.carDispatchVoucher.carPlateNumber || '—'}) للطلبية (${o.orderNumber || '—'}) — العميل: ${o.clientName || '—'} | سائق: ${o.carDispatchVoucher.driverName || '—'}`,
-          metric: `${fmtNum(o.totalSheetsCount || 0, 0)} قطعة | ${o.carDispatchVoucher.palletsDeliveredCount || 0} بالتة`
+          details: `صرف سيارة (${trip.carPlateNumber || '—'}) للطلبية (${o.orderNumber || '—'}${trip.tripNumber ? ` — نقلة ${trip.tripNumber}` : ''}) — العميل: ${o.clientName || '—'} | سائق: ${trip.driverName || '—'}`,
+          metric: `${fmtNum(trip.loadedSheetsCount || o.totalSheetsCount || 0, 0)} قطعة | ${trip.palletsDeliveredCount || 0} بالتة`
         }
       );
     }
   }
 
-  // 4. Financial Transactions (التحصيلات والمدفوعات وحركات العملاء)
+  // 4. Financial Transactions (التحصيلات والمدفوعات وحركات العملاء — مع حماية عدم نسب الفواتير لأمين المخزن)
+  const ordersByIdForDaily = new Map((state?.productionOrders || []).filter(Boolean).map(o => [o.id, o]));
   for (const tx of (state?.financialTransactions || [])) {
     if (!tx) continue;
     if (!matchesDailySummaryDate(tx.date || tx.createdAt, d)) continue;
     const paid = Number(tx.paidAmount || 0);
     const tot = Number(tx.totalAmount || 0);
-    pushStructured(tx.createdById, tx.createdBy || tx.performedBy, 'accountant', {
+    let txActorName = tx.createdBy || tx.performedBy || '';
+    if (tx.type === 'sales_invoice' && tx.orderId) {
+      const linkedOrd = ordersByIdForDaily.get(tx.orderId);
+      if (linkedOrd && (!txActorName || txActorName === 'أمين المخزن' || txActorName === 'النظام')) {
+        txActorName = linkedOrd.accountantReleaseBy || linkedOrd.executiveApprovedBy || linkedOrd.requestedBy || txActorName;
+      }
+    }
+    pushStructured(tx.createdById, txActorName, 'accountant', {
       sortIso: tx.updatedAt || tx.createdAt || tx.date,
       category: paid > 0 ? '💵 تحصيل / دفعة مالية' : '🧾 قيد مالي عميل',
       color: paid > 0 ? '#16a34a' : '#2563eb',
@@ -36965,7 +37006,7 @@ function computePartnersDailyActivityByUser(dateStr) {
   // 10. Accounts Manager Cash Treasury Transactions & Settlements (تسوية خزينة مدير الحسابات)
   for (const tx of (state?.accountsTreasuryTransactions || [])) {
     if (!tx || !matchesDailySummaryDate(tx.date || tx.createdAt, d)) continue;
-    pushStructured(tx.createdById, tx.createdBy, 'accounts_manager', {
+    pushStructured(tx.createdById, tx.createdBy, 'accounting_manager', {
       sortIso: tx.updatedAt || tx.createdAt || tx.date,
       category: tx.direction === 'in' ? '🏦📥 استلام خزينة (حسابات)' : '🏦📤 صرف خزينة (حسابات)',
       color: '#0f766e',
@@ -36976,7 +37017,7 @@ function computePartnersDailyActivityByUser(dateStr) {
   for (const st of (state?.accountsTreasurySettlements || [])) {
     if (!st) continue;
     if (matchesDailySummaryDate(st.closedAt, d)) {
-      pushStructured(st.closedById, st.closedBy, 'accounts_manager', {
+      pushStructured(st.closedById, st.closedBy, 'accounting_manager', {
         sortIso: st.closedAt,
         category: '🔒 تقفيل تسوية الخزينة',
         color: '#b45309',
@@ -37031,13 +37072,61 @@ function computePartnersDailyActivityByUser(dateStr) {
   // 12. Accounts Manager 22 Expenses & Partners Current (مصروفات الـ 22 وجاري الشركاء)
   for (const ex of (state?.accountsManagerExpenses || [])) {
     if (!ex || !matchesDailySummaryDate(ex.date || ex.createdAt, d)) continue;
-    pushStructured(ex.createdById, ex.createdBy, 'accounts_manager', {
+    pushStructured(ex.createdById, ex.createdBy, 'accounting_manager', {
       sortIso: ex.updatedAt || ex.createdAt || ex.date,
       category: '⚖️ مصروفات / جاري شركاء',
       color: '#047857',
       details: `${ex.categoryLabel || 'مصروف'}: ${ex.notes || '—'}`,
       metric: fmtMoney(ex.amount || 0)
     });
+  }
+
+  // 12b. Price Quotations (عروض الأسعار الصادرة اليوم)
+  for (const pq of (state?.priceQuotations || [])) {
+    if (!pq) continue;
+    if (!matchesDailySummaryDate(pq.quoteDate || pq.createdAt, d)) continue;
+    pushStructured(pq.createdById || '', pq.createdBy || pq.updatedBy || '', '', {
+      sortIso: pq.createdAt || pq.updatedAt || pq.quoteDate,
+      category: '📄 إصدار عرض سعر',
+      color: '#0369a1',
+      details: `عرض سعر (${pq.quoteNumber || '—'}) للعميل: ${pq.clientName || '—'} (${fmtNum(pq.totalSheets || 0, 0)} فرخ)`,
+      metric: fmtMoney(pq.grandTotal || 0)
+    });
+  }
+
+  // 12c. Direct Company Bank Transactions (حركات البنوك المباشرة)
+  for (const btx of (state?.companyBankDirectTransactions || [])) {
+    if (!btx || !matchesDailySummaryDate(btx.date || btx.createdAt, d)) continue;
+    pushStructured(btx.createdById || '', btx.createdBy || '', 'accounting_manager', {
+      sortIso: btx.updatedAt || btx.createdAt || btx.date,
+      category: btx.direction === 'in' ? '🏦📥 إيداع / وارد بنكي' : '🏦📤 تحويل / سحب بنكي',
+      color: '#1d4ed8',
+      details: `[${btx.bankName || 'بنك'}] ${btx.targetName ? btx.targetName + ' — ' : ''}${btx.description || '—'}`,
+      metric: `${btx.direction === 'in' ? '+' : '−'} ${fmtNum(btx.amount || 0, 2)} ${btx.currency || 'ج.م'}`
+    });
+  }
+
+  // 12d. Client Cash Handovers (حافظات استلام وتسليم نقدية العملاء)
+  for (const h of (state?.clientCashHandovers || [])) {
+    if (!h) continue;
+    if (matchesDailySummaryDate(h.date || h.createdAt, d)) {
+      pushStructured(h.receivedByAdminId || '', h.receivedByAdminName || h.createdBy || '', 'admin_manager', {
+        sortIso: h.createdAt || h.date,
+        category: '💼🚚 استلام نقدية مع سيارة',
+        color: '#d97706',
+        details: `حافظة (${h.voucherNo || '—'}) من العميل ${h.clientName || '—'}${h.carPlateNumber ? ` — سيارة (${h.carPlateNumber})` : ''}`,
+        metric: fmtMoney(h.amount || 0)
+      });
+    }
+    if (h.status === 'received_treasury' && matchesDailySummaryDate(h.receivedByTreasuryAt, d)) {
+      pushStructured(h.receivedByTreasuryId || '', h.receivedByTreasuryName || '', 'accounting_manager', {
+        sortIso: h.receivedByTreasuryAt,
+        category: '🏦✅ استلام حافظة بالخزينة',
+        color: '#0f766e',
+        details: `تأكيد استلام حافظة (${h.voucherNo || '—'}) — العميل ${h.clientName || '—'}`,
+        metric: fmtMoney(h.amount || 0)
+      });
+    }
   }
 
   // 13. Full System Audit Logs on date d (every executed action, edit, approval, delete, restore with exact time)
