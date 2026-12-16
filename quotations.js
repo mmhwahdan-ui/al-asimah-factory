@@ -1279,113 +1279,166 @@ function printPriceQuotationPdf(quoteId) {
   }).join('');
 
   const bodyHtml = `
-    <div dir="rtl" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;background:#f8fafc;border:1.5px solid #cbd5e1;border-radius:10px;padding:10px 14px;font-size:12px;direction:rtl;">
-      <div style="text-align:right;">
-        <div><strong>السادة / العميل:</strong> <span style="font-size:14px;color:#0f172a;font-weight:900;">${q.clientName}</span></div>
-        ${q.clientPhone ? `<div><strong>رقم التليفون:</strong> <span dir="ltr">${q.clientPhone}</span></div>` : ''}
-        <div><strong>مكان التسليم:</strong> ${q.deliveryPlace || 'أرض المصنع'} (${deliveryLabel})</div>
-      </div>
-      <div style="text-align:left;">
-        <div><strong>رقم العرض:</strong> <span style="color:#0369a1;font-weight:900;">${q.quoteNumber}</span></div>
-        <div><strong>تاريخ العرض:</strong> ${q.quoteDate || '—'}</div>
-        <div style="color:#b45309;font-weight:900;"><strong>مدة الصلاحية:</strong> ${q.validDays || 7} أيام (صالح حتى: ${q.validUntil || '—'})</div>
-      </div>
-    </div>
+    <style>
+      .pq-a4-body {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .pq-official-table {
+        width: 100% !important;
+        border-collapse: collapse !important;
+        margin-top: 6px !important;
+        margin-bottom: 10px !important;
+      }
+      .pq-official-table thead th {
+        font-size: 14.5px !important;
+        font-weight: 900 !important;
+        padding: 12px 8px !important;
+        background: #e2e8f0 !important;
+        color: #0f172a !important;
+        border: 1.5px solid #475569 !important;
+        text-align: center !important;
+        line-height: 1.35 !important;
+      }
+      .pq-official-table tbody td {
+        font-size: 15px !important;
+        font-weight: 800 !important;
+        padding: 13px 8px !important;
+        border: 1.5px solid #64748b !important;
+        text-align: center !important;
+        line-height: 1.45 !important;
+      }
+      .pq-official-table tfoot td {
+        font-size: 14.5px !important;
+        font-weight: 900 !important;
+        padding: 11px 9px !important;
+        border: 1.5px solid #475569 !important;
+        line-height: 1.4 !important;
+      }
+      .pq-official-table tfoot tr.pq-grand-row td {
+        font-size: 17px !important;
+        padding: 14px 10px !important;
+        background: #dcfce7 !important;
+        color: #065f46 !important;
+      }
+    </style>
 
-    <table class="pdf-report-table">
-      <thead>
-        <tr>
-          <th>#</th>
-          <th>البيان</th>
-          <th>المقاس</th>
-          <th>التخانة والاتجاه</th>
-          <th>الجودة</th>
-          <th>الكمية (فرخ)</th>
-          <th>${t.includeVat ? 'سعر الفرخ (قبل الضريبة)' : 'سعر الفرخ (ج.م)'}</th>
-          <th>${t.includeVat ? 'الإجمالي (قبل الضريبة)' : 'الإجمالي (ج.م)'}</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${itemsRowsHtml}
-      </tbody>
-      <tfoot>
-        <tr style="background:#f1f5f9;font-weight:900;">
-          <td colspan="5" style="text-align:center;">${t.includeVat ? `إجمالي قيمة الأصناف قبل الضريبة (${fmtNum(t.totalSheets, 0)} فرخ)` : `إجمالي قيمة الأصناف (${fmtNum(t.totalSheets, 0)} فرخ)`}</td>
-          <td>${fmtNum(t.totalSheets, 0)}</td>
-          <td>—</td>
-          <td>${fmtMoney(t.subtotal)}</td>
-        </tr>
-        ${t.discountAmount > 0 ? `
-          <tr style="font-weight:900;color:#dc2626;">
-            <td colspan="7" style="text-align:right;">خصم خاص ${t.discountType === 'percent' ? `(${t.discountValue}%)` : ''}</td>
-            <td>− ${fmtMoney(t.discountAmount)}</td>
-          </tr>
-        ` : ''}
-        ${t.includeVat ? `
-          <tr style="font-weight:900;color:#0369a1;">
-            <td colspan="7" style="text-align:right;">ضريبة القيمة المضافة (${t.vatRate}%)</td>
-            <td>+ ${fmtMoney(t.vatAmount)}</td>
-          </tr>
-        ` : ''}
-        ${t.deliveryCost > 0 ? `
-          <tr style="font-weight:900;">
-            <td colspan="7" style="text-align:right;">تكلفة النقل / النولون</td>
-            <td>+ ${fmtMoney(t.deliveryCost)}</td>
-          </tr>
-        ` : ''}
-        ${t.includePalletDeposit && t.palletDepositTotal > 0 ? `
-          <tr style="font-weight:900;color:#b45309;">
-            <td colspan="7" style="text-align:right;">تأمين البالتات الخشبية (${t.palletsCount} بالتة × ${fmtMoney(t.palletUnitPrice)} — يُرد عند الإرجاع)</td>
-            <td>+ ${fmtMoney(t.palletDepositTotal)}</td>
-          </tr>
-        ` : ''}
-        <tr style="background:#dcfce7;font-weight:900;font-size:14px;">
-          <td colspan="7" style="text-align:center;color:#065f46;">الإجمالي النهائي لعرض السعر</td>
-          <td style="color:#065f46;">${fmtMoney(t.grandTotal)}</td>
-        </tr>
-      </tfoot>
-    </table>
-
-    ${words ? `
-      <div dir="rtl" style="margin-top:8px;padding:7px 12px;background:#eff6ff;border:1.5px solid #93c5fd;border-radius:8px;font-weight:900;font-size:12px;color:#1e3a8a;text-align:right;direction:rtl;">
-        ✍️ الإجمالي بالحروف: ${words}
-      </div>
-    ` : ''}
-
-    ${termsLines.length > 0 ? `
-      <div dir="rtl" style="margin-top:12px;padding:10px 14px;border:1.5px solid #cbd5e1;border-radius:10px;background:#ffffff;text-align:right;direction:rtl;">
-        <div style="font-weight:900;color:#0f172a;font-size:13px;margin-bottom:7px;border-bottom:1.5px solid #e2e8f0;padding-bottom:5px;text-align:right;">
-          📜 شروط وأحكام عرض السعر:
+    <div class="pq-a4-body" dir="rtl">
+      <div>
+        <div dir="rtl" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;background:#f8fafc;border:1.5px solid #cbd5e1;border-radius:10px;padding:12px 16px;font-size:13.5px;line-height:1.65;direction:rtl;">
+          <div style="text-align:right;">
+            <div><strong>السادة / العميل:</strong> <span style="font-size:16px;color:#0f172a;font-weight:900;">${q.clientName}</span></div>
+            ${q.clientPhone ? `<div><strong>رقم التليفون:</strong> <span dir="ltr" style="font-weight:900;">${q.clientPhone}</span></div>` : ''}
+            <div><strong>مكان التسليم:</strong> ${q.deliveryPlace || 'أرض المصنع'} (${deliveryLabel})</div>
+          </div>
+          <div style="text-align:left;">
+            <div><strong>رقم العرض:</strong> <span style="color:#0369a1;font-size:15px;font-weight:900;">${q.quoteNumber}</span></div>
+            <div><strong>تاريخ العرض:</strong> <span style="font-weight:900;">${q.quoteDate || '—'}</span></div>
+            <div style="color:#b45309;font-weight:900;"><strong>مدة الصلاحية:</strong> ${q.validDays || 7} أيام (صالح حتى: ${q.validUntil || '—'})</div>
+          </div>
         </div>
-        <div style="display:flex;flex-direction:column;gap:4px;font-size:12px;line-height:1.65;font-weight:800;color:#0f172a;text-align:right;direction:rtl;">
-          ${termsLines.map((ln, idx) => `
-            <div style="text-align:right;direction:rtl;">
-              <span style="display:inline-block;min-width:20px;font-weight:900;color:#0369a1;">${idx + 1}-</span>
-              <span>${ln}</span>
-            </div>
-          `).join('')}
-        </div>
-      </div>
-    ` : ''}
 
-    ${q.notes ? `
-      <div dir="rtl" style="margin-top:8px;padding:7px 12px;border:1px solid #e2e8f0;border-radius:8px;font-size:11.5px;font-weight:800;text-align:right;direction:rtl;">
-        <strong>ملاحظات:</strong> ${q.notes}
-      </div>
-    ` : ''}
+        <table class="pdf-report-table pq-official-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>البيان</th>
+              <th>المقاس</th>
+              <th>التخانة والاتجاه</th>
+              <th>الجودة</th>
+              <th>الكمية (فرخ)</th>
+              <th>${t.includeVat ? 'سعر الفرخ (قبل الضريبة)' : 'سعر الفرخ (ج.م)'}</th>
+              <th>${t.includeVat ? 'الإجمالي (قبل الضريبة)' : 'الإجمالي (ج.م)'}</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${itemsRowsHtml}
+          </tbody>
+          <tfoot>
+            <tr style="background:#f1f5f9;font-weight:900;">
+              <td colspan="5" style="text-align:center;">${t.includeVat ? `إجمالي قيمة الأصناف قبل الضريبة (${fmtNum(t.totalSheets, 0)} فرخ)` : `إجمالي قيمة الأصناف (${fmtNum(t.totalSheets, 0)} فرخ)`}</td>
+              <td>${fmtNum(t.totalSheets, 0)}</td>
+              <td>—</td>
+              <td>${fmtMoney(t.subtotal)}</td>
+            </tr>
+            ${t.discountAmount > 0 ? `
+              <tr style="font-weight:900;color:#dc2626;">
+                <td colspan="7" style="text-align:right;">خصم خاص ${t.discountType === 'percent' ? `(${t.discountValue}%)` : ''}</td>
+                <td>− ${fmtMoney(t.discountAmount)}</td>
+              </tr>
+            ` : ''}
+            ${t.includeVat ? `
+              <tr style="font-weight:900;color:#0369a1;">
+                <td colspan="7" style="text-align:right;">ضريبة القيمة المضافة (${t.vatRate}%)</td>
+                <td>+ ${fmtMoney(t.vatAmount)}</td>
+              </tr>
+            ` : ''}
+            ${t.deliveryCost > 0 ? `
+              <tr style="font-weight:900;">
+                <td colspan="7" style="text-align:right;">تكلفة النقل / النولون</td>
+                <td>+ ${fmtMoney(t.deliveryCost)}</td>
+              </tr>
+            ` : ''}
+            ${t.includePalletDeposit && t.palletDepositTotal > 0 ? `
+              <tr style="font-weight:900;color:#b45309;">
+                <td colspan="7" style="text-align:right;">تأمين البالتات الخشبية (${t.palletsCount} بالتة × ${fmtMoney(t.palletUnitPrice)} — يُرد عند الإرجاع)</td>
+                <td>+ ${fmtMoney(t.palletDepositTotal)}</td>
+              </tr>
+            ` : ''}
+            <tr class="pq-grand-row">
+              <td colspan="7" style="text-align:center;">الإجمالي النهائي لعرض السعر${t.includeVat ? ' (شامل الضريبة)' : ''}</td>
+              <td>${fmtMoney(t.grandTotal)}</td>
+            </tr>
+          </tfoot>
+        </table>
 
-    <div dir="rtl" style="display:flex;justify-content:space-between;align-items:flex-end;gap:14px;margin-top:14px;direction:rtl;">
-      <div style="flex:1;text-align:right;">
-        ${q.showBankAccounts && bankLinesHtml ? `
-          <div style="padding:8px 12px;border:1.5px solid #0f766e;border-radius:8px;background:#f0fdfa;font-size:11.5px;font-weight:800;color:#115e59;text-align:right;direction:rtl;line-height:1.6;">
-            <div style="font-weight:900;margin-bottom:3px;">🏦 حسابات التحويل البنكي للشركة:</div>
-            ${bankLinesHtml}
+        ${words ? `
+          <div dir="rtl" style="margin-top:10px;padding:9px 14px;background:#eff6ff;border:1.5px solid #93c5fd;border-radius:8px;font-weight:900;font-size:13.5px;color:#1e3a8a;text-align:right;direction:rtl;">
+            ✍️ الإجمالي بالحروف: ${words}
           </div>
         ` : ''}
       </div>
-      <div style="text-align:center;min-width:170px;">
-        ${stampSrc ? `<img src="${stampSrc}" alt="ختم المصنع" style="max-height:78px;max-width:150px;object-fit:contain;margin-bottom:4px;" />` : ''}
-        <div style="font-weight:900;font-size:12px;color:#0f172a;">إدارة المبيعات — ${state?.factoryInfo?.name || 'مصنع العاصمة'}</div>
+
+      <div>
+        ${termsLines.length > 0 ? `
+          <div dir="rtl" style="margin-top:8px;padding:7px 11px;border:1px solid #cbd5e1;border-radius:8px;background:#ffffff;text-align:right;direction:rtl;">
+            <div style="font-weight:900;color:#0f172a;font-size:10.5px;margin-bottom:4px;border-bottom:1px solid #e2e8f0;padding-bottom:3px;text-align:right;">
+              📜 شروط وأحكام عرض السعر:
+            </div>
+            <div style="display:flex;flex-direction:column;gap:2px;font-size:9.5px;line-height:1.45;font-weight:800;color:#334155;text-align:right;direction:rtl;">
+              ${termsLines.map((ln, idx) => `
+                <div style="text-align:right;direction:rtl;">
+                  <span style="display:inline-block;min-width:16px;font-weight:900;color:#0369a1;">${idx + 1}-</span>
+                  <span>${ln}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
+
+        ${q.notes ? `
+          <div dir="rtl" style="margin-top:6px;padding:6px 10px;border:1px solid #e2e8f0;border-radius:8px;font-size:10.5px;font-weight:800;text-align:right;direction:rtl;">
+            <strong>ملاحظات:</strong> ${q.notes}
+          </div>
+        ` : ''}
+
+        <div dir="rtl" style="display:flex;justify-content:space-between;align-items:flex-end;gap:16px;margin-top:14px;direction:rtl;">
+          <div style="flex:1;text-align:right;">
+            ${q.showBankAccounts && bankLinesHtml ? `
+              <div style="padding:10px 14px;border:1.5px solid #0f766e;border-radius:10px;background:#f0fdfa;font-size:12.5px;font-weight:800;color:#115e59;text-align:right;direction:rtl;line-height:1.65;">
+                <div style="font-weight:900;margin-bottom:4px;">🏦 حسابات التحويل البنكي للشركة:</div>
+                ${bankLinesHtml}
+              </div>
+            ` : ''}
+          </div>
+          <div style="text-align:center;min-width:230px;">
+            ${stampSrc ? `<img src="${stampSrc}" alt="ختم المصنع" style="max-height:150px;max-width:240px;width:auto;height:auto;object-fit:contain;margin-bottom:6px;" />` : ''}
+            <div style="font-weight:900;font-size:13px;color:#0f172a;">إدارة المبيعات — ${state?.factoryInfo?.name || 'مصنع العاصمة'}</div>
+          </div>
+        </div>
       </div>
     </div>
   `;
@@ -1394,7 +1447,8 @@ function printPriceQuotationPdf(quoteId) {
     `📄 عرض سعر رسمي — ${q.quoteNumber}`,
     `السادة: ${q.clientName} | تاريخ العرض: ${q.quoteDate} | صالح لمدة ${q.validDays || 7} أيام (حتى ${q.validUntil})`,
     bodyHtml,
-    false
+    false,
+    { hidePrintMeta: true, hideInternalFooter: true, fullA4Page: true }
   );
 }
 

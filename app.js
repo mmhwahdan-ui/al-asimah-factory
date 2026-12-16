@@ -26475,8 +26475,11 @@ function printFinancialInvoice(txId) {
 // ============================================================================
 // COMPREHENSIVE PDF / PRINT GENERATOR FOR ALL TABLES & REPORTS (بما في ذلك جدول الكميات وجدول الأسعار)
 // ============================================================================
-function triggerOfficialReportPdf(title, subtitle, bodyHtml, landscape = false) {
+function triggerOfficialReportPdf(title, subtitle, bodyHtml, landscape = false, opts = {}) {
   const factoryName = state.factoryInfo?.name || 'مصنع العاصمة للصناعات المتخصصة';
+  const hidePrintMetaBox = Boolean(opts && (opts.hidePrintMetaBox || opts.hidePrintMeta));
+  const hideFooterSignatures = Boolean(opts && (opts.hideFooterSignatures || opts.hideInternalFooter));
+  const fullA4Page = Boolean(opts && opts.fullA4Page);
   const userLabel = (() => {
     if (!currentUser) return 'إدارة المصنع';
     const nm = String(currentUser.name || '').trim();
@@ -26485,28 +26488,36 @@ function triggerOfficialReportPdf(title, subtitle, bodyHtml, landscape = false) 
     if (nm && rt.startsWith(nm)) return rt;
     return nm ? `${nm} (${rt})` : rt;
   })();
-  const docHtml = `
-    <div class="pdf-report-wrap">
-      <div class="pdf-report-header">
-        <div style="flex:1;min-width:0;text-align:right;padding-left:8px;">
-          <h1 style="margin:0;font-size:16px;font-weight:900;line-height:1.3;">🏭 ${factoryName}</h1>
-          <div style="font-size:12px;font-weight:800;color:#0f766e;margin-top:2px;line-height:1.35;">${title}</div>
-          ${subtitle ? `<div style="font-size:10px;color:#475569;margin-top:2px;line-height:1.35;">${subtitle}</div>` : ''}
-        </div>
-        ${getPrintTopLeftLogoHtml(`
+  const metaBoxHtml = hidePrintMetaBox ? '' : `
           <div style="font-size:10px;border:1px solid #0f172a;padding:4px 8px;border-radius:6px;background:#f8fafc;">
             <div><strong>تاريخ الطباعة:</strong> ${todayStr()}</div>
             <div><strong>التوقيت:</strong> ${fmtTime(new Date(), true)}</div>
             <div><strong>المستخدم:</strong> ${userLabel}</div>
           </div>
-        `)}
-      </div>
-      ${bodyHtml}
+        `;
+  const footerHtml = hideFooterSignatures ? '' : `
       <div class="pdf-report-footer">
         <span>إعداد ومراجعة: ${userLabel}</span>
         <span>اعتماد الحسابات / المخازن: ....................</span>
         <span>اعتماد الإدارة التنفيذية: ....................</span>
+      </div>`;
+  const wrapStyle = fullA4Page
+    ? 'min-height:266mm;display:flex;flex-direction:column;justify-content:space-between;box-sizing:border-box;padding:12px 14px 10px 14px;'
+    : '';
+  const docHtml = `
+    <div class="pdf-report-wrap" style="${wrapStyle}">
+      <div style="flex:1;display:flex;flex-direction:column;">
+        <div class="pdf-report-header" style="${fullA4Page ? 'padding-bottom:10px;margin-bottom:12px;' : ''}">
+          <div style="flex:1;min-width:0;text-align:right;padding-left:8px;">
+            <h1 style="margin:0;font-size:${fullA4Page ? '20px' : '16px'};font-weight:900;line-height:1.3;">🏭 ${factoryName}</h1>
+            <div style="font-size:${fullA4Page ? '15px' : '12px'};font-weight:900;color:#0f766e;margin-top:3px;line-height:1.35;">${title}</div>
+            ${subtitle ? `<div style="font-size:${fullA4Page ? '11.5px' : '10px'};color:#475569;margin-top:3px;line-height:1.35;font-weight:800;">${subtitle}</div>` : ''}
+          </div>
+          ${getPrintTopLeftLogoHtml(metaBoxHtml)}
+        </div>
+        ${bodyHtml}
       </div>
+      ${footerHtml}
     </div>
   `;
   openUniversalPrintDocument(docHtml, title, landscape);
