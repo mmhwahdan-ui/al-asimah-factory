@@ -1936,6 +1936,73 @@ function addAuditLog(actionText, explicitPermKeys = null, explicitTargetTab = nu
 }
 
 const FIREBASE_CLOUD_URL = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean.json';
+
+// v272: Instant unmistakable red top banner if Firebase Rules ever return 401/403
+// so users NEVER enter orders silently offline without knowing!
+function reportCloudPermissionDeniedAlert(statusCode = 401, phase = 'sync') {
+  window._cloudPermissionErrorCode = statusCode;
+  if (typeof document === 'undefined' || !document.body) return;
+  let banner = document.getElementById('fb-401-emergency-banner');
+  if (!banner) {
+    banner = document.createElement('div');
+    banner.id = 'fb-401-emergency-banner';
+    banner.dir = 'rtl';
+    banner.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99999;background:linear-gradient(135deg,#b91c1c,#dc2626);color:#fff;padding:10px 14px;box-shadow:0 4px 16px rgba(185,28,28,0.45);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;font-family:Cairo,Tahoma,sans-serif;border-bottom:3px solid #fef08a;';
+    document.body.appendChild(banner);
+  }
+  const pendingCount = (typeof getPendingOfflineQueue === 'function' ? getPendingOfflineQueue().length : 0);
+  banner.style.display = 'flex';
+  banner.innerHTML = `
+    <div style="flex:1;min-width:240px;font-size:0.86rem;font-weight:800;line-height:1.5;">
+      🚨 <strong>تنبيه هام: السحابة ترفض الاتصال حالياً (خطأ ${statusCode} — قواعد Firebase مغلقة)!</strong>
+      <span style="display:inline-block;opacity:0.96;">
+        كل ما تسجله محفوظ محلياً بأمان${pendingCount > 0 ? ` (${pendingCount} عملية معلّقة)` : ''} ولن يظهر على باقي الأجهزة إلا بعد فتح قواعد Firebase — <strong>لا تمسح الكاش!</strong>
+      </span>
+    </div>
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+      <button type="button" onclick="retryCloudSyncAfterPermissionFix()" style="background:#fef08a;color:#7f1d1d;border:none;border-radius:8px;padding:6px 12px;font-weight:900;font-size:0.82rem;cursor:pointer;">
+        🔄 إعادة الفحص ورفع المعلّق الآن
+      </button>
+      <button type="button" onclick="const b=document.getElementById('fb-401-emergency-banner');if(b)b.style.display='none';" style="background:rgba(255,255,255,0.2);color:#fff;border:1px solid rgba(255,255,255,0.45);border-radius:8px;padding:5px 10px;font-weight:800;font-size:0.8rem;cursor:pointer;">
+        ✕ إخفاء مؤقت
+      </button>
+    </div>
+  `;
+}
+
+function clearCloudPermissionDeniedAlert() {
+  window._cloudPermissionErrorCode = 0;
+  const banner = typeof document !== 'undefined' ? document.getElementById('fb-401-emergency-banner') : null;
+  if (banner) banner.style.display = 'none';
+}
+
+async function retryCloudSyncAfterPermissionFix() {
+  try {
+    const res = await fetch(FIREBASE_CLOUD_URL, { cache: 'no-store' });
+    if (res.status === 401 || res.status === 403) {
+      reportCloudPermissionDeniedAlert(res.status, 'retry');
+      alert(`⛔ ما زالت السحابة ترفض الاتصال (خطأ ${res.status}). يرجى التأكد من نشر قواعد Firebase (Publish) أولاً.`);
+      return;
+    }
+    if (res.ok) {
+      clearCloudPermissionDeniedAlert();
+      if (typeof flushPendingOfflineQueue === 'function') {
+        await flushPendingOfflineQueue();
+      }
+      if (typeof saveState === 'function') {
+        await saveState('☁️✅ إعادة الاتصال بالسحابة ورفع البيانات المعلّقة بنجاح');
+      }
+      if (typeof showToast === 'function') {
+        showToast('☁️✅ عاد الاتصال بالسحابة بنجاح وتم رفع ومزامنة البيانات!', 'success');
+      }
+    }
+  } catch (_) {
+    alert('⚠️ تعذر الوصول للسحابة — تأكد من اتصال الإنترنت ثم أعد المحاولة.');
+  }
+}
+window.reportCloudPermissionDeniedAlert = reportCloudPermissionDeniedAlert;
+window.clearCloudPermissionDeniedAlert = clearCloudPermissionDeniedAlert;
+window.retryCloudSyncAfterPermissionFix = retryCloudSyncAfterPermissionFix;
 const PERMANENT_CLOUD_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 let liveServerUrls = {
   cloudUrl: PERMANENT_CLOUD_URL,
@@ -3303,7 +3370,10 @@ async function fetchRemoteState() {
 
   try {
     const fbRes = await fetch(FIREBASE_CLOUD_URL, { cache: 'no-store' });
-    if (fbRes.ok) {
+    if (fbRes.status === 401 || fbRes.status === 403) {
+      reportCloudPermissionDeniedAlert(fbRes.status, 'read');
+    } else if (fbRes.ok) {
+      clearCloudPermissionDeniedAlert();
       const parsed = await fbRes.json();
       if (parsed && parsed.users) fbData = parsed;
     }
@@ -4309,7 +4379,9 @@ async function flushPendingOfflineQueueToCloud() {
 
     try {
       const curFbRes = await fetch(FIREBASE_CLOUD_URL, { cache: 'no-store' });
-      if (curFbRes.ok) {
+      if (curFbRes.status === 401 || curFbRes.status === 403) {
+        reportCloudPermissionDeniedAlert(curFbRes.status, 'flush_read');
+      } else if (curFbRes.ok) {
         const curFb = await curFbRes.json();
         if (curFb && curFb.users) {
           state = smartMergeClientState(curFb, state);
@@ -4320,7 +4392,12 @@ async function flushPendingOfflineQueueToCloud() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(state)
         });
-        if (fbRes.ok) synced = true;
+        if (fbRes.status === 401 || fbRes.status === 403) {
+          reportCloudPermissionDeniedAlert(fbRes.status, 'flush_write');
+        } else if (fbRes.ok) {
+          clearCloudPermissionDeniedAlert();
+          synced = true;
+        }
       }
     } catch (_) {}
 
@@ -4454,6 +4531,10 @@ async function saveState(logMessage = '', hiddenFromRoles = [], forceReplaceMode
               let liveCloudBaseline = null;
               if (!forceReplaceMode) {
                 const curFbRes = await fetch(FIREBASE_CLOUD_URL, { cache: 'no-store' });
+                if (curFbRes.status === 401 || curFbRes.status === 403) {
+                  reportCloudPermissionDeniedAlert(curFbRes.status, 'save_read');
+                  break;
+                }
                 if (curFbRes.ok) {
                   const curFb = await curFbRes.json();
                   if (curFb && curFb.users) {
@@ -4478,7 +4559,12 @@ async function saveState(logMessage = '', hiddenFromRoles = [], forceReplaceMode
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify(state)
                 });
+                if (fbRes.status === 401 || fbRes.status === 403) {
+                  reportCloudPermissionDeniedAlert(fbRes.status, 'save_write');
+                  break;
+                }
                 if (fbRes.ok) {
+                  clearCloudPermissionDeniedAlert();
                   synced = true;
                   break;
                 }
