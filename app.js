@@ -3639,6 +3639,30 @@ function isSafeToAutoRenderFromPoll() {
 }
 
 // Live Polling (every 2.5s via both main thread & unthrottled background Web Worker) so any order preparation, approval, warehouse update, or chat triggers immediate long sound alert & OS notification
+function safePersistStateToLocalStorage(stateObj, preSerializedJson = '') {
+  try {
+    localStorage.setItem(STORAGE_KEY, preSerializedJson || JSON.stringify(stateObj));
+    return true;
+  } catch (err) {
+    // QuotaExceededError protection on mobile browsers (5MB UTF-16 limit):
+    // Strip heavy cache-only arrays ONLY in localStorage copy (NEVER mutates live state or cloud!)
+    try {
+      const slim = {
+        ...stateObj,
+        undoHistory: [],
+        auditLogs: Array.isArray(stateObj?.auditLogs) ? stateObj.auditLogs.slice(0, 120) : [],
+        whatsappBridge: stateObj?.whatsappBridge
+          ? { ...stateObj.whatsappBridge, availableGroups: [] }
+          : undefined
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(slim));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+}
+
 let _isPollingTickRunning = false;
 async function runLiveCloudPollTick() {
   if (!window._initialDataLoadCompleted || _isPollingTickRunning || window._isSavingState || window._isPrintingActive) return;
@@ -3679,7 +3703,7 @@ async function runLiveCloudPollTick() {
         const prevActiveWorkersSig = (state?.workerRoster || []).filter(w => w && w.active !== false).map(w => w.id).sort().join(',');
         const chatsChanged = JSON.stringify(stripChatReadBy(prevChats)) !== JSON.stringify(stripChatReadBy(mergedFresh.chatMessages || []));
         state = mergedFresh;
-        localStorage.setItem(STORAGE_KEY, newJson);
+        safePersistStateToLocalStorage(state, newJson);
         updateUndoBaselineSnapshot(state);
         if (!uiChanged) {
           // Only silent bridge heartbeat / local readBy changed -> skip full DOM re-render so chat & scroll never jump!
@@ -4414,7 +4438,7 @@ async function flushPendingOfflineQueueToCloud() {
         });
         if (res.ok) {
           state = await res.json();
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+          safePersistStateToLocalStorage(state);
           synced = true;
         }
       } catch (_) {}
@@ -4428,7 +4452,7 @@ async function flushPendingOfflineQueueToCloud() {
         const curFb = await curFbRes.json();
         if (curFb && curFb.users) {
           state = smartMergeClientState(curFb, state);
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+          safePersistStateToLocalStorage(state);
         }
         const fbRes = await fetch(FIREBASE_CLOUD_URL, {
           method: 'PUT',
@@ -4532,7 +4556,7 @@ async function saveState(logMessage = '', hiddenFromRoles = [], forceReplaceMode
     addAuditLog(logMessage, null, null, 'all', hiddenFromRoles, createdUndoEntry ? createdUndoEntry.id : '');
     addPendingOfflineOperation(logMessage);
   }
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  safePersistStateToLocalStorage(state);
   if (currentUser) {
     currentUser = state.users.find(u => u.id === currentUser.id) || currentUser;
   }
@@ -4561,7 +4585,7 @@ async function saveState(logMessage = '', hiddenFromRoles = [], forceReplaceMode
             if (res.ok) {
               const merged = await res.json();
               state = merged;
-              localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+              safePersistStateToLocalStorage(state);
               synced = true;
             }
           } catch (_) {}
@@ -4583,7 +4607,7 @@ async function saveState(logMessage = '', hiddenFromRoles = [], forceReplaceMode
                   if (curFb && curFb.users) {
                     liveCloudBaseline = curFb;
                     state = smartMergeClientState(curFb, state);
-                    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+                    safePersistStateToLocalStorage(state);
                   }
                   canSafePutToCloud = true;
                 }
@@ -14111,7 +14135,7 @@ async function executeFactoryDataReset(mode = 'full') {
     // Preserve users (with updated timestamp so they stay active) and custom factory logo
 
     state = freshState;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    safePersistStateToLocalStorage(state);
     if (currentUser) {
       currentUser = state.users.find(u => u.id === currentUser.id) || currentUser;
     }
@@ -41144,7 +41168,7 @@ async function syncWorkerRosterLiveFromCloud(forceManual = false) {
       state.adminCustodySettlements = smartMergeListClient(state.adminCustodySettlements || [], remote.adminCustodySettlements, delSet, Number(state.lastResetAt || 0));
     }
 
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    safePersistStateToLocalStorage(state);
     const nextActive = (state.workerRoster || []).filter(w => w && w.active !== false);
     const nextSig = nextActive.map(w => `${w.id}:${w.active !== false}`).sort().join(',');
 
