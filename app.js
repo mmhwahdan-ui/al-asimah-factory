@@ -2177,7 +2177,7 @@ function normalizeState(s) {
     'users', 'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
     'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
     'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection', 'clientCashHandovers',
-    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'companyBankDirectTransactions', 'fxVaultTransactions', 'customsAgencies', 'customsClearanceInvoices', 'priceQuotations', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
+    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'accountsTreasuryPendingAdvances', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'companyBankDirectTransactions', 'fxVaultTransactions', 'customsAgencies', 'customsClearanceInvoices', 'priceQuotations', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
     'auditLogs', 'chatMessages', 'deletedIds', 'undoHistory'
   ];
   for (const k of arrayKeys) {
@@ -3034,7 +3034,7 @@ function smartMergeClientState(current, incoming) {
       'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
       'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
       'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection', 'clientCashHandovers',
-      'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'companyBankDirectTransactions', 'fxVaultTransactions', 'customsAgencies', 'customsClearanceInvoices', 'priceQuotations', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
+      'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'accountsTreasuryPendingAdvances', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'companyBankDirectTransactions', 'fxVaultTransactions', 'customsAgencies', 'customsClearanceInvoices', 'priceQuotations', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
       'auditLogs', 'chatMessages', 'undoHistory'
     ];
     const cleanedIncoming = {
@@ -3055,7 +3055,7 @@ function smartMergeClientState(current, incoming) {
     'users', 'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
     'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
     'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection', 'clientCashHandovers',
-    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'companyBankDirectTransactions', 'fxVaultTransactions', 'customsAgencies', 'customsClearanceInvoices', 'priceQuotations', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
+    'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'accountsTreasuryPendingAdvances', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'companyBankDirectTransactions', 'fxVaultTransactions', 'customsAgencies', 'customsClearanceInvoices', 'priceQuotations', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
     'auditLogs', 'chatMessages', 'undoHistory'
   ];
 
@@ -3352,7 +3352,7 @@ function getDefaultInitialState() {
     ],
     pallets: [], rawMaterials: [], logContainers: [], logItems: [], scrapItems: [], spareParts: [], productionOrders: [],
     approvalRequests: [], warehouseMovements: [], salesReturns: [], partners: [], palletMovements: [], financialTransactions: [], checksUnderCollection: [], clientCashHandovers: [],
-    adminCustodyTransactions: [], adminCustodySettlements: [], accountsManagerExpenses: [], accountsTreasuryTransactions: [], accountsTreasurySettlements: [], partnerCustodyTransactions: [], partnerCustodySettlements: [], deletedSettlementsArchive: [], customExpenseCategories: [], companyBankAccounts: [], companyBankDirectTransactions: [], fxVaultTransactions: [], customsAgencies: [], customsClearanceInvoices: [], priceQuotations: [], workerRoster: [], managementStaffRoster: [], workerTimesheetEntries: [],
+    adminCustodyTransactions: [], adminCustodySettlements: [], accountsManagerExpenses: [], accountsTreasuryTransactions: [], accountsTreasurySettlements: [], accountsTreasuryPendingAdvances: [], partnerCustodyTransactions: [], partnerCustodySettlements: [], deletedSettlementsArchive: [], customExpenseCategories: [], companyBankAccounts: [], companyBankDirectTransactions: [], fxVaultTransactions: [], customsAgencies: [], customsClearanceInvoices: [], priceQuotations: [], workerRoster: [], managementStaffRoster: [], workerTimesheetEntries: [],
     treasuryBalances: { cashVault: 0, bankAccount: 0, checksUnderCollection: 0 },
     auditLogs: [], chatMessages: [], deletedIds: []
   };
@@ -3793,6 +3793,7 @@ const UNDO_COLLECTION_KEYS = [
   'accountsManagerExpenses',
   'accountsTreasuryTransactions',
   'accountsTreasurySettlements',
+  'accountsTreasuryPendingAdvances',
   'partnerCustodyTransactions',
   'partnerCustodySettlements',
   'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'priceQuotations',
@@ -3822,6 +3823,7 @@ const UNDO_COLLECTION_LABELS = {
   accountsManagerExpenses: 'مصروفات مدير الحسابات وجاري الشركاء',
   accountsTreasuryTransactions: 'حركات تسوية خزينة مدير الحسابات',
   accountsTreasurySettlements: 'محاضر تسويات خزينة مدير الحسابات',
+  accountsTreasuryPendingAdvances: 'المبالغ المعلّقة تحت التسوية بالخزينة',
   partnerCustodyTransactions: 'حركات عهد الشركاء (م. عبدالمنعم / م. وهدان)',
   partnerCustodySettlements: 'محاضر تسويات عهد الشركاء',
   deletedSettlementsArchive: 'سلة استرجاع التسويات المحذوفة',

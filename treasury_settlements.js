@@ -128,6 +128,259 @@ function canApproveSettlementAsPartner(user = currentUser) {
   return Boolean(user && isFullAdmin(user));
 }
 
+// صلاحية الاطلاع والتسجيل والتسوية للمبالغ المعلّقة تحت التسوية بالخزينة:
+// مخصصة حصرياً للشركاء (عبد المنعم / وهدان) ومدير الحسابات فقط!
+function canAccessPendingTreasuryAdvances(user = currentUser) {
+  if (!user) return false;
+  return Boolean(isFullAdmin(user) || isAccountsManagerRole(user));
+}
+
+let _showSettledPendingAdvancesArchive = false;
+
+function getOpenPendingTreasuryAdvances() {
+  return (Array.isArray(state?.accountsTreasuryPendingAdvances) ? state.accountsTreasuryPendingAdvances : [])
+    .filter(a => a && a.status !== 'settled' && Number(a.amount || 0) > 0)
+    .sort((a, b) => String(b.date || b.createdAt || '').localeCompare(String(a.date || a.createdAt || '')));
+}
+
+function getSettledPendingTreasuryAdvances() {
+  return (Array.isArray(state?.accountsTreasuryPendingAdvances) ? state.accountsTreasuryPendingAdvances : [])
+    .filter(a => a && a.status === 'settled' && Number(a.amount || 0) > 0)
+    .sort((a, b) => String(b.settledAt || b.updatedAt || '').localeCompare(String(a.settledAt || a.updatedAt || '')));
+}
+
+function getTotalPendingTreasuryAdvancesAmount() {
+  return +getOpenPendingTreasuryAdvances().reduce((s, a) => s + Number(a.amount || 0), 0).toFixed(2);
+}
+
+function submitAddPendingTreasuryAdvanceForm(e) {
+  e.preventDefault();
+  if (!canAccessPendingTreasuryAdvances(currentUser)) {
+    alert('⛔ هذه الميزة مخصصة للشركاء ومدير الحسابات فقط.');
+    return;
+  }
+  const date = String(document.getElementById('pa-date')?.value || todayStr()).trim();
+  const recipientName = String(document.getElementById('pa-recipient')?.value || '').trim();
+  const amount = +Number(document.getElementById('pa-amount')?.value || 0).toFixed(2);
+  const notes = String(document.getElementById('pa-notes')?.value || '').trim();
+  if (!recipientName) {
+    alert('⚠️ يرجى إدخال اسم المستلم.');
+    return;
+  }
+  if (!Number.isFinite(amount) || amount <= 0) {
+    alert('⚠️ يرجى إدخال مبلغ صحيح أكبر من صفر.');
+    return;
+  }
+  const now = typeof getMonotonicIso === 'function' ? getMonotonicIso() : new Date().toISOString();
+  state.accountsTreasuryPendingAdvances = Array.isArray(state.accountsTreasuryPendingAdvances)
+    ? state.accountsTreasuryPendingAdvances
+    : [];
+  state.accountsTreasuryPendingAdvances.unshift({
+    id: uid('pendadv'),
+    date,
+    recipientName,
+    amount,
+    notes,
+    status: 'pending',
+    createdBy: currentUser?.name || 'مدير الحسابات',
+    createdById: currentUser?.id || '',
+    createdAt: now,
+    settledAt: '',
+    settledBy: '',
+    updatedAt: now
+  });
+  saveState(
+    `⏳ تسجيل مبلغ تحت التسوية (${fmtMoney(amount)} — ${recipientName}${notes ? ': ' + notes : ''}) [خارج حركة الخزينة]`,
+    ['accountant', 'admin_manager', 'warehouse_keeper', 'operations_manager', 'reserve_user']
+  );
+  openAccountsManagerBreakEvenWindowModal('treasury_settlement');
+}
+
+function markPendingTreasuryAdvanceSettled(advId) {
+  if (!canAccessPendingTreasuryAdvances(currentUser)) {
+    alert('⛔ هذه الميزة مخصصة للشركاء ومدير الحسابات فقط.');
+    return;
+  }
+  const list = Array.isArray(state?.accountsTreasuryPendingAdvances) ? state.accountsTreasuryPendingAdvances : [];
+  const item = list.find(a => a && a.id === advId);
+  if (!item || item.status === 'settled') return;
+  if (!confirm(`تأكيد: تمت التسوية للمبلغ المعلّق (${fmtMoney(item.amount)} — ${item.recipientName})؟\nسيتم رد المبلغ تلقائياً من الرصيد المعلّق إلى الرصيد الفعلي للخزنة كرقم فقط (بدون إضافته كحركة في دفتر الخزنة).`)) {
+    return;
+  }
+  const now = typeof getMonotonicIso === 'function' ? getMonotonicIso() : new Date().toISOString();
+  item.status = 'settled';
+  item.settledAt = now;
+  item.settledBy = currentUser?.name || 'مدير الحسابات';
+  item.updatedAt = now;
+  saveState(
+    `✅ تمت التسوية وفك تعليق مبلغ (${fmtMoney(item.amount)} — ${item.recipientName}) وعودته لرصيد الخزينة الفعلي`,
+    ['accountant', 'admin_manager', 'warehouse_keeper', 'operations_manager', 'reserve_user']
+  );
+  openAccountsManagerBreakEvenWindowModal('treasury_settlement');
+}
+
+function reopenPendingTreasuryAdvance(advId) {
+  if (!canAccessPendingTreasuryAdvances(currentUser)) return;
+  const list = Array.isArray(state?.accountsTreasuryPendingAdvances) ? state.accountsTreasuryPendingAdvances : [];
+  const item = list.find(a => a && a.id === advId);
+  if (!item) return;
+  const now = typeof getMonotonicIso === 'function' ? getMonotonicIso() : new Date().toISOString();
+  item.status = 'pending';
+  item.settledAt = '';
+  item.settledBy = '';
+  item.updatedAt = now;
+  saveState(
+    `↩️ إعادة تعليق مبلغ تحت التسوية (${fmtMoney(item.amount)} — ${item.recipientName})`,
+    ['accountant', 'admin_manager', 'warehouse_keeper', 'operations_manager', 'reserve_user']
+  );
+  openAccountsManagerBreakEvenWindowModal('treasury_settlement');
+}
+
+function deletePendingTreasuryAdvance(advId) {
+  if (!canAccessPendingTreasuryAdvances(currentUser)) return;
+  const list = Array.isArray(state?.accountsTreasuryPendingAdvances) ? state.accountsTreasuryPendingAdvances : [];
+  const item = list.find(a => a && a.id === advId);
+  if (!item) return;
+  if (!confirm(`هل تريد حذف السجل المعلّق (${fmtMoney(item.amount)} — ${item.recipientName}) نهائياً؟`)) return;
+  state.accountsTreasuryPendingAdvances = list.filter(a => a && a.id !== advId);
+  state.deletedIds = Array.isArray(state.deletedIds) ? state.deletedIds : [];
+  if (!state.deletedIds.includes(advId)) state.deletedIds.push(advId);
+  saveState(
+    `🗑️ حذف سجل مبلغ تحت التسوية (${fmtMoney(item.amount)} — ${item.recipientName})`,
+    ['accountant', 'admin_manager', 'warehouse_keeper', 'operations_manager', 'reserve_user']
+  );
+  openAccountsManagerBreakEvenWindowModal('treasury_settlement');
+}
+
+function renderPendingTreasuryAdvancesPanelHtml(bookBalance) {
+  if (!canAccessPendingTreasuryAdvances(currentUser)) return '';
+  const openItems = getOpenPendingTreasuryAdvances();
+  const settledItems = getSettledPendingTreasuryAdvances();
+  const pendingTotal = getTotalPendingTreasuryAdvancesAmount();
+  const actualCashInDrawer = +(Number(bookBalance || 0) - pendingTotal).toFixed(2);
+
+  return `
+    <div style="background:linear-gradient(135deg,rgba(245,158,11,0.08),rgba(234,88,12,0.04));border:2px solid #d97706;border-radius:12px;padding:12px 14px;margin-bottom:12px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+        <div>
+          <strong style="color:#92400e;font-size:0.94rem;">
+            ⏳ مبالغ معلّقة تحت التسوية (خارج حركة الخزينة — للشركاء ومدير الحسابات فقط 🔒)
+          </strong>
+          <div style="font-size:0.75rem;color:#78350f;font-weight:700;margin-top:2px;">
+            المبالغ هنا لا تظهر في دفتر حركات الخزنة ولا في التسويات؛ عند الضغط على «✅ تمت التسوية» يعود المبلغ للرصيد الفعلي تلقائياً كرقم فقط، وتُسجّل الفاتورة/الإيصال الفعلي في حركة الخزنة بشكل منفصل تماماً.
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          <span class="badge" style="background:#d97706;color:#fff;font-weight:900;padding:4px 10px;">
+            المعلّق: ${fmtMoney(pendingTotal)} (${openItems.length})
+          </span>
+          <span class="badge" style="background:#047857;color:#fff;font-weight:900;padding:4px 10px;">
+            الفعلي بالدرج: ${fmtMoney(actualCashInDrawer)}
+          </span>
+          ${settledItems.length > 0 ? `
+            <button type="button" class="btn btn-sm btn-outline" style="border-color:#92400e;color:#92400e;font-weight:800;font-size:0.74rem;padding:3px 8px;" onclick="_showSettledPendingAdvancesArchive=!_showSettledPendingAdvancesArchive; openAccountsManagerBreakEvenWindowModal('treasury_settlement');">
+              📜 ${_showSettledPendingAdvancesArchive ? 'إخفاء الأرشيف' : `المسوّاة سابقاً (${settledItems.length})`}
+            </button>
+          ` : ''}
+        </div>
+      </div>
+
+      <form onsubmit="submitAddPendingTreasuryAdvanceForm(event)" style="display:grid;grid-template-columns:135px minmax(150px,1.2fr) 130px minmax(170px,1.5fr) auto;gap:8px;align-items:end;background:var(--bg-card);padding:10px;border-radius:10px;border:1px solid #fcd34d;margin-bottom:${openItems.length > 0 || _showSettledPendingAdvancesArchive ? '10px' : '0'};">
+        <div class="form-group" style="margin:0;">
+          <label style="font-weight:800;font-size:0.74rem;">📅 التاريخ</label>
+          <input id="pa-date" type="date" class="form-control" value="${todayStr()}" required style="padding:5px 7px;font-weight:800;font-size:0.8rem;" />
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label style="font-weight:800;font-size:0.74rem;">👤 اسم المستلم</label>
+          <input id="pa-recipient" type="text" class="form-control" placeholder="مثال: م. وهدان" required style="padding:5px 8px;font-weight:800;font-size:0.82rem;" />
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label style="font-weight:800;font-size:0.74rem;">💰 المبلغ (ج.م)</label>
+          <input id="pa-amount" type="number" step="0.01" min="1" class="form-control" placeholder="5000" required style="padding:5px 8px;font-weight:900;font-size:0.86rem;" />
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label style="font-weight:800;font-size:0.74rem;">📝 البيان / الغرض</label>
+          <input id="pa-notes" type="text" class="form-control" placeholder="مثال: سفر دمياط / مشتريات تحت التسوية" style="padding:5px 8px;font-size:0.82rem;" />
+        </div>
+        <button type="submit" class="btn btn-sm" style="background:#d97706;color:#fff;font-weight:900;padding:7px 14px;white-space:nowrap;">
+          ➕ إضافة معلّق
+        </button>
+      </form>
+
+      ${openItems.length > 0 ? `
+        <div style="overflow-x:auto;border:1px solid #fcd34d;border-radius:10px;background:var(--bg-card);">
+          <table class="data-table" style="width:100%;margin:0;font-size:0.82rem;">
+            <thead>
+              <tr style="background:#fef3c7;color:#78350f;">
+                <th style="padding:7px 8px;">التاريخ</th>
+                <th style="padding:7px 8px;">المستلم</th>
+                <th style="padding:7px 8px;">المبلغ المعلّق</th>
+                <th style="padding:7px 8px;">البيان / الغرض</th>
+                <th style="padding:7px 8px;">سُجّل بواسطة</th>
+                <th style="padding:7px 8px;text-align:center;">الإجراء</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${openItems.map(item => `
+                <tr>
+                  <td style="padding:7px 8px;font-weight:800;white-space:nowrap;">${item.date || '—'}</td>
+                  <td style="padding:7px 8px;font-weight:900;color:#0f172a;">${item.recipientName || '—'}</td>
+                  <td style="padding:7px 8px;font-weight:900;color:#b45309;font-size:0.9rem;white-space:nowrap;">${fmtMoney(item.amount)}</td>
+                  <td style="padding:7px 8px;color:var(--text-muted);font-weight:700;">${item.notes || '—'}</td>
+                  <td style="padding:7px 8px;font-size:0.76rem;color:var(--text-muted);">${item.createdBy || '—'}</td>
+                  <td style="padding:7px 8px;text-align:center;white-space:nowrap;">
+                    <button type="button" class="btn btn-sm btn-success" style="font-weight:900;padding:4px 12px;" onclick="markPendingTreasuryAdvanceSettled('${item.id}')">
+                      ✅ تمت التسوية
+                    </button>
+                    <button type="button" class="btn btn-sm btn-outline" style="border-color:#fca5a5;color:#dc2626;padding:4px 7px;margin-right:4px;" onclick="deletePendingTreasuryAdvance('${item.id}')" title="حذف">
+                      🗑️
+                    </button>
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      ` : ''}
+
+      ${_showSettledPendingAdvancesArchive && settledItems.length > 0 ? `
+        <div style="margin-top:10px;border:1px solid var(--border-color);border-radius:10px;background:var(--bg-card);padding:8px 10px;">
+          <div style="font-weight:900;font-size:0.8rem;color:#475569;margin-bottom:6px;">📜 أرشيف المبالغ المعلّقة التي تمت تسويتها (${settledItems.length}):</div>
+          <div style="overflow-x:auto;">
+            <table class="data-table" style="width:100%;margin:0;font-size:0.78rem;">
+              <thead>
+                <tr style="background:var(--bg-elevated);">
+                  <th>التاريخ</th>
+                  <th>المستلم</th>
+                  <th>المبلغ</th>
+                  <th>البيان</th>
+                  <th>تمت التسوية بواسطة</th>
+                  <th style="text-align:center;">إجراء</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${settledItems.slice(0, 25).map(item => `
+                  <tr style="opacity:0.85;">
+                    <td>${item.date || '—'}</td>
+                    <td style="font-weight:800;">${item.recipientName || '—'}</td>
+                    <td style="font-weight:800;color:#15803d;">${fmtMoney(item.amount)}</td>
+                    <td>${item.notes || '—'}</td>
+                    <td>✅ ${item.settledBy || '—'} (${String(item.settledAt || '').slice(0, 10)})</td>
+                    <td style="text-align:center;white-space:nowrap;">
+                      <button type="button" class="btn btn-sm btn-outline" style="padding:2px 7px;font-size:0.72rem;" onclick="reopenPendingTreasuryAdvance('${item.id}')" title="إرجاع كمعلّق">↩️ إرجاع</button>
+                      <button type="button" class="btn btn-sm btn-outline" style="border-color:#fca5a5;color:#dc2626;padding:2px 7px;font-size:0.72rem;" onclick="deletePendingTreasuryAdvance('${item.id}')" title="حذف">🗑️</button>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
 // ============================================================================
 // v150: COMPANY BANK ACCOUNTS DIRECTORY (دليل حسابات البنوك للشركة + أرقام الشيكات)
 // ============================================================================
@@ -4690,7 +4943,13 @@ function renderAccountsTreasurySettlementTabHtml() {
       ` : ''}
 
       <!-- KPI Summary Bar matching the Paper Sheet Header -->
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:10px;margin-bottom:12px;">
+      ${(() => {
+        const showPendingCards = !isViewingClosed && canAccessPendingTreasuryAdvances(currentUser);
+        const pendingAdvTotal = showPendingCards ? getTotalPendingTreasuryAdvancesAmount() : 0;
+        const pendingAdvCount = showPendingCards ? getOpenPendingTreasuryAdvances().length : 0;
+        const actualCashBalance = +(Number(m.closingBalance || 0) - pendingAdvTotal).toFixed(2);
+        return `
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;margin-bottom:12px;">
         <div style="background:var(--bg-card);padding:10px 12px;border-radius:10px;border-right:4px solid #334155;">
           <small style="color:var(--text-muted);font-weight:800;">🏁 الرصيد بعد آخر تسوية (الافتتاحي)</small>
           <div style="font-weight:900;font-size:1.12rem;color:#0f172a;">${fmtMoney(m.openingBalance)}</div>
@@ -4704,11 +4963,26 @@ function renderAccountsTreasurySettlementTabHtml() {
           <div style="font-weight:900;font-size:1.12rem;color:#dc2626;">${fmtMoney(m.totalDisbursements)}</div>
         </div>
         <div style="background:linear-gradient(135deg,rgba(15,118,110,0.12),rgba(5,150,105,0.08));padding:10px 12px;border-radius:10px;border:2px solid #0f766e;">
-          <small style="color:#065f46;font-weight:900;">💰 صافي الرصيد المرحّل بالخزينة</small>
+          <small style="color:#065f46;font-weight:900;">💰 ${showPendingCards ? 'الرصيد الدفتري بالخزينة (حسب الحركات)' : 'صافي الرصيد المرحّل بالخزينة'}</small>
           <div style="font-weight:900;font-size:1.2rem;color:#047857;">${fmtMoney(m.closingBalance)}</div>
           ${m.selectedSettlement ? `<small style="font-weight:800;color:${m.selectedSettlement.isPartnerApproved ? '#15803d' : isUnlockedClosed ? '#d97706' : '#b45309'};">${m.selectedSettlement.isPartnerApproved ? `👑 معتمدة نهائياً (${m.selectedSettlement.approvedBy})` : isUnlockedClosed ? '🔓 مفتوحة للتعديل المؤقت' : '⏳ مقفلة بانتظار اعتماد أحد الشريكين'}</small>` : (activeOpenMeta?.fromDate ? `<small style="font-weight:800;color:#0f766e;">📅 الفترة: ${activeOpenMeta.fromDate} ⬅ ${activeOpenMeta.toDate}</small>` : '')}
         </div>
+        ${showPendingCards ? `
+          <div style="background:linear-gradient(135deg,rgba(245,158,11,0.14),rgba(217,119,6,0.06));padding:10px 12px;border-radius:10px;border:2px solid #d97706;">
+            <small style="color:#92400e;font-weight:900;">⏳ الرصيد المعلّق (تحت التسوية)</small>
+            <div style="font-weight:900;font-size:1.18rem;color:#b45309;">${fmtMoney(pendingAdvTotal)}</div>
+            <small style="font-weight:800;color:#78350f;">${pendingAdvCount > 0 ? `${pendingAdvCount} مبلغ معلّق خارج الدفتر` : 'لا توجد مبالغ معلّقة حالياً'}</small>
+          </div>
+          <div style="background:linear-gradient(135deg,rgba(2,132,199,0.14),rgba(15,118,110,0.08));padding:10px 12px;border-radius:10px;border:2px solid #0284c7;">
+            <small style="color:#0c4a6e;font-weight:900;">💵 الرصيد الفعلي بالخزنة الآن (الدرج)</small>
+            <div style="font-weight:900;font-size:1.22rem;color:${actualCashBalance < 0 ? '#dc2626' : '#0369a1'};">${fmtMoney(actualCashBalance)}</div>
+            <small style="font-weight:800;color:#0369a1;">الرصيد الدفتري − الرصيد المعلّق</small>
+          </div>
+        ` : ''}
       </div>
+      ${showPendingCards ? renderPendingTreasuryAdvancesPanelHtml(m.closingBalance) : ''}
+        `;
+      })()}
 
       ${typeof renderClientCashHandoverPendingBannerHtml === 'function' ? renderClientCashHandoverPendingBannerHtml() : ''}
       ${typeof renderPartnerSalaryParityAlertBannerHtml === 'function' ? renderPartnerSalaryParityAlertBannerHtml() : ''}
