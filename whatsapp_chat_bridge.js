@@ -10,6 +10,21 @@
   let _waModalOpen = false;
   let _waPollTimer = null;
   let _liveBridgeSnapshot = null;
+  let _lastRenderedStatusSig = '';
+  let _lastLocalApiBaseOk = '';
+
+  const FIREBASE_WA_BRIDGE_BASE = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean/whatsappBridge';
+
+  async function fetchWithTimeout(url, options = {}, timeoutMs = 3500) {
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    try {
+      const res = await fetch(url, ctrl ? { ...options, signal: ctrl.signal } : options);
+      return res;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
 
   function escapeWaHtml(str) {
     return String(str || '')
@@ -446,26 +461,87 @@
     return '';
   }
 
-  async function pollWhatsAppBridgeStatusOnce() {
-    const apiBase = getWaBridgeApiBase();
-    if (apiBase) {
+  async function tryFetchBridgeJson(path, options = {}, timeoutMs = 3000) {
+    const candidates = [];
+    const primary = getWaBridgeApiBase();
+    if (primary) candidates.push(primary);
+    if (_lastLocalApiBaseOk && !candidates.includes(_lastLocalApiBaseOk)) {
+      candidates.push(_lastLocalApiBaseOk);
+    }
+    // On desktop browsers (Chrome/Edge), HTTPS pages can talk to http://localhost:8090 directly when start_factory.bat is running!
+    if (!isLocalOrTunnelOrigin() && !candidates.includes('http://localhost:8090')) {
+      candidates.push('http://localhost:8090');
+    }
+    for (const base of candidates) {
       try {
-        const res = await fetch(`${apiBase}/api/whatsapp/status`, { cache: 'no-store' });
+        const res = await fetchWithTimeout(`${base}${path}`, options, timeoutMs);
         if (res.ok) {
           const json = await res.json();
-          if (json && json.ok && json.bridge) {
-            _liveBridgeSnapshot = json.bridge;
-            if (typeof state !== 'undefined' && state) {
-              state.whatsappBridge = mergeWhatsAppBridgeStateClient(state.whatsappBridge, json.bridge);
-            }
+          if (json && json.ok) {
+            _lastLocalApiBaseOk = base;
+            return json;
           }
         }
       } catch (_) {}
-    } else if (typeof fetchFromCloudAndMerge === 'function') {
-      try { await fetchFromCloudAndMerge(); } catch (_) {}
+    }
+    return null;
+  }
+
+  async function fetchBridgeFromFirebaseOnly() {
+    try {
+      const res = await fetchWithTimeout(`${FIREBASE_WA_BRIDGE_BASE}.json`, { cache: 'no-store' }, 4500);
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (data && typeof data === 'object') {
+        _liveBridgeSnapshot = mergeWhatsAppBridgeStateClient(_liveBridgeSnapshot, data);
+        if (typeof state !== 'undefined' && state) {
+          state.whatsappBridge = mergeWhatsAppBridgeStateClient(state.whatsappBridge, data);
+        }
+        return data;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  async function queueWhatsAppCommandViaFirebase(cmd) {
+    try {
+      let existing = [];
+      try {
+        const curRes = await fetchWithTimeout(`${FIREBASE_WA_BRIDGE_BASE}/commands.json`, { cache: 'no-store' }, 4000);
+        if (curRes.ok) {
+          const curJson = await curRes.json();
+          if (Array.isArray(curJson)) existing = curJson;
+          else if (curJson && typeof curJson === 'object') existing = Object.values(curJson);
+        }
+      } catch (_) {}
+      const cutoff = Date.now() - 10 * 60 * 1000;
+      const nextList = existing
+        .filter(c => c && c.id && Number(c.createdAtMs || 0) >= cutoff)
+        .concat([cmd])
+        .slice(-30);
+      const putRes = await fetchWithTimeout(`${FIREBASE_WA_BRIDGE_BASE}/commands.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(nextList)
+      }, 4500);
+      return putRes.ok;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function pollWhatsAppBridgeStatusOnce() {
+    const directJson = await tryFetchBridgeJson('/api/whatsapp/status', { cache: 'no-store' }, 2500);
+    if (directJson && directJson.bridge) {
+      _liveBridgeSnapshot = directJson.bridge;
+      if (typeof state !== 'undefined' && state) {
+        state.whatsappBridge = mergeWhatsAppBridgeStateClient(state.whatsappBridge, directJson.bridge);
+      }
+    } else {
+      await fetchBridgeFromFirebaseOnly();
     }
     if (_waModalOpen) {
-      renderMyWhatsAppLinkModalBody();
+      updateWaBridgeModalLiveParts(false);
     }
   }
 
@@ -490,40 +566,44 @@
       btn.innerHTML = '⏳ جاري تجهيز كود QR...';
     }
 
-    const apiBase = getWaBridgeApiBase();
+    const directJson = await tryFetchBridgeJson('/api/whatsapp/connect', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: currentUser.id, force })
+    }, 5000);
+
     let directOk = false;
-    if (apiBase) {
-      try {
-        const res = await fetch(`${apiBase}/api/whatsapp/connect`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId: currentUser.id, force })
-        });
-        if (res.ok) {
-          const json = await res.json();
-          if (json && json.ok && json.bridge) {
-            _liveBridgeSnapshot = json.bridge;
-            directOk = true;
-          }
-        }
-      } catch (_) {}
+    if (directJson && directJson.bridge) {
+      _liveBridgeSnapshot = directJson.bridge;
+      if (typeof state !== 'undefined' && state) {
+        state.whatsappBridge = mergeWhatsAppBridgeStateClient(state.whatsappBridge, directJson.bridge);
+      }
+      directOk = true;
     }
 
-    if (!directOk && typeof state !== 'undefined' && state) {
-      // Queue command through Firebase RTDB so PC server executes it on next 5s sync
-      state.whatsappBridge = state.whatsappBridge || {};
-      state.whatsappBridge.commands = Array.isArray(state.whatsappBridge.commands) ? state.whatsappBridge.commands : [];
-      state.whatsappBridge.commands.push({
+    if (!directOk) {
+      const cmd = {
         id: `cmd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         userId: currentUser.id,
         action: force ? 'reconnect' : 'connect',
         createdAtMs: Date.now()
-      });
-      if (typeof syncToServerAndCloud === 'function') {
-        syncToServerAndCloud();
+      };
+      if (typeof state !== 'undefined' && state) {
+        state.whatsappBridge = state.whatsappBridge || {};
+        state.whatsappBridge.commands = Array.isArray(state.whatsappBridge.commands) ? state.whatsappBridge.commands : [];
+        state.whatsappBridge.commands.push(cmd);
+      }
+      const queuedOk = await queueWhatsAppCommandViaFirebase(cmd);
+      if (typeof showToast === 'function') {
+        if (queuedOk) {
+          showToast('⏳ تم إرسال طلب توليد كود QR لسيرفر المصنع... انتظر ثوانٍ ليظهر الكود.', 'info');
+        } else {
+          showToast('⚠️ تعذر الوصول لسيرفر الواتساب المحلي (start_factory.bat) — تأكد من تشغيله على الكمبيوتر.', 'warning');
+        }
       }
     }
 
+    updateWaBridgeModalLiveParts(true);
     setTimeout(() => {
       pollWhatsAppBridgeStatusOnce();
     }, 1200);
@@ -533,42 +613,40 @@
     if (!currentUser) return;
     if (!confirm('هل تريد فصل حساب الواتساب الخاص بك عن شات التطبيق؟')) return;
 
-    const apiBase = getWaBridgeApiBase();
+    const directJson = await tryFetchBridgeJson('/api/whatsapp/disconnect', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: currentUser.id })
+    }, 5000);
+
     let directOk = false;
-    if (apiBase) {
-      try {
-        const res = await fetch(`${apiBase}/api/whatsapp/disconnect`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId: currentUser.id })
-        });
-        if (res.ok) {
-          const json = await res.json();
-          if (json && json.ok && json.bridge) {
-            _liveBridgeSnapshot = json.bridge;
-            directOk = true;
-          }
-        }
-      } catch (_) {}
+    if (directJson && directJson.bridge) {
+      _liveBridgeSnapshot = directJson.bridge;
+      if (typeof state !== 'undefined' && state) {
+        state.whatsappBridge = mergeWhatsAppBridgeStateClient(state.whatsappBridge, directJson.bridge);
+      }
+      directOk = true;
     }
 
-    if (!directOk && typeof state !== 'undefined' && state) {
-      state.whatsappBridge = state.whatsappBridge || {};
-      state.whatsappBridge.commands = Array.isArray(state.whatsappBridge.commands) ? state.whatsappBridge.commands : [];
-      state.whatsappBridge.commands.push({
+    if (!directOk) {
+      const cmd = {
         id: `cmd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         userId: currentUser.id,
         action: 'disconnect',
         createdAtMs: Date.now()
-      });
-      if (typeof syncToServerAndCloud === 'function') {
-        syncToServerAndCloud();
+      };
+      if (typeof state !== 'undefined' && state) {
+        state.whatsappBridge = state.whatsappBridge || {};
+        state.whatsappBridge.commands = Array.isArray(state.whatsappBridge.commands) ? state.whatsappBridge.commands : [];
+        state.whatsappBridge.commands.push(cmd);
       }
+      await queueWhatsAppCommandViaFirebase(cmd);
     }
 
     if (typeof showToast === 'function') {
       showToast('🔌 تم فصل جلسة الواتساب بنجاح.', 'info');
     }
+    updateWaBridgeModalLiveParts(true);
     setTimeout(pollWhatsAppBridgeStatusOnce, 800);
   }
 
@@ -577,16 +655,24 @@
     if (!inp) return;
     const val = String(inp.value || '').trim();
     if (typeof saveUserWhatsAppPhone === 'function') {
-      saveUserWhatsAppPhone(userId, val);
+      saveUserWhatsAppPhone(userId, val, true);
+    }
+    // Keep both "my phone" input and table row input in sync without wiping any other user's typing
+    if (currentUser && currentUser.id === userId) {
+      const myInp = document.getElementById('wa-my-phone-input');
+      if (myInp && myInp !== inp) myInp.value = val;
+      const tblInp = document.getElementById(`wa-modal-phone-${userId}`);
+      if (tblInp && tblInp !== inp) tblInp.value = val;
     }
     if (typeof showToast === 'function') {
       showToast('✅ تم حفظ رقم الواتساب وتحديث فلتر الخصوصية بنجاح!', 'success');
     }
-    renderMyWhatsAppLinkModalBody();
+    updateWaBridgeModalLiveParts(false);
   }
 
   function closeMyWhatsAppLinkModal() {
     _waModalOpen = false;
+    _lastRenderedStatusSig = '';
     stopWaModalPolling();
     const overlay = document.getElementById('wa-bridge-modal-overlay');
     if (overlay) overlay.remove();
@@ -596,6 +682,7 @@
   function openMyWhatsAppLinkModal() {
     if (!currentUser) return;
     _waModalOpen = true;
+    _lastRenderedStatusSig = '';
     const existing = document.getElementById('wa-bridge-modal-overlay');
     if (existing) existing.remove();
 
@@ -621,19 +708,14 @@
     startWaModalPolling();
   }
 
-  function renderMyWhatsAppLinkModalBody() {
-    const body = document.getElementById('wa-bridge-modal-body');
-    if (!body || !currentUser) return;
-
+  function buildWaStatusSectionHtml() {
+    if (!currentUser) return '';
     const sess = getUserWaSession(currentUser.id);
-    const bridgeAlive = isWaBridgeOnline() || Boolean(_liveBridgeSnapshot);
+    const bridgeAlive = isWaBridgeOnline() || Boolean(_lastLocalApiBaseOk);
     const myPhone = currentUser.phone || sess.phone || '';
-    const users = (typeof state !== 'undefined' && Array.isArray(state.users)) ? state.users : [];
-    const canEditAllPhones = typeof isFullAdmin === 'function' ? isFullAdmin(currentUser) : (currentUser.id === 'u-1' || currentUser.id === 'u-2');
 
-    let statusSection = '';
     if (sess.status === 'connected') {
-      statusSection = `
+      return `
         <div style="padding:16px;border-radius:12px;background:#ecfdf5;border:2px solid #10b981;text-align:center;margin-bottom:16px;">
           <div style="font-size:2rem;margin-bottom:4px;">🟢</div>
           <div style="font-weight:900;font-size:1.05rem;color:#065f46;">حساب الواتساب متصل ويعمل بنجاح!</div>
@@ -648,8 +730,10 @@
           </div>
         </div>
       `;
-    } else if (sess.status === 'qr' && sess.qrDataUrl) {
-      statusSection = `
+    }
+
+    if (sess.status === 'qr' && sess.qrDataUrl) {
+      return `
         <div style="padding:16px;border-radius:12px;background:#f8fafc;border:2px solid #16a34a;text-align:center;margin-bottom:16px;">
           <div style="font-weight:900;font-size:1rem;color:#0f172a;margin-bottom:8px;">📷 امسح كود QR من تطبيق واتساب على موبايلك</div>
           <img src="${sess.qrDataUrl}" alt="WhatsApp QR Code" style="width:240px;height:240px;border-radius:12px;border:1px solid #cbd5e1;background:#fff;padding:8px;" />
@@ -663,8 +747,10 @@
           </div>
         </div>
       `;
-    } else if (sess.status === 'connecting') {
-      statusSection = `
+    }
+
+    if (sess.status === 'connecting') {
+      return `
         <div style="padding:18px;border-radius:12px;background:#fefce8;border:1px solid #facc15;text-align:center;margin-bottom:16px;">
           <div style="font-size:1.8rem;margin-bottom:6px;">⏳</div>
           <div style="font-weight:800;color:#854d0e;">جاري الاتصال وتوليد كود QR... (ينتظر بضع ثوانٍ)</div>
@@ -674,29 +760,88 @@
           </div>
         </div>
       `;
-    } else {
-      statusSection = `
-        <div style="padding:18px;border-radius:12px;background:#f8fafc;border:1px solid #cbd5e1;text-align:center;margin-bottom:16px;">
-          <div style="font-size:2rem;margin-bottom:6px;">📱</div>
-          <div style="font-weight:900;font-size:0.98rem;margin-bottom:6px;">واتسابك غير مربوط بعد</div>
-          <div style="font-size:0.82rem;color:#64748b;margin-bottom:14px;">
-            اضغط الزر بالأسفل لإظهار كود QR وربط رقمك (مرة واحدة فقط — يُحفظ تلقائياً).
-          </div>
-          ${!bridgeAlive ? `
-            <div style="margin-bottom:12px;padding:8px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:0.8rem;font-weight:700;">
-              ⚠️ سيرفر الكمبيوتر المحلي (<code>start_factory.bat</code>) يبدو متوقفاً حالياً — شغّله على جهاز الكمبيوتر أولاً ليظهر كود QR.
-            </div>
-          ` : ''}
-          ${sess.lastError ? `<div style="margin-bottom:10px;color:#b45309;font-size:0.8rem;">${escapeWaHtml(sess.lastError)}</div>` : ''}
-          <button type="button" id="wa-connect-action-btn" class="btn" style="background:#16a34a;color:#fff;border:none;padding:10px 22px;font-weight:900;border-radius:10px;cursor:pointer;" onclick="triggerMyWhatsAppConnect(false)">
-            🔗 توليد كود QR لربط واتسابي
-          </button>
-        </div>
-      `;
     }
 
+    return `
+      <div style="padding:18px;border-radius:12px;background:#f8fafc;border:1px solid #cbd5e1;text-align:center;margin-bottom:16px;">
+        <div style="font-size:2rem;margin-bottom:6px;">📱</div>
+        <div style="font-weight:900;font-size:0.98rem;margin-bottom:6px;">واتسابك غير مربوط بعد</div>
+        <div style="font-size:0.82rem;color:#64748b;margin-bottom:14px;">
+          اضغط الزر بالأسفل لإظهار كود QR وربط رقمك (مرة واحدة فقط — يُحفظ تلقائياً).
+        </div>
+        ${!bridgeAlive ? `
+          <div style="margin-bottom:12px;padding:8px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:0.8rem;font-weight:700;">
+            ⚠️ سيرفر الكمبيوتر المحلي (<code>start_factory.bat</code>) يبدو متوقفاً حالياً — شغّله على جهاز الكمبيوتر أولاً ليظهر كود QR.
+          </div>
+        ` : `
+          <div style="margin-bottom:12px;padding:7px 12px;border-radius:8px;background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;font-size:0.8rem;font-weight:800;">
+            🟢 سيرفر جسر الواتساب متصل وجاهز لتوليد كود QR الآن!
+          </div>
+        `}
+        ${sess.lastError ? `<div style="margin-bottom:10px;color:#b45309;font-size:0.8rem;">${escapeWaHtml(sess.lastError)}</div>` : ''}
+        <button type="button" id="wa-connect-action-btn" class="btn" style="background:#16a34a;color:#fff;border:none;padding:10px 22px;font-weight:900;border-radius:10px;cursor:pointer;" onclick="triggerMyWhatsAppConnect(false)">
+          🔗 توليد كود QR لربط واتسابي
+        </button>
+      </div>
+    `;
+  }
+
+  function buildUserWaStatusBadgeHtml(us) {
+    if (us.status === 'connected') {
+      return `<span style="background:#dcfce7;color:#166534;padding:2px 8px;border-radius:99px;font-weight:800;font-size:0.72rem;">🟢 متصل</span>`;
+    }
+    if (us.status === 'qr') {
+      return `<span style="background:#fef9c3;color:#854d0e;padding:2px 8px;border-radius:99px;font-weight:800;font-size:0.72rem;">📷 بانتظار QR</span>`;
+    }
+    if (us.status === 'connecting') {
+      return `<span style="background:#e0f2fe;color:#0369a1;padding:2px 8px;border-radius:99px;font-weight:800;font-size:0.72rem;">⏳ يتصل...</span>`;
+    }
+    return `<span style="background:#f1f5f9;color:#64748b;padding:2px 8px;border-radius:99px;font-weight:700;font-size:0.72rem;">⚪ غير مربوط</span>`;
+  }
+
+  function updateWaBridgeModalLiveParts(force = false) {
+    if (!currentUser || !_waModalOpen) return;
+    const statusSlot = document.getElementById('wa-bridge-status-slot');
+    if (!statusSlot) {
+      renderMyWhatsAppLinkModalBody();
+      return;
+    }
+
+    const sess = getUserWaSession(currentUser.id);
+    const bridgeAlive = isWaBridgeOnline() || Boolean(_lastLocalApiBaseOk);
+    const sig = `${bridgeAlive ? '1' : '0'}|${sess.status || ''}|${sess.phone || ''}|${sess.qrDataUrl || ''}|${sess.lastError || ''}`;
+    if (force || sig !== _lastRenderedStatusSig) {
+      _lastRenderedStatusSig = sig;
+      statusSlot.innerHTML = buildWaStatusSectionHtml();
+    }
+
+    // Update ONLY the status badges in the users table (NEVER touch phone <input> elements!)
+    const users = (typeof state !== 'undefined' && Array.isArray(state.users)) ? state.users : [];
+    for (const u of users) {
+      const badgeEl = document.getElementById(`wa-user-status-badge-${u.id}`);
+      if (badgeEl) {
+        const nextBadge = buildUserWaStatusBadgeHtml(getUserWaSession(u.id));
+        if (badgeEl.innerHTML !== nextBadge) {
+          badgeEl.innerHTML = nextBadge;
+        }
+      }
+    }
+  }
+
+  function renderMyWhatsAppLinkModalBody() {
+    const body = document.getElementById('wa-bridge-modal-body');
+    if (!body || !currentUser) return;
+
+    const sess = getUserWaSession(currentUser.id);
+    const bridgeAlive = isWaBridgeOnline() || Boolean(_lastLocalApiBaseOk);
+    const myPhone = currentUser.phone || sess.phone || '';
+    const users = (typeof state !== 'undefined' && Array.isArray(state.users)) ? state.users : [];
+    const canEditAllPhones = typeof isFullAdmin === 'function' ? isFullAdmin(currentUser) : (currentUser.id === 'u-1' || currentUser.id === 'u-2');
+
+    _lastRenderedStatusSig = `${bridgeAlive ? '1' : '0'}|${sess.status || ''}|${sess.phone || ''}|${sess.qrDataUrl || ''}|${sess.lastError || ''}`;
+
     body.innerHTML = `
-      ${statusSection}
+      <div id="wa-bridge-status-slot">${buildWaStatusSectionHtml()}</div>
 
       <div style="padding:12px 14px;border-radius:12px;background:var(--bg-elevated,#f8fafc);border:1px solid var(--border-color,#e2e8f0);margin-bottom:16px;">
         <div style="font-weight:800;font-size:0.88rem;margin-bottom:6px;">📞 رقم الواتساب الخاص بك (لحساب: ${escapeWaHtml(currentUser.name)})</div>
@@ -725,11 +870,6 @@
               ${users.map(u => {
                 const us = getUserWaSession(u.id);
                 const uPhone = u.phone || us.phone || '';
-                const badge = us.status === 'connected'
-                  ? `<span style="background:#dcfce7;color:#166534;padding:2px 8px;border-radius:99px;font-weight:800;font-size:0.72rem;">🟢 متصل</span>`
-                  : us.status === 'qr'
-                  ? `<span style="background:#fef9c3;color:#854d0e;padding:2px 8px;border-radius:99px;font-weight:800;font-size:0.72rem;">📷 بانتظار QR</span>`
-                  : `<span style="background:#f1f5f9;color:#64748b;padding:2px 8px;border-radius:99px;font-weight:700;font-size:0.72rem;">⚪ غير مربوط</span>`;
                 return `
                   <tr style="border-top:1px solid var(--border-color,#e2e8f0);">
                     <td style="padding:7px 10px;font-weight:800;">${escapeWaHtml(u.name)}</td>
@@ -742,7 +882,9 @@
                         </div>
                       ` : `<span style="font-family:monospace;">${escapeWaHtml(uPhone || '— غير مسجل —')}</span>`}
                     </td>
-                    <td style="padding:7px 10px;text-align:center;">${badge}</td>
+                    <td style="padding:7px 10px;text-align:center;">
+                      <span id="wa-user-status-badge-${u.id}">${buildUserWaStatusBadgeHtml(us)}</span>
+                    </td>
                   </tr>
                 `;
               }).join('')}

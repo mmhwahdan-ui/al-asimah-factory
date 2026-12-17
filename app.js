@@ -3619,7 +3619,8 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 function isSafeToAutoRenderFromPoll() {
   if (window._isPrintingActive || window._isSavingState) return false;
   const modalOpen = (document.getElementById('modal-root')?.innerHTML || '').trim() !== '';
-  if (modalOpen || sidebarOpen) return false;
+  const waOverlayOpen = Boolean(document.getElementById('wa-bridge-modal-overlay') || document.getElementById('wa-img-lightbox'));
+  if (modalOpen || waOverlayOpen || sidebarOpen) return false;
   const activeEl = document.activeElement;
   const activeTag = activeEl?.tagName;
   if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') {
@@ -3643,11 +3644,25 @@ async function runLiveCloudPollTick() {
     if (window._isSavingState) return;
     if (fresh && fresh.users) {
       const mergedFresh = state && state.users ? smartMergeClientState(state, fresh) : fresh;
+      const stripChatReadBy = (list) => (Array.isArray(list) ? list : []).map(m => {
+        if (!m || typeof m !== 'object') return m;
+        const { readBy, ...rest } = m;
+        return rest;
+      });
       const stripVolatile = (obj) => {
         if (!obj || typeof obj !== 'object') return obj;
-        if (!obj.whatsappBridge) return obj;
-        const { bridgeHeartbeatAt, ...restBridge } = obj.whatsappBridge;
-        return { ...obj, whatsappBridge: restBridge };
+        const next = { ...obj, chatMessages: stripChatReadBy(obj.chatMessages) };
+        if (next.whatsappBridge && typeof next.whatsappBridge === 'object') {
+          const { bridgeHeartbeatAt, commands, ...restBridge } = next.whatsappBridge;
+          const cleanSessions = {};
+          for (const [uid, s] of Object.entries(restBridge.sessions || {})) {
+            if (!s || typeof s !== 'object') continue;
+            const { updatedAt, ...restSess } = s;
+            cleanSessions[uid] = restSess;
+          }
+          next.whatsappBridge = { ...restBridge, sessions: cleanSessions };
+        }
+        return next;
       };
       const oldJson = JSON.stringify(state);
       const newJson = JSON.stringify(mergedFresh);
@@ -3658,12 +3673,12 @@ async function runLiveCloudPollTick() {
         const prevOrders = state?.productionOrders || [];
         const prevReturns = state?.salesReturns || [];
         const prevActiveWorkersSig = (state?.workerRoster || []).filter(w => w && w.active !== false).map(w => w.id).sort().join(',');
-        const chatsChanged = JSON.stringify(prevChats) !== JSON.stringify(mergedFresh.chatMessages || []);
+        const chatsChanged = JSON.stringify(stripChatReadBy(prevChats)) !== JSON.stringify(stripChatReadBy(mergedFresh.chatMessages || []));
         state = mergedFresh;
         localStorage.setItem(STORAGE_KEY, newJson);
         updateUndoBaselineSnapshot(state);
         if (!uiChanged) {
-          // Only silent bridge heartbeat timestamp changed -> skip full DOM re-render so scroll never jumps!
+          // Only silent bridge heartbeat / local readBy changed -> skip full DOM re-render so chat & scroll never jump!
           isOnline = true;
           updateSyncIndicator();
           return;
@@ -3680,7 +3695,12 @@ async function runLiveCloudPollTick() {
           currentUser = state.users.find(u => u.id === currentUser.id) || currentUser;
           checkIncomingNotifications(prevLogs, state.auditLogs || [], prevChats, state.chatMessages || [], prevOrders, state.productionOrders || [], prevReturns, state.salesReturns || []);
         }
-        if ((chatsChanged && activeTab === 'chat') || isSafeToAutoRenderFromPoll()) {
+        const anyBlockingModalOpen = Boolean(
+          (document.getElementById('modal-root')?.innerHTML || '').trim() !== '' ||
+          document.getElementById('wa-bridge-modal-overlay') ||
+          document.getElementById('wa-img-lightbox')
+        );
+        if (!anyBlockingModalOpen && ((chatsChanged && activeTab === 'chat') || isSafeToAutoRenderFromPoll())) {
           const prevChatBox = document.getElementById('chat-messages-scroll');
           const wasNearBottom = !prevChatBox || (prevChatBox.scrollHeight - prevChatBox.scrollTop - prevChatBox.clientHeight) < 120;
           render();
@@ -24290,15 +24310,53 @@ function triggerBlobDownload(blob, filename) {
   } catch (_) {}
 }
 
-function saveUserWhatsAppPhone(userId, phoneVal) {
+let _waPhoneSyncTimer = null;
+function saveUserWhatsAppPhone(userId, phoneVal, immediate = false) {
   const u = (state.users || []).find(x => x.id === userId);
   if (!u) return;
   u.phone = String(phoneVal || '').trim();
   u.updatedAt = getMonotonicIso(u.updatedAt);
+  if (currentUser && currentUser.id === userId) {
+    currentUser.phone = u.phone;
+  }
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch (_) {}
-  syncToServerAndCloud();
+  const doSync = async () => {
+    try {
+      // Save directly to users node + standard cloud save without disrupting open WhatsApp modal
+      if (typeof saveState === 'function') {
+        const waOpen = Boolean(document.getElementById('wa-bridge-modal-overlay'));
+        if (waOpen) {
+          // Persist silently to local API and Firebase without forcing full UI render that could blur inputs
+          const isLocalHost = location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.hostname.startsWith('192.168.');
+          if (isLocalHost) {
+            fetch('/api/data', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(state)
+            }).catch(() => {});
+          }
+          const fbBase = (typeof FIREBASE_RTDB_URL === 'string' && FIREBASE_RTDB_URL)
+            ? FIREBASE_RTDB_URL.replace(/\.json(\?.*)?$/i, '')
+            : 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean';
+          fetch(`${fbBase}/users.json`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(state.users)
+          }).catch(() => {});
+        } else {
+          await saveState();
+        }
+      }
+    } catch (_) {}
+  };
+  if (_waPhoneSyncTimer) clearTimeout(_waPhoneSyncTimer);
+  if (immediate) {
+    doSync();
+  } else {
+    _waPhoneSyncTimer = setTimeout(doSync, 450);
+  }
 }
 
 function extractCleanReportDetailsForWhatsApp() {
