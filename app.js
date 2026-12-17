@@ -3619,7 +3619,11 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 function isSafeToAutoRenderFromPoll() {
   if (window._isPrintingActive || window._isSavingState) return false;
   const modalOpen = (document.getElementById('modal-root')?.innerHTML || '').trim() !== '';
-  const waOverlayOpen = Boolean(document.getElementById('wa-bridge-modal-overlay') || document.getElementById('wa-img-lightbox'));
+  const waOverlayOpen = Boolean(
+    document.getElementById('wa-bridge-modal-overlay') ||
+    document.getElementById('wa-groups-modal-overlay') ||
+    document.getElementById('wa-img-lightbox')
+  );
   if (modalOpen || waOverlayOpen || sidebarOpen) return false;
   const activeEl = document.activeElement;
   const activeTag = activeEl?.tagName;
@@ -3698,6 +3702,7 @@ async function runLiveCloudPollTick() {
         const anyBlockingModalOpen = Boolean(
           (document.getElementById('modal-root')?.innerHTML || '').trim() !== '' ||
           document.getElementById('wa-bridge-modal-overlay') ||
+          document.getElementById('wa-groups-modal-overlay') ||
           document.getElementById('wa-img-lightbox')
         );
         if (!anyBlockingModalOpen && ((chatsChanged && activeTab === 'chat') || isSafeToAutoRenderFromPoll())) {
@@ -7378,13 +7383,43 @@ function openNotificationsCenterModal() {
   `;
 }
 
+function getLinkedWhatsAppGroupRooms() {
+  const raw = state?.whatsappBridge?.groupRooms;
+  const list = Array.isArray(raw) ? raw : (raw && typeof raw === 'object' ? Object.values(raw) : []);
+  return list.filter(r => r && r.id && r.groupJid);
+}
+
+function canUserAccessWhatsAppGroupRoom(user, room) {
+  if (!user || !room) return false;
+  if (isFullAdmin(user)) return true; // عبد المنعم ووهدان فقط لهم وصول كامل
+  const allowed = Array.isArray(room.allowedUserIds) ? room.allowedUserIds : [];
+  if (!allowed.includes(user.id)) return false;
+  if (room.requiredPermKey && room.requiredPermKey !== 'all') {
+    if (!user.permissions?.[room.requiredPermKey]) return false;
+  }
+  return true;
+}
+
 function getChatChannelsList() {
-  return [
+  const base = [
     { id: 'general', name: '📢 القناة العامة للمصنع', desc: 'تواصل ومهام جميع الحسابات الـ 8', permKey: 'all' },
     { id: 'warehouses', name: '🏭 غرفة المخازن والرصيد', desc: 'أذون الدخول والخروج والفرز والجرد', permKey: 'warehouses' },
     { id: 'production', name: '📋 غرفة أوامر تجهيز طلبية للعميل', desc: 'تجهيز الطلبيات وبيان العميل والاعتماد', permKey: 'production' },
     { id: 'accounting', name: '💰 غرفة حسابات ومبيعات العملاء', desc: 'الفواتير، أذون الصرف، والمديونيات والبالتات', permKey: 'salesAccounting' }
   ];
+  const groupRooms = getLinkedWhatsAppGroupRooms().map(r => {
+    const hasAuto = Array.isArray(r.notifyCategories) && r.notifyCategories.length > 0;
+    const syncLabel = r.twoWaySync !== false ? 'واتساب ⇄ النظام' : 'إشعارات فقط';
+    return {
+      id: r.id,
+      name: `${r.icon || '👥'} ${r.name}`,
+      desc: `${syncLabel}${hasAuto ? ' + 🔔 إشعارات تلقائية' : ''}`,
+      permKey: r.requiredPermKey || 'all',
+      isWhatsAppGroup: true,
+      groupRoom: r
+    };
+  });
+  return base.concat(groupRooms);
 }
 
 function isDirectConversationBetween(m, userAId, userBId) {
@@ -7401,6 +7436,13 @@ function isDirectConversationBetween(m, userAId, userBId) {
 function canUserSeeChatMessage(user, msg) {
   if (!user || !msg) return false;
   if (isFullAdmin(user)) return true; // عبد المنعم ووهدان يرون كافة المحادثات والمهام
+
+  // Strict permission guard for linked WhatsApp group rooms (checked BEFORE sender/general fallback)
+  if (msg.isWhatsAppGroup || (msg.channel && msg.channel.startsWith('wag_'))) {
+    const room = getLinkedWhatsAppGroupRooms().find(r => r.id === msg.channel);
+    return room ? canUserAccessWhatsAppGroupRoom(user, room) : false;
+  }
+
   if (
     msg.senderId === user.id ||
     msg.assignedToUserId === user.id ||
@@ -7505,11 +7547,21 @@ async function sendChatMessage(e) {
     }
   }
 
+  const activeWaGroupRoom = activeChatChannel && activeChatChannel.startsWith('wag_')
+    ? getLinkedWhatsAppGroupRooms().find(r => r.id === activeChatChannel)
+    : null;
+  if (activeChatChannel && activeChatChannel.startsWith('wag_') && (!activeWaGroupRoom || !canUserAccessWhatsAppGroupRoom(currentUser, activeWaGroupRoom))) {
+    alert('⛔ غير مصرح لك بالإرسال في هذا الجروب.');
+    return;
+  }
+
   const now = getMonotonicIso();
   const newMsg = {
     id: uid('chat'),
     channel: activeChatChannel,
-    channelLabel,
+    channelLabel: activeWaGroupRoom ? activeWaGroupRoom.name : channelLabel,
+    isWhatsAppGroup: Boolean(activeWaGroupRoom),
+    waGroupJid: activeWaGroupRoom ? activeWaGroupRoom.groupJid : '',
     senderId: currentUser.id,
     senderName: currentUser.name,
     senderRoleTitle: currentUser.roleTitle,
@@ -7561,9 +7613,18 @@ function completeChatTask(msgId) {
 
 function renderChatAndTasksTab() {
   const channels = getChatChannelsList().filter(ch => {
+    if (ch.isWhatsAppGroup) return canUserAccessWhatsAppGroupRoom(currentUser, ch.groupRoom);
     if (isFullAdmin(currentUser) || ch.permKey === 'all') return true;
     return hasPerm(ch.permKey);
   });
+
+  // Guard: if activeChatChannel is an unauthorized/deleted WhatsApp group, reset to general
+  if (activeChatChannel && activeChatChannel.startsWith('wag_') && !channels.some(c => c.id === activeChatChannel)) {
+    activeChatChannel = 'general';
+  }
+
+  const baseChannels = channels.filter(c => !c.isWhatsAppGroup);
+  const waGroupChannels = channels.filter(c => c.isWhatsAppGroup);
 
   const allMsgs = state.chatMessages || [];
   const filteredMsgs = allMsgs.filter(m => {
@@ -7573,6 +7634,8 @@ function renderChatAndTasksTab() {
       return isDirectConversationBetween(m, currentUser.id, otherUserId);
     }
     if (activeChatChannel === 'general') {
+      // Keep linked WhatsApp group messages organized inside their own group rooms
+      if (m.isWhatsAppGroup || (m.channel && m.channel.startsWith('wag_'))) return false;
       // Show all general messages PLUS any direct/assigned messages involving currentUser so no reply is ever missed!
       if (m.channel === 'general') return true;
       if (
@@ -7623,7 +7686,7 @@ function renderChatAndTasksTab() {
         </div>
 
         <div id="chat-channels-scroll" style="overflow-y:auto;flex:1;">
-          ${channels.map(ch => {
+          ${baseChannels.map(ch => {
             const count = allMsgs.filter(m => m.channel === ch.id && m.msgType === 'task' && m.taskStatus !== 'completed').length;
             return `
               <button class="chat-channel-btn ${activeChatChannel === ch.id ? 'active' : ''}" onclick="selectChatChannel('${ch.id}')">
@@ -7635,6 +7698,40 @@ function renderChatAndTasksTab() {
               </button>
             `;
           }).join('')}
+
+          ${(waGroupChannels.length > 0 || isFullAdmin(currentUser)) ? `
+            <div style="padding:9px 12px;background:linear-gradient(135deg,rgba(22,163,74,0.12),rgba(16,185,129,0.06));font-weight:900;font-size:0.8rem;color:#15803d;border-top:1px solid var(--border-color);border-bottom:1px solid var(--border-color);display:flex;align-items:center;justify-content:space-between;gap:6px;">
+              <span>📱 جروبات واتساب المصنع (${waGroupChannels.length})</span>
+              ${isFullAdmin(currentUser) ? `
+                <button type="button" class="btn btn-sm" style="background:#16a34a;color:#fff;border:none;padding:2px 8px;font-size:0.72rem;font-weight:800;border-radius:6px;" onclick="openWhatsAppGroupsManagerModal()">
+                  ➕ ربط جروب
+                </button>
+              ` : ''}
+            </div>
+            ${waGroupChannels.length === 0 ? `
+              <div style="padding:10px 14px;font-size:0.74rem;color:var(--text-muted);border-bottom:1px solid var(--border-color);">
+                لا توجد جروبات مربوطة بعد — اضغط <strong>«➕ ربط جروب»</strong> لإضافة جروبات المخازن والإدارة والتجهيز.
+              </div>
+            ` : waGroupChannels.map(ch => {
+              const gMsgs = allMsgs.filter(m => m.channel === ch.id);
+              const lastG = gMsgs.length > 0 ? gMsgs[gMsgs.length - 1] : null;
+              const pendingT = gMsgs.filter(m => m.msgType === 'task' && m.taskStatus !== 'completed').length;
+              return `
+                <button class="chat-channel-btn ${activeChatChannel === ch.id ? 'active' : ''}" onclick="selectChatChannel('${ch.id}')">
+                  <div style="overflow:hidden;text-align:right;">
+                    <div style="display:flex;align-items:center;gap:5px;">
+                      <span>${ch.name}</span>
+                      <span style="font-size:0.65rem;background:#dcfce7;color:#166534;padding:1px 5px;border-radius:99px;font-weight:800;">واتساب</span>
+                    </div>
+                    <small style="color:var(--text-muted);font-weight:500;font-size:0.7rem;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:190px;">
+                      ${lastG ? `${lastG.senderName}: ${lastG.text}` : ch.desc}
+                    </small>
+                  </div>
+                  ${pendingT > 0 ? `<span class="badge badge-danger">${pendingT}</span>` : ''}
+                </button>
+              `;
+            }).join('')}
+          ` : ''}
 
           <div style="padding:10px 14px;background:var(--bg-elevated);font-weight:800;font-size:0.82rem;color:var(--text-muted);border-bottom:1px solid var(--border-color);">
             👥 محادثة ومهام مباشرة مع الحسابات الـ 8:

@@ -62,12 +62,27 @@
         }
       }
     }
+    const cGrTs = Number(c.groupRoomsUpdatedAt || 0);
+    const iGrTs = Number(i.groupRoomsUpdatedAt || 0);
+    const normArr = (v) => Array.isArray(v) ? v : (v && typeof v === 'object' ? Object.values(v) : []);
+    const pickGroupRooms = iGrTs >= cGrTs
+      ? (normArr(i.groupRooms).length > 0 || iGrTs > cGrTs ? normArr(i.groupRooms) : normArr(c.groupRooms))
+      : normArr(c.groupRooms);
+    const availMap = new Map();
+    for (const list of [normArr(c.availableGroups), normArr(i.availableGroups)]) {
+      for (const g of list) {
+        if (g && g.jid) availMap.set(g.jid, g);
+      }
+    }
     return {
       bridgeHeartbeatAt: Math.max(cHb, iHb),
       bridgeUrl: newer.bridgeUrl || c.bridgeUrl || i.bridgeUrl || '',
       bridgeLanUrl: newer.bridgeLanUrl || c.bridgeLanUrl || i.bridgeLanUrl || '',
       whitelistOnly: newer.whitelistOnly !== undefined ? Boolean(newer.whitelistOnly) : true,
       sessions: newer.sessions || {},
+      groupRooms: pickGroupRooms.filter(r => r && r.id && r.groupJid),
+      groupRoomsUpdatedAt: Math.max(cGrTs, iGrTs),
+      availableGroups: Array.from(availMap.values()),
       commands: Array.from(cmdMap.values()).slice(-30)
     };
   }
@@ -407,17 +422,28 @@
     const online = isWaBridgeOnline() || isLocalOrTunnelOrigin();
     const myPhone = sess.phone || currentUser.phone || '';
 
+    const canManageGroups = typeof isFullAdmin === 'function' ? isFullAdmin(currentUser) : (currentUser.id === 'u-1' || currentUser.id === 'u-2');
+    const linkedGroupsCount = getClientLinkedGroupRooms().length;
+    const manageGroupsBtnHtml = canManageGroups ? `
+      <button type="button" class="btn btn-sm" style="background:#0f766e;color:#fff;border:none;font-weight:800;" onclick="openWhatsAppGroupsManagerModal()">
+        👥 جروبات الواتساب (${linkedGroupsCount})
+      </button>
+    ` : '';
+
     if (sess.status === 'connected') {
       return `
         <div style="margin-bottom:10px;padding:10px 14px;border-radius:12px;background:linear-gradient(135deg,#ecfdf5,#d1fae5);border:1px solid #6ee7b7;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:#065f46;">
             <span style="font-size:1.15rem;">🟢</span>
             <strong style="font-size:0.86rem;">واتسابك مربوط بالشات الآن (${escapeWaHtml(myPhone)})</strong>
-            <span style="font-size:0.76rem;background:#fff;padding:2px 8px;border-radius:99px;border:1px solid #a7f3d0;color:#047857;">🔒 فلتر الخصوصية مفعّل (أرقام المصنع فقط)</span>
+            <span style="font-size:0.76rem;background:#fff;padding:2px 8px;border-radius:99px;border:1px solid #a7f3d0;color:#047857;">🔒 فلتر الخصوصية مفعّل (أرقام وجروبات المصنع فقط)</span>
           </div>
-          <button type="button" class="btn btn-sm btn-outline" style="background:#fff;border-color:#10b981;color:#047857;font-weight:800;" onclick="openMyWhatsAppLinkModal()">
-            ⚙️ إدارة ربط الواتساب
-          </button>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            ${manageGroupsBtnHtml}
+            <button type="button" class="btn btn-sm btn-outline" style="background:#fff;border-color:#10b981;color:#047857;font-weight:800;" onclick="openMyWhatsAppLinkModal()">
+              ⚙️ إدارة ربط الواتساب
+            </button>
+          </div>
         </div>
       `;
     }
@@ -442,9 +468,12 @@
           <span style="color:var(--text-muted);">اربط رقم واتسابك مرة واحدة لتبادل الرسائل والصور والملفات تلقائياً مع زملاء المصنع</span>
           ${!online ? `<span style="color:#b45309;font-weight:700;"> (ملاحظة: شغّل البرنامج على الكمبيوتر لتفعيل الجسر)</span>` : ''}
         </div>
-        <button type="button" class="btn btn-sm" style="background:#16a34a;color:#fff;border:none;font-weight:800;" onclick="openMyWhatsAppLinkModal()">
-          🔗 ربط واتسابي (QR Code)
-        </button>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          ${manageGroupsBtnHtml}
+          <button type="button" class="btn btn-sm" style="background:#16a34a;color:#fff;border:none;font-weight:800;" onclick="openMyWhatsAppLinkModal()">
+            🔗 ربط واتسابي (QR Code)
+          </button>
+        </div>
       </div>
     `;
   }
@@ -895,6 +924,480 @@
     `;
   }
 
+  // ==========================================================================
+  // WHATSAPP FACTORY GROUPS MANAGER (Unlimited Group Rooms + Permissions + Auto Alerts)
+  // ==========================================================================
+  const WA_GROUP_NOTIFY_CATEGORIES = [
+    { id: 'orders_prep', label: '📋 أوامر التجهيز والطلبيات الجديدة واعتمادها' },
+    { id: 'dispatch_loading', label: '🚚 أذون الصرف وتحميل السيارات والإفراج' },
+    { id: 'warehouse_ops', label: '🏭 حركات المخازن والإنتاج والفرز والجذوع' },
+    { id: 'accounting_payments', label: '💰 الحسابات والتحصيلات والعُهد والخزينة' },
+    { id: 'quotations_portal', label: '🧾 عروض الأسعار وبوابة العملاء' },
+    { id: 'all_important', label: '🚨 كل الإشعارات الإدارية الهامة (مناسب لجروب الإدارة)' }
+  ];
+
+  const WA_GROUP_PERM_OPTIONS = [
+    { id: 'all', label: 'حسب قائمة المستخدمين المحددين فقط' },
+    { id: 'warehouses', label: 'يُشترط أيضاً صلاحية المخازن' },
+    { id: 'production', label: 'يُشترط أيضاً صلاحية أوامر التجهيز والإنتاج' },
+    { id: 'approvals', label: 'يُشترط أيضاً صلاحية الاعتمادات وأذون الصرف' },
+    { id: 'salesAccounting', label: 'يُشترط أيضاً صلاحية الحسابات والمبيعات' }
+  ];
+
+  let _editingWaGroupRoomId = '';
+  let _waGroupsSearchFilter = '';
+
+  function getClientLinkedGroupRooms() {
+    const b = getWaBridgeState();
+    const raw = b?.groupRooms;
+    const list = Array.isArray(raw) ? raw : (raw && typeof raw === 'object' ? Object.values(raw) : []);
+    return list.filter(r => r && r.id && r.groupJid);
+  }
+
+  function getClientAvailableGroups() {
+    const b = getWaBridgeState();
+    const raw = b?.availableGroups;
+    const list = Array.isArray(raw) ? raw : (raw && typeof raw === 'object' ? Object.values(raw) : []);
+    return list
+      .filter(g => g && g.jid)
+      .sort((a, b2) => String(a.subject || '').localeCompare(String(b2.subject || ''), 'ar'));
+  }
+
+  async function persistWaGroupRooms(nextRooms) {
+    const ts = Date.now();
+    const clean = (Array.isArray(nextRooms) ? nextRooms : []).filter(r => r && r.id && r.groupJid);
+    if (typeof state !== 'undefined' && state) {
+      state.whatsappBridge = state.whatsappBridge || {};
+      state.whatsappBridge.groupRooms = clean;
+      state.whatsappBridge.groupRoomsUpdatedAt = ts;
+      try {
+        if (typeof STORAGE_KEY !== 'undefined') {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        }
+      } catch (_) {}
+    }
+    if (_liveBridgeSnapshot) {
+      _liveBridgeSnapshot.groupRooms = clean;
+      _liveBridgeSnapshot.groupRoomsUpdatedAt = ts;
+    }
+
+    // 1. Save directly to local/tunnel bridge server if reachable
+    await tryFetchBridgeJson('/api/whatsapp/groups/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ groupRooms: clean })
+    }, 4500);
+
+    // 2. Also surgically persist directly to Firebase RTDB whatsappBridge node
+    try {
+      await fetchWithTimeout(`${FIREBASE_WA_BRIDGE_BASE}/groupRooms.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(clean)
+      }, 4500);
+      await fetchWithTimeout(`${FIREBASE_WA_BRIDGE_BASE}/groupRoomsUpdatedAt.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(ts)
+      }, 4500);
+    } catch (_) {}
+  }
+
+  async function fetchWhatsAppGroupsNow() {
+    const btn = document.getElementById('wa-fetch-groups-btn');
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '⏳ جاري جلب جروبات الواتساب...';
+    }
+    const uid = currentUser ? currentUser.id : '';
+    const direct = await tryFetchBridgeJson(`/api/whatsapp/groups?userId=${encodeURIComponent(uid)}`, { cache: 'no-store' }, 10000);
+    if (direct && direct.bridge) {
+      _liveBridgeSnapshot = mergeWhatsAppBridgeStateClient(_liveBridgeSnapshot, direct.bridge);
+      if (typeof state !== 'undefined' && state) {
+        state.whatsappBridge = mergeWhatsAppBridgeStateClient(state.whatsappBridge, direct.bridge);
+      }
+      if (typeof showToast === 'function') {
+        showToast(`✅ تم جلب ${(direct.groups || []).length} جروب واتساب بنجاح!`, 'success');
+      }
+      renderWhatsAppGroupsManagerBody();
+      return;
+    }
+
+    // Fallback via Firebase command
+    await queueWhatsAppCommandViaFirebase({
+      id: `cmd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      userId: uid,
+      action: 'fetch_groups',
+      createdAtMs: Date.now()
+    });
+    if (typeof showToast === 'function') {
+      showToast('⏳ تم طلب جلب جروبات الواتساب من السيرفر... انتظر 4 ثوانٍ.', 'info');
+    }
+    setTimeout(async () => {
+      await fetchBridgeFromFirebaseOnly();
+      renderWhatsAppGroupsManagerBody();
+    }, 4500);
+  }
+
+  async function sendTestWhatsAppGroupNow(roomId) {
+    const room = getClientLinkedGroupRooms().find(r => r.id === roomId);
+    if (!room) return;
+    const uid = currentUser ? currentUser.id : '';
+    const direct = await tryFetchBridgeJson('/api/whatsapp/groups/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ groupJid: room.groupJid, roomName: room.name, userId: uid })
+    }, 8000);
+    if (direct && direct.ok) {
+      if (typeof showToast === 'function') {
+        showToast(`✅ تم إرسال رسالة تجريبية إلى «${room.name}» على الواتساب!`, 'success');
+      }
+      return;
+    }
+    await queueWhatsAppCommandViaFirebase({
+      id: `cmd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      userId: uid,
+      action: 'test_group',
+      groupJid: room.groupJid,
+      roomName: room.name,
+      createdAtMs: Date.now()
+    });
+    if (typeof showToast === 'function') {
+      showToast(`⏳ تم إرسال أمر التجربة إلى «${room.name}» عبر السحابة.`, 'info');
+    }
+  }
+
+  function onWaGroupSelectChanged() {
+    const sel = document.getElementById('wa-grp-select');
+    const nameInp = document.getElementById('wa-grp-name');
+    if (!sel || !nameInp) return;
+    const chosenJid = sel.value;
+    if (!chosenJid) return;
+    const grp = getClientAvailableGroups().find(g => g.jid === chosenJid);
+    if (grp && (!_editingWaGroupRoomId || !nameInp.value.trim())) {
+      nameInp.value = grp.subject || '';
+    }
+  }
+
+  function filterWaGroupsDropdown(q) {
+    _waGroupsSearchFilter = String(q || '').trim().toLowerCase();
+    const sel = document.getElementById('wa-grp-select');
+    if (!sel) return;
+    const curVal = sel.value;
+    const groups = getClientAvailableGroups().filter(g =>
+      !_waGroupsSearchFilter || String(g.subject || '').toLowerCase().includes(_waGroupsSearchFilter)
+    );
+    sel.innerHTML = `<option value="">-- اختر جروب من واتسابك (${groups.length} جروب متاح) --</option>` +
+      groups.map(g => `<option value="${escapeWaHtml(g.jid)}" ${g.jid === curVal ? 'selected' : ''}>${escapeWaHtml(g.subject)}${g.size ? ` (${g.size} عضو)` : ''}</option>`).join('');
+  }
+
+  async function saveWaGroupRoomForm() {
+    const sel = document.getElementById('wa-grp-select');
+    const nameInp = document.getElementById('wa-grp-name');
+    const iconSel = document.getElementById('wa-grp-icon');
+    const permSel = document.getElementById('wa-grp-req-perm');
+    const twoWayChk = document.getElementById('wa-grp-twoway');
+    if (!sel || !nameInp) return;
+
+    const groupJid = String(sel.value || '').trim();
+    const roomName = String(nameInp.value || '').trim();
+    if (!groupJid) {
+      alert('⚠️ يرجى اختيار جروب واتساب أولاً (اضغط «جلب جروبات الواتساب» إذا كانت القائمة فارغة).');
+      return;
+    }
+    if (!roomName) {
+      alert('⚠️ يرجى إدخال اسم الغرفة في النظام.');
+      return;
+    }
+
+    const allowedUserIds = ['u-1', 'u-2'];
+    document.querySelectorAll('.wa-grp-user-chk:checked').forEach(el => {
+      const uid = String(el.value || '').trim();
+      if (uid && !allowedUserIds.includes(uid)) allowedUserIds.push(uid);
+    });
+
+    const notifyCategories = [];
+    document.querySelectorAll('.wa-grp-cat-chk:checked').forEach(el => {
+      const cid = String(el.value || '').trim();
+      if (cid) notifyCategories.push(cid);
+    });
+
+    const rooms = getClientLinkedGroupRooms().slice();
+    const nowIso = new Date().toISOString();
+    const grpMeta = getClientAvailableGroups().find(g => g.jid === groupJid);
+
+    if (_editingWaGroupRoomId) {
+      const idx = rooms.findIndex(r => r.id === _editingWaGroupRoomId);
+      if (idx !== -1) {
+        rooms[idx] = {
+          ...rooms[idx],
+          groupJid,
+          name: roomName,
+          icon: iconSel?.value || '👥',
+          ownerUserId: grpMeta?.ownerUserId || rooms[idx].ownerUserId || (currentUser?.id || 'u-2'),
+          allowedUserIds,
+          requiredPermKey: permSel?.value || 'all',
+          notifyCategories,
+          twoWaySync: Boolean(twoWayChk?.checked),
+          updatedAt: nowIso
+        };
+      }
+    } else {
+      const existingSameJid = rooms.find(r => r.groupJid === groupJid);
+      if (existingSameJid) {
+        alert(`⚠️ هذا الجروب مربوط بالفعل باسم «${existingSameJid.name}». يمكنك تعديله من القائمة بالأسفل.`);
+        return;
+      }
+      const cleanIdPart = groupJid.replace(/[^a-zA-Z0-9]/g, '').slice(0, 22);
+      rooms.push({
+        id: `wag_${cleanIdPart}_${Date.now().toString(36).slice(-4)}`,
+        groupJid,
+        name: roomName,
+        icon: iconSel?.value || '👥',
+        ownerUserId: grpMeta?.ownerUserId || (currentUser?.id || 'u-2'),
+        allowedUserIds,
+        requiredPermKey: permSel?.value || 'all',
+        notifyCategories,
+        twoWaySync: Boolean(twoWayChk?.checked),
+        createdAt: nowIso,
+        updatedAt: nowIso
+      });
+    }
+
+    await persistWaGroupRooms(rooms);
+    _editingWaGroupRoomId = '';
+    if (typeof showToast === 'function') {
+      showToast(`✅ تم حفظ وربط جروب «${roomName}» بنجاح!`, 'success');
+    }
+    renderWhatsAppGroupsManagerBody();
+    if (typeof render === 'function') render();
+  }
+
+  function editWaGroupRoom(roomId) {
+    _editingWaGroupRoomId = roomId;
+    renderWhatsAppGroupsManagerBody();
+    const body = document.getElementById('wa-groups-modal-body');
+    if (body) body.scrollTop = 0;
+  }
+
+  function cancelEditWaGroupRoom() {
+    _editingWaGroupRoomId = '';
+    renderWhatsAppGroupsManagerBody();
+  }
+
+  async function deleteWaGroupRoom(roomId) {
+    const rooms = getClientLinkedGroupRooms();
+    const target = rooms.find(r => r.id === roomId);
+    if (!target) return;
+    if (!confirm(`هل تريد إلغاء ربط جروب «${target.name}» من النظام؟\n(لن تُحذف أي رسائل من الواتساب نفسه)`)) return;
+    const next = rooms.filter(r => r.id !== roomId);
+    await persistWaGroupRooms(next);
+    if (_editingWaGroupRoomId === roomId) _editingWaGroupRoomId = '';
+    if (typeof showToast === 'function') {
+      showToast(`🗑️ تم إلغاء ربط جروب «${target.name}».`, 'info');
+    }
+    renderWhatsAppGroupsManagerBody();
+    if (typeof render === 'function') render();
+  }
+
+  function closeWhatsAppGroupsManagerModal() {
+    _editingWaGroupRoomId = '';
+    _waGroupsSearchFilter = '';
+    const overlay = document.getElementById('wa-groups-modal-overlay');
+    if (overlay) overlay.remove();
+    if (typeof render === 'function') render();
+  }
+
+  function openWhatsAppGroupsManagerModal() {
+    if (!currentUser) return;
+    const canManage = typeof isFullAdmin === 'function' ? isFullAdmin(currentUser) : (currentUser.id === 'u-1' || currentUser.id === 'u-2');
+    if (!canManage) {
+      alert('⛔ إدارة وربط جروبات الواتساب متاحة للإدارة العليا فقط (عبد المنعم / وهدان).');
+      return;
+    }
+    _editingWaGroupRoomId = '';
+    _waGroupsSearchFilter = '';
+    const existing = document.getElementById('wa-groups-modal-overlay');
+    if (existing) existing.remove();
+
+    const overlay = document.createElement('div');
+    overlay.id = 'wa-groups-modal-overlay';
+    overlay.dir = 'rtl';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:99992;background:rgba(15,23,42,0.72);display:flex;align-items:center;justify-content:center;padding:14px;overflow-y:auto;';
+    overlay.onclick = (ev) => { if (ev.target === overlay) closeWhatsAppGroupsManagerModal(); };
+    overlay.innerHTML = `
+      <div style="background:var(--bg-card,#fff);color:var(--text-main,#0f172a);width:100%;max-width:740px;max-height:92vh;display:flex;flex-direction:column;border-radius:16px;box-shadow:0 20px 60px rgba(0,0,0,0.4);border:1px solid var(--border-color,#e2e8f0);">
+        <div style="padding:14px 18px;background:linear-gradient(135deg,#0f766e,#16a34a);color:#fff;display:flex;align-items:center;justify-content:space-between;border-radius:16px 16px 0 0;gap:10px;flex-wrap:wrap;">
+          <div>
+            <div style="font-weight:900;font-size:1.05rem;">👥 إدارة جروبات واتساب المصنع (غرف شات + إشعارات تلقائية)</div>
+            <small style="opacity:0.92;">اربط أي عدد من جروبات الواتساب مع تحديد صلاحيات كل مستخدم والإشعارات التلقائية — خصوصية كاملة 🔒</small>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button type="button" id="wa-fetch-groups-btn" class="btn btn-sm" style="background:#fff;color:#065f46;border:none;font-weight:900;padding:6px 12px;border-radius:8px;cursor:pointer;" onclick="fetchWhatsAppGroupsNow()">
+              🔄 جلب جروبات الواتساب
+            </button>
+            <button type="button" onclick="closeWhatsAppGroupsManagerModal()" style="background:rgba(255,255,255,0.2);border:none;color:#fff;width:32px;height:32px;border-radius:8px;font-weight:900;cursor:pointer;font-size:1rem;">✕</button>
+          </div>
+        </div>
+        <div id="wa-groups-modal-body" style="padding:16px 18px;overflow-y:auto;flex:1;"></div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+    renderWhatsAppGroupsManagerBody();
+    // Auto-refresh bridge snapshot silently so availableGroups is up to date
+    if (getClientAvailableGroups().length === 0) {
+      fetchWhatsAppGroupsNow();
+    }
+  }
+
+  function renderWhatsAppGroupsManagerBody() {
+    const body = document.getElementById('wa-groups-modal-body');
+    if (!body) return;
+
+    const btn = document.getElementById('wa-fetch-groups-btn');
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = '🔄 جلب جروبات الواتساب';
+    }
+
+    const availGroups = getClientAvailableGroups();
+    const linkedRooms = getClientLinkedGroupRooms();
+    const editRoom = _editingWaGroupRoomId ? linkedRooms.find(r => r.id === _editingWaGroupRoomId) : null;
+    const users = (typeof state !== 'undefined' && Array.isArray(state.users)) ? state.users : [];
+    const icons = ['👥', '🏭', '📋', '👔', '💰', '🚚', '📦', '🔔', '⚙️'];
+
+    const selectedJid = editRoom ? editRoom.groupJid : '';
+    const selectedName = editRoom ? editRoom.name : '';
+    const selectedIcon = editRoom ? (editRoom.icon || '👥') : '🏭';
+    const selectedReqPerm = editRoom ? (editRoom.requiredPermKey || 'all') : 'all';
+    const selectedTwoWay = editRoom ? (editRoom.twoWaySync !== false) : true;
+    const selectedUsers = new Set(editRoom ? (editRoom.allowedUserIds || ['u-1', 'u-2']) : ['u-1', 'u-2']);
+    const selectedCats = new Set(editRoom ? (editRoom.notifyCategories || []) : []);
+
+    const filteredAvail = availGroups.filter(g =>
+      !_waGroupsSearchFilter || String(g.subject || '').toLowerCase().includes(_waGroupsSearchFilter)
+    );
+    // Ensure edited room's JID stays in dropdown even if not currently fetched
+    const optionsList = filteredAvail.slice();
+    if (selectedJid && !optionsList.some(g => g.jid === selectedJid)) {
+      optionsList.unshift({ jid: selectedJid, subject: selectedName || selectedJid, size: 0 });
+    }
+
+    body.innerHTML = `
+      <div style="padding:14px 16px;border-radius:12px;background:var(--bg-elevated,#f8fafc);border:1.5px solid ${editRoom ? '#f59e0b' : '#10b981'};margin-bottom:16px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+          <strong style="font-size:0.95rem;color:${editRoom ? '#b45309' : '#065f46'};">
+            ${editRoom ? `✏️ تعديل الجروب المربوط: ${escapeWaHtml(editRoom.name)}` : '➕ إضافة وربط جروب واتساب كغرفة جديدة في الشات'}
+          </strong>
+          ${editRoom ? `<button type="button" class="btn btn-sm btn-outline" onclick="cancelEditWaGroupRoom()">إلغاء التعديل</button>` : ''}
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:10px;">
+          <div>
+            <label style="font-size:0.78rem;font-weight:800;display:block;margin-bottom:4px;">1️⃣ ابحث واختر الجروب من واتسابك:</label>
+            <input type="text" class="form-control" value="${escapeWaHtml(_waGroupsSearchFilter)}" placeholder="🔎 بحث باسم الجروب..."
+              oninput="filterWaGroupsDropdown(this.value)" style="margin-bottom:6px;padding:5px 8px;font-size:0.8rem;" />
+            <select id="wa-grp-select" class="form-control" onchange="onWaGroupSelectChanged()" style="font-weight:700;font-size:0.82rem;">
+              <option value="">-- اختر جروب من واتسابك (${optionsList.length} جروب متاح) --</option>
+              ${optionsList.map(g => `<option value="${escapeWaHtml(g.jid)}" ${g.jid === selectedJid ? 'selected' : ''}>${escapeWaHtml(g.subject)}${g.size ? ` (${g.size} عضو)` : ''}</option>`).join('')}
+            </select>
+          </div>
+
+          <div>
+            <label style="font-size:0.78rem;font-weight:800;display:block;margin-bottom:4px;">2️⃣ اسم الغرفة في النظام + الأيقونة:</label>
+            <div style="display:flex;gap:6px;">
+              <select id="wa-grp-icon" class="form-control" style="width:68px;font-size:1rem;text-align:center;">
+                ${icons.map(ic => `<option value="${ic}" ${ic === selectedIcon ? 'selected' : ''}>${ic}</option>`).join('')}
+              </select>
+              <input type="text" id="wa-grp-name" class="form-control" value="${escapeWaHtml(selectedName)}" placeholder="مثال: جروب المخازن" style="flex:1;font-weight:800;" />
+            </div>
+
+            <label style="display:flex;align-items:center;gap:7px;margin-top:10px;font-size:0.82rem;font-weight:800;color:#065f46;cursor:pointer;">
+              <input type="checkbox" id="wa-grp-twoway" ${selectedTwoWay ? 'checked' : ''} style="width:16px;height:16px;" />
+              🔄 تفعيل الشات في الاتجاهين (واتساب ⇄ شات النظام)
+            </label>
+          </div>
+        </div>
+
+        <div style="padding:10px 12px;border-radius:10px;background:var(--bg-card,#fff);border:1px solid var(--border-color,#e2e8f0);margin-bottom:10px;">
+          <div style="font-weight:900;font-size:0.82rem;margin-bottom:6px;color:#1e293b;">3️⃣ 🔒 صلاحيات الوصول — من يحق له رؤية والكتابة في هذه الغرفة؟</div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+            ${users.map(u => {
+              const isAdmin = u.id === 'u-1' || u.id === 'u-2' || u.roleKey === 'ceo' || u.roleKey === 'projects_manager';
+              const checked = isAdmin || selectedUsers.has(u.id);
+              return `
+                <label style="display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:99px;border:1px solid ${checked ? '#10b981' : '#cbd5e1'};background:${checked ? '#ecfdf5' : '#f8fafc'};font-size:0.78rem;font-weight:800;cursor:${isAdmin ? 'default' : 'pointer'};">
+                  <input type="checkbox" class="wa-grp-user-chk" value="${u.id}" ${checked ? 'checked' : ''} ${isAdmin ? 'disabled' : ''} />
+                  <span>${escapeWaHtml(u.name)}${isAdmin ? ' (إدارة)' : ''}</span>
+                </label>
+              `;
+            }).join('')}
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span style="font-size:0.75rem;color:var(--text-muted);font-weight:700;">شرط صلاحية إضافي بالقسم:</span>
+            <select id="wa-grp-req-perm" class="form-control" style="width:auto;min-width:220px;padding:4px 8px;font-size:0.76rem;font-weight:700;">
+              ${WA_GROUP_PERM_OPTIONS.map(o => `<option value="${o.id}" ${o.id === selectedReqPerm ? 'selected' : ''}>${o.label}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+
+        <div style="padding:10px 12px;border-radius:10px;background:var(--bg-card,#fff);border:1px solid var(--border-color,#e2e8f0);margin-bottom:12px;">
+          <div style="font-weight:900;font-size:0.82rem;margin-bottom:6px;color:#0f766e;">4️⃣ 🔔 الإشعارات التلقائية من النظام إلى هذا الجروب:</div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:6px;">
+            ${WA_GROUP_NOTIFY_CATEGORIES.map(cat => `
+              <label style="display:flex;align-items:center;gap:6px;padding:5px 8px;border-radius:8px;border:1px solid ${selectedCats.has(cat.id) ? '#0f766e' : '#e2e8f0'};background:${selectedCats.has(cat.id) ? '#f0fdfa' : '#f8fafc'};font-size:0.78rem;font-weight:700;cursor:pointer;">
+                <input type="checkbox" class="wa-grp-cat-chk" value="${cat.id}" ${selectedCats.has(cat.id) ? 'checked' : ''} />
+                <span>${cat.label}</span>
+              </label>
+            `).join('')}
+          </div>
+        </div>
+
+        <button type="button" class="btn" style="background:#16a34a;color:#fff;border:none;padding:9px 20px;border-radius:10px;font-weight:900;cursor:pointer;width:100%;" onclick="saveWaGroupRoomForm()">
+          ${editRoom ? '💾 حفظ التعديلات على الجروب' : '💾 حفظ وربط الجروب كغرفة في الشات'}
+        </button>
+      </div>
+
+      <div>
+        <div style="font-weight:900;font-size:0.9rem;margin-bottom:8px;">📋 الجروبات المربوطة حالياً بالنظام (${linkedRooms.length})</div>
+        ${linkedRooms.length === 0 ? `
+          <div style="padding:16px;text-align:center;border-radius:10px;border:1px dashed #cbd5e1;color:var(--text-muted);font-size:0.82rem;">
+            لم يتم ربط أي جروب واتساب بعد — اختر جروب من الأعلى واضغط «حفظ وربط الجروب».
+          </div>
+        ` : linkedRooms.map(r => {
+          const allowedNames = (r.allowedUserIds || [])
+            .map(uid => users.find(u => u.id === uid)?.name || uid)
+            .join('، ');
+          const catLabels = (r.notifyCategories || [])
+            .map(cid => WA_GROUP_NOTIFY_CATEGORIES.find(c => c.id === cid)?.label || cid);
+          return `
+            <div style="padding:12px 14px;border-radius:12px;border:1px solid var(--border-color,#e2e8f0);background:var(--bg-card,#fff);margin-bottom:8px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px;">
+                <div style="font-weight:900;font-size:0.92rem;">
+                  ${r.icon || '👥'} ${escapeWaHtml(r.name)}
+                  <span style="font-size:0.7rem;background:#dcfce7;color:#166534;padding:2px 7px;border-radius:99px;margin-right:6px;">
+                    ${r.twoWaySync !== false ? '🔄 اتجاهين' : '🔔 إشعارات فقط'}
+                  </span>
+                </div>
+                <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-sm btn-outline" style="font-size:0.74rem;padding:3px 8px;border-color:#0284c7;color:#0369a1;" onclick="sendTestWhatsAppGroupNow('${r.id}')">🧪 تجربة</button>
+                  <button type="button" class="btn btn-sm btn-outline" style="font-size:0.74rem;padding:3px 8px;" onclick="editWaGroupRoom('${r.id}')">✏️ تعديل</button>
+                  <button type="button" class="btn btn-sm btn-outline" style="font-size:0.74rem;padding:3px 8px;border-color:#ef4444;color:#dc2626;" onclick="deleteWaGroupRoom('${r.id}')">🗑️ إلغاء</button>
+                </div>
+              </div>
+              <div style="font-size:0.76rem;color:var(--text-muted);margin-bottom:4px;">
+                <strong>🔒 الصلاحية (${(r.allowedUserIds || []).length} مستخدم):</strong> ${escapeWaHtml(allowedNames || 'الإدارة فقط')}
+              </div>
+              <div style="font-size:0.75rem;color:#0f766e;">
+                <strong>🔔 الإشعارات التلقائية:</strong> ${catLabels.length > 0 ? catLabels.map(l => `<span style="display:inline-block;background:#f0fdfa;border:1px solid #99f6e4;padding:1px 6px;border-radius:6px;margin:2px;">${l}</span>`).join('') : '<span style="color:#64748b;">بدون إشعارات تلقائية (شات فقط)</span>'}
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
   // Expose globals for app.js hooks
   window.mergeWhatsAppBridgeStateClient = mergeWhatsAppBridgeStateClient;
   window.onChatAttachmentPicked = onChatAttachmentPicked;
@@ -913,4 +1416,14 @@
   window.openChatImageLightbox = openChatImageLightbox;
   window.renderPendingChatAttachmentPreviewHtml = renderPendingChatAttachmentPreviewHtml;
   window.pollWhatsAppBridgeStatusOnce = pollWhatsAppBridgeStatusOnce;
+  window.openWhatsAppGroupsManagerModal = openWhatsAppGroupsManagerModal;
+  window.closeWhatsAppGroupsManagerModal = closeWhatsAppGroupsManagerModal;
+  window.fetchWhatsAppGroupsNow = fetchWhatsAppGroupsNow;
+  window.filterWaGroupsDropdown = filterWaGroupsDropdown;
+  window.onWaGroupSelectChanged = onWaGroupSelectChanged;
+  window.saveWaGroupRoomForm = saveWaGroupRoomForm;
+  window.editWaGroupRoom = editWaGroupRoom;
+  window.cancelEditWaGroupRoom = cancelEditWaGroupRoom;
+  window.deleteWaGroupRoom = deleteWaGroupRoom;
+  window.sendTestWhatsAppGroupNow = sendTestWhatsAppGroupNow;
 })();
