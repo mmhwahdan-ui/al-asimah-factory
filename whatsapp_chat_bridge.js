@@ -928,12 +928,18 @@
   // WHATSAPP FACTORY GROUPS MANAGER (Unlimited Group Rooms + Permissions + Auto Alerts)
   // ==========================================================================
   const WA_GROUP_NOTIFY_CATEGORIES = [
-    { id: 'orders_prep', label: '📋 أوامر التجهيز والطلبيات الجديدة واعتمادها' },
-    { id: 'dispatch_loading', label: '🚚 أذون الصرف وتحميل السيارات والإفراج' },
-    { id: 'warehouse_ops', label: '🏭 حركات المخازن والإنتاج والفرز والجذوع' },
-    { id: 'accounting_payments', label: '💰 الحسابات والتحصيلات والعُهد والخزينة' },
+    { id: 'finished_stock_ops', label: '🏭 مخازن: كميات المنتج التام (إنتاج/مبيعات ولمين) + صورة الجدول فور الإنتاج (بدون أسعار)' },
+    { id: 'daily_timesheet_sheet', label: '👷⏱️ تيم شيت المصنع: صورة جدول التيم شيت الورقي اليومي (بضغطة زر)' },
+    { id: 'logs_operations', label: '🪵 عمليات التشغيل: بيان الجذوع المشغّلة والمتبقية بالمخزن لحظياً' },
+    { id: 'scrap_sales', label: '♻️ مبيعات الهوالك: كل مبيعات الهوالك بمختلف أنواعها لحظياً' },
+    { id: 'egyptian_treasury', label: '💵 الخزنة مصري: كل حركات خزنة مدير الحسابات بالمصري حركة بحركة' },
+    { id: 'banks_movements', label: '🏦 البنوك: كل حركات البنوك والتحويلات لحظياً ببياناتها' },
+    { id: 'fx_treasury', label: '💱 الخزنة عملة: كل حركات العملة الأجنبية (يورو / دولار)' },
+    { id: 'checks_treasury', label: '🧾 الخزنة شيكات: كل حركات الشيكات + اسم البنك ورقم الشيك' },
+    { id: 'factory_custody_settlements', label: '⚖️ تسويات عهد المصنع: الحركة النقدية بين مدير الحسابات والإداري فقط (بدون عهد الشركاء)' },
+    { id: 'orders_prep', label: '📋 أوامر التجهيز والطلبيات واعتمادها' },
     { id: 'quotations_portal', label: '🧾 عروض الأسعار وبوابة العملاء' },
-    { id: 'all_important', label: '🚨 كل الإشعارات الإدارية الهامة (مناسب لجروب الإدارة)' }
+    { id: 'all_important', label: '🚨 كل الإشعارات الإدارية العامة (جروب الإدارة)' }
   ];
 
   const WA_GROUP_PERM_OPTIONS = [
@@ -1425,5 +1431,74 @@
   window.editWaGroupRoom = editWaGroupRoom;
   window.cancelEditWaGroupRoom = cancelEditWaGroupRoom;
   window.deleteWaGroupRoom = deleteWaGroupRoom;
+  async function sendDailyTimesheetToWhatsAppGroup(dateStr = '') {
+    const uid = typeof currentUser !== 'undefined' && currentUser ? currentUser.id : '';
+    const d = String(dateStr || '').trim();
+    if (typeof showToast === 'function') {
+      showToast('⏳ جاري تجهيز صورة جدول التيم شيت وإرسالها لجروب الواتساب...', 'info');
+    }
+    const direct = await tryFetchBridgeJson('/api/whatsapp/groups/send-timesheet', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ date: d, userId: uid })
+    }, 28000);
+    if (direct && direct.ok) {
+      if (typeof showToast === 'function') {
+        showToast(`✅ تم إرسال صورة جدول تيم شيت يوم (${direct.date || d}) لجروب الواتساب بنجاح!`, 'success');
+      }
+      return true;
+    }
+    const queued = await queueWhatsAppCommandViaFirebase({
+      id: `cmd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      userId: uid,
+      action: 'send_timesheet',
+      date: d,
+      createdAtMs: Date.now()
+    });
+    if (typeof showToast === 'function') {
+      if (queued) {
+        showToast('✅ تم إرسال أمر رفع صورة التيم شيت للسيرفر — ستصل للجروب خلال ثوانٍ!', 'success');
+      } else {
+        showToast('⚠️ تعذر الاتصال بجسر الواتساب — تأكد من تشغيل سيرفر المصنع.', 'warning');
+      }
+    }
+    return queued;
+  }
+
+  async function sendFinishedStockMatrixToWhatsAppGroup(note = 'تحديث المخزون') {
+    const uid = typeof currentUser !== 'undefined' && currentUser ? currentUser.id : '';
+    if (typeof showToast === 'function') {
+      showToast('⏳ جاري تجهيز صورة جدول كميات المنتج التام وإرسالها لجروب المخازن...', 'info');
+    }
+    const direct = await tryFetchBridgeJson('/api/whatsapp/groups/send-stock-matrix', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ note, userId: uid })
+    }, 28000);
+    if (direct && direct.ok) {
+      if (typeof showToast === 'function') {
+        showToast('✅ تم إرسال صورة جدول كميات المنتج التام (بدون أسعار) لجروب المخازن بنجاح!', 'success');
+      }
+      return true;
+    }
+    const queued = await queueWhatsAppCommandViaFirebase({
+      id: `cmd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      userId: uid,
+      action: 'send_stock_matrix',
+      note,
+      createdAtMs: Date.now()
+    });
+    if (typeof showToast === 'function') {
+      if (queued) {
+        showToast('✅ تم إرسال أمر رفع جدول كميات المنتج التام للسيرفر — سيصل لجروب المخازن خلال ثوانٍ!', 'success');
+      } else {
+        showToast('⚠️ تعذر الاتصال بجسر الواتساب — تأكد من تشغيل سيرفر المصنع.', 'warning');
+      }
+    }
+    return queued;
+  }
+
+  window.sendDailyTimesheetToWhatsAppGroup = sendDailyTimesheetToWhatsAppGroup;
+  window.sendFinishedStockMatrixToWhatsAppGroup = sendFinishedStockMatrixToWhatsAppGroup;
   window.sendTestWhatsAppGroupNow = sendTestWhatsAppGroupNow;
 })();

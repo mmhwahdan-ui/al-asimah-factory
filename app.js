@@ -9821,6 +9821,9 @@ function renderFinishedVeneerWarehouse() {
         <div id="veneer-qty-matrix-anchor" style="margin-bottom:6px;font-weight:800;font-size:0.86rem;color:var(--primary);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
           <span>1️⃣ جدول أرصدة كميات القشرة بالقطعة (الفرخ) — يدعم المقاس المعتمد (125×250 سم) والمقاسات الخاصة</span>
           <div class="mobile-landscape-hide" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0f766e,#16a34a);color:#fff;font-weight:900;padding:4px 10px;" onclick="if(typeof sendFinishedStockMatrixToWhatsAppGroup==='function') sendFinishedStockMatrixToWhatsAppGroup('تحديث من شاشة المخازن');" title="إرسال صورة جدول كميات المنتج التام (بدون أسعار) فوراً لجروب المخازن على الواتساب">
+              📤 إرسال صورة الجدول لجروب المخازن
+            </button>
             ${renderReportMetricsToggleBarHtml(false)}
           </div>
         </div>
@@ -41783,6 +41786,9 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                   </button>
                   <button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;font-weight:800;padding:4px 10px;" onclick="sendReportViaWhatsAppImage(() => printDailyPaperTimesheetPdf('${_timesheetSelectedDayDate}'))">
                     🖼️ واتساب صورة
+                  </button>
+                  <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0f766e,#16a34a);color:#fff;font-weight:900;padding:4px 10px;box-shadow:0 2px 6px rgba(15,118,110,0.3);" onclick="if(typeof sendDailyTimesheetToWhatsAppGroup==='function') sendDailyTimesheetToWhatsAppGroup('${_timesheetSelectedDayDate}');" title="إرسال جدول التيم شيت الورقي لليوم كصورة واضحة مباشرة لجروب تيم شيت المصنع على الواتساب">
+                    📤 إرسال لجروب التيم شيت (صورة)
                   </button>
                 </div>
               </div>
