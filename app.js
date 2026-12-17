@@ -39844,7 +39844,8 @@ const ACCOUNTS_MANAGER_EXPENSE_CATEGORIES = [
   { key: 'transportation', label: '1️⃣9️⃣ انتقالات' },
   { key: 'stationery_prints', label: '2️⃣0️⃣ أدوات مكتبية ومطبوعات' },
   { key: 'general_admin_exp', label: '2️⃣1️⃣ مصروفات إدارية' },
-  { key: 'agriculture_fees', label: '2️⃣2️⃣ رسوم للزراعة' }
+  { key: 'agriculture_fees', label: '2️⃣2️⃣ رسوم للزراعة' },
+  { key: 'acct_factory_electricity', label: '2️⃣3️⃣ ⚡ كهرباء المصنع' }
 ];
 
 // ============================================================================

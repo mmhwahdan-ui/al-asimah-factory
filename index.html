@@ -21,7 +21,7 @@
   <link rel="stylesheet" href="./styles.css?v=271" />
   <script>
     (function() {
-      var TARGET_VER = 'v282';
+      var TARGET_VER = 'v283';
       var rawState = localStorage.getItem('al_asimah_factory_v1_state') || '';
       if (rawState.indexOf('\uFFFD') !== -1 || rawState.indexOf('lcnt-mwkktok3-fwvs') !== -1 || rawState.indexOf('2026-11-17T19:36:39.295Z') !== -1 || rawState.indexOf('2026-11-17T19:41:06.134Z') !== -1) {
         localStorage.removeItem('al_asimah_factory_v1_state');
@@ -64,7 +64,7 @@
   <script src="./client_portal_admin.js?v=265"></script>
   <script src="./factory_push_pwa.js?v=262"></script>
   <script src="./whatsapp_chat_bridge.js?v=280"></script>
-  <script src="./app.js?v=282"></script>
+  <script src="./app.js?v=283"></script>
   <script>
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('message', (e) => {
@@ -73,7 +73,7 @@
         }
       });
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=282').then(reg => {
+        navigator.serviceWorker.register('./sw.js?v=283').then(reg => {
           reg.update();
         }).catch(() => {});
       });
