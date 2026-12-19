@@ -139,7 +139,7 @@
       const b = getWaBridgeState();
       if (b?.bridgeUrl) return `${String(b.bridgeUrl).replace(/\/+$/, '')}${rel}`;
     }
-    return att.url || att.lanUrl || '';
+    return att.url || (isLocalOrTunnelOrigin() ? (att.lanUrl || '') : '');
   }
 
   function detectClientAttachmentKind(mimeType, fileName) {
@@ -497,10 +497,8 @@
     if (_lastLocalApiBaseOk && !candidates.includes(_lastLocalApiBaseOk)) {
       candidates.push(_lastLocalApiBaseOk);
     }
-    // On desktop browsers (Chrome/Edge), HTTPS pages can talk to http://localhost:8090 directly when start_factory.bat is running!
-    if (!isLocalOrTunnelOrigin() && !candidates.includes('http://localhost:8090')) {
-      candidates.push('http://localhost:8090');
-    }
+    // Never probe http://localhost:8090 from HTTPS (triggers Chrome/Edge "Access other apps and services on this device" prompt).
+    // The 24/7 cloud bridge communicates exclusively via its HTTPS bridgeUrl + Firebase Realtime Database.
     for (const base of candidates) {
       try {
         const res = await fetchWithTimeout(`${base}${path}`, options, timeoutMs);

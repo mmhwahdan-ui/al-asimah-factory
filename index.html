@@ -63,7 +63,7 @@
   <script src="./interactive_excel_export.js?v=252"></script>
   <script src="./client_portal_admin.js?v=286"></script>
   <script src="./factory_push_pwa.js?v=262"></script>
-  <script src="./whatsapp_chat_bridge.js?v=285"></script>
+  <script src="./whatsapp_chat_bridge.js?v=287"></script>
   <script src="./app.js?v=283"></script>
   <script>
     if ('serviceWorker' in navigator) {
@@ -73,7 +73,7 @@
         }
       });
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=286').then(reg => {
+        navigator.serviceWorker.register('./sw.js?v=287').then(reg => {
           reg.update();
         }).catch(() => {});
       });
