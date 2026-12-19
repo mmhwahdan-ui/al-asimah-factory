@@ -1172,9 +1172,9 @@ function startBackgroundKeepAliveEngine() {
       _webLockHeld = true;
       navigator.locks.request('al_asimah_bg_active_lock', () => new Promise(() => {})).catch(() => { _webLockHeld = false; });
     }
-    // 2) Start an unthrottled Web Worker timer that ticks every 2.5s even when the browser tab is hidden/minimized
+    // 2) Start a lightweight Web Worker timer (every 5s, checks ONLY 25-byte sync stamp!) when tab is hidden/minimized
     if (!_bgPollWorker && typeof Worker === 'function' && typeof Blob === 'function') {
-      const workerCode = `setInterval(function(){ postMessage({ type: 'BG_POLL_TICK' }); }, 2500);`;
+      const workerCode = `setInterval(function(){ postMessage({ type: 'BG_POLL_TICK' }); }, 5000);`;
       const b = new Blob([workerCode], { type: 'application/javascript' });
       _bgPollWorker = new Worker(URL.createObjectURL(b));
       _bgPollWorker.onmessage = () => {
@@ -1936,6 +1936,24 @@ function addAuditLog(actionText, explicitPermKeys = null, explicitTargetTab = nu
 }
 
 const FIREBASE_CLOUD_URL = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean.json';
+const FIREBASE_SYNC_STAMP_URL = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean/syncStamp.json';
+let _lastSeenCloudStamp = 0;
+let _lastFullCloudFetchAt = 0;
+let _lastPollAttemptAt = 0;
+
+function bumpCloudSyncStamp() {
+  try {
+    const v = Date.now();
+    _lastSeenCloudStamp = v;
+    _lastFullCloudFetchAt = v;
+    if (typeof state === 'object' && state) state.syncStamp = { v };
+    fetch(FIREBASE_SYNC_STAMP_URL, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ v })
+    }).catch(() => {});
+  } catch (_) {}
+}
 
 // v272: Instant unmistakable red top banner if Firebase Rules ever return 401/403
 // so users NEVER enter orders silently offline without knowing!
@@ -3664,13 +3682,47 @@ function safePersistStateToLocalStorage(stateObj, preSerializedJson = '') {
 }
 
 let _isPollingTickRunning = false;
-async function runLiveCloudPollTick() {
+async function runLiveCloudPollTick(forceFull = false) {
   if (!window._initialDataLoadCompleted || _isPollingTickRunning || window._isSavingState || window._isPrintingActive) return;
+  const nowMs = Date.now();
+  // Throttle background hidden tabs to max once every 25s (and still only fetches 25-byte sync stamp!)
+  if (!forceFull && typeof document !== 'undefined' && document.hidden && (nowMs - _lastPollAttemptAt) < 25000) {
+    return;
+  }
+  // Prevent double-firing from main interval + Web Worker within 4s
+  if (!forceFull && (nowMs - _lastPollAttemptAt) < 4000) {
+    return;
+  }
+  _lastPollAttemptAt = nowMs;
   _isPollingTickRunning = true;
   try {
+    // Bandwidth Saver (99.5% savings): check tiny 25-byte sync stamp FIRST before downloading the 2.34 MB root JSON!
+    let remoteStampV = 0;
+    if (!forceFull) {
+      try {
+        const stRes = await fetch(FIREBASE_SYNC_STAMP_URL, { cache: 'no-store' });
+        if (stRes.ok) {
+          const stObj = await stRes.json();
+          remoteStampV = Number(stObj?.v || 0);
+          if (remoteStampV > 0 && remoteStampV === _lastSeenCloudStamp && (document.hidden || (nowMs - _lastFullCloudFetchAt) < 900000)) {
+            // Nothing changed in Firebase -> 0 MB downloaded!
+            if (!isOnline || getPendingOfflineQueue().length > 0) {
+              isOnline = true;
+              await flushPendingOfflineQueueToCloud();
+            }
+            isOnline = true;
+            updateSyncIndicator();
+            return;
+          }
+        }
+      } catch (_) {}
+    }
+
     const fresh = await fetchRemoteState();
     if (window._isSavingState) return;
     if (fresh && fresh.users) {
+      if (remoteStampV > 0) _lastSeenCloudStamp = remoteStampV;
+      _lastFullCloudFetchAt = Date.now();
       const mergedFresh = state && state.users ? smartMergeClientState(state, fresh) : fresh;
       const stripChatReadBy = (list) => (Array.isArray(list) ? list : []).map(m => {
         if (!m || typeof m !== 'object') return m;
@@ -3762,10 +3814,10 @@ async function runLiveCloudPollTick() {
   }
 }
 
-setInterval(runLiveCloudPollTick, 2500);
+setInterval(runLiveCloudPollTick, 5000);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
-    runLiveCloudPollTick();
+    runLiveCloudPollTick(false);
   }
   syncUserContextToServiceWorker();
 });
@@ -3998,8 +4050,8 @@ function recordUndoStepFromBaseline(beforeSnap, afterState, logMessage) {
 
     afterState.undoHistory = Array.isArray(afterState.undoHistory) ? afterState.undoHistory : [];
     afterState.undoHistory.unshift(entry);
-    if (afterState.undoHistory.length > 25) {
-      afterState.undoHistory = afterState.undoHistory.slice(0, 25);
+    if (afterState.undoHistory.length > 12) {
+      afterState.undoHistory = afterState.undoHistory.slice(0, 12);
     }
     return entry;
   } catch (_) {
@@ -4471,6 +4523,7 @@ async function flushPendingOfflineQueueToCloud() {
     } catch (_) {}
 
     if (synced) {
+      bumpCloudSyncStamp();
       const count = pendingList.length;
       clearPendingOfflineQueue();
       isOnline = true;
@@ -4623,6 +4676,10 @@ async function saveState(logMessage = '', hiddenFromRoles = [], forceReplaceMode
                 }
               }
               if (canSafePutToCloud) {
+                const stampNow = Date.now();
+                state.syncStamp = { v: stampNow };
+                _lastSeenCloudStamp = stampNow;
+                _lastFullCloudFetchAt = stampNow;
                 const fbRes = await fetch(FIREBASE_CLOUD_URL, {
                   method: 'PUT',
                   headers: { 'Content-Type': 'application/json' },
@@ -4647,6 +4704,7 @@ async function saveState(logMessage = '', hiddenFromRoles = [], forceReplaceMode
       }
 
       if (synced) {
+        bumpCloudSyncStamp();
         clearPendingOfflineQueue();
         if (typeof scheduleAutoSyncPortalClients === 'function') {
           scheduleAutoSyncPortalClients();

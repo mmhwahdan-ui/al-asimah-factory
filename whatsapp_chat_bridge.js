@@ -121,7 +121,7 @@
   function isWaBridgeOnline() {
     const b = getWaBridgeState();
     const hb = Number(b?.bridgeHeartbeatAt || 0);
-    return hb > 0 && (Date.now() - hb) < 90000;
+    return hb > 0 && (Date.now() - hb) < 360000;
   }
 
   function getUserWaSession(userId) {

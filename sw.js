@@ -1,6 +1,7 @@
-const CACHE_NAME = 'al-asimah-factory-v288';
+const CACHE_NAME = 'al-asimah-factory-v289';
 const META_CACHE_NAME = 'al-asimah-sw-meta-v1';
 const FIREBASE_DEFAULT_URL = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean.json';
+const FIREBASE_SYNC_STAMP_URL = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean/syncStamp.json';
 
 const ASSETS = [
   './',
@@ -25,8 +26,8 @@ const ASSETS = [
   './interactive_excel_export.js?v=252',
   './client_portal_admin.js?v=288',
   './factory_push_pwa.js?v=262',
-  './whatsapp_chat_bridge.js?v=288',
-  './app.js?v=283',
+  './whatsapp_chat_bridge.js?v=289',
+  './app.js?v=289',
   './manifest.webmanifest',
   './icons/logo.svg',
   './icons/icon-192.png',
@@ -326,6 +327,11 @@ async function flushPendingOfflineStateFromSw() {
       body: JSON.stringify(mergedState)
     });
     if (putRes && putRes.ok) {
+      fetch(FIREBASE_SYNC_STAMP_URL, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ v: Date.now() })
+      }).catch(() => {});
       await cache.delete('https://al-asimah-local/pending-offline-state.json');
       const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
       for (const c of clients) {
@@ -356,10 +362,24 @@ async function checkCloudForBackgroundNotifications() {
     let lastChatSeenTs = Number(ctx.lastChatSeenTs || 0);
     const fbUrl = ctx.firebaseUrl || FIREBASE_DEFAULT_URL;
 
+    // Bandwidth Saver: check tiny 25-byte sync stamp first before downloading the 2.34 MB root JSON!
+    let remoteStampV = 0;
+    try {
+      const stRes = await fetch(FIREBASE_SYNC_STAMP_URL, { cache: 'no-store' });
+      if (stRes.ok) {
+        const stObj = await stRes.json();
+        remoteStampV = Number(stObj?.v || 0);
+        if (remoteStampV > 0 && remoteStampV === Number(ctx.lastSeenSyncStamp || 0)) {
+          return;
+        }
+      }
+    } catch (_) {}
+
     const fbRes = await fetch(fbUrl, { cache: 'no-store' });
     if (!fbRes.ok) return;
     const remote = await fbRes.json();
     if (!remote || !remote.users) return;
+    if (remoteStampV > 0) ctx.lastSeenSyncStamp = remoteStampV;
 
     let notified = false;
     const isWarehouseOrAdmin = isFullAdminSw(user) || Boolean(user.permissions?.approveWarehouse) || ['admin_manager', 'warehouse_keeper'].includes(user.roleKey);
@@ -622,4 +642,4 @@ self.addEventListener('notificationclick', (event) => {
 
 setInterval(() => {
   checkCloudForBackgroundNotifications();
-}, 15000);
+}, 30000);
