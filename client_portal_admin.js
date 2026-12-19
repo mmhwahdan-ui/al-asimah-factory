@@ -3195,6 +3195,11 @@ let _cpaWaOfferModalState = {
   search: '',
   filter: 'with_phone', // 'with_phone' | 'portal_enabled' | 'all'
   includePortalLink: true,
+  includePosterImage: true,
+  posterMode: 'auto', // 'auto' | 'discount' | 'perk'
+  perkHeadline: '',
+  perkSubline: '',
+  perkTag: '',
   sending: false,
   lastReportHtml: ''
 };
@@ -3309,7 +3314,8 @@ function portalAdminBuildOfferWhatsAppText(offer, includePortalLink = true) {
     lines.push(`سعر العرض: ${portalAdminFormatPlainNum(offer.offerPrice || offer.unifiedUnitPrice || 0)} جنيه للوش`);
   }
 
-  if (Number(offer.discountPct || 0) > 0) {
+  const isPerkTitle = /نقل|توصيل|شحن|مجان|هدي|تسهيل/i.test(`${offer.title || ''} ${offer.notes || ''}`);
+  if (Number(offer.discountPct || 0) >= 2 && !isPerkTitle) {
     lines.push(`نسبة التوفير: ${portalAdminFormatPlainNum(offer.discountPct)}%`);
   }
   if (offer.validUntil) {
@@ -3764,6 +3770,14 @@ window.portalAdminOpenOfferWhatsAppModal = function (offerId) {
     return;
   }
 
+  const autoPerkHeadline = /نقل|توصيل|شحن/i.test(offer.title || '')
+    ? `${offer.title} — التوصيل مجاناً بالكامل`
+    : (offer.title || '');
+  const autoPerkSubline = /نقل|توصيل|شحن/i.test(offer.title || '')
+    ? 'وفّر تكلفة السيارة والنقل بالكامل على هذه الطلبية'
+    : 'عرض حصري لفترة محدودة لعملاء مصنع العاصمة';
+  const autoPerkTag = /نقل|توصيل|شحن/i.test(offer.title || '') ? 'مجاناً بالكامل' : 'عرض حصري';
+
   _cpaWaOfferModalState = {
     offerId: offer.id,
     sourceTab: 'wa_contacts',
@@ -3776,6 +3790,11 @@ window.portalAdminOpenOfferWhatsAppModal = function (offerId) {
     search: '',
     filter: 'with_phone',
     includePortalLink: true,
+    includePosterImage: true,
+    posterMode: 'auto',
+    perkHeadline: autoPerkHeadline,
+    perkSubline: autoPerkSubline,
+    perkTag: autoPerkTag,
     sending: false,
     lastReportHtml: ''
   };
@@ -3867,7 +3886,40 @@ window.portalAdminOpenOfferWhatsAppModal = function (offerId) {
             💡 كلمة <code>{اسم_العميل}</code> تتبدل تلقائياً باسم كل عميل عند الإرسال. الإرسال يتم تلقائياً من واتساب الإدارة عبر السيرفر السحابي 24/7 بفاصل آمن بين كل عميل وآخر.
           </div>
 
-          <textarea id="cpa-wa-msg-text" class="form-control" rows="12" style="font-size:0.85rem;font-weight:700;line-height:1.6;resize:vertical;">${initialMsg.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</textarea>
+          <textarea id="cpa-wa-msg-text" class="form-control" rows="9" style="font-size:0.84rem;font-weight:700;line-height:1.55;resize:vertical;">${initialMsg.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</textarea>
+
+          <!-- Deep Dark Red Poster Image Options & Live Preview -->
+          <div style="border:1.5px solid #991b1b;border-radius:10px;padding:8px 10px;background:rgba(127,29,29,0.06);display:flex;flex-direction:column;gap:6px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <label style="display:flex;align-items:center;gap:6px;font-size:0.8rem;font-weight:900;color:#7f1d1d;margin:0;cursor:pointer;">
+                <input id="cpa-wa-inc-poster" type="checkbox" checked onchange="portalAdminToggleWaOfferPoster(this.checked)" style="width:16px;height:16px;accent-color:#991b1b;" />
+                🖼️ إرسال بوستر العرض (أحمر غامق HD) تحت الرسالة النصية
+              </label>
+              <div style="display:flex;gap:5px;">
+                <button type="button" class="btn btn-sm btn-outline" style="font-size:0.72rem;border-color:#991b1b;color:#7f1d1d;font-weight:800;" onclick="portalAdminPreviewOrDownloadOfferPoster(false)">👁️ معاينة الصورة</button>
+                <button type="button" class="btn btn-sm btn-outline" style="font-size:0.72rem;border-color:#0f766e;color:#0f766e;font-weight:800;" onclick="portalAdminPreviewOrDownloadOfferPoster(true)">⬇️ تحميل PNG</button>
+              </div>
+            </div>
+            <div id="cpa-wa-poster-opts" style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+              <div>
+                <label style="font-size:0.72rem;font-weight:800;margin:0;">نوع إبراز قوة العرض على الصورة:</label>
+                <select id="cpa-wa-poster-mode" class="form-control" style="font-size:0.76rem;padding:4px 6px;font-weight:800;" onchange="portalAdminUpdateWaPosterField('posterMode', this.value)">
+                  <option value="auto" selected>تلقائي ذكي (خصم سعر أو ميزة)</option>
+                  <option value="perk">ميزة بدون تغيير سعر (مثل النقل مجاناً)</option>
+                  <option value="discount">خصم وتوفير سعري (سعر مشطوب + وفر %)</option>
+                </select>
+              </div>
+              <div>
+                <label style="font-size:0.72rem;font-weight:800;margin:0;">شارة الميزة (في حالة الميزة):</label>
+                <input id="cpa-wa-perk-tag" type="text" class="form-control" value="${autoPerkTag.replace(/"/g, '&quot;')}" oninput="portalAdminUpdateWaPosterField('perkTag', this.value)" style="font-size:0.76rem;padding:4px 7px;font-weight:800;" placeholder="مجاناً بالكامل" />
+              </div>
+              <div style="grid-column:1 / -1;">
+                <label style="font-size:0.72rem;font-weight:800;margin:0;">عنوان الميزة البارزة على الصورة (مثل: النقل والتوصيل مجاناً بالكامل):</label>
+                <input id="cpa-wa-perk-head" type="text" class="form-control" value="${autoPerkHeadline.replace(/"/g, '&quot;')}" oninput="portalAdminUpdateWaPosterField('perkHeadline', this.value)" style="font-size:0.78rem;padding:4px 7px;font-weight:800;" />
+              </div>
+            </div>
+            <div id="cpa-wa-poster-preview-slot" style="display:none;text-align:center;padding-top:4px;"></div>
+          </div>
 
           <button id="cpa-wa-send-btn" type="button" disabled class="btn" style="background:linear-gradient(135deg,#16a34a,#15803d);color:#fff;font-weight:900;font-size:0.95rem;padding:10px;" onclick="portalAdminExecuteSendOfferWhatsApp()">
             📲 إرسال العرض واتساب للمحددين الآن (0 عميل)
@@ -3881,6 +3933,58 @@ window.portalAdminOpenOfferWhatsAppModal = function (offerId) {
   document.body.appendChild(overlay);
   portalAdminRefreshWaOfferClientRows();
   portalAdminLoadMyWaContacts(false);
+};
+
+window.portalAdminToggleWaOfferPoster = function (checked) {
+  _cpaWaOfferModalState.includePosterImage = Boolean(checked);
+  const optsEl = document.getElementById('cpa-wa-poster-opts');
+  if (optsEl) optsEl.style.display = checked ? 'grid' : 'none';
+};
+
+window.portalAdminUpdateWaPosterField = function (field, val) {
+  _cpaWaOfferModalState[field] = String(val || '');
+};
+
+window.portalAdminPreviewOrDownloadOfferPoster = async function (downloadMode = false) {
+  const cp = ensureClientPortalConfig();
+  const offer = (cp.offers || []).find(o => o && o.id === _cpaWaOfferModalState.offerId);
+  if (!offer) return;
+  if (typeof window.fetchPortalOfferPosterPngBase64 !== 'function') {
+    showToast('⚠️ موديول جسر الواتساب غير محمّل — اعمل تحديث للصفحة.', 'warning');
+    return;
+  }
+  const slot = document.getElementById('cpa-wa-poster-preview-slot');
+  if (slot) {
+    slot.style.display = 'block';
+    slot.innerHTML = `<div style="padding:10px;color:#7f1d1d;font-size:0.78rem;font-weight:800;">⏳ جاري توليد بوستر العرض الأحمر الغامق بدقة HD...</div>`;
+  }
+  const res = await window.fetchPortalOfferPosterPngBase64({
+    offerData: offer,
+    posterOptions: {
+      posterMode: _cpaWaOfferModalState.posterMode || 'auto',
+      perkHeadline: _cpaWaOfferModalState.perkHeadline || '',
+      perkSubline: _cpaWaOfferModalState.perkSubline || '',
+      perkTag: _cpaWaOfferModalState.perkTag || ''
+    }
+  });
+  if (!res || !res.ok || !res.pngBase64) {
+    if (slot) slot.innerHTML = `<div style="color:#dc2626;font-size:0.76rem;font-weight:800;">❌ ${res?.error || 'تعذر توليد الصورة'}</div>`;
+    return;
+  }
+  const dataUrl = `data:image/png;base64,${res.pngBase64}`;
+  if (slot) {
+    slot.style.display = 'block';
+    slot.innerHTML = `<img src="${dataUrl}" alt="بوستر العرض" style="max-width:100%;max-height:300px;border-radius:10px;border:2px solid #991b1b;box-shadow:0 6px 18px rgba(0,0,0,0.22);cursor:pointer;" onclick="window.open(this.src,'_blank')" title="اضغط للتكبير" />`;
+  }
+  if (downloadMode) {
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = `Al_Asimah_Offer_${(offer.title || 'poster').replace(/[^A-Za-z0-9\u0600-\u06FF_-]+/g, '_')}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    showToast('✅ تم تحميل بوستر العرض PNG بدقة HD!', 'success');
+  }
 };
 
 window.portalAdminExecuteSendOfferWhatsApp = async function () {
@@ -3957,6 +4061,14 @@ window.portalAdminExecuteSendOfferWhatsApp = async function () {
     const res = await window.sendPortalOfferToSelectedClientsWhatsApp({
       offerId: offer.id,
       offerTitle: offer.title || '',
+      offerData: offer,
+      posterOptions: {
+        posterMode: _cpaWaOfferModalState.posterMode || 'auto',
+        perkHeadline: _cpaWaOfferModalState.perkHeadline || '',
+        perkSubline: _cpaWaOfferModalState.perkSubline || '',
+        perkTag: _cpaWaOfferModalState.perkTag || ''
+      },
+      includePosterImage: _cpaWaOfferModalState.includePosterImage !== false,
       recipients,
       messageText: msgText
     });

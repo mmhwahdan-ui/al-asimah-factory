@@ -1519,18 +1519,29 @@
     return res || { ok: false, contacts: [], count: 0, error: 'تعذر مزامنة جهات الاتصال من السيرفر السحابي' };
   }
 
-  async function sendPortalOfferToSelectedClientsWhatsApp({ offerId = '', offerTitle = '', recipients = [], messageText = '' } = {}) {
+  async function fetchPortalOfferPosterPngBase64({ offerData = null, posterOptions = null } = {}) {
+    if (!offerData) return { ok: false, error: 'بيانات العرض غير متاحة' };
+    await fetchBridgeFromFirebaseOnly();
+    const res = await tryFetchBridgeJson('/api/whatsapp/offer-poster-png', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ offerData, posterOptions })
+    }, 30000);
+    return res || { ok: false, error: 'تعذر توليد صورة العرض من السيرفر السحابي' };
+  }
+
+  async function sendPortalOfferToSelectedClientsWhatsApp({ offerId = '', offerTitle = '', offerData = null, posterOptions = null, includePosterImage = true, recipients = [], messageText = '' } = {}) {
     const uid = typeof currentUser !== 'undefined' && currentUser ? currentUser.id : '';
     const list = Array.isArray(recipients) ? recipients.filter(r => r && (r.phone || r.jid)) : [];
     if (list.length === 0) {
       return { ok: false, error: 'لم يتم اختيار أي عميل له رقم واتساب' };
     }
     await fetchBridgeFromFirebaseOnly();
-    const timeoutMs = Math.min(180000, Math.max(20000, list.length * 4500 + 10000));
+    const timeoutMs = Math.min(240000, Math.max(30000, list.length * 5500 + 18000));
     const direct = await tryFetchBridgeJson('/api/whatsapp/send-offer', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ offerId, offerTitle, recipients: list, messageText, userId: uid })
+      body: JSON.stringify({ offerId, offerTitle, offerData, posterOptions, includePosterImage, recipients: list, messageText, userId: uid })
     }, timeoutMs);
     if (direct && (direct.ok || Array.isArray(direct.results))) {
       return direct;
@@ -1541,6 +1552,9 @@
       action: 'send_offer_whatsapp',
       offerId,
       offerTitle,
+      offerData,
+      posterOptions,
+      includePosterImage,
       recipients: list.map(r => ({ clientId: r.clientId || '', clientName: r.clientName || '', phone: r.phone || '', jid: r.jid || '' })),
       messageText,
       createdAtMs: Date.now()
@@ -1562,5 +1576,6 @@
   window.sendTestWhatsAppGroupNow = sendTestWhatsAppGroupNow;
   window.fetchMyWhatsAppContactsFromBridge = fetchMyWhatsAppContactsFromBridge;
   window.syncMyWhatsAppContactsFromBridge = syncMyWhatsAppContactsFromBridge;
+  window.fetchPortalOfferPosterPngBase64 = fetchPortalOfferPosterPngBase64;
   window.sendPortalOfferToSelectedClientsWhatsApp = sendPortalOfferToSelectedClientsWhatsApp;
 })();
