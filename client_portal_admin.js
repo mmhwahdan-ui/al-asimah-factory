@@ -3945,45 +3945,501 @@ window.portalAdminUpdateWaPosterField = function (field, val) {
   _cpaWaOfferModalState[field] = String(val || '');
 };
 
+async function portalAdminRenderOfferPosterCanvasDataUrl(offer, posterOptions = {}) {
+  const o = offer || {};
+  const opts = posterOptions || {};
+  if (document.fonts && document.fonts.ready) {
+    try { await document.fonts.ready; } catch (_) {}
+  }
+
+  const factoryName = state?.factoryInfo?.name || 'مصنع العاصمة للصناعات المتخصصة';
+  const factorySub = state?.factoryInfo?.subtitle || 'لإنتاج وتصنيع القشرة الخشبية لألواح الكونتر والأبلكاش';
+  const logoUrl = state?.factoryInfo?.logoDataUrl || '';
+
+  const rawItems = Array.isArray(o.items) && o.items.length > 0
+    ? o.items.map(it => {
+        const qty = Number(it.sheetsCount || 0);
+        const unitP = Number(it.offerUnitPrice || o.unifiedUnitPrice || o.offerPrice || 0);
+        const lineTot = Number(it.lineTotal || (qty * unitP));
+        return {
+          sheetsCount: qty,
+          mm: it.mm || '',
+          dirAr: it.dirAr || (it.direction === 'sada' ? 'سدا' : 'قص'),
+          gradeCode: String(it.gradeCode || it.gradeName || '-').replace(/^جودة\s*\((.+)\)$/, '$1'),
+          offerUnitPrice: unitP,
+          lineTotal: lineTot
+        };
+      })
+    : [{
+        sheetsCount: Number(o.totalSheets || 500),
+        mm: o.mm || '',
+        dirAr: o.dirAr || (o.direction === 'sada' ? 'سدا' : 'قص'),
+        gradeCode: String(o.gradeCode || '-').replace(/^جودة\s*\((.+)\)$/, '$1'),
+        offerUnitPrice: Number(o.offerPrice || o.unifiedUnitPrice || 0),
+        lineTotal: Number(o.bundleTotalPrice || (Number(o.totalSheets || 500) * Number(o.offerPrice || o.unifiedUnitPrice || 0)))
+      }];
+
+  const totalSheets = Number(o.totalSheets || rawItems.reduce((s, it) => s + Number(it.sheetsCount || 0), 0));
+  const offerPrice = Number(o.unifiedUnitPrice || o.offerPrice || rawItems[0]?.offerUnitPrice || 0);
+  const basePrice = Number(o.basePrice || 0);
+  const bundleTotalPrice = Number(o.bundleTotalPrice || rawItems.reduce((s, it) => s + Number(it.lineTotal || 0), 0));
+  const discountPct = Number(o.discountPct || 0);
+  const savingsAmount = Number(o.savingsAmount || 0);
+  const title = String(o.title || 'عرض خاص من مصنع العاصمة').trim();
+  const notes = String(o.notes || '').trim();
+  const validRaw = String(o.validUntil || '').trim();
+  const vm = validRaw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const validUntil = vm ? `${vm[3]}/${vm[2]}/${vm[1]}` : (validRaw || 'حتى نفاد الكمية');
+
+  const modePref = String(opts.posterMode || 'auto');
+  const titleLooksLikePerk = /نقل|توصيل|شحن|مجان|هدي|تسهيل/i.test(`${title} ${notes} ${opts.perkHeadline || ''}`);
+  const hasRealPriceDiscount = (discountPct >= 2) || (savingsAmount >= 2500 && basePrice > offerPrice);
+  const isPriceDiscount = modePref === 'discount'
+    ? true
+    : modePref === 'perk'
+      ? false
+      : (hasRealPriceDiscount && !titleLooksLikePerk);
+
+  const perkHeadline = String(opts.perkHeadline || '').trim() || (/نقل|توصيل|شحن/i.test(title) ? `${title} — التوصيل مجاناً بالكامل` : title);
+  const perkSubline = String(opts.perkSubline || '').trim() || (/نقل|توصيل|شحن/i.test(`${title} ${perkHeadline}`) ? 'وفّر تكلفة السيارة والنقل بالكامل على هذه الطلبية' : 'عرض حصري لفترة محدودة لعملاء مصنع العاصمة');
+  const perkTag = String(opts.perkTag || '').trim() || (/نقل|توصيل|شحن/i.test(`${title} ${perkHeadline}`) ? 'مجاناً بالكامل' : 'عرض حصري');
+  const perkTagLabel = /نقل|توصيل|شحن/i.test(`${title} ${perkHeadline}`) ? 'التوصيل والنقل' : 'ميزة العرض';
+  const ribbonText = isPriceDiscount
+    ? 'عرض توفير قوي — لفترة محدودة'
+    : (/نقل|توصيل|شحن/i.test(`${title} ${perkHeadline}`) ? 'عرض خاص — التوصيل مجاناً' : 'عرض خاص لفترة محدودة');
+
+  const W = 1080;
+  const heroH = isPriceDiscount ? 195 : 255;
+  const rowH = 58;
+  const tableH = 48 + 46 + rawItems.length * rowH;
+  const H = Math.max(960, 290 + heroH + 26 + tableH + 24 + 64 + 86);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+
+  const rrect = (x, y, w, h, r) => {
+    ctx.beginPath();
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(x, y, w, h, r);
+    } else {
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+  };
+
+  // 1) Deep Dark Red Executive Background Gradient
+  const bgGrad = ctx.createLinearGradient(0, 0, W, H);
+  bgGrad.addColorStop(0, '#6e0d14');
+  bgGrad.addColorStop(0.45, '#8b111b');
+  bgGrad.addColorStop(1, '#43060c');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle warm gold radial glow top-left & deep crimson glow bottom-right
+  const g1 = ctx.createRadialGradient(180, 120, 20, 180, 120, 420);
+  g1.addColorStop(0, 'rgba(250, 204, 21, 0.22)');
+  g1.addColorStop(1, 'rgba(250, 204, 21, 0)');
+  ctx.fillStyle = g1;
+  ctx.fillRect(0, 0, W, H);
+
+  // Outer & Inner Gold Frames
+  ctx.strokeStyle = '#e5b73b';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(5, 5, W - 10, H - 10);
+  ctx.strokeStyle = 'rgba(253, 224, 71, 0.42)';
+  ctx.lineWidth = 2;
+  rrect(18, 18, W - 36, H - 36, 16);
+  ctx.stroke();
+
+  // 2) Top Header Bar (Logo + Brand Name + Ribbon)
+  ctx.direction = 'rtl';
+  ctx.textBaseline = 'middle';
+  let logoImg = null;
+  if (logoUrl) {
+    logoImg = await new Promise(resolve => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = () => resolve(null);
+      im.src = logoUrl;
+    });
+  }
+
+  // Logo white box on top-right
+  const logoX = W - 46 - 82;
+  const logoY = 38;
+  rrect(logoX, logoY, 82, 82, 16);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.strokeStyle = '#f5c451';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  if (logoImg) {
+    ctx.save();
+    rrect(logoX + 4, logoY + 4, 74, 74, 12);
+    ctx.clip();
+    ctx.drawImage(logoImg, logoX + 6, logoY + 6, 70, 70);
+    ctx.restore();
+  }
+
+  // Brand name & subtitle
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 28px Cairo, Tahoma, Arial, sans-serif';
+  ctx.fillText(factoryName, logoX - 18, logoY + 26);
+  ctx.fillStyle = '#fecaca';
+  ctx.font = '700 15px Cairo, Tahoma, Arial, sans-serif';
+  ctx.fillText(factorySub, logoX - 18, logoY + 58);
+
+  // Golden Ribbon top-left
+  ctx.font = '900 18px Cairo, Tahoma, Arial, sans-serif';
+  const ribW = Math.min(340, Math.max(230, ctx.measureText(ribbonText).width + 44));
+  const ribGrad = ctx.createLinearGradient(46, 54, 46 + ribW, 102);
+  ribGrad.addColorStop(0, '#fde047');
+  ribGrad.addColorStop(1, '#d99a18');
+  rrect(46, 54, ribW, 48, 24);
+  ctx.fillStyle = ribGrad;
+  ctx.fill();
+  ctx.fillStyle = '#3f070c';
+  ctx.textAlign = 'center';
+  ctx.fillText(ribbonText, 46 + ribW / 2, 79);
+
+  // Header divider line
+  ctx.strokeStyle = 'rgba(253, 224, 71, 0.32)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(46, 138);
+  ctx.lineTo(W - 46, 138);
+  ctx.stroke();
+
+  // 3) Offer Title Block
+  const kicker = isPriceDiscount ? 'عرض حصري بسعر استثنائي لعملاء مصنع العاصمة' : 'عرض حصري لعملاء مصنع العاصمة';
+  ctx.font = '900 16px Cairo, Tahoma, Arial, sans-serif';
+  const kickW = Math.min(520, ctx.measureText(kicker).width + 38);
+  rrect((W - kickW) / 2, 154, kickW, 32, 16);
+  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  ctx.fill();
+  ctx.fillStyle = '#fde047';
+  ctx.textAlign = 'center';
+  ctx.fillText(kicker, W / 2, 171);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 46px Cairo, Tahoma, Arial, sans-serif';
+  ctx.fillText(title, W / 2, 228, W - 120);
+
+  // 4) Hero Card (Discount Mode OR Perk Mode)
+  const heroY = 272;
+  const heroGrad = ctx.createLinearGradient(46, heroY, W - 46, heroY + heroH);
+  heroGrad.addColorStop(0, 'rgba(42, 4, 8, 0.78)');
+  heroGrad.addColorStop(1, 'rgba(88, 10, 16, 0.78)');
+  rrect(46, heroY, W - 92, heroH, 20);
+  ctx.fillStyle = heroGrad;
+  ctx.fill();
+  ctx.strokeStyle = '#f5c451';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  if (isPriceDiscount) {
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#fde68a';
+    ctx.font = '800 18px Cairo, Tahoma, Arial, sans-serif';
+    ctx.fillText(rawItems.length > 1 ? 'السعر الموحّد للوش داخل الباقة' : 'سعر العرض الخاص', W - 78, heroY + 40);
+
+    const priceStr = portalAdminFormatPlainNum(offerPrice);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 66px Cairo, Tahoma, Arial, sans-serif';
+    ctx.fillText(priceStr, W - 78, heroY + 102);
+    const pW = ctx.measureText(priceStr).width;
+
+    ctx.fillStyle = '#fde047';
+    ctx.font = '800 24px Cairo, Tahoma, Arial, sans-serif';
+    ctx.fillText('جنيه / وش', W - 78 - pW - 14, heroY + 110);
+    const uW = ctx.measureText('جنيه / وش').width;
+
+    if (basePrice > offerPrice) {
+      const oldTxt = `${portalAdminFormatPlainNum(basePrice)} ج.م`;
+      ctx.font = '800 24px Cairo, Tahoma, Arial, sans-serif';
+      const oW = ctx.measureText(oldTxt).width + 26;
+      const oX = W - 78 - pW - 14 - uW - 18 - oW;
+      rrect(oX, heroY + 90, oW, 38, 10);
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      ctx.fill();
+      ctx.fillStyle = '#fca5a5';
+      ctx.textAlign = 'center';
+      ctx.fillText(oldTxt, oX + oW / 2, heroY + 110);
+      ctx.strokeStyle = '#fca5a5';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(oX + 10, heroY + 110);
+      ctx.lineTo(oX + oW - 10, heroY + 110);
+      ctx.stroke();
+    }
+
+    if (bundleTotalPrice > 0) {
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#fde68a';
+      ctx.font = '800 20px Cairo, Tahoma, Arial, sans-serif';
+      ctx.fillText(`إجمالي العرض (${portalAdminFormatPlainNum(totalSheets)} وش): ${portalAdminFormatPlainNum(bundleTotalPrice)} جنيه`, W - 78, heroY + 162);
+    }
+
+    if (discountPct > 0 || savingsAmount > 0) {
+      const sx = 76;
+      const sy = heroY + 24;
+      const sw = 230;
+      const sh = heroH - 48;
+      const sGrad = ctx.createLinearGradient(sx, sy, sx + sw, sy + sh);
+      sGrad.addColorStop(0, '#fde047');
+      sGrad.addColorStop(1, '#d99a18');
+      rrect(sx, sy, sw, sh, 18);
+      ctx.fillStyle = sGrad;
+      ctx.fill();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#3f070c';
+      ctx.font = '900 18px Cairo, Tahoma, Arial, sans-serif';
+      ctx.fillText('وفّر الآن', sx + sw / 2, sy + 28);
+      if (discountPct > 0) {
+        ctx.font = '900 44px Cairo, Tahoma, Arial, sans-serif';
+        ctx.fillText(`${portalAdminFormatPlainNum(discountPct)}%`, sx + sw / 2, sy + 76);
+      }
+      if (savingsAmount > 0) {
+        rrect(sx + 16, sy + sh - 40, sw - 32, 30, 8);
+        ctx.fillStyle = 'rgba(63,7,12,0.14)';
+        ctx.fill();
+        ctx.fillStyle = '#3f070c';
+        ctx.font = '900 16px Cairo, Tahoma, Arial, sans-serif';
+        ctx.fillText(`توفير ${portalAdminFormatPlainNum(savingsAmount)} ج.م`, sx + sw / 2, sy + sh - 24);
+      }
+    }
+  } else {
+    // Perk mode (e.g., Free Delivery — ZERO crossed-out price, ZERO 0% badge!)
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fde68a';
+    ctx.font = '800 16px Cairo, Tahoma, Arial, sans-serif';
+    ctx.fillText('ميزة العرض الحصرية', W / 2, heroY + 34);
+
+    ctx.fillStyle = '#fde047';
+    ctx.font = '900 40px Cairo, Tahoma, Arial, sans-serif';
+    ctx.fillText(perkHeadline, W / 2, heroY + 82, W - 140);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 19px Cairo, Tahoma, Arial, sans-serif';
+    ctx.fillText(perkSubline, W / 2, heroY + 124, W - 140);
+
+    // Dashed horizontal divider
+    ctx.save();
+    ctx.setLineDash([6, 6]);
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(80, heroY + 150);
+    ctx.lineTo(W - 80, heroY + 150);
+    ctx.stroke();
+    ctx.restore();
+
+    // 3 summary columns
+    const colY = heroY + 180;
+    const c1 = W - 210;
+    const c2 = W / 2;
+    const c3 = 210;
+
+    ctx.fillStyle = '#fecaca';
+    ctx.font = '700 15px Cairo, Tahoma, Arial, sans-serif';
+    ctx.fillText('سعر الوش', c1, colY);
+    ctx.fillText(`إجمالي الطلبية (${portalAdminFormatPlainNum(totalSheets)} وش)`, c2, colY);
+    ctx.fillText(perkTagLabel, c3, colY);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 30px Cairo, Tahoma, Arial, sans-serif';
+    ctx.fillText(`${portalAdminFormatPlainNum(offerPrice)} ج.م`, c1, colY + 40);
+    ctx.fillText(`${portalAdminFormatPlainNum(bundleTotalPrice)} ج.م`, c2, colY + 40);
+
+    const tagW = Math.min(250, Math.max(170, ctx.measureText(perkTag).width + 30));
+    const tGrad = ctx.createLinearGradient(c3 - tagW / 2, colY + 18, c3 + tagW / 2, colY + 62);
+    tGrad.addColorStop(0, '#fde047');
+    tGrad.addColorStop(1, '#f59e0b');
+    rrect(c3 - tagW / 2, colY + 18, tagW, 44, 12);
+    ctx.fillStyle = tGrad;
+    ctx.fill();
+    ctx.fillStyle = '#3f070c';
+    ctx.font = '900 22px Cairo, Tahoma, Arial, sans-serif';
+    ctx.fillText(perkTag, c3, colY + 41);
+
+    // Vertical separators
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(W * 0.67, heroY + 170); ctx.lineTo(W * 0.67, heroY + 232);
+    ctx.moveTo(W * 0.33, heroY + 170); ctx.lineTo(W * 0.33, heroY + 232);
+    ctx.stroke();
+  }
+
+  // 5) Crisp White Rounded Table
+  const tblY = heroY + heroH + 26;
+  const tblX = 46;
+  const tblW = W - 92;
+  ctx.save();
+  rrect(tblX, tblY, tblW, tableH, 18);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.clip();
+
+  // Table title bar
+  ctx.fillStyle = '#450a0a';
+  ctx.fillRect(tblX, tblY, tblW, 48);
+  ctx.fillStyle = '#fde047';
+  ctx.font = '900 18px Cairo, Tahoma, Arial, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillText('تفاصيل أصناف وكميات العرض', tblX + tblW - 22, tblY + 25);
+  ctx.textAlign = 'left';
+  ctx.fillText(`الإجمالي: ${portalAdminFormatPlainNum(totalSheets)} وش`, tblX + 22, tblY + 25);
+
+  // Table headers
+  const hdrY = tblY + 48;
+  ctx.fillStyle = '#fee2e2';
+  ctx.fillRect(tblX, hdrY, tblW, 46);
+  const cols = [
+    { x: tblX + tblW * 0.96, label: 'م' },
+    { x: tblX + tblW * 0.83, label: 'الكمية' },
+    { x: tblX + tblW * 0.64, label: 'التخانة والاتجاه' },
+    { x: tblX + tblW * 0.44, label: 'الجودة' },
+    { x: tblX + tblW * 0.27, label: 'سعر الوش' },
+    { x: tblX + tblW * 0.11, label: 'الإجمالي' }
+  ];
+  ctx.fillStyle = '#7f1d1d';
+  ctx.font = '900 16px Cairo, Tahoma, Arial, sans-serif';
+  ctx.textAlign = 'center';
+  for (const c of cols) ctx.fillText(c.label, c.x, hdrY + 24);
+
+  // Table rows
+  rawItems.forEach((it, idx) => {
+    const ry = hdrY + 46 + idx * rowH;
+    ctx.fillStyle = idx % 2 === 1 ? '#fff5f5' : '#ffffff';
+    ctx.fillRect(tblX, ry, tblW, rowH);
+    ctx.strokeStyle = '#f1f5f9';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(tblX, ry + rowH);
+    ctx.lineTo(tblX + tblW, ry + rowH);
+    ctx.stroke();
+
+    const midY = ry + rowH / 2;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#7f1d1d';
+    ctx.font = '900 18px Cairo, Tahoma, Arial, sans-serif';
+    ctx.fillText(String(idx + 1), cols[0].x, midY);
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '900 20px Cairo, Tahoma, Arial, sans-serif';
+    ctx.fillText(`${portalAdminFormatPlainNum(it.sheetsCount)} وش`, cols[1].x, midY);
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '800 18px Cairo, Tahoma, Arial, sans-serif';
+    ctx.fillText(`${it.mm} مم (${it.dirAr})`, cols[2].x, midY);
+
+    // Grade crimson badge
+    const gTxt = String(it.gradeCode || '-');
+    ctx.font = '900 16px Cairo, Tahoma, Arial, sans-serif';
+    const gw = Math.max(66, Math.min(165, ctx.measureText(gTxt).width + 26));
+    rrect(cols[3].x - gw / 2, midY - 17, gw, 34, 8);
+    ctx.fillStyle = '#991b1b';
+    ctx.fill();
+    ctx.save();
+    ctx.direction = /[\u0600-\u06FF]/.test(gTxt) ? 'rtl' : 'ltr';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(gTxt, cols[3].x, midY + 1, gw - 12);
+    ctx.restore();
+
+    ctx.fillStyle = '#991b1b';
+    ctx.font = '900 19px Cairo, Tahoma, Arial, sans-serif';
+    ctx.fillText(`${portalAdminFormatPlainNum(it.offerUnitPrice)} ج.م`, cols[4].x, midY);
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '900 19px Cairo, Tahoma, Arial, sans-serif';
+    ctx.fillText(`${portalAdminFormatPlainNum(it.lineTotal)} ج.م`, cols[5].x, midY);
+  });
+  ctx.restore();
+
+  // 6) Validity & Notes Strip
+  const metaY = tblY + tableH + 20;
+  rrect(46, metaY, W - 92, 58, 14);
+  ctx.fillStyle = 'rgba(35, 3, 6, 0.58)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(253, 224, 71, 0.45)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.font = '800 18px Cairo, Tahoma, Arial, sans-serif';
+  ctx.fillStyle = '#fde047';
+  ctx.textAlign = 'right';
+  ctx.fillText(`العرض ساري حتى تاريخ: ${validUntil}`, W - 70, metaY + 30);
+  if (notes) {
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'left';
+    ctx.fillText(`الشروط: ${notes}`, 70, metaY + 30, W * 0.52);
+  }
+
+  // 7) Footer Bar
+  const footY = H - 72;
+  ctx.strokeStyle = 'rgba(253, 224, 71, 0.28)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(46, footY - 12);
+  ctx.lineTo(W - 46, footY - 12);
+  ctx.stroke();
+
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#fecaca';
+  ctx.font = '800 16px Cairo, Tahoma, Arial, sans-serif';
+  ctx.fillText('مصنع العاصمة للصناعات المتخصصة — جودة وثقة تصنع الفرق', W - 46, footY + 20);
+
+  const ctaTxt = 'للحجز والطلب المباشر: رد على الرسالة أو عبر بوابة العملاء';
+  ctx.font = '900 16px Cairo, Tahoma, Arial, sans-serif';
+  const ctaW = Math.min(470, ctx.measureText(ctaTxt).width + 38);
+  const cGrad = ctx.createLinearGradient(46, footY, 46 + ctaW, footY + 40);
+  cGrad.addColorStop(0, '#fde047');
+  cGrad.addColorStop(1, '#f59e0b');
+  rrect(46, footY, ctaW, 40, 20);
+  ctx.fillStyle = cGrad;
+  ctx.fill();
+  ctx.fillStyle = '#3f070c';
+  ctx.textAlign = 'center';
+  ctx.fillText(ctaTxt, 46 + ctaW / 2, footY + 21);
+
+  return canvas.toDataURL('image/jpeg', 0.94);
+}
+
 window.portalAdminPreviewOrDownloadOfferPoster = async function (downloadMode = false) {
   const cp = ensureClientPortalConfig();
   const offer = (cp.offers || []).find(o => o && o.id === _cpaWaOfferModalState.offerId);
   if (!offer) return;
-  if (typeof window.fetchPortalOfferPosterPngBase64 !== 'function') {
-    showToast('⚠️ موديول جسر الواتساب غير محمّل — اعمل تحديث للصفحة.', 'warning');
-    return;
-  }
   const slot = document.getElementById('cpa-wa-poster-preview-slot');
-  if (slot) {
-    slot.style.display = 'block';
-    slot.innerHTML = `<div style="padding:10px;color:#7f1d1d;font-size:0.78rem;font-weight:800;">⏳ جاري توليد بوستر العرض الأحمر الغامق بدقة HD...</div>`;
-  }
-  const res = await window.fetchPortalOfferPosterPngBase64({
-    offerData: offer,
-    posterOptions: {
+  try {
+    const dataUrl = await portalAdminRenderOfferPosterCanvasDataUrl(offer, {
       posterMode: _cpaWaOfferModalState.posterMode || 'auto',
       perkHeadline: _cpaWaOfferModalState.perkHeadline || '',
       perkSubline: _cpaWaOfferModalState.perkSubline || '',
       perkTag: _cpaWaOfferModalState.perkTag || ''
+    });
+    if (slot) {
+      slot.style.display = 'block';
+      slot.innerHTML = `<img src="${dataUrl}" alt="بوستر العرض" style="max-width:100%;max-height:310px;border-radius:10px;border:2px solid #991b1b;box-shadow:0 6px 18px rgba(0,0,0,0.22);cursor:pointer;" onclick="window.open(this.src,'_blank')" title="اضغط للتكبير" />`;
     }
-  });
-  if (!res || !res.ok || !res.pngBase64) {
-    if (slot) slot.innerHTML = `<div style="color:#dc2626;font-size:0.76rem;font-weight:800;">❌ ${res?.error || 'تعذر توليد الصورة'}</div>`;
-    return;
-  }
-  const dataUrl = `data:image/png;base64,${res.pngBase64}`;
-  if (slot) {
-    slot.style.display = 'block';
-    slot.innerHTML = `<img src="${dataUrl}" alt="بوستر العرض" style="max-width:100%;max-height:300px;border-radius:10px;border:2px solid #991b1b;box-shadow:0 6px 18px rgba(0,0,0,0.22);cursor:pointer;" onclick="window.open(this.src,'_blank')" title="اضغط للتكبير" />`;
-  }
-  if (downloadMode) {
-    const a = document.createElement('a');
-    a.href = dataUrl;
-    a.download = `Al_Asimah_Offer_${(offer.title || 'poster').replace(/[^A-Za-z0-9\u0600-\u06FF_-]+/g, '_')}.png`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    showToast('✅ تم تحميل بوستر العرض PNG بدقة HD!', 'success');
+    if (downloadMode) {
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = `Al_Asimah_Offer_${(offer.title || 'poster').replace(/[^A-Za-z0-9\u0600-\u06FF_-]+/g, '_')}.jpg`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      showToast('✅ تم تحميل بوستر العرض بدقة HD!', 'success');
+    }
+  } catch (err) {
+    if (slot) slot.innerHTML = `<div style="color:#dc2626;font-size:0.76rem;font-weight:800;">❌ تعذر رسم الصورة: ${err.message}</div>`;
   }
 };
 
@@ -4058,16 +4514,24 @@ window.portalAdminExecuteSendOfferWhatsApp = async function () {
   }
 
   try {
+    let posterImageBase64 = '';
+    const pOpts = {
+      posterMode: _cpaWaOfferModalState.posterMode || 'auto',
+      perkHeadline: _cpaWaOfferModalState.perkHeadline || '',
+      perkSubline: _cpaWaOfferModalState.perkSubline || '',
+      perkTag: _cpaWaOfferModalState.perkTag || ''
+    };
+    if (_cpaWaOfferModalState.includePosterImage !== false) {
+      try {
+        posterImageBase64 = await portalAdminRenderOfferPosterCanvasDataUrl(offer, pOpts);
+      } catch (_) {}
+    }
     const res = await window.sendPortalOfferToSelectedClientsWhatsApp({
       offerId: offer.id,
       offerTitle: offer.title || '',
       offerData: offer,
-      posterOptions: {
-        posterMode: _cpaWaOfferModalState.posterMode || 'auto',
-        perkHeadline: _cpaWaOfferModalState.perkHeadline || '',
-        perkSubline: _cpaWaOfferModalState.perkSubline || '',
-        perkTag: _cpaWaOfferModalState.perkTag || ''
-      },
+      posterOptions: pOpts,
+      posterImageBase64,
       includePosterImage: _cpaWaOfferModalState.includePosterImage !== false,
       recipients,
       messageText: msgText

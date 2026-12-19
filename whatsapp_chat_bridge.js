@@ -1530,7 +1530,7 @@
     return res || { ok: false, error: 'تعذر توليد صورة العرض من السيرفر السحابي' };
   }
 
-  async function sendPortalOfferToSelectedClientsWhatsApp({ offerId = '', offerTitle = '', offerData = null, posterOptions = null, includePosterImage = true, recipients = [], messageText = '' } = {}) {
+  async function sendPortalOfferToSelectedClientsWhatsApp({ offerId = '', offerTitle = '', offerData = null, posterOptions = null, posterImageBase64 = '', includePosterImage = true, recipients = [], messageText = '' } = {}) {
     const uid = typeof currentUser !== 'undefined' && currentUser ? currentUser.id : '';
     const list = Array.isArray(recipients) ? recipients.filter(r => r && (r.phone || r.jid)) : [];
     if (list.length === 0) {
@@ -1541,7 +1541,7 @@
     const direct = await tryFetchBridgeJson('/api/whatsapp/send-offer', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ offerId, offerTitle, offerData, posterOptions, includePosterImage, recipients: list, messageText, userId: uid })
+      body: JSON.stringify({ offerId, offerTitle, offerData, posterOptions, posterImageBase64, includePosterImage, recipients: list, messageText, userId: uid })
     }, timeoutMs);
     if (direct && (direct.ok || Array.isArray(direct.results))) {
       return direct;
