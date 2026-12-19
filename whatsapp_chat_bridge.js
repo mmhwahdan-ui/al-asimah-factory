@@ -1499,7 +1499,45 @@
     return queued;
   }
 
+  async function sendPortalOfferToSelectedClientsWhatsApp({ offerId = '', offerTitle = '', recipients = [], messageText = '' } = {}) {
+    const uid = typeof currentUser !== 'undefined' && currentUser ? currentUser.id : '';
+    const list = Array.isArray(recipients) ? recipients.filter(r => r && r.phone) : [];
+    if (list.length === 0) {
+      return { ok: false, error: 'لم يتم اختيار أي عميل له رقم واتساب' };
+    }
+    const timeoutMs = Math.min(180000, Math.max(20000, list.length * 4500 + 10000));
+    const direct = await tryFetchBridgeJson('/api/whatsapp/send-offer', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ offerId, offerTitle, recipients: list, messageText, userId: uid })
+    }, timeoutMs);
+    if (direct && (direct.ok || Array.isArray(direct.results))) {
+      return direct;
+    }
+    const queued = await queueWhatsAppCommandViaFirebase({
+      id: `cmd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      userId: uid,
+      action: 'send_offer_whatsapp',
+      offerId,
+      offerTitle,
+      recipients: list.map(r => ({ clientId: r.clientId || '', clientName: r.clientName || '', phone: r.phone || '' })),
+      messageText,
+      createdAtMs: Date.now()
+    });
+    if (queued) {
+      return {
+        ok: true,
+        queued: true,
+        sentCount: list.length,
+        failedCount: 0,
+        total: list.length
+      };
+    }
+    return { ok: false, error: 'تعذر الاتصال بسيرفر الواتساب السحابي حالياً' };
+  }
+
   window.sendDailyTimesheetToWhatsAppGroup = sendDailyTimesheetToWhatsAppGroup;
   window.sendFinishedStockMatrixToWhatsAppGroup = sendFinishedStockMatrixToWhatsAppGroup;
   window.sendTestWhatsAppGroupNow = sendTestWhatsAppGroupNow;
+  window.sendPortalOfferToSelectedClientsWhatsApp = sendPortalOfferToSelectedClientsWhatsApp;
 })();

@@ -3009,8 +3009,12 @@ function renderClientPortalAdminModalBody() {
                       <td>${o.validUntil || 'مفتوح'}</td>
                       <td>${o.active !== false ? '<span class="badge badge-success">ساري ✅</span>' : '<span class="badge badge-warning">متوقف</span>'}</td>
                       <td>
-                        <button type="button" class="btn btn-sm btn-outline" onclick="portalAdminToggleOrDeleteOffer('${o.id}', false)">${o.active !== false ? '⏸️ إيقاف' : '▶️ تفعيل'}</button>
-                        <button type="button" class="btn btn-sm btn-danger" onclick="portalAdminToggleOrDeleteOffer('${o.id}', true)">🗑️</button>
+                        <div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:center;">
+                          <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#16a34a,#15803d);color:#fff;font-weight:900;" onclick="portalAdminOpenOfferWhatsAppModal('${o.id}')" title="إرسال العرض واتساب لعملاء محددين">📲 إرسال واتساب</button>
+                          <button type="button" class="btn btn-sm btn-outline" onclick="portalAdminToggleOrDeleteOffer('${o.id}', false)">${o.active !== false ? '⏸️ إيقاف' : '▶️ تفعيل'}</button>
+                          <button type="button" class="btn btn-sm btn-danger" onclick="portalAdminToggleOrDeleteOffer('${o.id}', true)">🗑️</button>
+                        </div>
+                        ${Number(o.lastWaSentCount || 0) > 0 ? `<div style="font-size:0.7rem;color:#15803d;font-weight:800;margin-top:3px;">✅ أُرسل لـ ${o.lastWaSentCount} عميل</div>` : ''}
                       </td>
                     </tr>
                   `;
@@ -3175,6 +3179,397 @@ function renderClientPortalAdminModalBody() {
 
   body.innerHTML = tabsHtml + contentHtml;
 }
+
+// ----------------------------------------------------------------------------
+// 7) TARGETED WHATSAPP OFFER SENDER (SEND OFFER TO SPECIFIC SELECTED CLIENTS)
+// ----------------------------------------------------------------------------
+let _cpaWaOfferModalState = {
+  offerId: '',
+  selectedIds: new Set(),
+  search: '',
+  filter: 'with_phone', // 'with_phone' | 'portal_enabled' | 'all'
+  includePortalLink: true,
+  sending: false,
+  lastReportHtml: ''
+};
+
+function portalAdminFormatPlainNum(n) {
+  const num = +Number(n || 0).toFixed(2);
+  const hasDec = Math.abs(num - Math.round(num)) > 0.001;
+  return num.toLocaleString('en-US', { minimumFractionDigits: hasDec ? 2 : 0, maximumFractionDigits: hasDec ? 2 : 0 });
+}
+
+function portalAdminBuildOfferWhatsAppText(offer, includePortalLink = true) {
+  if (!offer) return '';
+  const factoryName = state?.factoryInfo?.name || 'مصنع العاصمة للصناعات المتخصصة';
+  const lines = [
+    `السادة / {اسم_العميل}`,
+    `تحية طيبة من ${factoryName}`,
+    '',
+    `عرض خاص: ${offer.title || 'عرض أسعار خاص'}`
+  ];
+
+  const hasItems = Array.isArray(offer.items) && offer.items.length > 0;
+  if (hasItems) {
+    lines.push('تفاصيل العرض:');
+    for (const it of offer.items) {
+      const qty = Number(it.sheetsCount || 0);
+      const dirTxt = it.dirAr || (it.direction === 'sada' ? 'سدا' : 'قص');
+      const unitP = Number(it.offerUnitPrice || offer.unifiedUnitPrice || offer.offerPrice || 0);
+      const lineTot = Number(it.lineTotal || (qty * unitP));
+      lines.push(
+        `- ${portalAdminFormatPlainNum(qty)} وش   ${it.mm} مم (${dirTxt})   ${it.gradeCode}` +
+        (unitP > 0 ? `   بسعر ${portalAdminFormatPlainNum(unitP)} جنيه   اجمالي ${portalAdminFormatPlainNum(lineTot)} جنيه` : '')
+      );
+    }
+    if (Number(offer.bundleTotalPrice || 0) > 0) {
+      lines.push(`اجمالي العرض (${portalAdminFormatPlainNum(offer.totalSheets || 0)} وش): ${portalAdminFormatPlainNum(offer.bundleTotalPrice)} جنيه`);
+    } else if (Number(offer.unifiedUnitPrice || offer.offerPrice || 0) > 0) {
+      lines.push(`السعر الموحد للوش: ${portalAdminFormatPlainNum(offer.unifiedUnitPrice || offer.offerPrice)} جنيه`);
+    }
+  } else {
+    const dirTxt = offer.dirAr || (offer.direction === 'sada' ? 'سدا' : 'قص');
+    lines.push(`الصنف: ${offer.mm} مم (${dirTxt}) — جودة ${offer.gradeCode}`);
+    lines.push(`سعر العرض: ${portalAdminFormatPlainNum(offer.offerPrice || offer.unifiedUnitPrice || 0)} جنيه للوش`);
+  }
+
+  if (Number(offer.discountPct || 0) > 0) {
+    lines.push(`نسبة التوفير: ${portalAdminFormatPlainNum(offer.discountPct)}%`);
+  }
+  if (offer.validUntil) {
+    const m = String(offer.validUntil).match(/^(\d{4})-(\d{2})-(\d{2})/);
+    const dStr = m ? `${m[3]}/${m[2]}/${m[1]}` : offer.validUntil;
+    lines.push(`العرض ساري حتى تاريخ ${dStr}`);
+  }
+  if (offer.notes) {
+    lines.push(`ملاحظات: ${offer.notes}`);
+  }
+  if (includePortalLink) {
+    lines.push('');
+    lines.push(`للطلب المباشر عبر بوابة العملاء: ${getClientPortalPublicUrl()}`);
+  }
+  return lines.join('\n');
+}
+
+function portalAdminGetWaOfferClientsList() {
+  const cp = ensureClientPortalConfig();
+  const partners = Array.isArray(state?.partners) ? state.partners : [];
+  const q = String(_cpaWaOfferModalState.search || '').trim().toLowerCase();
+  const flt = _cpaWaOfferModalState.filter || 'with_phone';
+
+  return partners
+    .filter(p => p && p.type === 'client')
+    .map(p => {
+      const acc = cp.accounts?.[p.id] || {};
+      const normPhone = portalNormalizePhone(p.phone || '');
+      const hasValidPhone = normPhone.length >= 10;
+      const waDigits = normPhone.startsWith('0') ? `20${normPhone.slice(1)}` : normPhone;
+      return {
+        id: p.id,
+        code: p.code || '',
+        name: p.name || 'عميل بدون اسم',
+        phone: p.phone || '',
+        normPhone,
+        waDigits,
+        hasValidPhone,
+        portalEnabled: Boolean(acc.enabled && acc.token)
+      };
+    })
+    .filter(c => {
+      if (flt === 'with_phone' && !c.hasValidPhone) return false;
+      if (flt === 'portal_enabled' && !c.portalEnabled) return false;
+      if (!q) return true;
+      return (
+        c.name.toLowerCase().includes(q) ||
+        c.code.toLowerCase().includes(q) ||
+        c.phone.toLowerCase().includes(q) ||
+        c.normPhone.includes(q)
+      );
+    })
+    .sort((a, b) => {
+      if (a.portalEnabled !== b.portalEnabled) return a.portalEnabled ? -1 : 1;
+      if (a.hasValidPhone !== b.hasValidPhone) return a.hasValidPhone ? -1 : 1;
+      return a.name.localeCompare(b.name, 'ar');
+    });
+}
+
+function portalAdminRefreshWaOfferClientRows() {
+  const listEl = document.getElementById('cpa-wa-client-list');
+  const countEl = document.getElementById('cpa-wa-selected-count');
+  const sendBtn = document.getElementById('cpa-wa-send-btn');
+  if (!listEl) return;
+
+  const visible = portalAdminGetWaOfferClientsList();
+  const selCount = _cpaWaOfferModalState.selectedIds.size;
+  if (countEl) countEl.textContent = `${selCount}`;
+  if (sendBtn) {
+    sendBtn.disabled = _cpaWaOfferModalState.sending || selCount === 0;
+    sendBtn.textContent = _cpaWaOfferModalState.sending
+      ? '⏳ جاري الإرسال عبر السيرفر السحابي...'
+      : `📲 إرسال العرض واتساب للمحددين الآن (${selCount} عميل)`;
+  }
+
+  if (visible.length === 0) {
+    listEl.innerHTML = `<div style="padding:18px;text-align:center;color:var(--text-muted);font-weight:800;">لا يوجد عملاء مطابقين للبحث الحالي.</div>`;
+    return;
+  }
+
+  listEl.innerHTML = visible.map(c => {
+    const checked = _cpaWaOfferModalState.selectedIds.has(c.id);
+    const escName = String(c.name || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const escPhone = String(c.phone || 'بدون رقم').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return `
+      <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-bottom:1px solid var(--border);cursor:${c.hasValidPhone ? 'pointer' : 'not-allowed'};background:${checked ? 'rgba(22,163,74,0.10)' : 'transparent'};opacity:${c.hasValidPhone ? '1' : '0.55'};">
+        <span style="display:flex;align-items:center;gap:8px;min-width:0;">
+          <input type="checkbox" ${checked ? 'checked' : ''} ${c.hasValidPhone ? '' : 'disabled'} onchange="portalAdminToggleWaOfferClient('${c.id}', this.checked)" style="width:17px;height:17px;accent-color:#16a34a;cursor:pointer;" />
+          <span style="min-width:0;">
+            <strong style="font-size:0.86rem;color:var(--text);">${escName}</strong>
+            ${c.code ? `<span style="font-size:0.72rem;color:var(--text-muted);margin-right:4px;">[${c.code}]</span>` : ''}
+            ${c.portalEnabled ? `<span class="badge badge-info" style="font-size:0.66rem;padding:1px 5px;margin-right:4px;">بوابة</span>` : ''}
+            <div style="font-size:0.74rem;color:${c.hasValidPhone ? '#0f766e' : '#dc2626'};font-weight:700;" dir="ltr">${escPhone}</div>
+          </span>
+        </span>
+        ${c.hasValidPhone ? `<button type="button" class="btn btn-sm btn-outline" style="padding:2px 7px;font-size:0.72rem;border-color:#16a34a;color:#15803d;" onclick="event.preventDefault();event.stopPropagation();portalAdminOpenSingleManualWa('${c.id}')" title="فتح محادثة واتساب يدوي لهذا العميل فقط">💬 يدوي</button>` : ''}
+      </label>
+    `;
+  }).join('');
+}
+
+window.portalAdminToggleWaOfferClient = function (clientId, isChecked) {
+  if (isChecked) _cpaWaOfferModalState.selectedIds.add(clientId);
+  else _cpaWaOfferModalState.selectedIds.delete(clientId);
+  portalAdminRefreshWaOfferClientRows();
+};
+
+window.portalAdminSetWaOfferSearch = function (val) {
+  _cpaWaOfferModalState.search = String(val || '');
+  portalAdminRefreshWaOfferClientRows();
+};
+
+window.portalAdminSetWaOfferFilter = function (flt) {
+  _cpaWaOfferModalState.filter = flt || 'with_phone';
+  document.querySelectorAll('[data-cpa-wa-flt]').forEach(btn => {
+    const active = btn.getAttribute('data-cpa-wa-flt') === _cpaWaOfferModalState.filter;
+    btn.className = `btn btn-sm ${active ? 'btn-primary' : 'btn-outline'}`;
+  });
+  portalAdminRefreshWaOfferClientRows();
+};
+
+window.portalAdminSelectVisibleWaOfferClients = function (selectAll) {
+  const visible = portalAdminGetWaOfferClientsList();
+  if (selectAll) {
+    visible.forEach(c => { if (c.hasValidPhone) _cpaWaOfferModalState.selectedIds.add(c.id); });
+  } else {
+    _cpaWaOfferModalState.selectedIds.clear();
+  }
+  portalAdminRefreshWaOfferClientRows();
+};
+
+window.portalAdminToggleWaOfferPortalLink = function (checked) {
+  _cpaWaOfferModalState.includePortalLink = Boolean(checked);
+  const cp = ensureClientPortalConfig();
+  const offer = (cp.offers || []).find(o => o && o.id === _cpaWaOfferModalState.offerId);
+  const ta = document.getElementById('cpa-wa-msg-text');
+  if (ta && offer) {
+    ta.value = portalAdminBuildOfferWhatsAppText(offer, _cpaWaOfferModalState.includePortalLink);
+  }
+};
+
+window.portalAdminOpenSingleManualWa = function (clientId) {
+  const pt = (state?.partners || []).find(p => p && p.id === clientId);
+  if (!pt) return;
+  const norm = portalNormalizePhone(pt.phone || '');
+  if (norm.length < 10) {
+    showToast('⚠️ لا يوجد رقم موبايل صالح لهذا العميل', 'warning');
+    return;
+  }
+  const waNum = norm.startsWith('0') ? `20${norm.slice(1)}` : norm;
+  const rawTxt = document.getElementById('cpa-wa-msg-text')?.value || '';
+  const finalTxt = rawTxt.replace(/\{اسم_العميل\}|\{clientName\}/g, pt.name || 'عميلنا العزيز');
+  window.open(`https://wa.me/${waNum}?text=${encodeURIComponent(finalTxt)}`, '_blank', 'noopener');
+};
+
+window.portalAdminCloseOfferWhatsAppModal = function () {
+  const el = document.getElementById('cpa-wa-offer-overlay');
+  if (el) el.remove();
+};
+
+window.portalAdminOpenOfferWhatsAppModal = function (offerId) {
+  if (!canManageClientPortalFull()) {
+    showToast('⚠️ هذه الصلاحية للشركاء فقط.', 'warning');
+    return;
+  }
+  const cp = ensureClientPortalConfig();
+  const offer = (cp.offers || []).find(o => o && o.id === offerId);
+  if (!offer) {
+    showToast('⚠️ لم يتم العثور على العرض.', 'warning');
+    return;
+  }
+
+  _cpaWaOfferModalState = {
+    offerId: offer.id,
+    selectedIds: new Set(),
+    search: '',
+    filter: 'with_phone',
+    includePortalLink: true,
+    sending: false,
+    lastReportHtml: ''
+  };
+
+  portalAdminCloseOfferWhatsAppModal();
+
+  const initialMsg = portalAdminBuildOfferWhatsAppText(offer, true);
+  const overlay = document.createElement('div');
+  overlay.id = 'cpa-wa-offer-overlay';
+  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.68);z-index:10050;display:flex;align-items:center;justify-content:center;padding:12px;';
+  overlay.innerHTML = `
+    <div style="background:var(--bg-card,#fff);color:var(--text,#0f172a);width:min(940px,98vw);max-height:92vh;overflow:auto;border-radius:16px;border:2px solid #16a34a;box-shadow:0 24px 60px rgba(0,0,0,0.35);padding:16px 18px;direction:rtl;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;border-bottom:2px solid var(--border);padding-bottom:10px;margin-bottom:12px;">
+        <div>
+          <h3 style="margin:0;color:#15803d;font-size:1.08rem;font-weight:900;">📲 إرسال العرض واتساب لعملاء محددين</h3>
+          <div style="font-size:0.8rem;color:var(--text-muted);font-weight:800;margin-top:2px;">العرض: <strong>${String(offer.title || '').replace(/</g, '&lt;')}</strong> — يرسل فقط للعملاء الذين تختارهم من القائمة</div>
+        </div>
+        <button type="button" class="btn btn-sm btn-outline" onclick="portalAdminCloseOfferWhatsAppModal()" style="font-weight:900;">✕ إغلاق</button>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:14px;">
+        <!-- Right column: Targeted client picker -->
+        <div style="border:1.5px solid var(--border);border-radius:12px;padding:10px;background:var(--bg-elevated,#f8fafc);display:flex;flex-direction:column;gap:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+            <strong style="font-size:0.88rem;color:#0f172a;">1️⃣ اختر العملاء المستهدفين</strong>
+            <span class="badge badge-success" style="font-size:0.78rem;">المحددين: <span id="cpa-wa-selected-count">0</span> عميل</span>
+          </div>
+
+          <input type="text" class="form-control" placeholder="🔍 ابحث باسم العميل أو الكود أو الموبايل..." oninput="portalAdminSetWaOfferSearch(this.value)" style="font-size:0.84rem;font-weight:700;" />
+
+          <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
+            <button type="button" data-cpa-wa-flt="with_phone" class="btn btn-sm btn-primary" onclick="portalAdminSetWaOfferFilter('with_phone')" style="font-size:0.72rem;">📱 لديهم رقم</button>
+            <button type="button" data-cpa-wa-flt="portal_enabled" class="btn btn-sm btn-outline" onclick="portalAdminSetWaOfferFilter('portal_enabled')" style="font-size:0.72rem;">🌐 مفعلين بالبوابة</button>
+            <button type="button" data-cpa-wa-flt="all" class="btn btn-sm btn-outline" onclick="portalAdminSetWaOfferFilter('all')" style="font-size:0.72rem;">الكل</button>
+            <span style="flex:1;"></span>
+            <button type="button" class="btn btn-sm btn-outline" onclick="portalAdminSelectVisibleWaOfferClients(true)" style="font-size:0.72rem;border-color:#16a34a;color:#15803d;">☑️ تحديد الظاهر</button>
+            <button type="button" class="btn btn-sm btn-outline" onclick="portalAdminSelectVisibleWaOfferClients(false)" style="font-size:0.72rem;color:#dc2626;border-color:#fca5a5;">✖️ مسح التحديد</button>
+          </div>
+
+          <div id="cpa-wa-client-list" style="max-height:330px;overflow-y:auto;background:var(--bg-card,#fff);border:1px solid var(--border);border-radius:10px;"></div>
+        </div>
+
+        <!-- Left column: Message editor & send -->
+        <div style="border:1.5px solid var(--border);border-radius:12px;padding:10px;background:var(--bg-elevated,#f8fafc);display:flex;flex-direction:column;gap:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+            <strong style="font-size:0.88rem;color:#0f172a;">2️⃣ نص رسالة الواتساب (قابل للتعديل)</strong>
+            <label style="display:flex;align-items:center;gap:5px;font-size:0.75rem;font-weight:800;margin:0;cursor:pointer;">
+              <input type="checkbox" checked onchange="portalAdminToggleWaOfferPortalLink(this.checked)" />
+              إرفاق رابط بوابة العملاء
+            </label>
+          </div>
+
+          <div style="font-size:0.74rem;color:#0369a1;font-weight:800;background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:6px 8px;">
+            💡 كلمة <code>{اسم_العميل}</code> تتبدل تلقائياً باسم كل عميل عند الإرسال. الإرسال يتم تلقائياً من واتساب الإدارة عبر السيرفر السحابي 24/7 بفاصل آمن بين كل عميل وآخر.
+          </div>
+
+          <textarea id="cpa-wa-msg-text" class="form-control" rows="12" style="font-size:0.85rem;font-weight:700;line-height:1.6;resize:vertical;">${initialMsg.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</textarea>
+
+          <button id="cpa-wa-send-btn" type="button" disabled class="btn" style="background:linear-gradient(135deg,#16a34a,#15803d);color:#fff;font-weight:900;font-size:0.95rem;padding:10px;" onclick="portalAdminExecuteSendOfferWhatsApp()">
+            📲 إرسال العرض واتساب للمحددين الآن (0 عميل)
+          </button>
+
+          <div id="cpa-wa-send-report" style="font-size:0.8rem;font-weight:800;"></div>
+        </div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+  portalAdminRefreshWaOfferClientRows();
+};
+
+window.portalAdminExecuteSendOfferWhatsApp = async function () {
+  if (_cpaWaOfferModalState.sending) return;
+  const cp = ensureClientPortalConfig();
+  const offer = (cp.offers || []).find(o => o && o.id === _cpaWaOfferModalState.offerId);
+  if (!offer) return;
+
+  const msgText = String(document.getElementById('cpa-wa-msg-text')?.value || '').trim();
+  if (!msgText) {
+    showToast('⚠️ يرجى كتابة نص الرسالة أولاً.', 'warning');
+    return;
+  }
+
+  const allPartners = Array.isArray(state?.partners) ? state.partners : [];
+  const recipients = [];
+  for (const cid of _cpaWaOfferModalState.selectedIds) {
+    const pt = allPartners.find(p => p && p.id === cid);
+    if (!pt) continue;
+    const norm = portalNormalizePhone(pt.phone || '');
+    if (norm.length < 10) continue;
+    recipients.push({ clientId: pt.id, clientName: pt.name || 'عميلنا العزيز', phone: norm });
+  }
+
+  if (recipients.length === 0) {
+    showToast('⚠️ اختر عميلاً واحداً على الأقل لديه رقم موبايل صحيح.', 'warning');
+    return;
+  }
+
+  if (typeof window.sendPortalOfferToSelectedClientsWhatsApp !== 'function') {
+    showToast('⚠️ موديول جسر الواتساب غير محمّل — قم بتحديث الصفحة.', 'warning');
+    return;
+  }
+
+  _cpaWaOfferModalState.sending = true;
+  portalAdminRefreshWaOfferClientRows();
+  const reportEl = document.getElementById('cpa-wa-send-report');
+  if (reportEl) {
+    reportEl.innerHTML = `<div style="background:#fef3c7;border:1px solid #f59e0b;color:#92400e;border-radius:8px;padding:8px 10px;">⏳ جاري إرسال العرض تلقائياً إلى <strong>${recipients.length}</strong> عميل عبر واتساب الإدارة (يرجى الانتظار)...</div>`;
+  }
+
+  try {
+    const res = await window.sendPortalOfferToSelectedClientsWhatsApp({
+      offerId: offer.id,
+      offerTitle: offer.title || '',
+      recipients,
+      messageText: msgText
+    });
+
+    if (res && res.ok) {
+      offer.lastWaSentAt = new Date().toISOString();
+      offer.lastWaSentCount = Number(res.sentCount || recipients.length);
+      if (typeof saveState === 'function') saveState();
+      if (typeof addAuditLog === 'function') {
+        addAuditLog(`📲 إرسال عرض (${offer.title}) عبر واتساب إلى ${res.sentCount || recipients.length} عميل محدد`, 'clients');
+      }
+
+      if (res.queued) {
+        if (reportEl) {
+          reportEl.innerHTML = `<div style="background:#dcfce7;border:1.5px solid #16a34a;color:#166534;border-radius:8px;padding:8px 10px;">✅ تم تسليم أمر الإرسال للسيرفر السحابي 24/7 — سيصل العرض تلقائياً للعملاء المحددين (${recipients.length} عميل) خلال لحظات!</div>`;
+        }
+        showToast(`✅ جاري إرسال العرض لـ ${recipients.length} عميل عبر السيرفر السحابي!`, 'success');
+      } else {
+        const failedRows = (res.results || []).filter(r => !r.ok);
+        const failHtml = failedRows.length > 0
+          ? `<div style="margin-top:6px;color:#b91c1c;font-size:0.75rem;">⚠️ تعذر الإرسال لـ (${failedRows.length}): ${failedRows.map(f => `${f.clientName} (${f.error || 'خطأ'})`).join('، ')}</div>`
+          : '';
+        if (reportEl) {
+          reportEl.innerHTML = `<div style="background:#dcfce7;border:1.5px solid #16a34a;color:#166534;border-radius:8px;padding:8px 10px;">✅ تم إرسال العرض بنجاح إلى <strong>${res.sentCount}</strong> من أصل <strong>${res.total}</strong> عميل!${failHtml}</div>`;
+        }
+        showToast(`✅ تم إرسال العرض واتساب لـ ${res.sentCount} عميل بنجاح!`, 'success');
+      }
+      renderClientPortalAdminModal();
+    } else {
+      const errMsg = res?.error || 'تعذر الإرسال عبر جسر الواتساب';
+      if (reportEl) {
+        reportEl.innerHTML = `<div style="background:#fee2e2;border:1px solid #ef4444;color:#991b1b;border-radius:8px;padding:8px 10px;">❌ ${errMsg}</div>`;
+      }
+      showToast(`❌ ${errMsg}`, 'warning');
+    }
+  } catch (err) {
+    if (reportEl) {
+      reportEl.innerHTML = `<div style="background:#fee2e2;border:1px solid #ef4444;color:#991b1b;border-radius:8px;padding:8px 10px;">❌ خطأ: ${err.message}</div>`;
+    }
+  } finally {
+    _cpaWaOfferModalState.sending = false;
+    portalAdminRefreshWaOfferClientRows();
+  }
+};
 
 // Start background queue polling for all authorized roles when loaded in browser
 if (typeof window !== 'undefined') {
