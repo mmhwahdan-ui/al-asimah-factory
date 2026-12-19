@@ -1497,12 +1497,35 @@
     return queued;
   }
 
+  async function fetchMyWhatsAppContactsFromBridge(userId = '') {
+    const uid = userId || (typeof currentUser !== 'undefined' && currentUser ? currentUser.id : 'u-2');
+    // Refresh bridgeUrl from Firebase first so we always hit the live 24/7 cloud tunnel
+    await fetchBridgeFromFirebaseOnly();
+    const res = await tryFetchBridgeJson(`/api/whatsapp/contacts?userId=${encodeURIComponent(uid)}`, {
+      method: 'GET',
+      cache: 'no-store'
+    }, 10000);
+    return res || { ok: false, contacts: [], count: 0, error: 'تعذر الاتصال بسيرفر الواتساب السحابي' };
+  }
+
+  async function syncMyWhatsAppContactsFromBridge(userId = '') {
+    const uid = userId || (typeof currentUser !== 'undefined' && currentUser ? currentUser.id : 'u-2');
+    await fetchBridgeFromFirebaseOnly();
+    const res = await tryFetchBridgeJson('/api/whatsapp/contacts/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: uid })
+    }, 20000);
+    return res || { ok: false, contacts: [], count: 0, error: 'تعذر مزامنة جهات الاتصال من السيرفر السحابي' };
+  }
+
   async function sendPortalOfferToSelectedClientsWhatsApp({ offerId = '', offerTitle = '', recipients = [], messageText = '' } = {}) {
     const uid = typeof currentUser !== 'undefined' && currentUser ? currentUser.id : '';
-    const list = Array.isArray(recipients) ? recipients.filter(r => r && r.phone) : [];
+    const list = Array.isArray(recipients) ? recipients.filter(r => r && (r.phone || r.jid)) : [];
     if (list.length === 0) {
       return { ok: false, error: 'لم يتم اختيار أي عميل له رقم واتساب' };
     }
+    await fetchBridgeFromFirebaseOnly();
     const timeoutMs = Math.min(180000, Math.max(20000, list.length * 4500 + 10000));
     const direct = await tryFetchBridgeJson('/api/whatsapp/send-offer', {
       method: 'POST',
@@ -1518,7 +1541,7 @@
       action: 'send_offer_whatsapp',
       offerId,
       offerTitle,
-      recipients: list.map(r => ({ clientId: r.clientId || '', clientName: r.clientName || '', phone: r.phone || '' })),
+      recipients: list.map(r => ({ clientId: r.clientId || '', clientName: r.clientName || '', phone: r.phone || '', jid: r.jid || '' })),
       messageText,
       createdAtMs: Date.now()
     });
@@ -1537,5 +1560,7 @@
   window.sendDailyTimesheetToWhatsAppGroup = sendDailyTimesheetToWhatsAppGroup;
   window.sendFinishedStockMatrixToWhatsAppGroup = sendFinishedStockMatrixToWhatsAppGroup;
   window.sendTestWhatsAppGroupNow = sendTestWhatsAppGroupNow;
+  window.fetchMyWhatsAppContactsFromBridge = fetchMyWhatsAppContactsFromBridge;
+  window.syncMyWhatsAppContactsFromBridge = syncMyWhatsAppContactsFromBridge;
   window.sendPortalOfferToSelectedClientsWhatsApp = sendPortalOfferToSelectedClientsWhatsApp;
 })();

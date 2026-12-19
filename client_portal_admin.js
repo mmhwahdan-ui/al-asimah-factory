@@ -3185,14 +3185,71 @@ function renderClientPortalAdminModalBody() {
 // ----------------------------------------------------------------------------
 let _cpaWaOfferModalState = {
   offerId: '',
+  sourceTab: 'wa_contacts', // 'wa_contacts' | 'erp_clients' | 'manual_ext'
   selectedIds: new Set(),
+  selectedWaKeys: new Set(),
   selectedExternalPhones: new Set(),
+  waContacts: [],
+  waContactsLoading: false,
+  waContactsError: '',
   search: '',
   filter: 'with_phone', // 'with_phone' | 'portal_enabled' | 'all'
   includePortalLink: true,
   sending: false,
   lastReportHtml: ''
 };
+
+function portalAdminDecodeVcfValue(val, isQp) {
+  let s = String(val || '').trim();
+  if (!isQp) return s;
+  try {
+    const clean = s.replace(/=\r?\n/g, '');
+    const bytes = [];
+    for (let i = 0; i < clean.length; i++) {
+      if (clean[i] === '=' && /^[0-9A-Fa-f]{2}$/.test(clean.slice(i + 1, i + 3))) {
+        bytes.push(parseInt(clean.slice(i + 1, i + 3), 16));
+        i += 2;
+      } else {
+        bytes.push(clean.charCodeAt(i));
+      }
+    }
+    return new TextDecoder('utf-8').decode(new Uint8Array(bytes)).trim();
+  } catch (_) {
+    return s;
+  }
+}
+
+function portalAdminParseVcfContacts(vcfText) {
+  const unfolded = String(vcfText || '').replace(/\r\n/g, '\n').replace(/\n[ \t]/g, '');
+  const cards = unfolded.split(/BEGIN:VCARD/i).slice(1);
+  const out = [];
+  const seen = new Set();
+  for (const card of cards) {
+    const lines = card.split('\n');
+    let fn = '';
+    const phones = [];
+    for (const rawLine of lines) {
+      const idx = rawLine.indexOf(':');
+      if (idx < 0) continue;
+      const meta = rawLine.slice(0, idx).toUpperCase();
+      const val = rawLine.slice(idx + 1);
+      const isQp = meta.includes('QUOTED-PRINTABLE');
+      if (/^(FN|N)(;|$)/.test(meta) && !fn) {
+        const dec = portalAdminDecodeVcfValue(val, isQp).replace(/;+/g, ' ').trim();
+        if (dec) fn = dec;
+      } else if (/^TEL(;|$)/.test(meta)) {
+        const norm = portalNormalizePhone(val);
+        if (norm.length >= 10) phones.push(norm);
+      }
+    }
+    for (const ph of phones) {
+      if (seen.has(ph)) continue;
+      seen.add(ph);
+      out.push({ key: ph, phone: ph, jid: '', name: fn || '', notify: '', displayName: fn || ph, hasSavedName: Boolean(fn) });
+    }
+  }
+  return out;
+}
 
 function portalAdminGetExternalWaContacts() {
   const cp = ensureClientPortalConfig();
@@ -3312,21 +3369,32 @@ function portalAdminGetWaOfferClientsList() {
     });
 }
 
+function portalAdminGetFilteredWaContacts() {
+  const list = Array.isArray(_cpaWaOfferModalState.waContacts) ? _cpaWaOfferModalState.waContacts : [];
+  const q = String(_cpaWaOfferModalState.search || '').trim().toLowerCase();
+  if (!q) return list;
+  return list.filter(c =>
+    String(c.displayName || '').toLowerCase().includes(q) ||
+    String(c.name || '').toLowerCase().includes(q) ||
+    String(c.notify || '').toLowerCase().includes(q) ||
+    String(c.phone || '').toLowerCase().includes(q)
+  );
+}
+
 function portalAdminRefreshWaOfferClientRows() {
   const listEl = document.getElementById('cpa-wa-client-list');
   const extListEl = document.getElementById('cpa-wa-ext-list');
   const countEl = document.getElementById('cpa-wa-selected-count');
   const sendBtn = document.getElementById('cpa-wa-send-btn');
+  const waTabBadge = document.getElementById('cpa-wa-tab-contacts-cnt');
   if (!listEl) return;
 
-  const visible = portalAdminGetWaOfferClientsList();
-  const extAll = portalAdminGetExternalWaContacts();
   const selReg = _cpaWaOfferModalState.selectedIds.size;
+  const selWa = _cpaWaOfferModalState.selectedWaKeys.size;
   const selExt = _cpaWaOfferModalState.selectedExternalPhones.size;
-  const totalSel = selReg + selExt;
-  if (countEl) {
-    countEl.textContent = selExt > 0 ? `${totalSel} (${selReg} مكود + ${selExt} خارجي)` : `${totalSel}`;
-  }
+  const totalSel = selReg + selWa + selExt;
+  if (waTabBadge) waTabBadge.textContent = `${(_cpaWaOfferModalState.waContacts || []).length}`;
+  if (countEl) countEl.textContent = `${totalSel}`;
   if (sendBtn) {
     sendBtn.disabled = _cpaWaOfferModalState.sending || totalSel === 0;
     sendBtn.textContent = _cpaWaOfferModalState.sending
@@ -3334,34 +3402,91 @@ function portalAdminRefreshWaOfferClientRows() {
       : `📲 إرسال العرض واتساب للمحددين الآن (${totalSel} عميل)`;
   }
 
-  if (extListEl) {
-    if (extAll.length === 0) {
-      extListEl.innerHTML = `<div style="font-size:0.74rem;color:var(--text-muted);padding:6px;text-align:center;">لا توجد أرقام خارجية مضافة بعد — أضف أي رقم بالأعلى.</div>`;
-    } else {
-      extListEl.innerHTML = extAll.map(ec => {
-        const checked = _cpaWaOfferModalState.selectedExternalPhones.has(ec.phone);
-        const escName = String(ec.name || 'عميل خارجي').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-        const escPhone = String(ec.phone || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-        return `
-          <label style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 8px;border-bottom:1px solid var(--border);cursor:pointer;background:${checked ? 'rgba(217,119,6,0.12)' : 'transparent'};">
-            <span style="display:flex;align-items:center;gap:7px;min-width:0;">
-              <input type="checkbox" ${checked ? 'checked' : ''} onchange="portalAdminToggleWaOfferExternal('${ec.phone}', this.checked)" style="width:16px;height:16px;accent-color:#d97706;cursor:pointer;" />
-              <span style="min-width:0;">
-                <strong style="font-size:0.82rem;color:var(--text);">${escName}</strong>
-                <span class="badge badge-warning" style="font-size:0.64rem;padding:1px 5px;margin-right:3px;">غير مكود</span>
-                <div style="font-size:0.73rem;color:#b45309;font-weight:700;" dir="ltr">${escPhone}</div>
-              </span>
-            </span>
-            <span style="display:flex;gap:4px;">
-              <button type="button" class="btn btn-sm btn-outline" style="padding:1px 6px;font-size:0.7rem;border-color:#16a34a;color:#15803d;" onclick="event.preventDefault();event.stopPropagation();portalAdminOpenExternalManualWa('${ec.phone}')" title="فتح محادثة واتساب يدوي">💬</button>
-              <button type="button" class="btn btn-sm btn-outline" style="padding:1px 6px;font-size:0.7rem;color:#dc2626;border-color:#fca5a5;" onclick="event.preventDefault();event.stopPropagation();portalAdminDeleteExternalWaContact('${ec.phone}')" title="حذف الرقم">✕</button>
-            </span>
-          </label>
-        `;
-      }).join('');
+  const tab = _cpaWaOfferModalState.sourceTab || 'wa_contacts';
+  const erpFiltersRow = document.getElementById('cpa-wa-erp-filters');
+  const waToolsRow = document.getElementById('cpa-wa-contacts-tools');
+  const manualBox = document.getElementById('cpa-wa-manual-box');
+  if (erpFiltersRow) erpFiltersRow.style.display = tab === 'erp_clients' ? 'flex' : 'none';
+  if (waToolsRow) waToolsRow.style.display = tab === 'wa_contacts' ? 'flex' : 'none';
+  if (manualBox) manualBox.style.display = tab === 'manual_ext' ? 'flex' : 'none';
+  listEl.style.display = tab === 'manual_ext' ? 'none' : 'block';
+
+  document.querySelectorAll('[data-cpa-wa-src]').forEach(btn => {
+    const isAct = btn.getAttribute('data-cpa-wa-src') === tab;
+    btn.className = `btn btn-sm ${isAct ? 'btn-primary' : 'btn-outline'}`;
+  });
+
+  if (tab === 'wa_contacts') {
+    if (_cpaWaOfferModalState.waContactsLoading) {
+      listEl.innerHTML = `<div style="padding:24px;text-align:center;color:#0369a1;font-weight:800;">⏳ جاري سحب جهات اتصال واتسابك من السيرفر السحابي...</div>`;
+      return;
     }
+    const visibleWa = portalAdminGetFilteredWaContacts();
+    if (visibleWa.length === 0) {
+      const totalLoaded = (_cpaWaOfferModalState.waContacts || []).length;
+      listEl.innerHTML = totalLoaded === 0
+        ? `<div style="padding:18px;text-align:center;color:var(--text-muted);font-weight:800;line-height:1.7;">
+            ${_cpaWaOfferModalState.waContactsError ? `<div style="color:#dc2626;margin-bottom:6px;">⚠️ ${_cpaWaOfferModalState.waContactsError}</div>` : ''}
+            لم يتم سحب أسماء من واتسابك بعد.<br/>
+            اضغط <strong>🔄 مزامنة الأسماء من واتسابي</strong> بالأعلى، أو استورد ملف جهات الاتصال (<code>.vcf</code>) من موبايلك مرة واحدة.
+          </div>`
+        : `<div style="padding:18px;text-align:center;color:var(--text-muted);font-weight:800;">لا توجد جهة اتصال مطابقة للبحث.</div>`;
+      return;
+    }
+    listEl.innerHTML = visibleWa.slice(0, 300).map(c => {
+      const checked = _cpaWaOfferModalState.selectedWaKeys.has(c.key);
+      const escName = String(c.displayName || c.phone || 'بدون اسم').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const escPhone = String(c.phone || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const safeKey = String(c.key || '').replace(/'/g, "\\'");
+      return `
+        <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-bottom:1px solid var(--border);cursor:pointer;background:${checked ? 'rgba(22,163,74,0.12)' : 'transparent'};">
+          <span style="display:flex;align-items:center;gap:8px;min-width:0;">
+            <input type="checkbox" ${checked ? 'checked' : ''} onchange="portalAdminToggleWaContactPick('${safeKey}', this.checked)" style="width:17px;height:17px;accent-color:#16a34a;cursor:pointer;" />
+            <span style="min-width:0;">
+              <strong style="font-size:0.86rem;color:var(--text);">${escName}</strong>
+              ${c.hasSavedName ? `<span class="badge badge-success" style="font-size:0.64rem;padding:1px 5px;margin-right:4px;">واتسابي</span>` : ''}
+              ${escPhone ? `<div style="font-size:0.74rem;color:#0f766e;font-weight:700;" dir="ltr">${escPhone}</div>` : ''}
+            </span>
+          </span>
+          ${c.phone ? `<button type="button" class="btn btn-sm btn-outline" style="padding:2px 7px;font-size:0.72rem;border-color:#16a34a;color:#15803d;" onclick="event.preventDefault();event.stopPropagation();portalAdminOpenExternalManualWa('${escPhone}')" title="فتح محادثة واتساب يدوي">💬</button>` : ''}
+        </label>
+      `;
+    }).join('') + (visibleWa.length > 300 ? `<div style="padding:8px;text-align:center;font-size:0.74rem;color:var(--text-muted);font-weight:800;">يظهر أول 300 اسم — اكتب في البحث لتضييق النتائج فوراً (الإجمالي ${visibleWa.length}).</div>` : '');
+    return;
   }
 
+  if (tab === 'manual_ext') {
+    const extAll = portalAdminGetExternalWaContacts();
+    if (extListEl) {
+      if (extAll.length === 0) {
+        extListEl.innerHTML = `<div style="font-size:0.76rem;color:var(--text-muted);padding:12px;text-align:center;font-weight:700;">لا توجد أرقام يدوية مضافة بعد — أضف أي رقم بالأعلى.</div>`;
+      } else {
+        extListEl.innerHTML = extAll.map(ec => {
+          const checked = _cpaWaOfferModalState.selectedExternalPhones.has(ec.phone);
+          const escName = String(ec.name || 'عميل خارجي').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          const escPhone = String(ec.phone || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          return `
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border-bottom:1px solid var(--border);cursor:pointer;background:${checked ? 'rgba(217,119,6,0.12)' : 'transparent'};">
+              <span style="display:flex;align-items:center;gap:7px;min-width:0;">
+                <input type="checkbox" ${checked ? 'checked' : ''} onchange="portalAdminToggleWaOfferExternal('${ec.phone}', this.checked)" style="width:16px;height:16px;accent-color:#d97706;cursor:pointer;" />
+                <span style="min-width:0;">
+                  <strong style="font-size:0.84rem;color:var(--text);">${escName}</strong>
+                  <div style="font-size:0.74rem;color:#b45309;font-weight:700;" dir="ltr">${escPhone}</div>
+                </span>
+              </span>
+              <span style="display:flex;gap:4px;">
+                <button type="button" class="btn btn-sm btn-outline" style="padding:1px 6px;font-size:0.7rem;border-color:#16a34a;color:#15803d;" onclick="event.preventDefault();event.stopPropagation();portalAdminOpenExternalManualWa('${ec.phone}')" title="فتح محادثة واتساب يدوي">💬</button>
+                <button type="button" class="btn btn-sm btn-outline" style="padding:1px 6px;font-size:0.7rem;color:#dc2626;border-color:#fca5a5;" onclick="event.preventDefault();event.stopPropagation();portalAdminDeleteExternalWaContact('${ec.phone}')" title="حذف الرقم">✕</button>
+              </span>
+            </label>
+          `;
+        }).join('');
+      }
+    }
+    return;
+  }
+
+  const visible = portalAdminGetWaOfferClientsList();
   if (visible.length === 0) {
     listEl.innerHTML = `<div style="padding:18px;text-align:center;color:var(--text-muted);font-weight:800;">لا يوجد عملاء مطابقين للبحث الحالي.</div>`;
     return;
@@ -3387,6 +3512,89 @@ function portalAdminRefreshWaOfferClientRows() {
     `;
   }).join('');
 }
+
+window.portalAdminSwitchWaOfferSourceTab = function (tab) {
+  _cpaWaOfferModalState.sourceTab = tab || 'wa_contacts';
+  portalAdminRefreshWaOfferClientRows();
+};
+
+window.portalAdminToggleWaContactPick = function (key, isChecked) {
+  if (isChecked) _cpaWaOfferModalState.selectedWaKeys.add(key);
+  else _cpaWaOfferModalState.selectedWaKeys.delete(key);
+  portalAdminRefreshWaOfferClientRows();
+};
+
+window.portalAdminLoadMyWaContacts = async function (forceSync = false) {
+  _cpaWaOfferModalState.waContactsLoading = true;
+  _cpaWaOfferModalState.waContactsError = '';
+  portalAdminRefreshWaOfferClientRows();
+  try {
+    const fn = forceSync ? window.syncMyWhatsAppContactsFromBridge : window.fetchMyWhatsAppContactsFromBridge;
+    if (typeof fn !== 'function') {
+      throw new Error('موديول جسر الواتساب غير محمّل — اعمل تحديث للصفحة.');
+    }
+    let res = await fn();
+    if (!forceSync && res && res.ok && (!res.contacts || res.contacts.length === 0) && typeof window.syncMyWhatsAppContactsFromBridge === 'function') {
+      res = await window.syncMyWhatsAppContactsFromBridge();
+    }
+    const bridgeContacts = Array.isArray(res?.contacts) ? res.contacts : [];
+    // Merge any locally cached VCF contacts if previously imported
+    let localVcf = [];
+    try {
+      const raw = localStorage.getItem('cpa_wa_vcf_contacts_v1');
+      if (raw) localVcf = JSON.parse(raw);
+    } catch (_) {}
+    const byKey = new Map();
+    for (const c of [...localVcf, ...bridgeContacts]) {
+      if (c && c.key) byKey.set(c.key, c);
+    }
+    _cpaWaOfferModalState.waContacts = Array.from(byKey.values()).sort((a, b) =>
+      String(a.displayName || '').localeCompare(String(b.displayName || ''), 'ar')
+    );
+    if (!res?.ok && _cpaWaOfferModalState.waContacts.length === 0) {
+      _cpaWaOfferModalState.waContactsError = res?.error || 'تعذر الاتصال بالسيرفر السحابي';
+    } else if (forceSync) {
+      showToast(`✅ تم تحديث جهات اتصال واتسابك (${_cpaWaOfferModalState.waContacts.length} اسم)`, 'success');
+    }
+  } catch (err) {
+    _cpaWaOfferModalState.waContactsError = err.message || 'خطأ في سحب الأسماء';
+  } finally {
+    _cpaWaOfferModalState.waContactsLoading = false;
+    portalAdminRefreshWaOfferClientRows();
+  }
+};
+
+window.portalAdminImportVcfFile = function (inputEl) {
+  const file = inputEl?.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const parsed = portalAdminParseVcfContacts(reader.result || '');
+      if (parsed.length === 0) {
+        showToast('⚠️ لم يتم العثور على أرقام صالحة داخل الملف.', 'warning');
+        return;
+      }
+      try {
+        localStorage.setItem('cpa_wa_vcf_contacts_v1', JSON.stringify(parsed));
+      } catch (_) {}
+      const byKey = new Map();
+      for (const c of [...(_cpaWaOfferModalState.waContacts || []), ...parsed]) {
+        if (c && c.key) byKey.set(c.key, c);
+      }
+      _cpaWaOfferModalState.waContacts = Array.from(byKey.values()).sort((a, b) =>
+        String(a.displayName || '').localeCompare(String(b.displayName || ''), 'ar')
+      );
+      portalAdminRefreshWaOfferClientRows();
+      showToast(`✅ تم استيراد ${parsed.length} جهة اتصال من الملف بنجاح!`, 'success');
+    } catch (err) {
+      showToast(`❌ خطأ قراءة الملف: ${err.message}`, 'warning');
+    } finally {
+      if (inputEl) inputEl.value = '';
+    }
+  };
+  reader.readAsText(file, 'UTF-8');
+};
 
 window.portalAdminToggleWaOfferClient = function (clientId, isChecked) {
   if (isChecked) _cpaWaOfferModalState.selectedIds.add(clientId);
@@ -3491,12 +3699,26 @@ window.portalAdminSetWaOfferFilter = function (flt) {
 };
 
 window.portalAdminSelectVisibleWaOfferClients = function (selectAll) {
-  const visible = portalAdminGetWaOfferClientsList();
-  if (selectAll) {
-    visible.forEach(c => { if (c.hasValidPhone) _cpaWaOfferModalState.selectedIds.add(c.id); });
-  } else {
+  if (!selectAll) {
     _cpaWaOfferModalState.selectedIds.clear();
+    _cpaWaOfferModalState.selectedWaKeys.clear();
     _cpaWaOfferModalState.selectedExternalPhones.clear();
+    portalAdminRefreshWaOfferClientRows();
+    return;
+  }
+  const tab = _cpaWaOfferModalState.sourceTab || 'wa_contacts';
+  if (tab === 'wa_contacts') {
+    portalAdminGetFilteredWaContacts().slice(0, 300).forEach(c => {
+      if (c && c.key) _cpaWaOfferModalState.selectedWaKeys.add(c.key);
+    });
+  } else if (tab === 'manual_ext') {
+    portalAdminGetExternalWaContacts().forEach(ec => {
+      if (ec && ec.phone) _cpaWaOfferModalState.selectedExternalPhones.add(ec.phone);
+    });
+  } else {
+    portalAdminGetWaOfferClientsList().forEach(c => {
+      if (c.hasValidPhone) _cpaWaOfferModalState.selectedIds.add(c.id);
+    });
   }
   portalAdminRefreshWaOfferClientRows();
 };
@@ -3544,8 +3766,13 @@ window.portalAdminOpenOfferWhatsAppModal = function (offerId) {
 
   _cpaWaOfferModalState = {
     offerId: offer.id,
+    sourceTab: 'wa_contacts',
     selectedIds: new Set(),
+    selectedWaKeys: new Set(),
     selectedExternalPhones: new Set(),
+    waContacts: [],
+    waContactsLoading: true,
+    waContactsError: '',
     search: '',
     filter: 'with_phone',
     includePortalLink: true,
@@ -3573,13 +3800,30 @@ window.portalAdminOpenOfferWhatsAppModal = function (offerId) {
         <!-- Right column: Targeted client picker -->
         <div style="border:1.5px solid var(--border);border-radius:12px;padding:10px;background:var(--bg-elevated,#f8fafc);display:flex;flex-direction:column;gap:8px;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-            <strong style="font-size:0.88rem;color:#0f172a;">1️⃣ اختر العملاء المستهدفين</strong>
+            <strong style="font-size:0.88rem;color:#0f172a;">1️⃣ علّم على العملاء المستهدفين</strong>
             <span class="badge badge-success" style="font-size:0.78rem;">المحددين: <span id="cpa-wa-selected-count">0</span> عميل</span>
           </div>
 
-          <input type="text" class="form-control" placeholder="🔍 ابحث باسم العميل أو الكود أو الموبايل..." oninput="portalAdminSetWaOfferSearch(this.value)" style="font-size:0.84rem;font-weight:700;" />
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            <button type="button" data-cpa-wa-src="wa_contacts" class="btn btn-sm btn-primary" onclick="portalAdminSwitchWaOfferSourceTab('wa_contacts')" style="font-size:0.74rem;font-weight:900;">📱 جهات اتصال واتسابي (<span id="cpa-wa-tab-contacts-cnt">0</span>)</button>
+            <button type="button" data-cpa-wa-src="erp_clients" class="btn btn-sm btn-outline" onclick="portalAdminSwitchWaOfferSourceTab('erp_clients')" style="font-size:0.74rem;font-weight:900;">👥 عملاء النظام</button>
+            <button type="button" data-cpa-wa-src="manual_ext" class="btn btn-sm btn-outline" onclick="portalAdminSwitchWaOfferSourceTab('manual_ext')" style="font-size:0.74rem;font-weight:900;">➕ رقم يدوي</button>
+          </div>
 
-          <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
+          <input type="text" class="form-control" placeholder="🔍 ابحث بالاسم زي ما هو متسجل على واتسابك أو بالرقم..." oninput="portalAdminSetWaOfferSearch(this.value)" style="font-size:0.84rem;font-weight:700;" />
+
+          <div id="cpa-wa-contacts-tools" style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
+            <button type="button" class="btn btn-sm btn-outline" onclick="portalAdminLoadMyWaContacts(true)" style="font-size:0.72rem;border-color:#0284c7;color:#0369a1;font-weight:800;">🔄 مزامنة الأسماء من واتسابي</button>
+            <label class="btn btn-sm btn-outline" style="font-size:0.72rem;margin:0;cursor:pointer;border-color:#7c3aed;color:#6d28d9;font-weight:800;">
+              📂 استيراد أسماء (.vcf)
+              <input type="file" accept=".vcf,text/vcard" style="display:none;" onchange="portalAdminImportVcfFile(this)" />
+            </label>
+            <span style="flex:1;"></span>
+            <button type="button" class="btn btn-sm btn-outline" onclick="portalAdminSelectVisibleWaOfferClients(true)" style="font-size:0.72rem;border-color:#16a34a;color:#15803d;">☑️ تحديد الظاهر</button>
+            <button type="button" class="btn btn-sm btn-outline" onclick="portalAdminSelectVisibleWaOfferClients(false)" style="font-size:0.72rem;color:#dc2626;border-color:#fca5a5;">✖️ مسح التحديد</button>
+          </div>
+
+          <div id="cpa-wa-erp-filters" style="display:none;gap:5px;flex-wrap:wrap;align-items:center;">
             <button type="button" data-cpa-wa-flt="with_phone" class="btn btn-sm btn-primary" onclick="portalAdminSetWaOfferFilter('with_phone')" style="font-size:0.72rem;">📱 لديهم رقم</button>
             <button type="button" data-cpa-wa-flt="portal_enabled" class="btn btn-sm btn-outline" onclick="portalAdminSetWaOfferFilter('portal_enabled')" style="font-size:0.72rem;">🌐 مفعلين بالبوابة</button>
             <button type="button" data-cpa-wa-flt="all" class="btn btn-sm btn-outline" onclick="portalAdminSetWaOfferFilter('all')" style="font-size:0.72rem;">الكل</button>
@@ -3588,11 +3832,11 @@ window.portalAdminOpenOfferWhatsAppModal = function (offerId) {
             <button type="button" class="btn btn-sm btn-outline" onclick="portalAdminSelectVisibleWaOfferClients(false)" style="font-size:0.72rem;color:#dc2626;border-color:#fca5a5;">✖️ مسح التحديد</button>
           </div>
 
-          <div id="cpa-wa-client-list" style="max-height:220px;overflow-y:auto;background:var(--bg-card,#fff);border:1px solid var(--border);border-radius:10px;"></div>
+          <div id="cpa-wa-client-list" style="max-height:330px;overflow-y:auto;background:var(--bg-card,#fff);border:1px solid var(--border);border-radius:10px;"></div>
 
-          <!-- External / Unregistered WhatsApp Contacts Box -->
-          <div style="border:1.5px dashed #d97706;border-radius:10px;padding:8px;background:rgba(245,158,11,0.07);display:flex;flex-direction:column;gap:6px;">
-            <strong style="font-size:0.8rem;color:#b45309;">➕ أرقام غير مكودة في النظام (إرسال مباشر بدون تكويد)</strong>
+          <!-- External / Manual WhatsApp Contacts Tab -->
+          <div id="cpa-wa-manual-box" style="display:none;border:1.5px dashed #d97706;border-radius:10px;padding:8px;background:rgba(245,158,11,0.07);flex-direction:column;gap:6px;">
+            <strong style="font-size:0.8rem;color:#b45309;">➕ إضافة رقم جديد غير محفوظ على واتسابك</strong>
             <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:5px;">
               <input id="cpa-wa-ext-name" type="text" class="form-control" placeholder="الاسم (اختياري)" style="font-size:0.78rem;padding:4px 7px;" />
               <input id="cpa-wa-ext-phone" type="text" dir="ltr" class="form-control" placeholder="010xxxxxxxx" style="font-size:0.78rem;padding:4px 7px;" onkeydown="if(event.key==='Enter'){event.preventDefault();portalAdminAddSingleExternalWaContact();}" />
@@ -3605,7 +3849,7 @@ window.portalAdminOpenOfferWhatsAppModal = function (offerId) {
                 <button type="button" class="btn btn-sm btn-outline" style="border-color:#d97706;color:#b45309;font-weight:800;font-size:0.73rem;align-self:flex-start;" onclick="portalAdminAddBulkExternalWaContacts()">➕ إضافة وتحديد الأرقام</button>
               </div>
             </details>
-            <div id="cpa-wa-ext-list" style="max-height:130px;overflow-y:auto;background:var(--bg-card,#fff);border:1px solid var(--border);border-radius:8px;"></div>
+            <div id="cpa-wa-ext-list" style="max-height:210px;overflow-y:auto;background:var(--bg-card,#fff);border:1px solid var(--border);border-radius:8px;"></div>
           </div>
         </div>
 
@@ -3636,6 +3880,7 @@ window.portalAdminOpenOfferWhatsAppModal = function (offerId) {
   `;
   document.body.appendChild(overlay);
   portalAdminRefreshWaOfferClientRows();
+  portalAdminLoadMyWaContacts(false);
 };
 
 window.portalAdminExecuteSendOfferWhatsApp = async function () {
@@ -3652,26 +3897,47 @@ window.portalAdminExecuteSendOfferWhatsApp = async function () {
 
   const allPartners = Array.isArray(state?.partners) ? state.partners : [];
   const recipients = [];
-  const seenPhones = new Set();
+  const seenKeys = new Set();
+
+  // 1) Selected WhatsApp contacts from user's own WhatsApp phonebook
+  const waByKey = new Map((_cpaWaOfferModalState.waContacts || []).map(c => [c.key, c]));
+  for (const wkey of _cpaWaOfferModalState.selectedWaKeys) {
+    const wc = waByKey.get(wkey);
+    if (!wc) continue;
+    const norm = portalNormalizePhone(wc.phone || '');
+    const dedup = norm || wc.jid || wkey;
+    if (!dedup || seenKeys.has(dedup)) continue;
+    seenKeys.add(dedup);
+    recipients.push({
+      clientId: '',
+      clientName: wc.displayName || wc.name || 'عميلنا العزيز',
+      phone: norm || wc.phone || '',
+      jid: wc.jid || ''
+    });
+  }
+
+  // 2) Selected ERP registered clients
   for (const cid of _cpaWaOfferModalState.selectedIds) {
     const pt = allPartners.find(p => p && p.id === cid);
     if (!pt) continue;
     const norm = portalNormalizePhone(pt.phone || '');
-    if (norm.length < 10 || seenPhones.has(norm)) continue;
-    seenPhones.add(norm);
-    recipients.push({ clientId: pt.id, clientName: pt.name || 'عميلنا العزيز', phone: norm });
+    if (norm.length < 10 || seenKeys.has(norm)) continue;
+    seenKeys.add(norm);
+    recipients.push({ clientId: pt.id, clientName: pt.name || 'عميلنا العزيز', phone: norm, jid: '' });
   }
+
+  // 3) Selected manual external phones
   const extAll = portalAdminGetExternalWaContacts();
   for (const extPhone of _cpaWaOfferModalState.selectedExternalPhones) {
     const norm = portalNormalizePhone(extPhone);
-    if (norm.length < 10 || seenPhones.has(norm)) continue;
-    seenPhones.add(norm);
+    if (norm.length < 10 || seenKeys.has(norm)) continue;
+    seenKeys.add(norm);
     const ec = extAll.find(x => x && x.phone === extPhone);
-    recipients.push({ clientId: '', clientName: (ec && ec.name) ? ec.name : 'عميلنا العزيز', phone: norm });
+    recipients.push({ clientId: '', clientName: (ec && ec.name) ? ec.name : 'عميلنا العزيز', phone: norm, jid: '' });
   }
 
   if (recipients.length === 0) {
-    showToast('⚠️ اختر عميلاً واحداً على الأقل أو أضف رقماً غير مكود صحيحاً.', 'warning');
+    showToast('⚠️ علّم على عميل واحد على الأقل من واتسابك أو من عملاء النظام.', 'warning');
     return;
   }
 
