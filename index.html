@@ -18,7 +18,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="./icons/logo.svg" />
   <link rel="apple-touch-icon" sizes="192x192" href="./icons/icon-192.png" />
-  <link rel="stylesheet" href="./styles.css?v=271" />
+  <link rel="stylesheet" href="./styles.css?v=294" />
   <script>
     (function() {
       var TARGET_VER = 'v283';
@@ -64,7 +64,7 @@
   <script src="./client_portal_admin.js?v=291"></script>
   <script src="./factory_push_pwa.js?v=262"></script>
   <script src="./whatsapp_chat_bridge.js?v=291"></script>
-  <script src="./app.js?v=293"></script>
+  <script src="./app.js?v=294"></script>
   <script>
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('message', (e) => {
@@ -73,7 +73,7 @@
         }
       });
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=293').then(reg => {
+        navigator.serviceWorker.register('./sw.js?v=294').then(reg => {
           reg.update();
         }).catch(() => {});
       });

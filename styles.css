@@ -328,7 +328,7 @@ body {
 .topbar {
   background: var(--bg-card);
   border-bottom: 1px solid var(--border-color);
-  padding: 8px 14px;
+  padding: max(8px, calc(env(titlebar-area-height, 0px) + 4px)) 14px 8px 14px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -342,16 +342,19 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   width: 100%;
-  gap: 10px;
+  gap: 8px 12px;
 }
 
 .topbar-left {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-width: 0;
-  flex: 1;
+  min-width: 210px;
+  max-width: 100%;
+  flex: 1 1 240px;
+  overflow: hidden;
 }
 
 .topbar-factory-name {
@@ -375,8 +378,10 @@ body {
 .topbar-toggle-controls {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
-  flex-shrink: 0;
+  flex-shrink: 1;
+  max-width: 100%;
 }
 
 .topbar-arrow-toggle-btn {
@@ -1827,7 +1832,7 @@ body.is-printing-mode #print-area {
     border-radius: 0 !important;
     border: none !important;
     margin: 0 !important;
-    padding: 10px 14px 28px 14px !important;
+    padding: max(16px, calc(env(titlebar-area-height, 0px) + 10px)) 16px 28px 16px !important;
     overflow: visible !important;
   }
 

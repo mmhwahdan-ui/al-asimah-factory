@@ -4173,6 +4173,22 @@ function safePersistStateToLocalStorage(stateObj, preSerializedJson = '') {
   }
 }
 
+window._hasDeferredPollRender = false;
+function scheduleDeferredPollRender() {
+  window._hasDeferredPollRender = true;
+  if (window._pendingPollRenderTimer) clearTimeout(window._pendingPollRenderTimer);
+  window._pendingPollRenderTimer = setTimeout(() => {
+    window._pendingPollRenderTimer = null;
+    if (!window._hasDeferredPollRender || window._isPrintingActive) return;
+    if (isSafeToAutoRenderFromPoll()) {
+      window._hasDeferredPollRender = false;
+      render();
+    } else {
+      scheduleDeferredPollRender();
+    }
+  }, 2200);
+}
+
 let _isPollingTickRunning = false;
 async function runLiveCloudPollTick(forceFull = false) {
   if (!window._initialDataLoadCompleted || _isPollingTickRunning || window._isSavingState || window._isPrintingActive) return;
@@ -4204,6 +4220,10 @@ async function runLiveCloudPollTick(forceFull = false) {
           remoteStampV = Number(stObj?.v || 0);
           if (remoteStampV > 0 && remoteStampV === _lastSeenCloudStamp && (document.hidden || (nowMs - _lastFullCloudFetchAt) < 900000)) {
             // Nothing changed in Firebase -> 0 MB downloaded!
+            if (window._hasDeferredPollRender && isSafeToAutoRenderFromPoll()) {
+              window._hasDeferredPollRender = false;
+              render();
+            }
             if (!isOnline || getPendingOfflineQueue().length > 0 || getLanCarrierMeta().pendingCarrierCloudUpload) {
               isOnline = true;
               if (getLanCarrierMeta().pendingCarrierCloudUpload) {
@@ -4293,6 +4313,7 @@ async function runLiveCloudPollTick(forceFull = false) {
         if (!anyBlockingModalOpen && ((chatsChanged && activeTab === 'chat') || isSafeToAutoRenderFromPoll())) {
           const prevChatBox = document.getElementById('chat-messages-scroll');
           const wasNearBottom = !prevChatBox || (prevChatBox.scrollHeight - prevChatBox.scrollTop - prevChatBox.clientHeight) < 120;
+          window._hasDeferredPollRender = false;
           render();
           if (chatsChanged && activeTab === 'chat' && wasNearBottom) {
             setTimeout(() => {
@@ -4302,10 +4323,7 @@ async function runLiveCloudPollTick(forceFull = false) {
           }
         } else if (!window._isPrintingActive) {
           renderLiveBannerDOM();
-          if (window._pendingPollRenderTimer) clearTimeout(window._pendingPollRenderTimer);
-          window._pendingPollRenderTimer = setTimeout(() => {
-            if (isSafeToAutoRenderFromPoll()) render();
-          }, 2200);
+          scheduleDeferredPollRender();
         }
       }
       if (!isOnline || getPendingOfflineQueue().length > 0) {
@@ -6610,8 +6628,8 @@ function render() {
           <div class="topbar-header-row">
             <div class="topbar-left">
               <button class="mobile-menu-btn" onclick="sidebarOpen = !sidebarOpen; render();" title="القائمة الجانبية">☰</button>
-              <img src="${getFactoryLogoSrc()}" alt="لوجو الشركة" onclick="openFactoryLogoModal()" title="اضغط لرفع أو تغيير لوجو الشركة" style="height:36px;max-width:85px;object-fit:contain;background:#fff;border:1px solid var(--border-color);border-radius:8px;padding:2px 5px;cursor:pointer;" />
-              <div>
+              <img src="${getFactoryLogoSrc()}" alt="لوجو الشركة" onclick="openFactoryLogoModal()" title="اضغط لرفع أو تغيير لوجو الشركة" style="height:36px;max-width:85px;object-fit:contain;background:#fff;border:1px solid var(--border-color);border-radius:8px;padding:2px 5px;cursor:pointer;flex-shrink:0;" />
+              <div style="min-width:0;overflow:hidden;flex:1;">
                 <div class="topbar-factory-name">${state.factoryInfo.name}</div>
                 <div class="topbar-factory-sub">المقاس القياسي للقشرة: <strong>${state.factoryInfo.standardDimensions}</strong> (مساحة الفرخ: 3.125 م²)</div>
               </div>
@@ -14827,6 +14845,10 @@ function closeModal() {
   document.getElementById('modal-root').innerHTML = '';
   if (typeof _pqPendingConvertId !== 'undefined') _pqPendingConvertId = '';
   if (typeof saveCurrentViewState === 'function') saveCurrentViewState(true);
+  if (window._hasDeferredPollRender && !window._isPrintingActive) {
+    window._hasDeferredPollRender = false;
+    render();
+  }
 }
 
 // ============================================================================
