@@ -241,8 +241,9 @@ function openAiAdvisorConfigModal() {
             <div class="form-group">
               <label style="font-weight:800;">🧠 نموذج الذكاء الاصطناعي</label>
               <select id="ai-cfg-model" class="form-control" style="font-weight:800;">
-                <option value="gemini-2.5-flash" ${(st.model || 'gemini-2.5-flash') === 'gemini-2.5-flash' ? 'selected' : ''}>Gemini 2.5 Flash (الأفضل والأسرع — مجاني)</option>
-                <option value="gemini-2.5-flash-lite" ${st.model === 'gemini-2.5-flash-lite' ? 'selected' : ''}>Gemini 2.5 Flash-Lite (أوفر وأسرع)</option>
+                <option value="gemini-3.5-flash-lite" ${(st.model || 'gemini-3.5-flash-lite') === 'gemini-3.5-flash-lite' ? 'selected' : ''}>Gemini 3.5 Flash-Lite (الأحدث والأسرع — مجاني)</option>
+                <option value="gemini-3.5-flash" ${st.model === 'gemini-3.5-flash' ? 'selected' : ''}>Gemini 3.5 Flash (تحليل أعمق)</option>
+                <option value="gemini-3-flash" ${st.model === 'gemini-3-flash' ? 'selected' : ''}>Gemini 3 Flash</option>
               </select>
             </div>
             <div class="form-group">
@@ -301,7 +302,7 @@ async function submitAiAdvisorConfigForm(e) {
   }
 
   const apiKey = (document.getElementById('ai-cfg-apikey')?.value || '').trim();
-  const model = document.getElementById('ai-cfg-model')?.value || 'gemini-2.5-flash';
+  const model = document.getElementById('ai-cfg-model')?.value || 'gemini-3.5-flash-lite';
   const dailyLimit = Number(document.getElementById('ai-cfg-limit')?.value || 200);
   const ownerWhatsappPhone = (document.getElementById('ai-cfg-owner-phone')?.value || '').trim();
   const allowedUserIds = Array.from(document.querySelectorAll('.ai-cfg-user-chk'))
