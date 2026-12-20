@@ -16,8 +16,31 @@ let _aiAdvisorListening = false;
 let _aiAdvisorRecognition = null;
 let _aiLiveCallActive = false;
 let _aiActiveAudioEl = null;
+let _aiSharedAudioEl = null;
+let _aiAudioUnlocked = false;
 let _aiIsSpeakingNow = false;
 let _aiCapturedScreenCtx = null;
+let _aiFloatingToastDismissed = false;
+
+const _AI_SILENT_WAV_DATA_URI = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
+function unlockAiAdvisorAudioElement() {
+  try {
+    if (!_aiSharedAudioEl) {
+      _aiSharedAudioEl = new Audio();
+      _aiSharedAudioEl.preload = 'auto';
+    }
+    if (!_aiAudioUnlocked) {
+      _aiSharedAudioEl.src = _AI_SILENT_WAV_DATA_URI;
+      const p = _aiSharedAudioEl.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => { _aiAudioUnlocked = true; }).catch(() => {});
+      } else {
+        _aiAudioUnlocked = true;
+      }
+    }
+  } catch (_) {}
+}
 
 function getAiAdvisorVoiceGender() {
   try {
@@ -34,14 +57,27 @@ function toggleAiAdvisorVoiceGender() {
   if (btn) btn.textContent = next === 'male' ? '👨 صوت: شاكر' : '👩 صوت: سلمى';
 }
 
+function isAiAdvisorModalCurrentlyOpen() {
+  return Boolean(document.getElementById('ai-advisor-messages-box'));
+}
+
 function captureCurrentScreenContextForAi() {
   try {
     const tab = typeof activeTab !== 'undefined' ? String(activeTab || '') : '';
-    const mainEl = document.querySelector('.content-container') || document.querySelector('main');
-    const titleEl = mainEl ? (mainEl.querySelector('.card-title, h1, h2') || null) : null;
-    const title = titleEl ? String(titleEl.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 140) : tab;
-    const rawTxt = mainEl ? String(mainEl.innerText || mainEl.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 450) : '';
-    _aiCapturedScreenCtx = { tab, title, snippet: rawTxt };
+    const modalRoot = document.getElementById('modal-root');
+    const hasOtherOpenModal = Boolean(modalRoot && modalRoot.innerHTML.trim() && !isAiAdvisorModalCurrentlyOpen());
+    const activeContainer = hasOtherOpenModal
+      ? (modalRoot.querySelector('.modal-box') || modalRoot)
+      : (document.querySelector('.content-container') || document.querySelector('main'));
+    const titleEl = activeContainer ? (activeContainer.querySelector('.card-title, h1, h2, h3') || null) : null;
+    const title = titleEl ? String(titleEl.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 160) : tab;
+    const rawTxt = activeContainer ? String(activeContainer.innerText || activeContainer.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 900) : '';
+    _aiCapturedScreenCtx = {
+      tab,
+      isModalOpen: hasOtherOpenModal,
+      title,
+      snippet: rawTxt
+    };
   } catch (_) {
     _aiCapturedScreenCtx = null;
   }
@@ -55,7 +91,9 @@ function stopAiAdvisorAudioAndMic(endLiveCall = false) {
       _aiActiveAudioEl.onended = null;
       _aiActiveAudioEl.onerror = null;
       _aiActiveAudioEl.pause();
-      _aiActiveAudioEl.src = '';
+      if (_aiActiveAudioEl !== _aiSharedAudioEl) {
+        _aiActiveAudioEl.src = '';
+      }
       _aiActiveAudioEl = null;
     }
   } catch (_) {}
@@ -105,6 +143,97 @@ function updateAiLiveCallUiState() {
       bar.style.display = 'none';
     }
   }
+  renderFloatingAiAdvisorWidget();
+}
+
+function startFloatingLiveCallDirectly() {
+  if (!canCurrentUserAccessAiAdvisor(currentUser)) return;
+  unlockAiAdvisorAudioElement();
+  captureCurrentScreenContextForAi();
+  if (typeof aiTtsEnabled !== 'undefined') aiTtsEnabled = true;
+  _aiLiveCallActive = true;
+  _aiFloatingToastDismissed = false;
+  if (!_aiAdvisorStatus) fetchAiAdvisorStatus().catch(() => {});
+  updateAiLiveCallUiState();
+  startAiAdvisorSpeechRecognition();
+}
+
+function renderFloatingAiAdvisorWidget() {
+  try {
+    let host = document.getElementById('al-asimah-floating-ai-widget');
+    const canShow = typeof currentUser !== 'undefined' && currentUser && canCurrentUserAccessAiAdvisor(currentUser);
+    if (!canShow) {
+      if (host) host.style.display = 'none';
+      return;
+    }
+    if (!host) {
+      host = document.createElement('div');
+      host.id = 'al-asimah-floating-ai-widget';
+      host.style.cssText = 'position:fixed;bottom:16px;left:16px;z-index:10050;direction:rtl;display:flex;flex-direction:column;align-items:flex-end;gap:8px;max-width:min(380px,calc(100vw - 24px));pointer-events:none;';
+      document.body.appendChild(host);
+    }
+    host.style.display = 'flex';
+
+    const modalOpen = isAiAdvisorModalCurrentlyOpen();
+    if (modalOpen) {
+      host.innerHTML = '';
+      return;
+    }
+
+    if (_aiLiveCallActive) {
+      const stTxt = _aiAdvisorLoading
+        ? '🧠 بفكّر وبراجع البيانات...'
+        : _aiIsSpeakingNow
+          ? '🔊 المستشار بيتكلم...'
+          : _aiAdvisorListening
+            ? '🎙️ لايف شغال — سامعك!'
+            : '📞 مستعد للاستماع...';
+      const lastAssist = _aiAdvisorHistory.slice().reverse().find(m => m && m.role === 'assistant');
+      const toastHtml = (lastAssist && !_aiFloatingToastDismissed) ? `
+        <div style="pointer-events:auto;background:#ffffff;color:#0f172a;border:2px solid #7c3aed;border-radius:14px;padding:10px 12px;box-shadow:0 12px 32px rgba(15,23,42,0.22);font-size:0.82rem;line-height:1.55;max-height:220px;overflow-y:auto;width:100%;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+            <strong style="color:#5b21b6;font-size:0.78rem;">🤖 المستشار الذكي (يقرأ الشاشة الحالية)</strong>
+            <button type="button" onclick="_aiFloatingToastDismissed=true;renderFloatingAiAdvisorWidget();" style="border:none;background:transparent;cursor:pointer;font-weight:900;color:#64748b;padding:0 4px;">✕</button>
+          </div>
+          <div>${formatAiReplyHtml(String(lastAssist.text || '').slice(0, 380))}</div>
+          ${(Array.isArray(lastAssist.actions) && lastAssist.actions.length > 0) ? `
+            <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:8px;">
+              ${lastAssist.actions.map(act => `
+                <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:900;font-size:0.74rem;padding:4px 8px;border-radius:8px;" onclick="executeAiAdvisorNavigationAction('${escapeAiHtml(act.target || '')}')">
+                  ${escapeAiHtml(act.label || 'فتح الشاشة')}
+                </button>
+              `).join('')}
+            </div>
+          ` : ''}
+        </div>
+      ` : '';
+
+      host.innerHTML = `
+        ${toastHtml}
+        <div style="pointer-events:auto;display:flex;align-items:center;gap:6px;flex-wrap:wrap;background:linear-gradient(135deg,#065f46,#047857);color:#fff;padding:8px 12px;border-radius:999px;box-shadow:0 10px 28px rgba(4,120,87,0.42);border:2px solid #34d399;">
+          <span style="width:10px;height:10px;border-radius:50%;background:${_aiAdvisorListening ? '#ef4444' : '#4ade80'};display:inline-block;box-shadow:0 0 0 3px rgba(255,255,255,0.25);"></span>
+          <span style="font-weight:900;font-size:0.8rem;white-space:nowrap;">${stTxt}</span>
+          <button type="button" onclick="openGeminiAiAdvisorModal()" style="border:none;background:rgba(255,255,255,0.2);color:#fff;border-radius:999px;padding:4px 9px;font-weight:900;font-size:0.74rem;cursor:pointer;">💬 الشات</button>
+          <button type="button" onclick="interruptAiAndListenNow()" style="border:none;background:#0284c7;color:#fff;border-radius:999px;padding:4px 9px;font-weight:900;font-size:0.74rem;cursor:pointer;">🎙️ قاطع</button>
+          <button type="button" onclick="stopAiAdvisorAudioAndMic(true)" style="border:none;background:#dc2626;color:#fff;border-radius:999px;padding:4px 9px;font-weight:900;font-size:0.74rem;cursor:pointer;">🔴 إنهاء</button>
+        </div>
+      `;
+      return;
+    }
+
+    host.innerHTML = `
+      <div style="pointer-events:auto;display:flex;align-items:center;gap:6px;">
+        <button type="button" onclick="openGeminiAiAdvisorModal()" title="افتح المستشار الذكي (يقرأ الشاشة المفتوحة الآن)" style="display:flex;align-items:center;gap:7px;border:2px solid rgba(255,255,255,0.45);background:linear-gradient(135deg,#6d28d9,#7c3aed);color:#fff;padding:10px 15px;border-radius:999px;font-weight:900;font-size:0.84rem;cursor:pointer;box-shadow:0 8px 24px rgba(109,40,217,0.42);">
+          <span style="font-size:1.1rem;">🤖</span>
+          <span>المستشار الذكي</span>
+        </button>
+        <button type="button" onclick="startFloatingLiveCallDirectly()" title="ابدأ مكالمة صوتية لايف مباشرة فوق هذه الشاشة" style="display:flex;align-items:center;gap:5px;border:2px solid rgba(255,255,255,0.5);background:linear-gradient(135deg,#16a34a,#047857);color:#fff;padding:10px 12px;border-radius:999px;font-weight:900;font-size:0.82rem;cursor:pointer;box-shadow:0 8px 24px rgba(22,163,74,0.38);">
+          <span>📞</span>
+          <span>لايف</span>
+        </button>
+      </div>
+    `;
+  } catch (_) {}
 }
 
 const DEFAULT_AI_ADVISOR_ALLOWED_USERS = ['u-1', 'u-2', 'u-3', 'u-4'];
@@ -170,17 +299,42 @@ async function fetchAiAdvisorStatus() {
   return _aiAdvisorStatus;
 }
 
+function pickNaturalEdgeEgyptianVoice() {
+  try {
+    if (!('speechSynthesis' in window)) return null;
+    const voices = window.speechSynthesis.getVoices() || [];
+    const wantMale = getAiAdvisorVoiceGender() === 'male';
+    const naturalAr = voices.filter(v => {
+      if (!v || !v.lang || !v.lang.toLowerCase().startsWith('ar')) return false;
+      const n = String(v.name || '').toLowerCase();
+      return n.includes('natural') || n.includes('neural') || n.includes('online');
+    });
+    if (naturalAr.length === 0) return null;
+    const preferred = naturalAr.find(v => {
+      const n = String(v.name || '').toLowerCase();
+      return wantMale ? n.includes('shakir') : n.includes('salma');
+    });
+    if (preferred) return preferred;
+    const egyptian = naturalAr.find(v => String(v.lang || '').toLowerCase() === 'ar-eg');
+    return egyptian || naturalAr[0];
+  } catch (_) {
+    return null;
+  }
+}
+
 function pickBestNaturalArabicVoice() {
   try {
     const voices = (window.speechSynthesis && window.speechSynthesis.getVoices()) || [];
     const arVoices = voices.filter(v => v && v.lang && v.lang.toLowerCase().startsWith('ar'));
     if (arVoices.length === 0) return null;
+    const wantMale = getAiAdvisorVoiceGender() === 'male';
     const score = (v) => {
       const name = String(v.name || '').toLowerCase();
       const lang = String(v.lang || '').toLowerCase();
       let s = 0;
       if (name.includes('natural') || name.includes('neural') || name.includes('online')) s += 100;
-      if (name.includes('salma') || name.includes('shakir')) s += 60; // Egyptian Arabic Neural voices in Edge!
+      if (!wantMale && name.includes('salma')) s += 70;
+      if (wantMale && name.includes('shakir')) s += 70;
       if (lang === 'ar-eg') s += 45;
       if (name.includes('google')) s += 35;
       if (name.includes('hoda') && lang === 'ar-eg') s += 15;
@@ -197,13 +351,13 @@ async function speakAiAdvisorNaturally(rawText) {
   const onDone = () => {
     _aiIsSpeakingNow = false;
     updateAiLiveCallUiState();
-    // In Live Call Mode, automatically re-open microphone as soon as AI finishes speaking!
-    if (_aiLiveCallActive && document.getElementById('ai-advisor-messages-box') && !_aiAdvisorLoading) {
+    // In Live Call Mode, keep listening seamlessly whether chat modal is open OR minimized to floating pill!
+    if (_aiLiveCallActive && !_aiAdvisorLoading) {
       setTimeout(() => {
         if (_aiLiveCallActive && !_aiIsSpeakingNow && !_aiAdvisorLoading && !_aiAdvisorListening) {
           startAiAdvisorSpeechRecognition();
         }
-      }, 380);
+      }, 360);
     }
   };
 
@@ -213,6 +367,7 @@ async function speakAiAdvisorNaturally(rawText) {
   }
   const clean = String(rawText || '')
     .replace(/<[^>]+>/g, ' ')
+    .replace(/\uFFFD+/g, '')
     .replace(/ج\.م/g, ' جنيه ')
     .replace(/م³/g, ' متر مكعب ')
     .replace(/%/g, ' في المية ')
@@ -234,14 +389,35 @@ async function speakAiAdvisorNaturally(rawText) {
     }
   } catch (_) {}
   try {
-    if (_aiActiveAudioEl) { _aiActiveAudioEl.pause(); _aiActiveAudioEl = null; }
+    if (_aiActiveAudioEl) {
+      _aiActiveAudioEl.onended = null;
+      _aiActiveAudioEl.onerror = null;
+      _aiActiveAudioEl.pause();
+      _aiActiveAudioEl = null;
+    }
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
   } catch (_) {}
 
   _aiIsSpeakingNow = true;
   updateAiLiveCallUiState();
 
-  // Tier 1 & 2: Cloud Natural Human Audio (Gemini Native TTS / Google Arabic MP3) -> sounds natural on Chrome, Edge, Android, iPhone!
+  // Tier 0 (BEST & 0ms LAG): Native Microsoft Edge Neural Egyptian voice (Salma / Shakir Online Natural)!
+  const edgeNeuralVoice = pickNaturalEdgeEgyptianVoice();
+  if (edgeNeuralVoice) {
+    try {
+      const utter = new SpeechSynthesisUtterance(clean.slice(0, 560));
+      utter.voice = edgeNeuralVoice;
+      utter.lang = edgeNeuralVoice.lang || 'ar-EG';
+      utter.rate = 1.04;
+      utter.pitch = 1.0;
+      utter.onend = onDone;
+      utter.onerror = onDone;
+      window.speechSynthesis.speak(utter);
+      return;
+    } catch (_) {}
+  }
+
+  // Tier 1 & 2 (Chrome / Mobile): Cloud Natural Audio (Gemini Native TTS / Google Arabic MP3) via pre-unlocked audio element!
   const base = getAiAdvisorBridgeBaseUrl();
   if (base) {
     try {
@@ -257,18 +433,23 @@ async function speakAiAdvisorNaturally(rawText) {
       if (res.ok) {
         const data = await res.json();
         if (data?.ok && data.audioBase64) {
-          const audio = new Audio(`data:${data.mimeType || 'audio/mpeg'};base64,${data.audioBase64}`);
+          const audio = _aiSharedAudioEl || new Audio();
+          _aiSharedAudioEl = audio;
           _aiActiveAudioEl = audio;
           audio.onended = onDone;
           audio.onerror = onDone;
+          audio.src = `data:${data.mimeType || 'audio/mpeg'};base64,${data.audioBase64}`;
+          audio.currentTime = 0;
           await audio.play();
           return;
         }
       }
-    } catch (_) {}
+    } catch (playErr) {
+      console.warn('AI Cloud TTS playback fallback:', playErr?.message || playErr);
+    }
   }
 
-  // Tier 3 Fallback: Browser TTS
+  // Tier 3 Fallback: Local Browser TTS
   try {
     if (!('speechSynthesis' in window)) {
       onDone();
@@ -295,24 +476,46 @@ async function speakAiAdvisorNaturally(rawText) {
 function executeAiAdvisorNavigationAction(target) {
   const t = String(target || '').trim();
   if (!t) return;
+  // IMPORTANT: Do NOT kill Live Call when navigating! Keep the floating Live Call Pill active!
   if (typeof closeModal === 'function') closeModal();
 
   setTimeout(() => {
     try {
-      if (t === 'open_banks_visa' && typeof openAccountsManagerBreakEvenWindowModal === 'function') {
+      if (t === 'open_partner_custody_wahdan') {
+        if (typeof openPartnerCustodyForCurrentUser === 'function') {
+          openPartnerCustodyForCurrentUser('wahdan');
+        } else if (typeof openAccountsManagerBreakEvenWindowModal === 'function') {
+          if (typeof _partnerCustodySelectedKey !== 'undefined') _partnerCustodySelectedKey = 'wahdan';
+          openAccountsManagerBreakEvenWindowModal('partner_custody');
+        }
+      } else if (t === 'open_partner_custody_abdelmonem') {
+        if (typeof openPartnerCustodyForCurrentUser === 'function') {
+          openPartnerCustodyForCurrentUser('abdelmonem');
+        } else if (typeof openAccountsManagerBreakEvenWindowModal === 'function') {
+          if (typeof _partnerCustodySelectedKey !== 'undefined') _partnerCustodySelectedKey = 'abdelmonem';
+          openAccountsManagerBreakEvenWindowModal('partner_custody');
+        }
+      } else if (t === 'open_partner_custody') {
+        if (typeof openPartnerCustodyForCurrentUser === 'function') {
+          openPartnerCustodyForCurrentUser();
+        } else if (typeof openAccountsManagerBreakEvenWindowModal === 'function') {
+          openAccountsManagerBreakEvenWindowModal('partner_custody');
+        }
+      } else if (t === 'open_banks_visa' && typeof openAccountsManagerBreakEvenWindowModal === 'function') {
+        if (typeof _followUpLedgerSubTab !== 'undefined') _followUpLedgerSubTab = 'bank';
+        if (typeof _bankDirectFormExpanded !== 'undefined') _bankDirectFormExpanded = true;
         openAccountsManagerBreakEvenWindowModal('followup_ledgers');
-        setTimeout(() => {
-          try {
-            if (typeof _bankDirectFormExpanded !== 'undefined') _bankDirectFormExpanded = true;
-            if (typeof selectFollowupLedgerTab === 'function') selectFollowupLedgerTab('banks');
-          } catch (_) {}
-        }, 120);
+      } else if (t === 'open_fx_vault' && typeof openAccountsManagerBreakEvenWindowModal === 'function') {
+        if (typeof _followUpLedgerSubTab !== 'undefined') _followUpLedgerSubTab = 'fx_vault';
+        openAccountsManagerBreakEvenWindowModal('followup_ledgers');
       } else if (t === 'open_breakeven' && typeof openAccountsManagerBreakEvenWindowModal === 'function') {
         openAccountsManagerBreakEvenWindowModal('payroll');
-      } else if (t === 'open_fx_vault' && typeof openAccountsManagerBreakEvenWindowModal === 'function') {
-        openAccountsManagerBreakEvenWindowModal('fx_vault');
-      } else if (t === 'open_partner_custody' && typeof openPartnerCustodyModal === 'function') {
-        openPartnerCustodyModal();
+      } else if ((t === 'open_treasury_settlement' || t === 'open_treasury_advances') && typeof openAccountsManagerBreakEvenWindowModal === 'function') {
+        openAccountsManagerBreakEvenWindowModal('treasury_settlement');
+      } else if (t === 'open_admin_custody_cash' && typeof openAdminCustodyAndTimesheetWindowModal === 'function') {
+        openAdminCustodyAndTimesheetWindowModal('custody');
+      } else if ((t === 'open_admin_timesheet' || t === 'open_admin_custody') && typeof openAdminCustodyAndTimesheetWindowModal === 'function') {
+        openAdminCustodyAndTimesheetWindowModal('timesheet');
       } else if (t === 'open_cash_handover' && typeof openClientCashHandoverModal === 'function') {
         openClientCashHandoverModal();
       } else if (t === 'open_pnl' && typeof openMonthlyPnlStatementModal === 'function') {
@@ -335,10 +538,6 @@ function executeAiAdvisorNavigationAction(target) {
         openDelayedApprovalsWindowModal();
       } else if (t === 'open_global_search' && typeof openGlobalSmartSearchModal === 'function') {
         openGlobalSmartSearchModal();
-      } else if (t === 'open_admin_custody' && typeof openAdminCustodyAndTimesheetWindowModal === 'function') {
-        openAdminCustodyAndTimesheetWindowModal('timesheet');
-      } else if (t === 'open_treasury_advances' && typeof openAccountsTreasurySettlementModal === 'function') {
-        openAccountsTreasurySettlementModal();
       } else if (t === 'open_wa_groups' && typeof openWhatsAppGroupsManagerModal === 'function') {
         openWhatsAppGroupsManagerModal();
       } else if (t === 'open_audit_radar' && typeof openMonthlyAuditRadarModal === 'function') {
@@ -346,6 +545,10 @@ function executeAiAdvisorNavigationAction(target) {
       } else if (t.startsWith('tab_') && typeof setTab === 'function') {
         setTab(t.replace(/^tab_/, ''));
       }
+      setTimeout(() => {
+        captureCurrentScreenContextForAi();
+        renderFloatingAiAdvisorWidget();
+      }, 220);
     } catch (err) {
       console.warn('AI nav action error:', err);
     }
@@ -729,6 +932,11 @@ function refreshAiAdvisorBody() {
 
 async function sendAiAdvisorMessage(overrideText = '', mode = 'chat') {
   if (_aiAdvisorLoading) return;
+  unlockAiAdvisorAudioElement();
+  // Always capture the LIVE visible screen/modal right before sending!
+  if (!isAiAdvisorModalCurrentlyOpen()) {
+    captureCurrentScreenContextForAi();
+  }
   const inp = document.getElementById('ai-advisor-text-input');
   const msgText = String(overrideText || inp?.value || '').trim();
   if (!msgText && mode !== 'audit_radar') return;
@@ -737,7 +945,9 @@ async function sendAiAdvisorMessage(overrideText = '', mode = 'chat') {
   const userDisplayText = msgText || '🛡️ فحص أخطاء وتلاعب المخزن والحسابات الآن';
   _aiAdvisorHistory.push({ role: 'user', text: userDisplayText });
   _aiAdvisorLoading = true;
+  _aiFloatingToastDismissed = false;
   refreshAiAdvisorBody();
+  updateAiLiveCallUiState();
 
   const base = getAiAdvisorBridgeBaseUrl();
   try {
@@ -796,6 +1006,7 @@ async function sendAiAdvisorMessage(overrideText = '', mode = 'chat') {
   } finally {
     _aiAdvisorLoading = false;
     refreshAiAdvisorBody();
+    updateAiLiveCallUiState();
   }
 }
 
@@ -846,8 +1057,8 @@ function startAiAdvisorSpeechRecognition() {
     rec.onend = () => {
       _aiAdvisorListening = false;
       updateAiLiveCallUiState();
-      // If Live Call Mode is active and silence caused Chrome to time out without a result, seamlessly keep listening!
-      if (!gotResult && _aiLiveCallActive && !_aiIsSpeakingNow && !_aiAdvisorLoading && document.getElementById('ai-advisor-messages-box')) {
+      // Keep listening seamlessly across ANY screen or modal while Live Call is active!
+      if (!gotResult && _aiLiveCallActive && !_aiIsSpeakingNow && !_aiAdvisorLoading) {
         setTimeout(() => {
           if (_aiLiveCallActive && !_aiIsSpeakingNow && !_aiAdvisorLoading && !_aiAdvisorListening) {
             startAiAdvisorSpeechRecognition();
@@ -863,6 +1074,7 @@ function startAiAdvisorSpeechRecognition() {
 }
 
 function toggleAiAdvisorVoiceInput() {
+  unlockAiAdvisorAudioElement();
   if (_aiIsSpeakingNow) {
     stopAiAdvisorAudioAndMic(false);
     startAiAdvisorSpeechRecognition();
@@ -878,19 +1090,28 @@ function toggleAiAdvisorVoiceInput() {
 }
 
 function toggleAiAdvisorLiveCallMode() {
+  unlockAiAdvisorAudioElement();
   if (_aiLiveCallActive) {
     stopAiAdvisorAudioAndMic(true);
     return;
   }
   if (typeof aiTtsEnabled !== 'undefined') aiTtsEnabled = true;
   _aiLiveCallActive = true;
+  _aiFloatingToastDismissed = false;
   updateAiLiveCallUiState();
   startAiAdvisorSpeechRecognition();
 }
 
 function interruptAiAndListenNow() {
+  unlockAiAdvisorAudioElement();
   stopAiAdvisorAudioAndMic(false);
   startAiAdvisorSpeechRecognition();
+}
+
+function closeAiAdvisorModalKeepLive() {
+  // Closing the modal minimizes Live Call into the persistent floating pill instead of killing it!
+  if (typeof closeModal === 'function') closeModal();
+  setTimeout(() => renderFloatingAiAdvisorWidget(), 40);
 }
 
 async function openGeminiAiAdvisorModal() {
@@ -898,6 +1119,7 @@ async function openGeminiAiAdvisorModal() {
     alert('⛔ المستشار الذكي غير مفعّل لحسابك حالياً — يمكن للإدارة (عبد المنعم / وهدان) تفعيله لك من الإعدادات.');
     return;
   }
+  unlockAiAdvisorAudioElement();
   captureCurrentScreenContextForAi();
   const modalRoot = document.getElementById('modal-root');
   if (!modalRoot) return;
@@ -905,7 +1127,7 @@ async function openGeminiAiAdvisorModal() {
   const chips = getAiAdvisorQuickChips();
 
   modalRoot.innerHTML = `
-    <div class="modal-backdrop" onclick="if(event.target===this){stopAiAdvisorAudioAndMic(true);closeModal();}">
+    <div class="modal-backdrop" onclick="if(event.target===this){closeAiAdvisorModalKeepLive();}">
       <div class="modal-box" style="max-width:860px;display:flex;flex-direction:column;max-height:92vh;">
         <div class="card-header" style="border-bottom:2px solid #7c3aed;padding-bottom:10px;flex-shrink:0;">
           <div>
@@ -916,18 +1138,18 @@ async function openGeminiAiAdvisorModal() {
               </span>
             </div>
             <small style="color:var(--text-muted);font-weight:700;">
-              محادثة صوتية لايف + صوت بشري طبيعي • يقرأ الشاشة المفتوحة • يراجع حسابات العملاء حسب صلاحيتك فقط (${escapeAiHtml(currentUser?.name || '')})
+              محادثة صوتية لايف مستمرة عبر كل الشاشات • يقرأ الشاشة المفتوحة • أرقام المصنع الحية حسب صلاحيتك (${escapeAiHtml(currentUser?.name || '')})
             </small>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            <button id="ai-advisor-live-call-btn" type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#16a34a,#047857);color:#fff;font-weight:900;" onclick="toggleAiAdvisorLiveCallMode()" title="اضغط مرة واحدة للتحدث المستمر بدون الضغط قبل كل سؤال">
+            <button id="ai-advisor-live-call-btn" type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#16a34a,#047857);color:#fff;font-weight:900;" onclick="toggleAiAdvisorLiveCallMode()" title="اضغط مرة واحدة للتحدث المستمر حتى لو فتحت شاشات تانية">
               📞 مكالمة لايف
             </button>
             <button id="ai-advisor-voice-gender-btn" type="button" class="btn btn-sm btn-outline" style="font-weight:800;" onclick="toggleAiAdvisorVoiceGender()" title="تبديل صوت المستشار بين سيدة أو رجل">
               ${getAiAdvisorVoiceGender() === 'male' ? '👨 صوت: شاكر' : '👩 صوت: سلمى'}
             </button>
             ${isAdmin ? `
-              <button type="button" class="btn btn-sm" style="background:#7c3aed;color:#fff;font-weight:900;" onclick="stopAiAdvisorAudioAndMic(true);openAiAdvisorConfigModal()" title="إعداد مفتاح Gemini المجاني والسقف اليومي وصلاحيات المستخدمين">
+              <button type="button" class="btn btn-sm" style="background:#7c3aed;color:#fff;font-weight:900;" onclick="openAiAdvisorConfigModal()" title="إعداد مفتاح Gemini المجاني والسقف اليومي وصلاحيات المستخدمين">
                 ⚙️ إعداد Gemini
               </button>
             ` : ''}
@@ -935,7 +1157,7 @@ async function openGeminiAiAdvisorModal() {
               ${typeof aiTtsEnabled !== 'undefined' && aiTtsEnabled ? '🔊 صوت: شغال' : '🔇 صوت: صامت'}
             </button>
             <button type="button" class="btn btn-sm btn-outline" onclick="_aiAdvisorHistory=[]; refreshAiAdvisorBody();" title="مسح المحادثة">🧹</button>
-            <button type="button" class="btn btn-sm btn-outline" onclick="stopAiAdvisorAudioAndMic(true);closeModal()">✕</button>
+            <button type="button" class="btn btn-sm btn-outline" onclick="closeAiAdvisorModalKeepLive()" title="تصغير الشات (لو المكالمة اللايف شغالة هتفضل مكملة فوق الشاشة)">✕</button>
           </div>
         </div>
 
@@ -974,14 +1196,48 @@ async function openGeminiAiAdvisorModal() {
 
   await fetchAiAdvisorStatus();
   refreshAiAdvisorBody();
+  updateAiLiveCallUiState();
   setTimeout(() => { document.getElementById('ai-advisor-text-input')?.focus(); }, 60);
 }
 
-// Seamlessly upgrade the existing Smart AI Assistant button everywhere in the app!
+// Seamlessly upgrade the existing Smart AI Assistant button + mount persistent floating widget on ALL screens!
 (function hookGeminiAdvisorIntoExistingSmartAi() {
   const prevOpen = typeof window.openSmartAiAssistantModal === 'function' ? window.openSmartAiAssistantModal : null;
   window._legacyOpenSmartAiAssistantModal = prevOpen;
   window.openSmartAiAssistantModal = function() {
     openGeminiAiAdvisorModal();
   };
+
+  if (typeof window.render === 'function' && !window._aiWrappedRender) {
+    const origRender = window.render;
+    window._aiWrappedRender = true;
+    window.render = function(...args) {
+      const res = origRender.apply(this, args);
+      try { renderFloatingAiAdvisorWidget(); } catch (_) {}
+      return res;
+    };
+  }
+  if (typeof window.closeModal === 'function' && !window._aiWrappedCloseModal) {
+    const origClose = window.closeModal;
+    window._aiWrappedCloseModal = true;
+    window.closeModal = function(...args) {
+      const res = origClose.apply(this, args);
+      setTimeout(() => { try { renderFloatingAiAdvisorWidget(); } catch (_) {} }, 30);
+      return res;
+    };
+  }
+  // Pre-warm speechSynthesis voices list (for Edge Salma Neural voice) + keep floating widget synced
+  try { if ('speechSynthesis' in window) window.speechSynthesis.getVoices(); } catch (_) {}
+  setTimeout(() => renderFloatingAiAdvisorWidget(), 350);
+  setInterval(() => {
+    try {
+      const host = document.getElementById('al-asimah-floating-ai-widget');
+      const canShow = typeof currentUser !== 'undefined' && currentUser && canCurrentUserAccessAiAdvisor(currentUser);
+      if (canShow && (!host || host.style.display === 'none') && !isAiAdvisorModalCurrentlyOpen()) {
+        renderFloatingAiAdvisorWidget();
+      } else if (!canShow && host && host.style.display !== 'none') {
+        renderFloatingAiAdvisorWidget();
+      }
+    } catch (_) {}
+  }, 1500);
 })();
