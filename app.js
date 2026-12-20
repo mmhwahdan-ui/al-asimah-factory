@@ -3376,29 +3376,513 @@ function getDefaultInitialState() {
   };
 }
 
+// ============================================================================
+// FACTORY LOCAL WI-FI LAN SYNC + MOBILE CLOUD CARRIER ENGINE (v292)
+// Works ONLY on private http:// LAN/localhost origins (NEVER probes LAN from https:// GitHub Pages!)
+// ============================================================================
+const LAN_CARRIER_META_KEY = 'al_asimah_lan_carrier_meta_v1';
+let _factoryLanRuntime = {
+  detected: false,
+  lanReachable: false,
+  cloudReachable: false,
+  isPcHost: false,
+  serverStatus: null,
+  isFlushingCarrier: false
+};
+
+function isPrivateLanHttpOrigin() {
+  try {
+    if (typeof location === 'undefined' || location.protocol !== 'http:') return false;
+    const h = String(location.hostname || '').toLowerCase();
+    if (h === 'localhost' || h === '127.0.0.1') return true;
+    if (/^192\.168\.\d+\.\d+$/.test(h)) return true;
+    if (/^10\.\d+\.\d+\.\d+$/.test(h)) return true;
+    if (/^172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+$/.test(h)) return true;
+    return false;
+  } catch (_) {
+    return false;
+  }
+}
+
+function isPcLocalhostOrigin() {
+  try {
+    const h = String(location.hostname || '').toLowerCase();
+    return location.protocol === 'http:' && (h === 'localhost' || h === '127.0.0.1');
+  } catch (_) {
+    return false;
+  }
+}
+
+function getLanCarrierMeta() {
+  try {
+    const raw = localStorage.getItem(LAN_CARRIER_META_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch (_) {}
+  return {
+    isFactoryLanRelay: false,
+    lanUrl: '',
+    lastSeenLanVersion: 0,
+    pendingCarrierCloudUpload: false,
+    pendingCarrierLanVersion: 0,
+    pendingCarrierChangesCount: 0,
+    lastPickedUpFromPcAt: null,
+    lastCarrierCloudUploadAt: null,
+    pendingAckToPcVersion: 0
+  };
+}
+
+function saveLanCarrierMeta(patch = {}) {
+  const next = { ...getLanCarrierMeta(), ...patch };
+  try { localStorage.setItem(LAN_CARRIER_META_KEY, JSON.stringify(next)); } catch (_) {}
+  return next;
+}
+
+function isFactoryLanRelayActive() {
+  if (!isPrivateLanHttpOrigin()) return false;
+  if (_factoryLanRuntime.detected) return true;
+  return Boolean(getLanCarrierMeta().isFactoryLanRelay);
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 8000) {
+  if (typeof AbortController === 'undefined') {
+    return fetch(url, options);
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function probeFactoryLanStatus() {
+  if (!isPrivateLanHttpOrigin()) return null;
+  try {
+    const res = await fetchWithTimeout('/api/lan-status', { cache: 'no-store' }, 2200);
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (data && data.mode === 'factory_lan_relay') {
+      _factoryLanRuntime.detected = true;
+      _factoryLanRuntime.lanReachable = true;
+      _factoryLanRuntime.isPcHost = isPcLocalhostOrigin();
+      _factoryLanRuntime.serverStatus = data;
+      saveLanCarrierMeta({
+        isFactoryLanRelay: true,
+        lanUrl: data.lanUrl || _factoryLanRuntime.serverStatus?.lanUrl || ''
+      });
+      return data;
+    }
+  } catch (_) {
+    _factoryLanRuntime.lanReachable = false;
+  }
+  return null;
+}
+
+async function sendLanCloudAckToPc(ackedVersion = 0, stateToShare = null) {
+  if (!isPrivateLanHttpOrigin()) return false;
+  try {
+    const carrierName = currentUser ? `${currentUser.name} (${isPcLocalhostOrigin() ? 'كمبيوتر المصنع' : 'موبايل'})` : (isPcLocalhostOrigin() ? 'كمبيوتر المصنع' : 'موبايل المصنع');
+    const res = await fetchWithTimeout('/api/lan-cloud-ack', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Carrier-Name': encodeURIComponent(carrierName) },
+      body: JSON.stringify({
+        ackedLanVersion: Number(ackedVersion || 0),
+        carrierName,
+        state: stateToShare || state || null
+      })
+    }, 6000);
+    if (res.ok) {
+      const ackData = await res.json();
+      if (ackData?.status) _factoryLanRuntime.serverStatus = ackData.status;
+      if (ackData?.state && Array.isArray(ackData.state.users) && ackData.state.users.length > 0 && state) {
+        state = smartMergeClientState(state, ackData.state);
+        safePersistStateToLocalStorage(state);
+      }
+      saveLanCarrierMeta({
+        pendingAckToPcVersion: 0,
+        lastSeenLanVersion: Number(ackData?.status?.lanVersion || getLanCarrierMeta().lastSeenLanVersion || 0)
+      });
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+async function pullLatestFromFactoryPcLan(manualTrigger = false) {
+  if (!isPrivateLanHttpOrigin()) return false;
+  const lanStatus = await probeFactoryLanStatus();
+  if (!lanStatus) {
+    if (manualTrigger) alert('⚠️ غير متصل حالياً بكمبيوتر المصنع على نفس شبكة الواي فاي.');
+    return false;
+  }
+  try {
+    const isPc = isPcLocalhostOrigin();
+    const carrierName = currentUser ? currentUser.name : 'موبايل المصنع';
+    const url = isPc
+      ? '/api/data'
+      : `/api/data?carrier=1&carrierName=${encodeURIComponent(carrierName)}`;
+    const res = await fetchWithTimeout(url, { cache: 'no-store' }, 5000);
+    if (!res.ok) return false;
+    const lanData = await res.json();
+    if (!lanData || !Array.isArray(lanData.users) || lanData.users.length === 0) return false;
+
+    const prevJson = state ? JSON.stringify(state) : '';
+    const merged = state && Array.isArray(state.users) && state.users.length > 0
+      ? smartMergeClientState(state, lanData)
+      : normalizeState(lanData);
+    const nextJson = JSON.stringify(merged);
+    const dataChanged = prevJson !== nextJson;
+
+    if (dataChanged) {
+      state = merged;
+      safePersistStateToLocalStorage(state, nextJson);
+      updateUndoBaselineSnapshot(state);
+    }
+
+    const meta = getLanCarrierMeta();
+    const lanVer = Number(lanStatus.lanVersion || 0);
+    const unsyncedCount = Number(lanStatus.unsyncedChangesCount || 0);
+    const metaPatch = {
+      lastSeenLanVersion: Math.max(Number(meta.lastSeenLanVersion || 0), lanVer)
+    };
+
+    if (!isPc && lanStatus.hasUnsyncedCloudChanges) {
+      const isNewPickup = lanVer > Number(meta.pendingCarrierLanVersion || 0) || !meta.pendingCarrierCloudUpload;
+      metaPatch.pendingCarrierCloudUpload = true;
+      metaPatch.pendingCarrierLanVersion = lanVer;
+      metaPatch.pendingCarrierChangesCount = Math.max(1, unsyncedCount);
+      metaPatch.lastPickedUpFromPcAt = new Date().toISOString();
+      saveLanCarrierMeta(metaPatch);
+      if (isNewPickup || manualTrigger) {
+        showLiveBannerAlert({
+          id: `lan_pickup_${lanVer}_${Date.now()}`,
+          userName: 'مزامنة واي فاي المصنع',
+          roleTitle: 'استلام فوري من كمبيوتر المصنع',
+          action: `📲✅ تم استلام (${metaPatch.pendingCarrierChangesCount}) تحديث من كمبيوتر المصنع على موبايلك — سيُرفع للسحابة تلقائياً فور التقاط الإنترنت!`,
+          targetTab: activeTab || 'dashboard'
+        });
+      }
+    } else {
+      saveLanCarrierMeta(metaPatch);
+      if (manualTrigger) {
+        showLiveBannerAlert({
+          id: `lan_pull_ok_${Date.now()}`,
+          userName: 'مزامنة واي فاي المصنع',
+          roleTitle: 'تحديث فوري',
+          action: '📶✅ تم تحديث البيانات من كمبيوتر المصنع بنجاح.',
+          targetTab: activeTab || 'dashboard'
+        });
+      }
+    }
+
+    updateSyncIndicator();
+    if ((dataChanged || manualTrigger) && isSafeToAutoRenderFromPoll()) render();
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function flushFactoryLanCarrierToCloud(manualTrigger = false) {
+  if (_factoryLanRuntime.isFlushingCarrier || !state || !Array.isArray(state.users) || state.users.length === 0) return false;
+  _factoryLanRuntime.isFlushingCarrier = true;
+  try {
+    // 1) Fetch latest live Firebase Cloud state (timeout 10s)
+    const curFbRes = await fetchWithTimeout(FIREBASE_CLOUD_URL, { cache: 'no-store' }, 10000);
+    if (curFbRes.status === 401 || curFbRes.status === 403) {
+      reportCloudPermissionDeniedAlert(curFbRes.status, 'lan_carrier_read');
+      return false;
+    }
+    if (!curFbRes.ok) return false;
+    _factoryLanRuntime.cloudReachable = true;
+    const curFb = await curFbRes.json();
+
+    let mergedForCloud = state;
+    if (curFb && Array.isArray(curFb.users) && curFb.users.length > 0) {
+      mergedForCloud = smartMergeClientState(curFb, state);
+      if (typeof validateCloudTransitionAntiWipe === 'function') {
+        const checkPush = validateCloudTransitionAntiWipe(curFb, mergedForCloud, 'device_to_cloud', false);
+        if (!checkPush.safe) {
+          if (typeof notifyAntiWipeShieldTriggered === 'function') notifyAntiWipeShieldTriggered('device_to_cloud', checkPush.reason);
+          return false;
+        }
+      }
+    }
+
+    const stampNow = Date.now();
+    mergedForCloud.syncStamp = { v: stampNow };
+    const putRes = await fetchWithTimeout(FIREBASE_CLOUD_URL, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(mergedForCloud)
+    }, 14000);
+
+    if (putRes.status === 401 || putRes.status === 403) {
+      reportCloudPermissionDeniedAlert(putRes.status, 'lan_carrier_write');
+      return false;
+    }
+    if (!putRes.ok) return false;
+
+    clearCloudPermissionDeniedAlert();
+    _lastSeenCloudStamp = stampNow;
+    _lastFullCloudFetchAt = stampNow;
+    state = mergedForCloud;
+    safePersistStateToLocalStorage(state);
+    updateUndoBaselineSnapshot(state);
+    bumpCloudSyncStamp();
+
+    const prevMeta = getLanCarrierMeta();
+    const uploadedCount = Math.max(
+      Number(prevMeta.pendingCarrierChangesCount || 0),
+      getPendingOfflineQueue().length,
+      Number(_factoryLanRuntime.serverStatus?.unsyncedChangesCount || 0)
+    );
+    const ackVer = Math.max(
+      Number(prevMeta.pendingCarrierLanVersion || 0),
+      Number(_factoryLanRuntime.serverStatus?.lanVersion || 0)
+    );
+
+    clearPendingOfflineQueue();
+    isOnline = true;
+    saveLanCarrierMeta({
+      pendingCarrierCloudUpload: false,
+      pendingCarrierChangesCount: 0,
+      lastCarrierCloudUploadAt: new Date().toISOString(),
+      pendingAckToPcVersion: ackVer
+    });
+
+    // Try immediately acknowledging back to the factory PC if still on factory Wi-Fi; otherwise auto-acks upon return!
+    await sendLanCloudAckToPc(ackVer, state);
+
+    updateSyncIndicator();
+    showLiveBannerAlert({
+      id: `lan_carrier_cloud_ok_${Date.now()}`,
+      userName: currentUser ? currentUser.name : 'الموبايل الناقل',
+      roleTitle: 'مزامنة سحابية تلقائية ناجحة',
+      action: uploadedCount > 0
+        ? `☁️✅ تم التقاط الإنترنت ورفع (${uploadedCount}) حركة من كمبيوتر المصنع إلى السحابة وجميع المستخدمين بنجاح!`
+        : '☁️✅ تم مزامنة بيانات المصنع مع السحابة وجميع المستخدمين بنجاح!',
+      targetTab: activeTab || 'dashboard'
+    });
+    if (isSafeToAutoRenderFromPoll()) render();
+    return true;
+  } catch (_) {
+    _factoryLanRuntime.cloudReachable = false;
+    if (manualTrigger) {
+      alert('📴 لا يوجد اتصال بالإنترنت حالياً على الموبايل.\nالبيانات محفوظة بأمان على موبايلك وستُرفع للسحابة تلقائياً بمجرد التقاط شبكة 4G أو واي فاي.');
+    }
+    return false;
+  } finally {
+    _factoryLanRuntime.isFlushingCarrier = false;
+  }
+}
+
+async function syncWithFactoryLanRelayTick() {
+  if (!isPrivateLanHttpOrigin()) return false;
+  const meta = getLanCarrierMeta();
+  const lanStatus = await probeFactoryLanStatus();
+  const isPc = isPcLocalhostOrigin();
+
+  if (lanStatus) {
+    // 1) If mobile previously uploaded to Cloud while outside on 4G, hand the fresh cloud state & ACK back to the PC!
+    if (Number(meta.pendingAckToPcVersion || 0) > 0) {
+      await sendLanCloudAckToPc(meta.pendingAckToPcVersion, state);
+    }
+
+    // 2) If PC has newer version or unsynced changes that mobile hasn't picked up yet, pull immediately over local Wi-Fi!
+    const lanVer = Number(lanStatus.lanVersion || 0);
+    const needsLanPull = lanVer > Number(meta.lastSeenLanVersion || 0) ||
+      (!isPc && lanStatus.hasUnsyncedCloudChanges && lanVer > Number(meta.pendingCarrierLanVersion || 0));
+    if (needsLanPull) {
+      await pullLatestFromFactoryPcLan(false);
+    }
+
+    // 3) If this device is a mobile that has fresh cloud data not yet on the PC (e.g. returned from outside with HQ edits), share with PC!
+    if (!isPc && _factoryLanRuntime.cloudReachable && !lanStatus.hasUnsyncedCloudChanges && state && Array.isArray(state.users) && state.users.length > 0 && Number(meta.lastSeenLanVersion || 0) > 0) {
+      const pcLastCloudMs = lanStatus.lastCloudSyncAt ? new Date(lanStatus.lastCloudSyncAt).getTime() : 0;
+      if (_lastFullCloudFetchAt > pcLastCloudMs + 15000) {
+        await sendLanCloudAckToPc(lanVer, state);
+      }
+    }
+  }
+
+  // 4) Check if we have carried PC data waiting to be uploaded to Firebase Cloud (works EVEN AFTER leaving factory Wi-Fi!)
+  const latestMeta = getLanCarrierMeta();
+  const needsCloudUpload = Boolean(latestMeta.pendingCarrierCloudUpload) ||
+    Boolean(lanStatus?.hasUnsyncedCloudChanges) ||
+    getPendingOfflineQueue().length > 0;
+  if (needsCloudUpload && navigator.onLine !== false) {
+    await flushFactoryLanCarrierToCloud(false);
+  }
+  return Boolean(lanStatus);
+}
+
+function copyFactoryLanMobileUrl(urlStr) {
+  const txt = String(urlStr || '').trim();
+  if (!txt) return;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(() => {
+        showLiveBannerAlert({
+          id: `copy_lan_${Date.now()}`,
+          userName: 'مزامنة المصنع',
+          roleTitle: 'تم النسخ',
+          action: `📋 تم نسخ رابط الموبايل: ${txt}`,
+          targetTab: activeTab || 'dashboard'
+        });
+      }).catch(() => prompt('انسخ هذا الرابط وافتحه على موبايل المدير المتصل بواي فاي المصنع:', txt));
+    } else {
+      prompt('انسخ هذا الرابط وافتحه على موبايل المدير المتصل بواي فاي المصنع:', txt);
+    }
+  } catch (_) {
+    prompt('انسخ هذا الرابط وافتحه على موبايل المدير المتصل بواي فاي المصنع:', txt);
+  }
+}
+
+function renderFactoryLanRelayBannerHtml() {
+  if (!isFactoryLanRelayActive()) return '';
+  const meta = getLanCarrierMeta();
+  const st = _factoryLanRuntime.serverStatus;
+  const isPc = isPcLocalhostOrigin();
+  const lanUrl = st?.lanUrl || meta.lanUrl || location.origin;
+  const lanReachable = _factoryLanRuntime.lanReachable;
+  const unsyncedCount = isPc
+    ? Number(st?.unsyncedChangesCount || 0)
+    : Math.max(Number(meta.pendingCarrierChangesCount || 0), getPendingOfflineQueue().length);
+  const hasUnsyncedPc = Boolean(st?.hasUnsyncedCloudChanges);
+  const mobilePickedUpLatest = Boolean(st && Number(st.lastCarrierPickupVersion || 0) >= Number(st.lanVersion || 0) && st.lastCarrierPickupAt);
+
+  if (isPc) {
+    const borderCol = hasUnsyncedPc ? (mobilePickedUpLatest ? '#0284c7' : '#d97706') : '#10b981';
+    const bgCol = hasUnsyncedPc ? (mobilePickedUpLatest ? 'rgba(2,132,199,0.10)' : 'rgba(245,158,11,0.12)') : 'rgba(16,185,129,0.10)';
+    const statusLine = !hasUnsyncedPc
+      ? '☁️✅ كل بيانات كمبيوتر المصنع متزامنة ومرفوعة على السحابة بنجاح.'
+      : mobilePickedUpLatest
+        ? `📲✅ موبايل المدير استلم أحدث (${Math.max(1, unsyncedCount)}) تعديل عبر الواي فاي — وستُرفع للسحابة تلقائياً بمجرد التقاطه للإنترنت.`
+        : `⏳ يوجد (${Math.max(1, unsyncedCount)}) تعديل جديد على الكمبيوتر بانتظار الرفع للسحابة — افتح الرابط التالي على موبايل المدير وهو على نفس الواي فاي لسحبها فوراً:`;
+
+    return `
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;background:${bgCol};border:2px solid ${borderCol};padding:10px 14px;border-radius:12px;margin-bottom:12px;">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <span style="font-size:1.35rem;">🏭📶</span>
+          <div>
+            <div style="font-weight:900;font-size:0.9rem;color:#0f172a;">
+              وضع مزامنة واي فاي المصنع (كمبيوتر المصنع شغّال بدون حاجة للإنترنت)
+            </div>
+            <div style="font-size:0.82rem;font-weight:800;color:${borderCol};margin-top:2px;">
+              ${statusLine}
+            </div>
+            <div style="font-size:0.78rem;color:var(--text-muted);font-weight:700;margin-top:3px;">
+              📱 رابط موبايل المدير على نفس واي فاي المصنع:
+              <strong dir="ltr" style="color:#0369a1;background:#e0f2fe;padding:2px 8px;border-radius:6px;user-select:all;">${lanUrl}</strong>
+              ${st?.lastCarrierPickupAt ? ` • آخر سحب للموبايل: ${fmtTime(st.lastCarrierPickupAt, true)}` : ''}
+              ${st?.lastCloudSyncAt ? ` • آخر رفع للسحابة: ${fmtTime(st.lastCloudSyncAt, true)}` : ''}
+            </div>
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm" style="background:#0284c7;color:#fff;font-weight:900;" onclick="copyFactoryLanMobileUrl('${lanUrl}')">
+            📋 نسخ رابط الموبايل
+          </button>
+          ${hasUnsyncedPc ? `
+            <button type="button" class="btn btn-sm btn-success" style="font-weight:900;" onclick="flushFactoryLanCarrierToCloud(true)">
+              ☁️ محاولة الرفع للسحابة الآن
+            </button>
+          ` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  // Mobile Carrier UI Banner
+  const carryingPending = Boolean(meta.pendingCarrierCloudUpload) || getPendingOfflineQueue().length > 0;
+  const borderCol = carryingPending ? '#0284c7' : (lanReachable ? '#10b981' : '#64748b');
+  const bgCol = carryingPending ? 'rgba(2,132,199,0.12)' : (lanReachable ? 'rgba(16,185,129,0.10)' : 'rgba(100,116,139,0.10)');
+  const headline = carryingPending
+    ? (lanReachable
+        ? `📲📶 متصل بكمبيوتر المصنع — تم سحب (${Math.max(1, unsyncedCount)}) تعديل على موبايلك (بانتظار الإنترنت لرفعها للسحابة تلقائياً)`
+        : `📲🚗 موبايلك يحمل (${Math.max(1, unsyncedCount)}) تعديل من كمبيوتر المصنع — سيتم رفعها للسحابة تلقائياً فور التقاط 4G أو واي فاي`)
+    : (lanReachable
+        ? '📲✅ متصل بكمبيوتر المصنع عبر الواي فاي — كل البيانات محدثة ومرفوعة على السحابة'
+        : '☁️✅ تم رفع بيانات المصنع للسحابة — عند عودتك لواي فاي المصنع سيتم تحديث الكمبيوتر تلقائياً');
+
+  return `
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;background:${bgCol};border:2px solid ${borderCol};padding:10px 14px;border-radius:12px;margin-bottom:12px;">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <span style="font-size:1.35rem;">${carryingPending ? '📲☁️' : '📶✅'}</span>
+        <div>
+          <div style="font-weight:900;font-size:0.88rem;color:#0f172a;">
+            ${headline}
+          </div>
+          <small style="color:var(--text-muted);font-weight:700;display:block;margin-top:2px;">
+            💡 عند تحركك خارج المصنع، اترك هذه الصفحة مفتوحة في خلفية المتصفح لتلتقط الإنترنت وترفع البيانات للسحابة تلقائياً.
+            ${meta.lastCarrierCloudUploadAt ? ` (آخر رفع للسحابة: ${fmtTime(meta.lastCarrierCloudUploadAt, true)})` : ''}
+          </small>
+        </div>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        ${lanReachable ? `
+          <button type="button" class="btn btn-sm" style="background:#0284c7;color:#fff;font-weight:900;" onclick="pullLatestFromFactoryPcLan(true)">
+            🔄 سحب من الكمبيوتر الآن
+          </button>
+        ` : ''}
+        <button type="button" class="btn btn-sm btn-success" style="font-weight:900;" onclick="flushFactoryLanCarrierToCloud(true)">
+          ☁️ رفع للسحابة الآن
+        </button>
+      </div>
+    </div>
+  `;
+}
+
 // Persistence & Real-time Cloud Sync across all 8 users (Works via Server, Tunnel, Firebase Cloud, or Offline!)
 async function fetchRemoteState() {
   let localData = null;
   let fbData = null;
-  const isLocalHost = location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.hostname.startsWith('192.168.');
+  const isLocalHost = isPrivateLanHttpOrigin();
 
   if (isLocalHost) {
     try {
-      const res = await fetch('/api/data', { cache: 'no-store' });
-      if (res.ok) localData = await res.json();
+      const lanSt = await probeFactoryLanStatus();
+      const dataUrl = (lanSt && !isPcLocalhostOrigin())
+        ? `/api/data?carrier=1&carrierName=${encodeURIComponent(currentUser?.name || 'موبايل المصنع')}`
+        : '/api/data';
+      const res = await fetchWithTimeout(dataUrl, { cache: 'no-store' }, 4000);
+      if (res.ok) {
+        const parsedLocal = await res.json();
+        if (parsedLocal && Array.isArray(parsedLocal.users) && parsedLocal.users.length > 0) {
+          localData = parsedLocal;
+          if (lanSt) {
+            const metaPatch = { lastSeenLanVersion: Number(lanSt.lanVersion || 0) };
+            if (!isPcLocalhostOrigin() && lanSt.hasUnsyncedCloudChanges) {
+              metaPatch.pendingCarrierCloudUpload = true;
+              metaPatch.pendingCarrierLanVersion = Number(lanSt.lanVersion || 0);
+              metaPatch.pendingCarrierChangesCount = Math.max(1, Number(lanSt.unsyncedChangesCount || 1));
+              metaPatch.lastPickedUpFromPcAt = new Date().toISOString();
+            }
+            saveLanCarrierMeta(metaPatch);
+          }
+        }
+      }
     } catch (_) {}
   }
 
   try {
-    const fbRes = await fetch(FIREBASE_CLOUD_URL, { cache: 'no-store' });
+    const fbRes = await fetchWithTimeout(FIREBASE_CLOUD_URL, { cache: 'no-store' }, isLocalHost ? 6500 : 12000);
     if (fbRes.status === 401 || fbRes.status === 403) {
       reportCloudPermissionDeniedAlert(fbRes.status, 'read');
     } else if (fbRes.ok) {
       clearCloudPermissionDeniedAlert();
+      _factoryLanRuntime.cloudReachable = true;
       const parsed = await fbRes.json();
       if (parsed && parsed.users) fbData = parsed;
     }
-  } catch (_) {}
+  } catch (_) {
+    _factoryLanRuntime.cloudReachable = false;
+  }
 
   if (localData && fbData) {
     return smartMergeClientState(localData, fbData);
@@ -3509,7 +3993,7 @@ async function loadData() {
     const remote = await fetchRemoteState();
     if (remote && remote.users) {
       state = state && state.users ? smartMergeClientState(state, remote) : normalizeState(remote);
-      isOnline = true;
+      isOnline = isFactoryLanRelayActive() ? Boolean(_factoryLanRuntime.cloudReachable) : true;
       didCloudMerge = true;
     }
   } catch (_) {
@@ -3696,18 +4180,27 @@ async function runLiveCloudPollTick(forceFull = false) {
   _lastPollAttemptAt = nowMs;
   _isPollingTickRunning = true;
   try {
+    // Factory Local Wi-Fi LAN Relay + Mobile Cloud Carrier tick (0 bytes internet over local Wi-Fi!)
+    if (isPrivateLanHttpOrigin()) {
+      await syncWithFactoryLanRelayTick();
+    }
+
     // Bandwidth Saver (99.5% savings): check tiny 25-byte sync stamp FIRST before downloading the 2.34 MB root JSON!
     let remoteStampV = 0;
     if (!forceFull) {
       try {
-        const stRes = await fetch(FIREBASE_SYNC_STAMP_URL, { cache: 'no-store' });
+        const stRes = await fetchWithTimeout(FIREBASE_SYNC_STAMP_URL, { cache: 'no-store' }, isPrivateLanHttpOrigin() ? 4500 : 8000);
         if (stRes.ok) {
+          _factoryLanRuntime.cloudReachable = true;
           const stObj = await stRes.json();
           remoteStampV = Number(stObj?.v || 0);
           if (remoteStampV > 0 && remoteStampV === _lastSeenCloudStamp && (document.hidden || (nowMs - _lastFullCloudFetchAt) < 900000)) {
             // Nothing changed in Firebase -> 0 MB downloaded!
-            if (!isOnline || getPendingOfflineQueue().length > 0) {
+            if (!isOnline || getPendingOfflineQueue().length > 0 || getLanCarrierMeta().pendingCarrierCloudUpload) {
               isOnline = true;
+              if (getLanCarrierMeta().pendingCarrierCloudUpload) {
+                await flushFactoryLanCarrierToCloud(false);
+              }
               await flushPendingOfflineQueueToCloud();
             }
             isOnline = true;
@@ -3715,7 +4208,15 @@ async function runLiveCloudPollTick(forceFull = false) {
             return;
           }
         }
-      } catch (_) {}
+      } catch (_) {
+        _factoryLanRuntime.cloudReachable = false;
+        // If running in Factory LAN Relay mode with no internet, skip heavy fetchRemoteState() fallback (LAN sync already ran above!)
+        if (isFactoryLanRelayActive()) {
+          isOnline = false;
+          updateSyncIndicator();
+          return;
+        }
+      }
     }
 
     const fresh = await fetchRemoteState();
@@ -4481,25 +4982,28 @@ async function flushPendingOfflineQueueToCloud() {
   if (pendingList.length === 0) return true;
   _isFlushingOfflineQueue = true;
   try {
-    let synced = false;
-    const isLocalHost = location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.hostname.startsWith('192.168.') || location.hostname.endsWith('.trycloudflare.com');
+    let cloudSynced = false;
+    let lanSynced = false;
+    const isLocalHost = isPrivateLanHttpOrigin() || location.hostname.endsWith('.trycloudflare.com');
+    const inLanRelay = isFactoryLanRelayActive();
     if (isLocalHost) {
       try {
-        const res = await fetch('/api/sync', {
+        const res = await fetchWithTimeout('/api/sync', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(state)
-        });
+        }, 4500);
         if (res.ok) {
           state = await res.json();
           safePersistStateToLocalStorage(state);
-          synced = true;
+          lanSynced = true;
+          if (!inLanRelay) cloudSynced = true;
         }
       } catch (_) {}
     }
 
     try {
-      const curFbRes = await fetch(FIREBASE_CLOUD_URL, { cache: 'no-store' });
+      const curFbRes = await fetchWithTimeout(FIREBASE_CLOUD_URL, { cache: 'no-store' }, 9000);
       if (curFbRes.status === 401 || curFbRes.status === 403) {
         reportCloudPermissionDeniedAlert(curFbRes.status, 'flush_read');
       } else if (curFbRes.ok) {
@@ -4508,19 +5012,32 @@ async function flushPendingOfflineQueueToCloud() {
           state = smartMergeClientState(curFb, state);
           safePersistStateToLocalStorage(state);
         }
-        const fbRes = await fetch(FIREBASE_CLOUD_URL, {
+        const fbRes = await fetchWithTimeout(FIREBASE_CLOUD_URL, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(state)
-        });
+        }, 12000);
         if (fbRes.status === 401 || fbRes.status === 403) {
           reportCloudPermissionDeniedAlert(fbRes.status, 'flush_write');
         } else if (fbRes.ok) {
           clearCloudPermissionDeniedAlert();
-          synced = true;
+          _factoryLanRuntime.cloudReachable = true;
+          cloudSynced = true;
+          if (inLanRelay) {
+            await sendLanCloudAckToPc(Number(_factoryLanRuntime.serverStatus?.lanVersion || 0), state);
+            saveLanCarrierMeta({
+              pendingCarrierCloudUpload: false,
+              pendingCarrierChangesCount: 0,
+              lastCarrierCloudUploadAt: new Date().toISOString()
+            });
+          }
         }
       }
-    } catch (_) {}
+    } catch (_) {
+      _factoryLanRuntime.cloudReachable = false;
+    }
+
+    const synced = cloudSynced;
 
     if (synced) {
       bumpCloudSyncStamp();
@@ -4579,6 +5096,11 @@ function setLiveCloudSavePillState(mode = 'idle') {
       pill.style.color = '#ffffff';
       pill.textContent = '☁️✅ تم الحفظ على السحابة بنجاح';
       _savePillHideTimer = setTimeout(() => { try { document.getElementById('asimah-live-save-pill')?.remove(); } catch (_) {} }, 2200);
+    } else if (mode === 'lan_saved') {
+      pill.style.background = '#0284c7';
+      pill.style.color = '#ffffff';
+      pill.textContent = '📶✅ محفوظ على واي فاي المصنع — بانتظار الإنترنت للرفع السحابي';
+      _savePillHideTimer = setTimeout(() => { try { document.getElementById('asimah-live-save-pill')?.remove(); } catch (_) {} }, 3800);
     } else if (mode === 'offline') {
       pill.style.background = '#d97706';
       pill.style.color = '#ffffff';
@@ -4625,34 +5147,45 @@ async function saveState(logMessage = '', hiddenFromRoles = [], forceReplaceMode
 
   const runSerializedUpload = async () => {
     try {
-      let synced = false;
-      const isLocalHost = location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.hostname.startsWith('192.168.') || location.hostname.endsWith('.trycloudflare.com');
+      let cloudSynced = false;
+      let lanSynced = false;
+      const isLocalHost = isPrivateLanHttpOrigin() || location.hostname.endsWith('.trycloudflare.com');
+      const inLanRelay = isFactoryLanRelayActive();
 
-      if (navigator.onLine !== false) {
-        if (isLocalHost) {
-          try {
-            const payload = forceReplaceMode ? { ...state, _forceReplace: true } : state;
-            const res = await fetch('/api/sync', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(payload)
-            });
-            if (res.ok) {
-              const merged = await res.json();
-              state = merged;
-              safePersistStateToLocalStorage(state);
-              synced = true;
-            }
-          } catch (_) {}
-        }
-
+      if (isLocalHost) {
         try {
-          for (let fbAttempt = 1; fbAttempt <= 3 && !synced; fbAttempt++) {
+          const payload = forceReplaceMode ? { ...state, _forceReplace: true } : state;
+          const res = await fetchWithTimeout('/api/sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          }, 4500);
+          if (res.ok) {
+            const merged = await res.json();
+            state = merged;
+            safePersistStateToLocalStorage(state);
+            lanSynced = true;
+            _factoryLanRuntime.lanReachable = true;
+            const lanVerHeader = Number(res.headers.get('X-Lan-Version') || 0);
+            if (inLanRelay && lanVerHeader > 0) {
+              saveLanCarrierMeta({ lastSeenLanVersion: lanVerHeader });
+            }
+            if (!inLanRelay) cloudSynced = true;
+          }
+        } catch (_) {}
+      }
+
+      if (navigator.onLine !== false && !cloudSynced) {
+        try {
+          const maxAttempts = inLanRelay ? 1 : 3;
+          const fbReadTimeout = inLanRelay ? 5500 : 12000;
+          const fbWriteTimeout = inLanRelay ? 8000 : 15000;
+          for (let fbAttempt = 1; fbAttempt <= maxAttempts && !cloudSynced; fbAttempt++) {
             try {
               let canSafePutToCloud = Boolean(forceReplaceMode);
               let liveCloudBaseline = null;
               if (!forceReplaceMode) {
-                const curFbRes = await fetch(FIREBASE_CLOUD_URL, { cache: 'no-store' });
+                const curFbRes = await fetchWithTimeout(FIREBASE_CLOUD_URL, { cache: 'no-store' }, fbReadTimeout);
                 if (curFbRes.status === 401 || curFbRes.status === 403) {
                   reportCloudPermissionDeniedAlert(curFbRes.status, 'save_read');
                   break;
@@ -4680,27 +5213,50 @@ async function saveState(logMessage = '', hiddenFromRoles = [], forceReplaceMode
                 state.syncStamp = { v: stampNow };
                 _lastSeenCloudStamp = stampNow;
                 _lastFullCloudFetchAt = stampNow;
-                const fbRes = await fetch(FIREBASE_CLOUD_URL, {
+                const fbRes = await fetchWithTimeout(FIREBASE_CLOUD_URL, {
                   method: 'PUT',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify(state)
-                });
+                }, fbWriteTimeout);
                 if (fbRes.status === 401 || fbRes.status === 403) {
                   reportCloudPermissionDeniedAlert(fbRes.status, 'save_write');
                   break;
                 }
                 if (fbRes.ok) {
                   clearCloudPermissionDeniedAlert();
-                  synced = true;
+                  _factoryLanRuntime.cloudReachable = true;
+                  cloudSynced = true;
                   break;
                 }
               }
-            } catch (_) {}
-            if (!synced && fbAttempt < 3) {
+            } catch (_) {
+              _factoryLanRuntime.cloudReachable = false;
+            }
+            if (!cloudSynced && fbAttempt < maxAttempts) {
               await new Promise(resolve => setTimeout(resolve, fbAttempt * 700));
             }
           }
         } catch (_) {}
+      }
+
+      const synced = cloudSynced;
+      if (inLanRelay && cloudSynced) {
+        const curVer = Number(_factoryLanRuntime.serverStatus?.lanVersion || getLanCarrierMeta().lastSeenLanVersion || 0);
+        await sendLanCloudAckToPc(curVer, state);
+        saveLanCarrierMeta({
+          pendingCarrierCloudUpload: false,
+          pendingCarrierChangesCount: 0,
+          lastCarrierCloudUploadAt: new Date().toISOString()
+        });
+      } else if (inLanRelay && !cloudSynced) {
+        await probeFactoryLanStatus();
+        if (!isPcLocalhostOrigin()) {
+          const prevM = getLanCarrierMeta();
+          saveLanCarrierMeta({
+            pendingCarrierCloudUpload: true,
+            pendingCarrierChangesCount: Math.max(1, Number(prevM.pendingCarrierChangesCount || 0) + 1)
+          });
+        }
       }
 
       if (synced) {
@@ -4718,13 +5274,14 @@ async function saveState(logMessage = '', hiddenFromRoles = [], forceReplaceMode
 
       updateUndoBaselineSnapshot(state);
       isOnline = synced;
+      window._lastSaveWasLanOnly = Boolean(lanSynced && !cloudSynced);
       updateSyncIndicator();
-      return { synced };
+      return { synced, lanSynced, cloudSynced };
     } finally {
       _activeCloudUploadCount = Math.max(0, _activeCloudUploadCount - 1);
       if (_activeCloudUploadCount === 0) {
         window._isSavingState = false;
-        setLiveCloudSavePillState(isOnline ? 'saved' : 'offline');
+        setLiveCloudSavePillState(isOnline ? 'saved' : (window._lastSaveWasLanOnly ? 'lan_saved' : 'offline'));
       }
     }
   };
@@ -4734,6 +5291,7 @@ async function saveState(logMessage = '', hiddenFromRoles = [], forceReplaceMode
 }
 
 function renderOfflineOutboxBannerHtml() {
+  if (isFactoryLanRelayActive()) return '';
   const pendingOps = getPendingOfflineQueue();
   if (isOnline && pendingOps.length === 0) return '';
   return `
@@ -4766,6 +5324,23 @@ function updateSyncIndicator() {
   const pill = document.getElementById('sync-status-pill');
   if (!pill) return;
   const pendingCount = getPendingOfflineQueue().length;
+  if (isFactoryLanRelayActive() && !isOnline) {
+    const carrierMeta = getLanCarrierMeta();
+    const carried = Math.max(pendingCount, Number(carrierMeta.pendingCarrierChangesCount || 0));
+    pill.className = 'sync-pill';
+    pill.style.background = '#0284c7';
+    pill.style.color = '#ffffff';
+    pill.innerHTML = _factoryLanRuntime.lanReachable
+      ? (carried > 0
+          ? `📶 متصل بواي فاي المصنع — محمول (${carried}) بانتظار الإنترنت`
+          : '📶 متصل بواي فاي المصنع (مزامنة محلية)')
+      : (carried > 0
+          ? `📲 حامل (${carried}) حركة من المصنع — بانتظار 4G`
+          : '📴 وضع أوفلاين (بانتظار الإنترنت)');
+    return;
+  }
+  pill.style.background = '';
+  pill.style.color = '';
   if (isOnline && pendingCount === 0) {
     pill.className = 'sync-pill';
     pill.innerHTML = '● متصل ومتزامن لحظياً مع جميع المستخدمين';
@@ -4783,7 +5358,9 @@ function updateSyncIndicator() {
 window.addEventListener('online', () => {
   isOnline = true;
   updateSyncIndicator();
-  if (getPendingOfflineQueue().length > 0) {
+  if (isFactoryLanRelayActive() && (getLanCarrierMeta().pendingCarrierCloudUpload || getPendingOfflineQueue().length > 0)) {
+    flushFactoryLanCarrierToCloud(false);
+  } else if (getPendingOfflineQueue().length > 0) {
     flushPendingOfflineQueueToCloud();
   } else {
     saveState();
@@ -6141,6 +6718,7 @@ function render() {
         </header>
 
         <main class="content-container">
+          ${renderFactoryLanRelayBannerHtml()}
           ${renderOfflineOutboxBannerHtml()}
           ${renderFlashingDelayedApprovalsBannerHtml(myDelayedApprovals)}
           ${renderActiveTabContent()}
