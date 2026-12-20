@@ -78,6 +78,58 @@ async function fetchAiAdvisorStatus() {
   return _aiAdvisorStatus;
 }
 
+function pickBestNaturalArabicVoice() {
+  try {
+    const voices = (window.speechSynthesis && window.speechSynthesis.getVoices()) || [];
+    const arVoices = voices.filter(v => v && v.lang && v.lang.toLowerCase().startsWith('ar'));
+    if (arVoices.length === 0) return null;
+    const score = (v) => {
+      const name = String(v.name || '').toLowerCase();
+      const lang = String(v.lang || '').toLowerCase();
+      let s = 0;
+      if (name.includes('natural') || name.includes('neural') || name.includes('online')) s += 100;
+      if (name.includes('salma') || name.includes('shakir')) s += 60; // Egyptian Arabic Neural voices in Edge!
+      if (lang === 'ar-eg') s += 45;
+      if (name.includes('google')) s += 35;
+      if (name.includes('hoda') && lang === 'ar-eg') s += 15;
+      return s;
+    };
+    arVoices.sort((a, b) => score(b) - score(a));
+    return arVoices[0] || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function speakAiAdvisorNaturally(rawText) {
+  if (typeof aiTtsEnabled !== 'undefined' && !aiTtsEnabled) return;
+  if (!('speechSynthesis' in window) || !rawText) return;
+  try {
+    window.speechSynthesis.cancel();
+    const clean = String(rawText)
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/ج\.م/g, ' جنيه ')
+      .replace(/م³/g, ' متر مكعب ')
+      .replace(/%/g, ' في المية ')
+      .replace(/[•▪◦★☆*#_`~|<>[\]{}()]/g, ' ')
+      .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!clean) return;
+    const utter = new SpeechSynthesisUtterance(clean.slice(0, 420));
+    const bestVoice = pickBestNaturalArabicVoice();
+    if (bestVoice) {
+      utter.voice = bestVoice;
+      utter.lang = bestVoice.lang || 'ar-EG';
+    } else {
+      utter.lang = 'ar-EG';
+    }
+    utter.rate = 1.04;
+    utter.pitch = 1.02;
+    window.speechSynthesis.speak(utter);
+  } catch (_) {}
+}
+
 function executeAiAdvisorNavigationAction(target) {
   const t = String(target || '').trim();
   if (!t) return;
@@ -85,7 +137,27 @@ function executeAiAdvisorNavigationAction(target) {
 
   setTimeout(() => {
     try {
-      if (t === 'open_price_share' && typeof openQuickClientPriceShareModal === 'function') {
+      if (t === 'open_banks_visa' && typeof openAccountsManagerBreakEvenWindowModal === 'function') {
+        openAccountsManagerBreakEvenWindowModal('followup_ledgers');
+        setTimeout(() => {
+          try {
+            if (typeof _bankDirectFormExpanded !== 'undefined') _bankDirectFormExpanded = true;
+            if (typeof selectFollowupLedgerTab === 'function') selectFollowupLedgerTab('banks');
+          } catch (_) {}
+        }, 120);
+      } else if (t === 'open_breakeven' && typeof openAccountsManagerBreakEvenWindowModal === 'function') {
+        openAccountsManagerBreakEvenWindowModal('payroll');
+      } else if (t === 'open_fx_vault' && typeof openAccountsManagerBreakEvenWindowModal === 'function') {
+        openAccountsManagerBreakEvenWindowModal('fx_vault');
+      } else if (t === 'open_partner_custody' && typeof openPartnerCustodyModal === 'function') {
+        openPartnerCustodyModal();
+      } else if (t === 'open_cash_handover' && typeof openClientCashHandoverModal === 'function') {
+        openClientCashHandoverModal();
+      } else if (t === 'open_pnl' && typeof openMonthlyPnlStatementModal === 'function') {
+        openMonthlyPnlStatementModal();
+      } else if (t === 'open_daily_briefing' && typeof openExecutiveDailyBriefingModal === 'function') {
+        openExecutiveDailyBriefingModal();
+      } else if (t === 'open_price_share' && typeof openQuickClientPriceShareModal === 'function') {
         openQuickClientPriceShareModal('');
       } else if (t === 'open_quotations' && typeof openPriceQuotationsWindowModal === 'function') {
         openPriceQuotationsWindowModal('list');
@@ -529,8 +601,8 @@ async function sendAiAdvisorMessage(overrideText = '', mode = 'chat') {
           actions: data.actions || [],
           quotationDraft: data.quotationDraft || null
         });
-        if (typeof speakArabicAiResponse === 'function' && (data.spokenSummary || data.reply)) {
-          speakArabicAiResponse(data.spokenSummary || data.reply);
+        if (data.spokenSummary || data.reply) {
+          speakAiAdvisorNaturally(data.spokenSummary || data.reply);
         }
         return;
       }
