@@ -282,8 +282,28 @@ function formatAiReplyHtml(text) {
     .replace(/\n/g, '<br/>');
 }
 
-async function fetchAiAdvisorStatus() {
-  const base = getAiAdvisorBridgeBaseUrl();
+async function refreshAiBridgeUrlFromFirebase() {
+  try {
+    const fbUrl = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean/whatsappBridge/bridgeUrl.json';
+    const r = await fetch(fbUrl, { cache: 'no-store' });
+    if (!r.ok) return '';
+    const fresh = String((await r.json()) || '').trim().replace(/\/+$/, '');
+    if (fresh && fresh.startsWith('https://')) {
+      if (typeof state !== 'undefined' && state) {
+        state.whatsappBridge = state.whatsappBridge || {};
+        state.whatsappBridge.bridgeUrl = fresh;
+      }
+      return fresh;
+    }
+  } catch (_) {}
+  return '';
+}
+
+async function fetchAiAdvisorStatus(allowRetry = true) {
+  let base = getAiAdvisorBridgeBaseUrl();
+  if (!base) {
+    base = await refreshAiBridgeUrlFromFirebase();
+  }
   if (!base) {
     _aiAdvisorStatus = { ok: false, configured: false, offlineBridge: true };
     return _aiAdvisorStatus;
@@ -295,6 +315,18 @@ async function fetchAiAdvisorStatus() {
       return _aiAdvisorStatus;
     }
   } catch (_) {}
+  if (allowRetry) {
+    const fresh = await refreshAiBridgeUrlFromFirebase();
+    if (fresh && fresh !== base) {
+      try {
+        const res2 = await fetch(`${fresh}/api/ai/status`, { cache: 'no-store' });
+        if (res2.ok) {
+          _aiAdvisorStatus = await res2.json();
+          return _aiAdvisorStatus;
+        }
+      } catch (_) {}
+    }
+  }
   _aiAdvisorStatus = { ok: false, configured: false, offlineBridge: true };
   return _aiAdvisorStatus;
 }
@@ -417,11 +449,12 @@ async function speakAiAdvisorNaturally(rawText) {
     } catch (_) {}
   }
 
-  // Tier 1 & 2 (Chrome / Mobile): Cloud Natural Audio (Gemini Native TTS / Google Arabic MP3) via pre-unlocked audio element!
-  const base = getAiAdvisorBridgeBaseUrl();
+  // Tier 1 & 2 (Chrome / Mobile): Cloud Natural Audio (Edge Neural Egyptian Salma / Hamed MP3) via pre-unlocked audio element!
+  let base = getAiAdvisorBridgeBaseUrl();
+  if (!base) base = await refreshAiBridgeUrlFromFirebase();
   if (base) {
-    try {
-      const res = await fetch(`${base}/api/ai/tts`, {
+    const tryPlayCloudTts = async (targetBase) => {
+      const res = await fetch(`${targetBase}/api/ai/tts`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -430,21 +463,30 @@ async function speakAiAdvisorNaturally(rawText) {
           voice: getAiAdvisorVoiceGender()
         })
       });
-      if (res.ok) {
-        const data = await res.json();
-        if (data?.ok && data.audioBase64) {
-          const audio = _aiSharedAudioEl || new Audio();
-          _aiSharedAudioEl = audio;
-          _aiActiveAudioEl = audio;
-          audio.onended = onDone;
-          audio.onerror = onDone;
-          audio.src = `data:${data.mimeType || 'audio/mpeg'};base64,${data.audioBase64}`;
-          audio.currentTime = 0;
-          await audio.play();
-          return;
-        }
+      if (!res.ok) return false;
+      const data = await res.json();
+      if (data?.ok && data.audioBase64) {
+        const audio = _aiSharedAudioEl || new Audio();
+        _aiSharedAudioEl = audio;
+        _aiActiveAudioEl = audio;
+        audio.onended = onDone;
+        audio.onerror = onDone;
+        audio.src = `data:${data.mimeType || 'audio/mpeg'};base64,${data.audioBase64}`;
+        audio.currentTime = 0;
+        await audio.play();
+        return true;
       }
+      return false;
+    };
+    try {
+      if (await tryPlayCloudTts(base)) return;
+      const fresh = await refreshAiBridgeUrlFromFirebase();
+      if (fresh && fresh !== base && (await tryPlayCloudTts(fresh))) return;
     } catch (playErr) {
+      try {
+        const fresh = await refreshAiBridgeUrlFromFirebase();
+        if (fresh && fresh !== base && (await tryPlayCloudTts(fresh))) return;
+      } catch (_) {}
       console.warn('AI Cloud TTS playback fallback:', playErr?.message || playErr);
     }
   }
@@ -671,7 +713,7 @@ function openAiAdvisorConfigModal() {
         <form onsubmit="submitAiAdvisorConfigForm(event)">
           <div class="form-group">
             <label style="font-weight:900;">🔑 مفتاح Gemini API ${st.configured ? '<span class="badge badge-success">مفعّل حالياً</span>' : '<span class="badge badge-warning">غير مفعّل بعد</span>'}</label>
-            <input id="ai-cfg-apikey" type="password" class="form-control" dir="ltr" placeholder="${st.configured ? 'اتركه فارغاً للإبقاء على المفتاح الحالي أو الصق مفتاح جديد' : 'AIzaSy...'}" />
+            <input id="ai-cfg-apikey" name="gemini_api_key_nofill" type="text" autocomplete="off" spellcheck="false" readonly onfocus="this.removeAttribute('readonly')" class="form-control" dir="ltr" value="" placeholder="${st.configured ? 'مفتاحك محفوظ بالفعل — اتركه فارغاً للإبقاء عليه أو الصق مفتاح جديد (AIza...)' : 'AIzaSy...'}" />
           </div>
 
           <div class="form-grid">
@@ -738,7 +780,21 @@ async function submitAiAdvisorConfigForm(e) {
     return;
   }
 
-  const apiKey = (document.getElementById('ai-cfg-apikey')?.value || '').trim();
+  let apiKey = (document.getElementById('ai-cfg-apikey')?.value || '').trim();
+  if (apiKey && !apiKey.startsWith('AIza')) {
+    // Protect against browser password autofill accidentally overwriting a saved Gemini key
+    if (_aiAdvisorStatus?.configured) {
+      apiKey = '';
+    } else {
+      if (msgEl) {
+        msgEl.style.display = 'block';
+        msgEl.style.background = '#fee2e2';
+        msgEl.style.color = '#b91c1c';
+        msgEl.textContent = '⚠️ مفتاح Gemini API الصحيح يبدأ بـ AIza... — تأكد من لصقه بشكل صحيح.';
+      }
+      return;
+    }
+  }
   const model = document.getElementById('ai-cfg-model')?.value || 'gemini-3.5-flash-lite';
   const dailyLimit = Number(document.getElementById('ai-cfg-limit')?.value || 200);
   const ownerWhatsappPhone = (document.getElementById('ai-cfg-owner-phone')?.value || '').trim();
@@ -949,21 +1005,41 @@ async function sendAiAdvisorMessage(overrideText = '', mode = 'chat') {
   refreshAiAdvisorBody();
   updateAiLiveCallUiState();
 
-  const base = getAiAdvisorBridgeBaseUrl();
+  let base = getAiAdvisorBridgeBaseUrl();
   try {
-    if (base && (!_aiAdvisorStatus || _aiAdvisorStatus.configured !== false)) {
-      const res = await fetch(`${base}/api/ai/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userId: currentUser?.id || '',
-          message: msgText,
-          mode,
-          activeScreen: _aiCapturedScreenCtx,
-          history: _aiAdvisorHistory.slice(-7, -1).map(h => ({ role: h.role, text: h.text }))
-        })
-      });
-      const data = await res.json();
+    if (!base || _aiAdvisorStatus?.offlineBridge) {
+      const fresh = await refreshAiBridgeUrlFromFirebase();
+      if (fresh) base = fresh;
+    }
+    if (base) {
+      const doChatCall = async (targetBase) => {
+        const res = await fetch(`${targetBase}/api/ai/chat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            userId: currentUser?.id || '',
+            message: msgText,
+            mode,
+            activeScreen: _aiCapturedScreenCtx,
+            history: _aiAdvisorHistory.slice(-7, -1).map(h => ({ role: h.role, text: h.text }))
+          })
+        });
+        return { res, data: await res.json() };
+      };
+
+      let callOut = null;
+      try {
+        callOut = await doChatCall(base);
+      } catch (netErr) {
+        const fresh = await refreshAiBridgeUrlFromFirebase();
+        if (fresh && fresh !== base) {
+          base = fresh;
+          callOut = await doChatCall(fresh);
+        } else {
+          throw netErr;
+        }
+      }
+      const { res, data } = callOut;
       if (res.ok && data.ok) {
         if (data.status) _aiAdvisorStatus = data.status;
         if (data.quotationDraft) _aiAdvisorLastQuotationDraft = data.quotationDraft;
@@ -980,11 +1056,10 @@ async function sendAiAdvisorMessage(overrideText = '', mode = 'chat') {
         return;
       }
       if (data?.error === 'AI_NOT_CONFIGURED') {
-        _aiAdvisorStatus = { ...(_aiAdvisorStatus || {}), configured: false };
+        _aiAdvisorStatus = { ...(_aiAdvisorStatus || {}), configured: false, offlineBridge: false };
         const adminHint = (typeof isFullAdmin === 'function' && isFullAdmin(currentUser))
           ? '\n\n💡 لتفعيل الذكاء الاصطناعي الكامل (Gemini المجاني)، اضغط زر «⚙️ إعداد Gemini» بالأعلى والصق مفتاحك المجاني من Google AI Studio.'
           : '';
-        // Seamless fallback to local engine if available
         let fallbackReply = 'لم يتم تفعيل مفتاح Gemini AI على السيرفر السحابي بعد.' + adminHint;
         if (typeof runLocalSmartAiCommandFallback === 'function') {
           const localRes = runLocalSmartAiCommandFallback(msgText);
@@ -996,10 +1071,8 @@ async function sendAiAdvisorMessage(overrideText = '', mode = 'chat') {
       throw new Error(data?.error || 'تعذر الاتصال بالمستشار الذكي');
     }
 
-    // Offline / unconfigured local fallback
-    const localHint = (typeof isFullAdmin === 'function' && isFullAdmin(currentUser))
-      ? '⚙️ لم يتم ربط مفتاح Gemini المجاني بعد — اضغط زر «⚙️ إعداد Gemini» بالأعلى لتفعيله في 30 ثانية.'
-      : '📴 المستشار السحابي غير مفعّل حالياً — تواصل مع الإدارة لتفعيل مفتاح Gemini.';
+    // Offline bridge fallback
+    const localHint = '📴 تعذر الوصول للسيرفر السحابي لحظياً (ربما يتم إعادة تشغيل السيرفر الآن) — حاول مرة أخرى بعد 5 ثوانٍ أو اعمل تحديث للصفحة.';
     _aiAdvisorHistory.push({ role: 'assistant', engine: 'local', text: localHint, actions: [] });
   } catch (err) {
     _aiAdvisorHistory.push({ role: 'assistant', engine: 'local', text: `⚠️ ${err.message}`, actions: [] });

@@ -65,7 +65,7 @@
   <script src="./factory_push_pwa.js?v=262"></script>
   <script src="./whatsapp_chat_bridge.js?v=291"></script>
   <script src="./app.js?v=295"></script>
-  <script src="./ai_advisor_ui.js?v=299"></script>
+  <script src="./ai_advisor_ui.js?v=300"></script>
   <script>
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('message', (e) => {
@@ -74,7 +74,7 @@
         }
       });
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=299').then(reg => {
+        navigator.serviceWorker.register('./sw.js?v=300').then(reg => {
           reg.update();
         }).catch(() => {});
       });
