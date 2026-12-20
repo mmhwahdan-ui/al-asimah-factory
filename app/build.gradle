@@ -1,0 +1,44 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.alasimah.factorysync'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.alasimah.factorysync"
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "1.0.0"
+    }
+
+    signingConfigs {
+        release {
+            storeFile file("alasimah-release.jks")
+            storePassword "alasimah2026sync"
+            keyAlias "alasimah"
+            keyPassword "alasimah2026sync"
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+        debug {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    // Pure Android framework SDK (zero heavy third-party bloat -> tiny, fast, rock-solid APK!)
+}

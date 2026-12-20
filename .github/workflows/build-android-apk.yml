@@ -1,0 +1,60 @@
+name: Build Al-Asimah Factory Sync Android APK
+
+on:
+  push:
+    branches:
+      - android-sync-app
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout android-sync-app
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Generate release keystore
+        run: |
+          keytool -genkeypair -v \
+            -keystore app/alasimah-release.jks \
+            -alias alasimah \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass alasimah2026sync -keypass alasimah2026sync \
+            -dname "CN=Al Asimah Factory, OU=IT, O=Al Asimah, L=Cairo, C=EG"
+
+      - name: Build Signed Release APK
+        run: gradle assembleRelease --no-daemon
+
+      - name: Rename APK
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk AlAsimah-Factory-Sync.apk
+          ls -lh AlAsimah-Factory-Sync.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AlAsimah-Factory-Sync-APK
+          path: AlAsimah-Factory-Sync.apk
+
+      - name: Publish Direct Download Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-sync-v1
+          name: "مزامنة مصنع العاصمة - Android Sync APK v1.0"
+          body: "تطبيق أندرويد خلفي (24/7) لمزامنة كمبيوتر المصنع عبر الواي فاي المحلي ثم الرفع التلقائي للسحابة."
+          files: AlAsimah-Factory-Sync.apk
+          make_latest: true
