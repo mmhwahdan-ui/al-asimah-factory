@@ -3128,6 +3128,14 @@ function smartMergeClientState(current, incoming) {
         mergedFactory.wahdanResetSecurity = pickNewerObj(cf.wahdanResetSecurity, inf.wahdanResetSecurity, ['updatedAt', 'configuredAt']);
       }
 
+      // Preserve Sequential Warehouse Receipt (220+) & Issue (1302+) Voucher Counters independently by latest updatedAt
+      if (cf.warehouseReceiptSeq || inf.warehouseReceiptSeq) {
+        mergedFactory.warehouseReceiptSeq = pickNewerObj(cf.warehouseReceiptSeq, inf.warehouseReceiptSeq, ['updatedAt']);
+      }
+      if (cf.warehouseIssueSeq || inf.warehouseIssueSeq) {
+        mergedFactory.warehouseIssueSeq = pickNewerObj(cf.warehouseIssueSeq, inf.warehouseIssueSeq, ['updatedAt']);
+      }
+
       // v232: Preserve Partner-approved Official Holidays across all devices (union by id minus tombstoned deletedIds)
       if (Array.isArray(cf.officialHolidays) || Array.isArray(inf.officialHolidays)) {
         const holMap = new Map();
@@ -14821,6 +14829,56 @@ function closeModal() {
   if (typeof saveCurrentViewState === 'function') saveCurrentViewState(true);
 }
 
+// ============================================================================
+// SEQUENTIAL WAREHOUSE VOUCHER NUMBERS (إذن الإضافة يبدأ من 220 | إذن الخروج يبدأ من 1302)
+// Editable manually by Warehouse Keeper (أمين المخزن), Admin Manager (المدير الإداري), and Full Admins
+// ============================================================================
+function canEditWarehouseVoucherNumbers(user = currentUser) {
+  if (!user) return false;
+  if (isFullAdmin(user)) return true;
+  return user.roleKey === 'warehouse_keeper' || user.roleKey === 'admin_manager';
+}
+
+function getNextWarehouseReceiptNo() {
+  const seq = Number(state?.factoryInfo?.warehouseReceiptSeq?.nextNo || 0);
+  return seq > 0 ? seq : 220;
+}
+
+function getNextWarehouseIssueNo() {
+  const seq = Number(state?.factoryInfo?.warehouseIssueSeq?.nextNo || 0);
+  return seq > 0 ? seq : 1302;
+}
+
+function consumeWarehouseReceiptNo(manualRaw = '') {
+  state.factoryInfo = state.factoryInfo || {};
+  const fallbackNo = getNextWarehouseReceiptNo();
+  const cleaned = String(manualRaw ?? '').trim();
+  const chosen = cleaned || String(fallbackNo);
+  const parsedInt = parseInt(chosen.replace(/[^\d]/g, ''), 10);
+  const nextVal = (!isNaN(parsedInt) && parsedInt > 0) ? (parsedInt + 1) : (fallbackNo + 1);
+  state.factoryInfo.warehouseReceiptSeq = {
+    nextNo: nextVal,
+    lastUsedNo: chosen,
+    updatedAt: getMonotonicIso(state.factoryInfo.warehouseReceiptSeq?.updatedAt)
+  };
+  return chosen;
+}
+
+function consumeWarehouseIssueNo(manualRaw = '') {
+  state.factoryInfo = state.factoryInfo || {};
+  const fallbackNo = getNextWarehouseIssueNo();
+  const cleaned = String(manualRaw ?? '').trim();
+  const chosen = cleaned || String(fallbackNo);
+  const parsedInt = parseInt(chosen.replace(/[^\d]/g, ''), 10);
+  const nextVal = (!isNaN(parsedInt) && parsedInt > 0) ? (parsedInt + 1) : (fallbackNo + 1);
+  state.factoryInfo.warehouseIssueSeq = {
+    nextNo: nextVal,
+    lastUsedNo: chosen,
+    updatedAt: getMonotonicIso(state.factoryInfo.warehouseIssueSeq?.updatedAt)
+  };
+  return chosen;
+}
+
 // 1. Add Finished Veneer Pallet Modal
 function openAddPalletModal() {
   if (!canEditWarehouseAndCatalog(currentUser)) {
@@ -14831,6 +14889,8 @@ function openAddPalletModal() {
   const nextNum = (state.pallets?.length || 0) + 1;
   const defaultCode = `PLT-2026-00${nextNum}`;
   const presetDims = getPresetVeneerDimensions();
+  const defaultReceiptNo = getNextWarehouseReceiptNo();
+  const canEditVchNo = canEditWarehouseVoucherNumbers(currentUser);
 
   modalRoot.innerHTML = `
     <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
@@ -14845,6 +14905,17 @@ function openAddPalletModal() {
 
         <form onsubmit="submitAddPallet(event)">
           <div class="form-grid">
+            <div class="form-group">
+              <label style="color:#0f766e;font-weight:900;">🔢 رقم إذن الإضافة ${canEditVchNo ? '(تسلسل تلقائي — قابل للتعديل عند تغيير الدفتر)' : '(تسلسل تلقائي)'}</label>
+              <input id="plt-receipt-voucher-no" type="text" class="form-control" value="${defaultReceiptNo}" ${canEditVchNo ? '' : 'readonly'} required style="font-weight:900;border:2px solid #0f766e;${canEditVchNo ? '' : 'background:#f1f5f9;'}" />
+            </div>
+            <div class="form-group">
+              <label style="color:#0369a1;font-weight:800;">📥 مصدر إذن الإضافة</label>
+              <select id="plt-receipt-source" class="form-control" style="font-weight:800;">
+                <option value="production" selected>🏭 إنتاج المصنع (منتج تام)</option>
+                <option value="external">🚚 دخول كميات قشرة من الخارج (توريد / شراء خارجي)</option>
+              </select>
+            </div>
             <div class="form-group">
               <label>تاريخ الإضافة / الدخول للمخزن (يسمح بأي تاريخ سابق)</label>
               <input id="plt-date" type="date" class="form-control" value="${todayStr()}" required />
@@ -15014,10 +15085,18 @@ function submitAddPallet(e) {
   }
 
   const selectedShpTag = getSelectedShipmentObjFromDropdown('plt-shipment-key');
+  const rawReceiptNo = canEditWarehouseVoucherNumbers(currentUser)
+    ? (document.getElementById('plt-receipt-voucher-no')?.value || '').trim()
+    : '';
+  const receiptVoucherNo = consumeWarehouseReceiptNo(rawReceiptNo);
+  const receiptSourceType = document.getElementById('plt-receipt-source')?.value || 'production';
+  const receiptSourceLabel = receiptSourceType === 'external' ? 'دخول قشرة من الخارج' : 'إذن دخول منتج تام';
 
   const newPallet = {
     id: uid('plt'),
     palletCode: code,
+    receiptVoucherNo,
+    receiptSourceType,
     woodTypeId: woodId,
     woodTypeName: woodObj ? woodObj.name : 'قشرة خشبية',
     lengthCm: len,
@@ -15050,12 +15129,15 @@ function submitAddPallet(e) {
   state.pallets.unshift(newPallet);
   state.warehouseMovements.unshift({
     id: uid('mov'),
-    voucherNumber: `RCV-${Date.now().toString().slice(-5)}`,
+    voucherNumber: receiptVoucherNo,
+    receiptVoucherNo,
+    receiptSourceType,
     date: opDate,
     warehouseType: 'finished_veneers',
-    warehouseLabel: 'مخزن المنتج التام (القشرة)',
+    warehouseLabel: receiptSourceType === 'external' ? 'مخزن المنتج التام (دخول قشرة من الخارج)' : 'مخزن المنتج التام (القشرة)',
     direction: 'in',
-    directionLabel: 'إذن دخول منتج تام',
+    directionLabel: receiptSourceLabel,
+    movementCategory: receiptSourceType === 'external' ? 'external_in' : 'production_in',
     cellKey: getCellPriceKey(thkId, gradeId),
     lengthCm: len,
     widthCm: wid,
@@ -15066,7 +15148,7 @@ function submitAddPallet(e) {
     shipmentBatchKey: selectedShpTag.shipmentBatchKey,
     shipmentBatchLabel: selectedShpTag.shipmentBatchLabel,
     sourceContainerIds: selectedShpTag.containerIds,
-    itemSummary: `بالتة ${newPallet.woodTypeName} مقاس (${formatVeneerDimensions(len, wid, true)}) - تخانة ${thkMm} مم (${dirLabel}) - ${newPallet.gradeName}`,
+    itemSummary: `إذن إضافة رقم (${receiptVoucherNo}) — ${receiptSourceLabel} — بالتة ${newPallet.woodTypeName} مقاس (${formatVeneerDimensions(len, wid, true)}) - تخانة ${thkMm} مم (${dirLabel}) - ${newPallet.gradeName}`,
     referenceCode: code,
     quantitySummary: `1 بالتة | ${sheets} قطعة (${formatVeneerDimensions(len, wid, false)}) | ${metrics.totalVolumeM3} م³`,
     performedBy: currentUser.name,
@@ -15075,7 +15157,7 @@ function submitAddPallet(e) {
   });
 
   closeModal();
-  saveState(`إضافة بالتة قشرة جديدة كود ${code} مقاس (${formatVeneerDimensions(len, wid, true)}) وتخانة ${thkMm} مم (${dirLabel}) بتاريخ ${opDate} (${sheets} قطعة)`);
+  saveState(`إذن إضافة رقم (${receiptVoucherNo}) — ${receiptSourceLabel}: بالتة كود ${code} مقاس (${formatVeneerDimensions(len, wid, true)}) وتخانة ${thkMm} مم (${dirLabel}) بتاريخ ${opDate} (${sheets} قطعة)`);
 }
 
 // ============================================================================
@@ -18446,7 +18528,7 @@ function openVehicleDispatchVoucherModal(orderId) {
             <div class="form-group">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:4px;">
                 <label style="margin:0;color:#b91c1c;font-weight:900;">
-                  🔢 رقم الإذن الداخلي ${requireInternalVoucher ? '<span style="color:#dc2626;">(إجباري *)</span>' : '<span style="color:var(--text-muted);">(اختياري)</span>'}
+                  🔢 رقم إذن الخروج (الداخلي) ${requireInternalVoucher ? '<span style="color:#dc2626;">(إجباري *)</span>' : '<span style="color:var(--text-muted);">(تسلسل تلقائي)</span>'}
                 </label>
                 ${isPartnerUser ? `
                   <button type="button" class="btn btn-sm btn-outline" style="padding:1px 7px;font-size:0.7rem;border-color:${requireInternalVoucher ? '#dc2626' : '#059669'};color:${requireInternalVoucher ? '#dc2626' : '#059669'};font-weight:900;" onclick="toggleRequireInternalVoucherOnCarDispatchByPartner('${ord.id}')" title="تحكم حصري للشركاء في إلزام أو إلغاء خانة رقم الإذن الداخلي">
@@ -18454,7 +18536,8 @@ function openVehicleDispatchVoucherModal(orderId) {
                   </button>
                 ` : ''}
               </div>
-              <input id="car-internal-voucher-no" type="text" class="form-control" value="" placeholder="أدخل رقم الإذن الداخلي..." ${enforceInternalVoucherForCurrentUser ? 'required' : ''} style="font-weight:900;border:2px solid #b91c1c;" />
+              <input id="car-internal-voucher-no" type="text" class="form-control" value="${getNextWarehouseIssueNo()}" ${canEditWarehouseVoucherNumbers(currentUser) ? '' : 'readonly'} placeholder="أدخل رقم إذن الخروج..." ${enforceInternalVoucherForCurrentUser ? 'required' : ''} style="font-weight:900;border:2px solid #b91c1c;${canEditWarehouseVoucherNumbers(currentUser) ? '' : 'background:#f1f5f9;'}" />
+              <small style="color:var(--text-muted);font-size:0.72rem;font-weight:700;">تسلسل تلقائي يبدأ من 1302 — يمكن لأمين المخزن أو المدير الإداري تعديله يدوياً عند تغيير الدفتر.</small>
             </div>
             <div class="form-group">
               <label>تاريخ التحميل وإذن صرف السيارة</label>
@@ -18661,7 +18744,10 @@ async function submitVehicleDispatchVoucher(e, orderId) {
   }
 
   try {
-  const internalVoucherNo = (document.getElementById('car-internal-voucher-no')?.value || '').trim();
+  const rawInternalVoucherNo = canEditWarehouseVoucherNumbers(currentUser)
+    ? (document.getElementById('car-internal-voucher-no')?.value || '').trim()
+    : '';
+  const internalVoucherNo = consumeWarehouseIssueNo(rawInternalVoucherNo);
   const dispatchDate = document.getElementById('car-date')?.value || todayStr();
   const carPlateNumber = (document.getElementById('car-plate')?.value || '').trim();
   const driverName = (document.getElementById('car-driver')?.value || '').trim();
@@ -18760,7 +18846,8 @@ async function submitVehicleDispatchVoucher(e, orderId) {
         id: uid('mov'),
         orderId: ord.id,
         orderNumber: ord.orderNumber,
-        voucherNumber: carVoucherNo,
+        voucherNumber: internalVoucherNo || carVoucherNo,
+        issueVoucherNo: internalVoucherNo || '',
         internalVoucherNo: internalVoucherNo || '',
         date: dispatchDate,
         warehouseType: 'finished_veneers',
@@ -18842,6 +18929,7 @@ async function submitVehicleDispatchVoucher(e, orderId) {
   const thisCarVoucherObj = {
     tripNumber,
     voucherNo: carVoucherNo,
+    issueVoucherNo: internalVoucherNo || '',
     internalVoucherNo: internalVoucherNo || '',
     dispatchDate,
     carPlateNumber,
@@ -22812,6 +22900,27 @@ function renderMatrixCellModalUI(selectedWoodId, defaultSheets = 400) {
               <input id="cell-date" type="date" class="form-control" value="${ctx.opDate || todayStr()}" onchange="activeCellContext.opDate=this.value" required style="border-color:var(--primary);font-weight:700;" />
             </div>
 
+            ${(ctx.op === 'in' || ctx.op === 'sales_return') ? `
+              <div class="form-group">
+                <label style="color:#0f766e;font-weight:900;">🔢 رقم إذن الإضافة ${canEditWarehouseVoucherNumbers(currentUser) ? '(تلقائي — قابل للتعديل)' : '(تلقائي)'}</label>
+                <input id="cell-receipt-voucher-no" type="text" class="form-control" value="${getNextWarehouseReceiptNo()}" ${canEditWarehouseVoucherNumbers(currentUser) ? '' : 'readonly'} required style="font-weight:900;border:2px solid #0f766e;${canEditWarehouseVoucherNumbers(currentUser) ? '' : 'background:#f1f5f9;'}" />
+              </div>
+              ${ctx.op === 'in' ? `
+                <div class="form-group">
+                  <label style="color:#0369a1;font-weight:800;">📥 مصدر الإضافة</label>
+                  <select id="cell-receipt-source" class="form-control" style="font-weight:800;">
+                    <option value="production" selected>🏭 إنتاج المصنع (منتج تام)</option>
+                    <option value="external">🚚 دخول كميات قشرة من الخارج</option>
+                  </select>
+                </div>
+              ` : ''}
+            ` : (ctx.op === 'out' || ctx.op === 'rework') ? `
+              <div class="form-group">
+                <label style="color:#b91c1c;font-weight:900;">🔢 رقم إذن الخروج ${canEditWarehouseVoucherNumbers(currentUser) ? '(تلقائي — قابل للتعديل)' : '(تلقائي)'}</label>
+                <input id="cell-issue-voucher-no" type="text" class="form-control" value="${getNextWarehouseIssueNo()}" ${canEditWarehouseVoucherNumbers(currentUser) ? '' : 'readonly'} required style="font-weight:900;border:2px solid #b91c1c;${canEditWarehouseVoucherNumbers(currentUser) ? '' : 'background:#f1f5f9;'}" />
+              </div>
+            ` : ''}
+
             <div class="form-group">
               <label>نوع الخشب</label>
               <select id="cell-wood" class="form-control" required>
@@ -23213,7 +23322,7 @@ function deductSheetsFromCellPallets(thkId, gradeId, woodId, sheetsToDeduct, uni
   }
 }
 
-function addSheetsToCellPallets(thkId, gradeId, woodId, sheetsToAdd, notes = '', opDate = todayStr(), unitPrice = 0, lengthCm = 250, widthCm = 125) {
+function addSheetsToCellPallets(thkId, gradeId, woodId, sheetsToAdd, notes = '', opDate = todayStr(), unitPrice = 0, lengthCm = 250, widthCm = 125, voucherMeta = null) {
   let remainingToAdd = Number(sheetsToAdd || 0);
   if (isNaN(remainingToAdd) || remainingToAdd <= 0) return;
   const len = Number(lengthCm || 250);
@@ -23283,9 +23392,12 @@ function addSheetsToCellPallets(thkId, gradeId, woodId, sheetsToAdd, notes = '',
     ? +(remainingToAdd * effectiveUnitPrice).toFixed(2)
     : +(m.totalVolumeM3 * (gradeObj.defaultPricePerM3 || 20000)).toFixed(2);
 
-  state.pallets.unshift({
+  const newPalObj = {
     id: uid('plt'),
     palletCode: code,
+    receiptVoucherNo: voucherMeta?.receiptVoucherNo || '',
+    receiptSourceType: voucherMeta?.receiptSourceType || 'production',
+    returnClientName: voucherMeta?.returnClientName || '',
     woodTypeId: woodObj.id,
     woodTypeName: woodObj.name,
     lengthCm: len,
@@ -23310,7 +23422,9 @@ function addSheetsToCellPallets(thkId, gradeId, woodId, sheetsToAdd, notes = '',
     createdBy: currentUser.name,
     createdAt: opDate,
     updatedAt: now
-  });
+  };
+  state.pallets.unshift(newPalObj);
+  return newPalObj;
 }
 
 function submitMatrixCellOperation(e) {
@@ -23353,23 +23467,35 @@ function submitMatrixCellOperation(e) {
 
   const totalAmount = +(sheets * unitPrice).toFixed(2);
 
-  // 1) PRODUCTION IN (إضافة كميات إنتاج)
+  // 1) PRODUCTION IN (إضافة كميات إنتاج أو دخول قشرة من الخارج)
   if (ctx.op === 'in') {
     if (sheets <= 0) {
       alert('يرجى إدخال عدد قطع أكبر من صفر!');
       return;
     }
     const cellShpTag = getSelectedShipmentObjFromDropdown('cell-shipment-key');
-    addSheetsToCellPallets(ctx.thkId, ctx.gradeId, woodId, sheets, notes || 'إضافة كميات إنتاج', opDate, unitPrice, len, wid);
+    const rawCellReceiptNo = canEditWarehouseVoucherNumbers(currentUser)
+      ? (document.getElementById('cell-receipt-voucher-no')?.value || '').trim()
+      : '';
+    const receiptVoucherNo = consumeWarehouseReceiptNo(rawCellReceiptNo);
+    const receiptSourceType = document.getElementById('cell-receipt-source')?.value || 'production';
+    const isExtSource = receiptSourceType === 'external';
+    const sourceLabel = isExtSource ? 'دخول كميات قشرة من الخارج' : 'إضافة كميات إنتاج';
+    addSheetsToCellPallets(ctx.thkId, ctx.gradeId, woodId, sheets, notes || sourceLabel, opDate, unitPrice, len, wid, {
+      receiptVoucherNo,
+      receiptSourceType
+    });
     state.warehouseMovements.unshift({
       id: uid('mov'),
-      voucherNumber: `IN-${Date.now().toString().slice(-5)}`,
+      voucherNumber: receiptVoucherNo,
+      receiptVoucherNo,
+      receiptSourceType,
       date: opDate,
       warehouseType: 'finished_veneers',
-      warehouseLabel: 'مخزن القشرة التامة (إضافة كميات إنتاج)',
+      warehouseLabel: isExtSource ? 'مخزن القشرة التامة (دخول كميات قشرة من الخارج)' : 'مخزن القشرة التامة (إضافة كميات إنتاج)',
       direction: 'in',
-      directionLabel: 'إضافة كميات إنتاج',
-      movementCategory: 'production_in',
+      directionLabel: sourceLabel,
+      movementCategory: isExtSource ? 'external_in' : 'production_in',
       cellKey,
       woodTypeId: woodObj.id,
       woodTypeName: woodObj.name,
@@ -23391,7 +23517,7 @@ function submitMatrixCellOperation(e) {
       shipmentBatchKey: cellShpTag.shipmentBatchKey,
       shipmentBatchLabel: cellShpTag.shipmentBatchLabel,
       sourceContainerIds: cellShpTag.containerIds,
-      itemSummary: `إضافة كميات إنتاج قشرة ${woodObj.name} — مقاس (${dimLabel}) — تخانة ${ctx.thkMm} مم (${ctx.directionLabel}) × ${ctx.gradeName} (${notes || 'إنتاج جديد'})`,
+      itemSummary: `إذن إضافة رقم (${receiptVoucherNo}) — ${sourceLabel} قشرة ${woodObj.name} — مقاس (${dimLabel}) — تخانة ${ctx.thkMm} مم (${ctx.directionLabel}) × ${ctx.gradeName} (${notes || sourceLabel})`,
       referenceCode: `${ctx.thkMm}mm-${ctx.direction}-${ctx.gradeCode}`,
       quantitySummary: `${sheets} قطعة (${formatVeneerDimensions(len, wid, false)}) | ${m.totalVolumeM3} م³`,
       performedBy: currentUser.name,
@@ -23400,7 +23526,7 @@ function submitMatrixCellOperation(e) {
       updatedAt: now
     });
     closeModal();
-    saveState(`📥 إضافة كميات إنتاج (${sheets} قطعة — مقاس ${dimLabel} — ${m.totalVolumeM3} م³) بتاريخ ${opDate} لخلية تخانة ${ctx.thkMm} مم (${ctx.directionLabel}) × ${ctx.gradeName}`);
+    saveState(`📥 إذن إضافة رقم (${receiptVoucherNo}) — ${sourceLabel} (${sheets} قطعة — مقاس ${dimLabel} — ${m.totalVolumeM3} م³) بتاريخ ${opDate} لخلية تخانة ${ctx.thkMm} مم (${ctx.directionLabel}) × ${ctx.gradeName}`);
     return;
   }
 
@@ -23411,10 +23537,15 @@ function submitMatrixCellOperation(e) {
       return;
     }
     const clientName = (document.getElementById('cell-client-name')?.value || 'عميل مبيعات').trim();
-    const retNum = `RET-${Date.now().toString().slice(-5)}`;
+    const rawRetReceiptNo = canEditWarehouseVoucherNumbers(currentUser)
+      ? (document.getElementById('cell-receipt-voucher-no')?.value || '').trim()
+      : '';
+    const retReceiptNo = consumeWarehouseReceiptNo(rawRetReceiptNo);
+    const retNum = retReceiptNo;
     const newRet = {
       id: uid('sret'),
       returnNumber: retNum,
+      receiptVoucherNo: retReceiptNo,
       date: opDate,
       clientName,
       woodTypeId: woodObj.id,
@@ -23463,10 +23594,14 @@ function submitMatrixCellOperation(e) {
     const clientName = (document.getElementById('cell-client-name')?.value || 'عميل مبيعات قشرة').trim();
     deductSheetsFromCellPallets(ctx.thkId, ctx.gradeId, woodId, sheets, unitPrice, len, wid);
 
-    const voucherNo = `OUT-${Date.now().toString().slice(-5)}`;
+    const rawOutIssueNo = canEditWarehouseVoucherNumbers(currentUser)
+      ? (document.getElementById('cell-issue-voucher-no')?.value || '').trim()
+      : '';
+    const voucherNo = consumeWarehouseIssueNo(rawOutIssueNo);
     state.warehouseMovements.unshift({
       id: uid('mov'),
       voucherNumber: voucherNo,
+      issueVoucherNo: voucherNo,
       date: opDate,
       warehouseType: 'finished_veneers',
       warehouseLabel: 'مخزن القشرة التامة (خروج حسب المبيعات)',
@@ -23559,9 +23694,14 @@ function submitMatrixCellOperation(e) {
       }
     }
 
+    const rawRwkIssueNo = canEditWarehouseVoucherNumbers(currentUser)
+      ? (document.getElementById('cell-issue-voucher-no')?.value || '').trim()
+      : '';
+    const rwkIssueNo = consumeWarehouseIssueNo(rawRwkIssueNo);
     state.warehouseMovements.unshift({
       id: uid('mov'),
-      voucherNumber: `RWK-${Date.now().toString().slice(-5)}`,
+      voucherNumber: rwkIssueNo,
+      issueVoucherNo: rwkIssueNo,
       date: opDate,
       warehouseType: 'finished_veneers',
       warehouseLabel: 'مخزن القشرة التامة (خروج لإعادة التشغيل)',
@@ -23669,24 +23809,34 @@ function approveSalesReturn(retId) {
   const retWid = Number(ret.widthCm || 125);
   const dimLabel = formatVeneerDimensions(retLen, retWid, true);
 
+  const resolvedRetReceiptNo = String(ret.receiptVoucherNo || '').trim() || consumeWarehouseReceiptNo('');
+  ret.receiptVoucherNo = resolvedRetReceiptNo;
+
   // 1) Add returned quantity back into the warehouse stock cell!
   addSheetsToCellPallets(
     ret.thkId,
     ret.gradeId,
     ret.woodTypeId || 'wt-general',
     Number(ret.sheetsCount || 0),
-    `مرتجع مبيعات معتمد (${ret.returnNumber}) — العميل: ${ret.clientName || ''}`,
+    `مرتجع مبيعات معتمد (إذن إضافة ${resolvedRetReceiptNo}) — العميل: ${ret.clientName || ''}`,
     opDate,
     unitPrice,
     retLen,
-    retWid
+    retWid,
+    {
+      receiptVoucherNo: resolvedRetReceiptNo,
+      receiptSourceType: 'sales_return',
+      returnClientName: ret.clientName || ''
+    }
   );
 
-  // 2) Record official warehouse movement (RET-...)
+  // 2) Record official warehouse movement (with sequential receipt voucher number)
   state.warehouseMovements = state.warehouseMovements || [];
   state.warehouseMovements.unshift({
     id: uid('mov'),
-    voucherNumber: ret.returnNumber || `RET-${Date.now().toString().slice(-5)}`,
+    voucherNumber: resolvedRetReceiptNo,
+    receiptVoucherNo: resolvedRetReceiptNo,
+    receiptSourceType: 'sales_return',
     date: opDate,
     warehouseType: 'finished_veneers',
     warehouseLabel: 'مخزن القشرة التامة (دخول مرتجع مبيعات معتمد)',
@@ -36806,8 +36956,11 @@ function executeLastAiLogMultiPalletPlanNow() {
   }
 }
 
-function executeLogAndMultiPalletProductionBatch({ logIds = [], palletRows = [], opDate = todayStr(), recordScrap = true, batchNotes = '' }) {
+function executeLogAndMultiPalletProductionBatch({ logIds = [], palletRows = [], opDate = todayStr(), recordScrap = true, batchNotes = '', receiptVoucherNo = '', receiptSourceType = 'production' }) {
   const now = getMonotonicIso();
+  const resolvedReceiptNo = consumeWarehouseReceiptNo(receiptVoucherNo);
+  const isExtSource = receiptSourceType === 'external';
+  const sourceLabel = isExtSource ? 'دخول كميات قشرة من الخارج' : 'إضافة كميات إنتاج';
   const allLogs = state.logItems || [];
   const containers = state.logContainers || [];
 
@@ -36872,13 +37025,18 @@ function executeLogAndMultiPalletProductionBatch({ logIds = [], palletRows = [],
       if (remSheets > 0) remSheets--;
       if (thisPalSheets <= 0) continue;
 
-      addSheetsToCellPallets(thkId, gradeObj.id, woodObj.id, thisPalSheets, rowNote, opDate, unitPrice, len, wid);
+      addSheetsToCellPallets(thkId, gradeObj.id, woodObj.id, thisPalSheets, rowNote, opDate, unitPrice, len, wid, {
+        receiptVoucherNo: resolvedReceiptNo,
+        receiptSourceType
+      });
       // Tag the newest pallet in state.pallets with sourceLogSerials & custom palletCode
       const topPallet = state.pallets?.[0];
       if (topPallet && topPallet.status === 'in_stock') {
         if (r.palletCode) {
           topPallet.palletCode = palletsCnt > 1 ? `${r.palletCode}-${pIdx + 1}` : r.palletCode;
         }
+        topPallet.receiptVoucherNo = resolvedReceiptNo;
+        topPallet.receiptSourceType = receiptSourceType;
         topPallet.sourceLogSerials = processedSerials;
         topPallet.sourceContainerNumber = containerNums.join(', ');
       }
@@ -36892,13 +37050,15 @@ function executeLogAndMultiPalletProductionBatch({ logIds = [], palletRows = [],
     state.warehouseMovements = state.warehouseMovements || [];
     state.warehouseMovements.unshift({
       id: uid('mov'),
-      voucherNumber: `IN-${Date.now().toString().slice(-5)}-${Math.floor(Math.random() * 90 + 10)}`,
+      voucherNumber: resolvedReceiptNo,
+      receiptVoucherNo: resolvedReceiptNo,
+      receiptSourceType,
       date: opDate,
       warehouseType: 'finished_veneers',
-      warehouseLabel: 'مخزن القشرة التامة (إضافة كميات إنتاج من تشغيل الجذوع)',
+      warehouseLabel: isExtSource ? 'مخزن القشرة التامة (دخول كميات قشرة من الخارج)' : 'مخزن القشرة التامة (إضافة كميات إنتاج من تشغيل الجذوع)',
       direction: 'in',
-      directionLabel: 'إضافة كميات إنتاج',
-      movementCategory: 'production_in',
+      directionLabel: sourceLabel,
+      movementCategory: isExtSource ? 'external_in' : 'production_in',
       cellKey,
       woodTypeId: woodObj.id,
       woodTypeName: woodObj.name,
@@ -37161,8 +37321,19 @@ function openAiLogToMultiPalletProductionModal(preselectedLogs = '', prefilledPa
             <div id="ailog-pallets-table-container" class="table-responsive"></div>
           </div>
 
-          <!-- Step 3: Operation Date, Scrap Option & Notes -->
+          <!-- Step 3: Receipt Voucher Number, Operation Date, Scrap Option & Notes -->
           <div class="form-grid" style="margin-bottom:12px;">
+            <div class="form-group">
+              <label style="font-weight:900;color:#0f766e;">🔢 رقم إذن الإضافة ${canEditWarehouseVoucherNumbers(currentUser) ? '(تلقائي — قابل للتعديل اليدوي عند تغيير الدفتر)' : '(تسلسل تلقائي)'}</label>
+              <input id="ailog-receipt-voucher-no" type="text" class="form-control" value="${getNextWarehouseReceiptNo()}" ${canEditWarehouseVoucherNumbers(currentUser) ? '' : 'readonly'} required style="font-weight:900;border:2px solid #0f766e;${canEditWarehouseVoucherNumbers(currentUser) ? '' : 'background:#f1f5f9;'}" />
+            </div>
+            <div class="form-group">
+              <label style="font-weight:800;color:#0369a1;">📥 مصدر إذن الإضافة</label>
+              <select id="ailog-receipt-source" class="form-control" style="font-weight:800;">
+                <option value="production" selected>🏭 إنتاج المصنع (منتج تام)</option>
+                <option value="external">🚚 دخول كميات قشرة من الخارج (توريد / شراء خارجي)</option>
+              </select>
+            </div>
             <div class="form-group">
               <label style="font-weight:800;color:var(--primary);">📅 تاريخ التشغيل ودخول الإنتاج للمخزن</label>
               <input id="ailog-op-date" type="date" class="form-control" value="${todayStr()}" required style="font-weight:800;border-color:var(--primary);" />
@@ -37567,13 +37738,19 @@ function submitAiLogToMultiPalletProduction(e) {
   const opDate = document.getElementById('ailog-op-date')?.value || todayStr();
   const batchNotes = (document.getElementById('ailog-batch-notes')?.value || '').trim();
   const recordScrap = Boolean(document.getElementById('ailog-record-scrap')?.checked);
+  const rawReceiptNo = canEditWarehouseVoucherNumbers(currentUser)
+    ? (document.getElementById('ailog-receipt-voucher-no')?.value || '').trim()
+    : '';
+  const receiptSourceType = document.getElementById('ailog-receipt-source')?.value || 'production';
 
   const res = executeLogAndMultiPalletProductionBatch({
     logIds: draftAiLogProdSelectedIds,
     palletRows: activeRows,
     opDate,
     recordScrap,
-    batchNotes
+    batchNotes,
+    receiptVoucherNo: rawReceiptNo,
+    receiptSourceType
   });
 
   closeModal();
