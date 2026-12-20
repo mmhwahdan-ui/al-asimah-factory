@@ -3135,6 +3135,14 @@ function smartMergeClientState(current, incoming) {
       if (cf.warehouseIssueSeq || inf.warehouseIssueSeq) {
         mergedFactory.warehouseIssueSeq = pickNewerObj(cf.warehouseIssueSeq, inf.warehouseIssueSeq, ['updatedAt']);
       }
+      if (cf.aiAdvisorAllowedUsers || inf.aiAdvisorAllowedUsers) {
+        const cfAiTs = String(cf.aiAdvisorAllowedUpdatedAt || '');
+        const infAiTs = String(inf.aiAdvisorAllowedUpdatedAt || '');
+        if (cfAiTs && (!infAiTs || cfAiTs > infAiTs)) {
+          mergedFactory.aiAdvisorAllowedUsers = cf.aiAdvisorAllowedUsers;
+          mergedFactory.aiAdvisorAllowedUpdatedAt = cfAiTs;
+        }
+      }
 
       // v232: Preserve Partner-approved Official Holidays across all devices (union by id minus tombstoned deletedIds)
       if (Array.isArray(cf.officialHolidays) || Array.isArray(inf.officialHolidays)) {
@@ -7419,13 +7427,15 @@ function openCommunicationHubWindowModal() {
             </div>
           </button>
 
+          ${(typeof canCurrentUserAccessAiAdvisor !== 'function' || canCurrentUserAccessAiAdvisor(currentUser)) ? `
           <button type="button" class="hub-option-card" onclick="closeModal(); openSmartAiAssistantModal();">
             <div class="hub-option-icon" style="background:linear-gradient(135deg,#7c3aed,#4f46e5);">🤖</div>
             <div class="hub-option-info">
-              <div class="hub-option-title">المساعد الذكي الصوتي 🎤</div>
-              <div class="hub-option-sub">تنفيذ الأوامر والاستعلام عن المخازن والحسابات بالصوت أو الكتابة بالعربي</div>
+              <div class="hub-option-title">المستشار الذكي الصوتي (Gemini AI) 🎤</div>
+              <div class="hub-option-sub">استعلام بالعامية المصرية + مراجعة حسابات العملاء + تجهيز عروض أسعار</div>
             </div>
           </button>
+          ` : ''}
 
           <button type="button" class="hub-option-card" onclick="closeModal(); openFloatingDockPositionModal();">
             <div class="hub-option-icon" style="background:linear-gradient(135deg,#64748b,#475569);">✥</div>
@@ -31269,10 +31279,12 @@ function renderFloatingDockHtml(openTasksForMeCount) {
       <button type="button" id="floating-dock-handle" class="dock-drag-handle" title="اسحب بالماوس أو الإصبع لنقل الشريط لأي مكان في الصفحة، أو اضغط لاختيار المكان أو إخفائه">
         ✥ نقل
       </button>
-      <button type="button" class="dock-ai-btn" onclick="openSmartAiAssistantModal()" title="مساعد مصنع العاصمة الذكي (بالأوامر الصوتية والكتابية بالعربي)">
-        <span>🤖 المساعد الذكي</span>
+      ${(typeof canCurrentUserAccessAiAdvisor !== 'function' || canCurrentUserAccessAiAdvisor(currentUser)) ? `
+      <button type="button" class="dock-ai-btn" onclick="openSmartAiAssistantModal()" title="المستشار الذكي لمصنع العاصمة (Gemini AI — صوتي وكتابي)">
+        <span>🤖 المستشار الذكي</span>
         <span>🎤</span>
       </button>
+      ` : ''}
       ${activeTab !== 'chat' ? `
         <button type="button" class="dock-chat-btn" onclick="setTab('chat')" title="فتح الشات والمهام بين الحسابات">
           <span>💬 الشات والمهام</span>

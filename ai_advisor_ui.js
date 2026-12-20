@@ -1,0 +1,685 @@
+// ============================================================================
+// نظام مصنع العاصمة — واجهة المستشار الذكي (Gemini AI Advisor UI — v295)
+// ----------------------------------------------------------------------------
+// - يفهم العامية المصرية والكلمات الشبيهة ويوجهك للشاشة المطلوبة بضغطة زر.
+// - يراجع حساب أي عميل ويطابق الفواتير والدفعات والطبالي (حسب صلاحية المستخدم فقط).
+// - رادار كشف أخطاء وتلاعب المخزن والحسابات (للشركاء فقط: عبد المنعم / وهدان).
+// - يجهّز عروض الأسعار ويرسلها عبر واتساب (على واتسابك للمراجعة أولاً أو للعميل).
+// - مفتاح Gemini محفوظ على السيرفر السحابي فقط (لا يظهر في الواجهة العامة أبداً).
+// ============================================================================
+
+let _aiAdvisorHistory = [];
+let _aiAdvisorStatus = null;
+let _aiAdvisorLoading = false;
+let _aiAdvisorLastQuotationDraft = null;
+let _aiAdvisorListening = false;
+let _aiAdvisorRecognition = null;
+
+const DEFAULT_AI_ADVISOR_ALLOWED_USERS = ['u-1', 'u-2', 'u-3', 'u-4'];
+
+function getAiAdvisorAllowedUserIds() {
+  if (Array.isArray(state?.factoryInfo?.aiAdvisorAllowedUsers)) {
+    return Array.from(new Set(['u-1', 'u-2', ...state.factoryInfo.aiAdvisorAllowedUsers]));
+  }
+  if (Array.isArray(_aiAdvisorStatus?.allowedUserIds)) {
+    return Array.from(new Set(['u-1', 'u-2', ..._aiAdvisorStatus.allowedUserIds]));
+  }
+  return DEFAULT_AI_ADVISOR_ALLOWED_USERS.slice();
+}
+
+function canCurrentUserAccessAiAdvisor(user = currentUser) {
+  if (!user) return false;
+  if (typeof isFullAdmin === 'function' && isFullAdmin(user)) return true;
+  return getAiAdvisorAllowedUserIds().includes(user.id);
+}
+
+function getAiAdvisorBridgeBaseUrl() {
+  try {
+    const isHttps = typeof location !== 'undefined' && location.protocol === 'https:';
+    const bridgeUrl = String(state?.whatsappBridge?.bridgeUrl || '').trim().replace(/\/+$/, '');
+    if (bridgeUrl && (!isHttps || bridgeUrl.startsWith('https://'))) {
+      return bridgeUrl;
+    }
+    if (!isHttps && typeof location !== 'undefined' && location.origin && location.origin.startsWith('http')) {
+      return location.origin;
+    }
+  } catch (_) {}
+  return '';
+}
+
+function escapeAiHtml(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function formatAiReplyHtml(text) {
+  return escapeAiHtml(text)
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/\n/g, '<br/>');
+}
+
+async function fetchAiAdvisorStatus() {
+  const base = getAiAdvisorBridgeBaseUrl();
+  if (!base) {
+    _aiAdvisorStatus = { ok: false, configured: false, offlineBridge: true };
+    return _aiAdvisorStatus;
+  }
+  try {
+    const res = await fetch(`${base}/api/ai/status`, { cache: 'no-store' });
+    if (res.ok) {
+      _aiAdvisorStatus = await res.json();
+      return _aiAdvisorStatus;
+    }
+  } catch (_) {}
+  _aiAdvisorStatus = { ok: false, configured: false, offlineBridge: true };
+  return _aiAdvisorStatus;
+}
+
+function executeAiAdvisorNavigationAction(target) {
+  const t = String(target || '').trim();
+  if (!t) return;
+  if (typeof closeModal === 'function') closeModal();
+
+  setTimeout(() => {
+    try {
+      if (t === 'open_price_share' && typeof openQuickClientPriceShareModal === 'function') {
+        openQuickClientPriceShareModal('');
+      } else if (t === 'open_quotations' && typeof openPriceQuotationsWindowModal === 'function') {
+        openPriceQuotationsWindowModal('list');
+      } else if (t === 'open_portal_admin' && typeof openClientPortalAdminModal === 'function') {
+        openClientPortalAdminModal();
+      } else if (t === 'open_new_order' && typeof openNewProductionOrderModal === 'function') {
+        openNewProductionOrderModal();
+      } else if (t === 'open_multi_prod' && typeof openMultiProductionEntryModal === 'function') {
+        openMultiProductionEntryModal();
+      } else if (t === 'open_add_pallet' && typeof openAddPalletModal === 'function') {
+        openAddPalletModal();
+      } else if (t === 'open_delayed_approvals' && typeof openDelayedApprovalsWindowModal === 'function') {
+        openDelayedApprovalsWindowModal();
+      } else if (t === 'open_global_search' && typeof openGlobalSmartSearchModal === 'function') {
+        openGlobalSmartSearchModal();
+      } else if (t === 'open_admin_custody' && typeof openAdminCustodyAndTimesheetWindowModal === 'function') {
+        openAdminCustodyAndTimesheetWindowModal('timesheet');
+      } else if (t === 'open_treasury_advances' && typeof openAccountsTreasurySettlementModal === 'function') {
+        openAccountsTreasurySettlementModal();
+      } else if (t === 'open_wa_groups' && typeof openWhatsAppGroupsManagerModal === 'function') {
+        openWhatsAppGroupsManagerModal();
+      } else if (t === 'open_audit_radar' && typeof openMonthlyAuditRadarModal === 'function') {
+        openMonthlyAuditRadarModal();
+      } else if (t.startsWith('tab_') && typeof setTab === 'function') {
+        setTab(t.replace(/^tab_/, ''));
+      }
+    } catch (err) {
+      console.warn('AI nav action error:', err);
+    }
+  }, 60);
+}
+
+function openAiDraftInOfficialQuotationsModal() {
+  const q = _aiAdvisorLastQuotationDraft;
+  if (!q || typeof openPriceQuotationsWindowModal !== 'function') {
+    if (typeof openPriceQuotationsWindowModal === 'function') openPriceQuotationsWindowModal('form');
+    return;
+  }
+  if (typeof closeModal === 'function') closeModal();
+  setTimeout(() => {
+    try {
+      openPriceQuotationsWindowModal('form');
+      setTimeout(() => {
+        const nameEl = document.getElementById('pq-client-name');
+        const phoneEl = document.getElementById('pq-client-phone');
+        const notesEl = document.getElementById('pq-notes');
+        if (nameEl && q.clientName) nameEl.value = q.clientName;
+        if (phoneEl && q.clientPhone) phoneEl.value = q.clientPhone;
+        if (notesEl && q.notes) notesEl.value = q.notes;
+      }, 150);
+    } catch (_) {}
+  }, 60);
+}
+
+async function sendAiDraftQuotationWhatsApp(msgIdx, targetMode) {
+  const msgObj = _aiAdvisorHistory[msgIdx];
+  const draft = msgObj?.quotationDraft || _aiAdvisorLastQuotationDraft;
+  if (!draft) return;
+
+  const base = getAiAdvisorBridgeBaseUrl();
+  if (!base) {
+    alert('⚠️ السيرفر السحابي للواتساب غير متصل حالياً.');
+    return;
+  }
+
+  const textEl = document.getElementById(`ai-quote-text-${msgIdx}`);
+  const phoneEl = document.getElementById(`ai-quote-phone-${msgIdx}`);
+  const statusEl = document.getElementById(`ai-quote-status-${msgIdx}`);
+  const finalText = (textEl ? textEl.value : draft.whatsappText || '').trim();
+  const phoneVal = (phoneEl ? phoneEl.value : draft.clientPhone || '').trim();
+
+  if (targetMode === 'client') {
+    if (!phoneVal) {
+      alert('يرجى إدخال رقم واتساب العميل أولاً.');
+      if (phoneEl) phoneEl.focus();
+      return;
+    }
+    if (!confirm(`هل أنت متأكد من إرسال عرض السعر الآن على واتساب العميل (${draft.clientName} — ${phoneVal})؟`)) {
+      return;
+    }
+  }
+
+  if (statusEl) {
+    statusEl.style.display = 'block';
+    statusEl.style.color = '#0369a1';
+    statusEl.textContent = targetMode === 'self'
+      ? '⏳ جاري إرسال عرض السعر إلى واتسابك الشخصي للمراجعة...'
+      : `⏳ جاري إرسال عرض السعر إلى العميل (${phoneVal})...`;
+  }
+
+  try {
+    const res = await fetch(`${base}/api/ai/send-quotation-wa`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userId: currentUser?.id || '',
+        targetMode,
+        phone: phoneVal,
+        text: finalText
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || 'تعذر الإرسال عبر الواتساب');
+    }
+    if (statusEl) {
+      statusEl.style.color = '#047857';
+      statusEl.textContent = targetMode === 'self'
+        ? '✅ تم إرسال عرض السعر على واتسابك الشخصي بنجاح — راجعه وحوّله للعميل وقت ما تحب!'
+        : `✅ تم إرسال عرض السعر بنجاح إلى ${data.targetLabel || phoneVal}!`;
+    }
+  } catch (err) {
+    if (statusEl) {
+      statusEl.style.color = '#dc2626';
+      statusEl.textContent = `❌ ${err.message}`;
+    }
+  }
+}
+
+function openAiAdvisorConfigModal() {
+  if (!isFullAdmin(currentUser)) {
+    alert('⛔ إعداد مفتاح Gemini AI مخصص للشركاء (عبد المنعم / وهدان) فقط.');
+    return;
+  }
+  const st = _aiAdvisorStatus || {};
+  const modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) return;
+
+  modalRoot.innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)openSmartAiAssistantModal()">
+      <div class="modal-box" style="max-width:560px;">
+        <div class="card-header" style="border-bottom:2px solid #7c3aed;padding-bottom:10px;">
+          <div>
+            <div class="card-title" style="color:#5b21b6;">⚙️ إعداد المستشار الذكي (Gemini AI المجاني)</div>
+            <small style="color:var(--text-muted);font-weight:700;">المفتاح يُحفظ بأمان على السيرفر السحابي فقط ولا يظهر لأي مستخدم أو في أي ملف عام</small>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline" onclick="openSmartAiAssistantModal()">↩️ رجوع</button>
+        </div>
+
+        <div style="background:rgba(124,58,237,0.08);border:1.5px solid #7c3aed;border-radius:10px;padding:10px 12px;margin:10px 0;font-size:0.82rem;line-height:1.6;">
+          <strong>🆓 كيف تجيب مفتاح Gemini المجاني في 30 ثانية:</strong><br/>
+          1) افتح الرابط: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color:#0369a1;font-weight:900;text-decoration:underline;">aistudio.google.com/apikey</a> بحسابك في جوجل.<br/>
+          2) اضغط <strong>Create API key</strong> وانسخ المفتاح (يبدأ بـ <code>AIza...</code>) والصقه هنا.
+        </div>
+
+        <form onsubmit="submitAiAdvisorConfigForm(event)">
+          <div class="form-group">
+            <label style="font-weight:900;">🔑 مفتاح Gemini API ${st.configured ? '<span class="badge badge-success">مفعّل حالياً</span>' : '<span class="badge badge-warning">غير مفعّل بعد</span>'}</label>
+            <input id="ai-cfg-apikey" type="password" class="form-control" dir="ltr" placeholder="${st.configured ? 'اتركه فارغاً للإبقاء على المفتاح الحالي أو الصق مفتاح جديد' : 'AIzaSy...'}" />
+          </div>
+
+          <div class="form-grid">
+            <div class="form-group">
+              <label style="font-weight:800;">🧠 نموذج الذكاء الاصطناعي</label>
+              <select id="ai-cfg-model" class="form-control" style="font-weight:800;">
+                <option value="gemini-2.5-flash" ${(st.model || 'gemini-2.5-flash') === 'gemini-2.5-flash' ? 'selected' : ''}>Gemini 2.5 Flash (الأفضل والأسرع — مجاني)</option>
+                <option value="gemini-2.5-flash-lite" ${st.model === 'gemini-2.5-flash-lite' ? 'selected' : ''}>Gemini 2.5 Flash-Lite (أوفر وأسرع)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label style="font-weight:800;">🛡️ السقف اليومي للطلبات (لحماية الباقة المجانية)</label>
+              <input id="ai-cfg-limit" type="number" min="10" max="2000" class="form-control" value="${st.dailyLimit || 150}" required style="font-weight:900;" />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label style="font-weight:900;color:#0f766e;">👥 المستخدمون المسموح لهم بفتح المستشار الذكي (يمكنك الفتح أو القفل لأي موظف بضغطة زر):</label>
+            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:6px;background:var(--bg-elevated);padding:10px;border-radius:10px;border:1.5px solid var(--border-color);">
+              ${(state?.users || []).filter(Boolean).map(u => {
+                const isPartner = typeof isFullAdmin === 'function' && isFullAdmin(u);
+                const checked = isPartner || getAiAdvisorAllowedUserIds().includes(u.id);
+                return `
+                  <label style="display:flex;align-items:center;gap:7px;padding:5px 8px;border-radius:8px;background:var(--bg-card);border:1px solid var(--border-color);cursor:${isPartner ? 'default' : 'pointer'};font-weight:800;font-size:0.8rem;">
+                    <input type="checkbox" class="ai-cfg-user-chk" value="${escapeAiHtml(u.id)}" ${checked ? 'checked' : ''} ${isPartner ? 'disabled' : ''} />
+                    <span>${escapeAiHtml(u.name)}${isPartner ? ' (دائم)' : ''}</span>
+                  </label>
+                `;
+              }).join('')}
+            </div>
+            <small style="color:var(--text-muted);font-weight:700;display:block;margin-top:4px;">* الافتراضي مفتوح للشركاء والمحاسب ومدير الحسابات فقط، ومقفول عن باقي المستخدمين حتى تفتحه لهم من هنا.</small>
+          </div>
+
+          <div class="form-group">
+            <label style="font-weight:800;">📱 رقم واتسابك لاستلام مسودات عروض الأسعار (اختياري — لو فارغ بيبعت تلقائياً على رقم جلستك المتصلة)</label>
+            <input id="ai-cfg-owner-phone" type="text" class="form-control" dir="ltr" placeholder="مثال: 010xxxxxxxx (أو اتركه فارغاً للتلقائي)" />
+          </div>
+
+          <div id="ai-cfg-msg" style="display:none;padding:8px 12px;border-radius:8px;font-weight:800;font-size:0.84rem;margin:10px 0;"></div>
+
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
+            <button type="button" class="btn btn-outline" onclick="openSmartAiAssistantModal()">إلغاء</button>
+            <button id="ai-cfg-submit-btn" type="submit" class="btn btn-primary" style="font-weight:900;">💾 حفظ واختبار الاتصال مع Gemini</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  `;
+}
+
+async function submitAiAdvisorConfigForm(e) {
+  e.preventDefault();
+  const base = getAiAdvisorBridgeBaseUrl();
+  const msgEl = document.getElementById('ai-cfg-msg');
+  const btn = document.getElementById('ai-cfg-submit-btn');
+  if (!base) {
+    if (msgEl) {
+      msgEl.style.display = 'block';
+      msgEl.style.background = '#fee2e2';
+      msgEl.style.color = '#b91c1c';
+      msgEl.textContent = '❌ السيرفر السحابي غير متصل حالياً.';
+    }
+    return;
+  }
+
+  const apiKey = (document.getElementById('ai-cfg-apikey')?.value || '').trim();
+  const model = document.getElementById('ai-cfg-model')?.value || 'gemini-2.5-flash';
+  const dailyLimit = Number(document.getElementById('ai-cfg-limit')?.value || 200);
+  const ownerWhatsappPhone = (document.getElementById('ai-cfg-owner-phone')?.value || '').trim();
+  const allowedUserIds = Array.from(document.querySelectorAll('.ai-cfg-user-chk'))
+    .filter(el => el.checked)
+    .map(el => el.value);
+  if (!allowedUserIds.includes('u-1')) allowedUserIds.push('u-1');
+  if (!allowedUserIds.includes('u-2')) allowedUserIds.push('u-2');
+
+  // Persist allowed users immediately in factoryInfo so every user's UI shows/hides the AI button instantly!
+  if (state) {
+    state.factoryInfo = state.factoryInfo || {};
+    state.factoryInfo.aiAdvisorAllowedUsers = allowedUserIds;
+    state.factoryInfo.aiAdvisorAllowedUpdatedAt = new Date().toISOString();
+    if (typeof saveState === 'function') {
+      saveState(`🤖 تحديث صلاحيات الوصول للمستشار الذكي (${allowedUserIds.length} مستخدمين مفعّلين)`);
+    }
+  }
+
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ جاري اختبار المفتاح وحفظ الإعدادات...'; }
+  if (msgEl) { msgEl.style.display = 'none'; }
+
+  try {
+    const res = await fetch(`${base}/api/ai/config`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userId: currentUser?.id || '',
+        apiKey,
+        model,
+        dailyLimit,
+        allowedUserIds,
+        ownerWhatsappPhone,
+        enabled: true,
+        testConnection: Boolean(apiKey)
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error || 'فشل حفظ الإعدادات');
+    _aiAdvisorStatus = data.status;
+    if (msgEl) {
+      msgEl.style.display = 'block';
+      msgEl.style.background = '#dcfce7';
+      msgEl.style.color = '#166534';
+      msgEl.textContent = '✅ تم الاتصال بـ Gemini AI وحفظ الإعدادات بنجاح!';
+    }
+    setTimeout(() => openSmartAiAssistantModal(), 900);
+  } catch (err) {
+    if (msgEl) {
+      msgEl.style.display = 'block';
+      msgEl.style.background = '#fee2e2';
+      msgEl.style.color = '#b91c1c';
+      msgEl.textContent = `❌ ${err.message}`;
+    }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '💾 حفظ واختبار الاتصال مع Gemini'; }
+  }
+}
+
+function getAiAdvisorQuickChips() {
+  const isAdmin = typeof isFullAdmin === 'function' && isFullAdmin(currentUser);
+  const showPrices = typeof canSeeFinancialPrices === 'function' && canSeeFinancialPrices();
+
+  if (!showPrices) {
+    return [
+      { label: '📦 إجمالي رصيد المخزن والأرصدة السالبة', text: 'إيه إجمالي رصيد المخزن دلوقتي وهل فيه أي تخانات رصيدها سالب؟' },
+      { label: '⏳ الطلبيات المطلوب تجهيزها وتحميلها', text: 'إيه الطلبيات اللي مستنية تجهيز أو تحميل عربية دلوقتي؟' },
+      { label: '🧭 فين أضيف إنتاج أو أغيّر رقم الإذن؟', text: 'فين أضيف إنتاج جديد للمخزن وأعدّل رقم إذن الإضافة؟' },
+      { label: '🪵 رصيد الجذوع المتبقية للتشغيل', text: 'باقي كام جذع وكام متر مكعب خشب للتشغيل في المخزن؟' }
+    ];
+  }
+
+  const chips = [
+    { label: '🧭 فين أبعت سعر تخانة أو جودة لعميل؟', text: 'عايز أبعت سعر تخانة معينة أو جودة معينة لعميل، أعملها منين؟' },
+    { label: '📄 جهّزلي عرض سعر لعميل (مثال)', text: 'اعمل لي عرض سعر لمصنع الفنيه 500 وش 1.5 قص ABC+ و 500 وش 1.3 قص C بخصم 2.5% عشان أبعتهولي على الواتساب' },
+    { label: '🔍 راجع حساب عميل معين', text: 'راجع حساب العميل محمد نفاد بالتفصيل وهل فيه أي ملاحظة أو فرق؟' },
+    { label: '📊 موقف المبيعات والمديونيات والطبالي', text: 'اديني ملخص سريع لموقف المبيعات والمديونيات ومين أكتر عملاء عليهم مبالغ أو طبالي؟' }
+  ];
+  if (isAdmin) {
+    chips.unshift({ label: '🛡️ فحص أخطاء وتلاعب المخزن والحسابات', mode: 'audit_radar', text: 'افحص المخزن والحسابات واكشف أي أخطاء أو خصومات عالية أو تعديلات مشبوهة' });
+  }
+  return chips;
+}
+
+function renderAiAdvisorMessagesHtml() {
+  if (_aiAdvisorHistory.length === 0) {
+    const showPrices = typeof canSeeFinancialPrices === 'function' && canSeeFinancialPrices();
+    return `
+      <div style="text-align:center;padding:24px 12px;color:var(--text-muted);">
+        <div style="font-size:2.4rem;margin-bottom:6px;">🤖✨</div>
+        <div style="font-weight:900;font-size:1rem;color:var(--text-main);margin-bottom:6px;">
+          أهلاً بك يا ${escapeAiHtml(currentUser?.name || '')} — أنا المستشار الذكي لمصنع العاصمة
+        </div>
+        <div style="font-size:0.84rem;line-height:1.7;max-width:620px;margin:0 auto;">
+          كلمني بالعامية المصرية (صوت أو كتابة) وأنا أساعدك فوراً:<br/>
+          • <strong>أوصّلك لأي شاشة في النظام</strong> حتى لو نسيت اسمها.<br/>
+          ${showPrices
+            ? '• <strong>أراجع حساب أي عميل</strong> وأكشف أي أخطاء أو فروق في الفواتير والطبالي.<br/>• <strong>أجهّزلك عرض سعر</strong> وأبعتهولك على واتسابك الأول للمراجعة أو للعميل مباشرة.'
+            : '• <strong>أراجع أرصدة المخزن والطلبيات والجذوع</strong> (الكميات فقط طبقاً لصلاحياتك).'}
+        </div>
+      </div>
+    `;
+  }
+
+  return _aiAdvisorHistory.map((m, idx) => {
+    const isUser = m.role === 'user';
+    const actionsHtml = (!isUser && Array.isArray(m.actions) && m.actions.length > 0) ? `
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;padding-top:8px;border-top:1px dashed rgba(15,23,42,0.14);">
+        ${m.actions.map(act => `
+          <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:900;border-radius:9px;" onclick="executeAiAdvisorNavigationAction('${escapeAiHtml(act.target || '')}')">
+            ${escapeAiHtml(act.label || 'فتح الشاشة')}
+          </button>
+        `).join('')}
+      </div>
+    ` : '';
+
+    const q = !isUser ? m.quotationDraft : null;
+    const quoteCardHtml = q ? `
+      <div style="margin-top:12px;background:#f0fdf4;border:2px solid #16a34a;border-radius:12px;padding:12px;">
+        <div style="font-weight:900;color:#166534;font-size:0.9rem;margin-bottom:6px;">
+          📄 مسودة عرض السعر جاهزة — العميل: ${escapeAiHtml(q.clientName)} (الصافي: ${Number(q.netTotal || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })} ج.م)
+        </div>
+        <textarea id="ai-quote-text-${idx}" class="form-control" rows="7" style="font-size:0.82rem;font-weight:700;line-height:1.55;background:#fff;border-color:#16a34a;margin-bottom:8px;">${escapeAiHtml(q.whatsappText || '')}</textarea>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
+          <label style="font-weight:800;font-size:0.78rem;margin:0;">📱 رقم واتساب العميل:</label>
+          <input id="ai-quote-phone-${idx}" type="text" class="form-control" dir="ltr" value="${escapeAiHtml(q.clientPhone || '')}" placeholder="010xxxxxxxx" style="max-width:200px;font-weight:800;padding:5px 8px;" />
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;">
+          <button type="button" class="btn btn-sm" style="background:#0f766e;color:#fff;font-weight:900;" onclick="sendAiDraftQuotationWhatsApp(${idx}, 'self')">
+            📲 ابعتهولي على واتسابي الأول للمراجعة
+          </button>
+          <button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;font-weight:900;" onclick="sendAiDraftQuotationWhatsApp(${idx}, 'client')">
+            📨 إرسال للعميل مباشرة على واتساب
+          </button>
+          <button type="button" class="btn btn-sm btn-outline" style="border-color:#0369a1;color:#0369a1;font-weight:900;" onclick="openAiDraftInOfficialQuotationsModal()">
+            📝 فتحه في شاشة عروض الأسعار (PDF)
+          </button>
+        </div>
+        <div id="ai-quote-status-${idx}" style="display:none;margin-top:8px;font-weight:900;font-size:0.82rem;"></div>
+      </div>
+    ` : '';
+
+    return `
+      <div style="display:flex;justify-content:${isUser ? 'flex-start' : 'flex-end'};margin-bottom:10px;">
+        <div style="max-width:92%;padding:10px 14px;border-radius:14px;${isUser
+          ? 'background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff;border-bottom-right-radius:4px;'
+          : 'background:var(--bg-card);color:var(--text-main);border:1.5px solid var(--border-color);border-bottom-left-radius:4px;box-shadow:0 2px 8px rgba(15,23,42,0.06);'}">
+          <div style="font-size:0.72rem;font-weight:800;opacity:0.82;margin-bottom:4px;">
+            ${isUser ? `👤 ${escapeAiHtml(currentUser?.name || 'أنت')}` : `🤖 المستشار الذكي ${m.engine === 'gemini' ? '(Gemini AI)' : '(محلي)'}`}
+          </div>
+          <div style="font-size:0.88rem;line-height:1.65;font-weight:${isUser ? '700' : '600'};">
+            ${isUser ? escapeAiHtml(m.text) : formatAiReplyHtml(m.text)}
+          </div>
+          ${actionsHtml}
+          ${quoteCardHtml}
+        </div>
+      </div>
+    `;
+  }).join('') + (_aiAdvisorLoading ? `
+    <div style="display:flex;justify-content:flex-end;margin-bottom:10px;">
+      <div style="padding:10px 14px;border-radius:14px;background:rgba(124,58,237,0.08);border:1.5px dashed #7c3aed;color:#5b21b6;font-weight:900;font-size:0.86rem;">
+        🧠 جاري التحليل ومراجعة بيانات المصنع الحية عبر Gemini AI...
+      </div>
+    </div>
+  ` : '');
+}
+
+function refreshAiAdvisorBody() {
+  const box = document.getElementById('ai-advisor-messages-box');
+  if (box) {
+    box.innerHTML = renderAiAdvisorMessagesHtml();
+    box.scrollTop = box.scrollHeight;
+  }
+  const badge = document.getElementById('ai-advisor-status-badge');
+  if (badge && _aiAdvisorStatus) {
+    if (_aiAdvisorStatus.configured) {
+      badge.style.background = '#dcfce7';
+      badge.style.color = '#166534';
+      badge.textContent = `🟢 Gemini AI متصل (متبقي ${_aiAdvisorStatus.remainingToday}/${_aiAdvisorStatus.dailyLimit} مجاناً اليوم)`;
+    } else if (_aiAdvisorStatus.offlineBridge) {
+      badge.style.background = '#fef3c7';
+      badge.style.color = '#92400e';
+      badge.textContent = '📴 الوضع المحلي السريع (السيرفر السحابي غير متاح الآن)';
+    } else {
+      badge.style.background = '#fef3c7';
+      badge.style.color = '#92400e';
+      badge.textContent = '⚙️ بانتظار وضع مفتاح Gemini المجاني (يعمل محلياً مؤقتاً)';
+    }
+  }
+}
+
+async function sendAiAdvisorMessage(overrideText = '', mode = 'chat') {
+  if (_aiAdvisorLoading) return;
+  const inp = document.getElementById('ai-advisor-text-input');
+  const msgText = String(overrideText || inp?.value || '').trim();
+  if (!msgText && mode !== 'audit_radar') return;
+  if (inp && !overrideText) inp.value = '';
+
+  const userDisplayText = msgText || '🛡️ فحص أخطاء وتلاعب المخزن والحسابات الآن';
+  _aiAdvisorHistory.push({ role: 'user', text: userDisplayText });
+  _aiAdvisorLoading = true;
+  refreshAiAdvisorBody();
+
+  const base = getAiAdvisorBridgeBaseUrl();
+  try {
+    if (base && (!_aiAdvisorStatus || _aiAdvisorStatus.configured !== false)) {
+      const res = await fetch(`${base}/api/ai/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: currentUser?.id || '',
+          message: msgText,
+          mode,
+          history: _aiAdvisorHistory.slice(-7, -1).map(h => ({ role: h.role, text: h.text }))
+        })
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        if (data.status) _aiAdvisorStatus = data.status;
+        if (data.quotationDraft) _aiAdvisorLastQuotationDraft = data.quotationDraft;
+        _aiAdvisorHistory.push({
+          role: 'assistant',
+          engine: 'gemini',
+          text: data.reply || '',
+          actions: data.actions || [],
+          quotationDraft: data.quotationDraft || null
+        });
+        if (typeof speakArabicAiResponse === 'function' && (data.spokenSummary || data.reply)) {
+          speakArabicAiResponse(data.spokenSummary || data.reply);
+        }
+        return;
+      }
+      if (data?.error === 'AI_NOT_CONFIGURED') {
+        _aiAdvisorStatus = { ...(_aiAdvisorStatus || {}), configured: false };
+        const adminHint = (typeof isFullAdmin === 'function' && isFullAdmin(currentUser))
+          ? '\n\n💡 لتفعيل الذكاء الاصطناعي الكامل (Gemini المجاني)، اضغط زر «⚙️ إعداد Gemini» بالأعلى والصق مفتاحك المجاني من Google AI Studio.'
+          : '';
+        // Seamless fallback to local engine if available
+        let fallbackReply = 'لم يتم تفعيل مفتاح Gemini AI على السيرفر السحابي بعد.' + adminHint;
+        if (typeof runLocalSmartAiCommandFallback === 'function') {
+          const localRes = runLocalSmartAiCommandFallback(msgText);
+          if (localRes) fallbackReply = localRes + adminHint;
+        }
+        _aiAdvisorHistory.push({ role: 'assistant', engine: 'local', text: fallbackReply, actions: [] });
+        return;
+      }
+      throw new Error(data?.error || 'تعذر الاتصال بالمستشار الذكي');
+    }
+
+    // Offline / unconfigured local fallback
+    const localHint = (typeof isFullAdmin === 'function' && isFullAdmin(currentUser))
+      ? '⚙️ لم يتم ربط مفتاح Gemini المجاني بعد — اضغط زر «⚙️ إعداد Gemini» بالأعلى لتفعيله في 30 ثانية.'
+      : '📴 المستشار السحابي غير مفعّل حالياً — تواصل مع الإدارة لتفعيل مفتاح Gemini.';
+    _aiAdvisorHistory.push({ role: 'assistant', engine: 'local', text: localHint, actions: [] });
+  } catch (err) {
+    _aiAdvisorHistory.push({ role: 'assistant', engine: 'local', text: `⚠️ ${err.message}`, actions: [] });
+  } finally {
+    _aiAdvisorLoading = false;
+    refreshAiAdvisorBody();
+  }
+}
+
+function toggleAiAdvisorVoiceInput() {
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRec) {
+    alert('⚠️ متصفحك الحالي لا يدعم الإدخال الصوتي — استخدم متصفح Chrome أو Edge.');
+    return;
+  }
+  const btn = document.getElementById('ai-advisor-mic-btn');
+  if (_aiAdvisorListening && _aiAdvisorRecognition) {
+    try { _aiAdvisorRecognition.stop(); } catch (_) {}
+    _aiAdvisorListening = false;
+    if (btn) btn.textContent = '🎙️ تكلم';
+    return;
+  }
+  try {
+    _aiAdvisorRecognition = new SpeechRec();
+    _aiAdvisorRecognition.lang = 'ar-EG';
+    _aiAdvisorRecognition.interimResults = false;
+    _aiAdvisorRecognition.maxAlternatives = 1;
+    _aiAdvisorListening = true;
+    if (btn) btn.textContent = '🔴 استمع...';
+    _aiAdvisorRecognition.onresult = (ev) => {
+      const transcript = ev.results?.[0]?.[0]?.transcript || '';
+      _aiAdvisorListening = false;
+      if (btn) btn.textContent = '🎙️ تكلم';
+      if (transcript.trim()) {
+        sendAiAdvisorMessage(transcript.trim(), 'chat');
+      }
+    };
+    _aiAdvisorRecognition.onerror = () => {
+      _aiAdvisorListening = false;
+      if (btn) btn.textContent = '🎙️ تكلم';
+    };
+    _aiAdvisorRecognition.onend = () => {
+      _aiAdvisorListening = false;
+      if (btn) btn.textContent = '🎙️ تكلم';
+    };
+    _aiAdvisorRecognition.start();
+  } catch (_) {
+    _aiAdvisorListening = false;
+    if (btn) btn.textContent = '🎙️ تكلم';
+  }
+}
+
+async function openGeminiAiAdvisorModal() {
+  if (!canCurrentUserAccessAiAdvisor(currentUser)) {
+    alert('⛔ المستشار الذكي غير مفعّل لحسابك حالياً — يمكن للإدارة (عبد المنعم / وهدان) تفعيله لك من الإعدادات.');
+    return;
+  }
+  const modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) return;
+  const isAdmin = typeof isFullAdmin === 'function' && isFullAdmin(currentUser);
+  const chips = getAiAdvisorQuickChips();
+
+  modalRoot.innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+      <div class="modal-box" style="max-width:860px;display:flex;flex-direction:column;max-height:92vh;">
+        <div class="card-header" style="border-bottom:2px solid #7c3aed;padding-bottom:10px;flex-shrink:0;">
+          <div>
+            <div class="card-title" style="color:#5b21b6;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span>🤖 المستشار الذكي — مصنع العاصمة (Gemini AI)</span>
+              <span id="ai-advisor-status-badge" style="font-size:0.72rem;padding:3px 9px;border-radius:999px;background:#e0f2fe;color:#0369a1;font-weight:900;">
+                ⏳ جاري فحص الاتصال...
+              </span>
+            </div>
+            <small style="color:var(--text-muted);font-weight:700;">
+              يفهم العامية المصرية • يفتح لك أي شاشة • يراجع حسابات العملاء والمخزن حسب صلاحيتك فقط (${escapeAiHtml(currentUser?.name || '')})
+            </small>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            ${isAdmin ? `
+              <button type="button" class="btn btn-sm" style="background:#7c3aed;color:#fff;font-weight:900;" onclick="openAiAdvisorConfigModal()" title="إعداد مفتاح Gemini المجاني والسقف اليومي">
+                ⚙️ إعداد Gemini
+              </button>
+            ` : ''}
+            <button type="button" class="btn btn-sm btn-outline" onclick="aiTtsEnabled=!aiTtsEnabled; this.textContent=aiTtsEnabled?'🔊 صوت: شغال':'🔇 صوت: صامت';" title="تشغيل أو إيقاف النطق الصوتي للردود">
+              ${typeof aiTtsEnabled !== 'undefined' && aiTtsEnabled ? '🔊 صوت: شغال' : '🔇 صوت: صامت'}
+            </button>
+            <button type="button" class="btn btn-sm btn-outline" onclick="_aiAdvisorHistory=[]; refreshAiAdvisorBody();" title="مسح المحادثة">🧹</button>
+            <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕</button>
+          </div>
+        </div>
+
+        <div style="display:flex;gap:6px;flex-wrap:wrap;padding:8px 0;flex-shrink:0;">
+          ${chips.map((c, idx) => `
+            <button type="button" class="btn btn-sm btn-outline" style="font-size:0.75rem;font-weight:800;border-color:${c.mode === 'audit_radar' ? '#dc2626' : '#7c3aed'};color:${c.mode === 'audit_radar' ? '#b91c1c' : '#5b21b6'};padding:4px 9px;" onclick="sendAiAdvisorMessage('${escapeAiHtml(c.text).replace(/'/g, "\\'")}', '${c.mode || 'chat'}')">
+              ${escapeAiHtml(c.label)}
+            </button>
+          `).join('')}
+        </div>
+
+        <div id="ai-advisor-messages-box" style="flex:1;min-height:280px;max-height:52vh;overflow-y:auto;background:var(--bg-elevated);border:1.5px solid var(--border-color);border-radius:12px;padding:12px;margin-bottom:10px;">
+          ${renderAiAdvisorMessagesHtml()}
+        </div>
+
+        <form onsubmit="event.preventDefault(); sendAiAdvisorMessage();" style="display:flex;gap:8px;align-items:center;flex-shrink:0;">
+          <button id="ai-advisor-mic-btn" type="button" class="btn" style="background:#dc2626;color:#fff;font-weight:900;white-space:nowrap;" onclick="toggleAiAdvisorVoiceInput()">
+            🎙️ تكلم
+          </button>
+          <input id="ai-advisor-text-input" type="text" class="form-control" placeholder="اسأل بالعامية... مثال: راجع حساب محمد نفاد، أو: فين أبعت سعر تخانة 1.5؟" style="flex:1;font-weight:700;" autocomplete="off" />
+          <button type="submit" class="btn btn-primary" style="font-weight:900;white-space:nowrap;">
+            إرسال ➤
+          </button>
+        </form>
+      </div>
+    </div>
+  `;
+
+  await fetchAiAdvisorStatus();
+  refreshAiAdvisorBody();
+  setTimeout(() => { document.getElementById('ai-advisor-text-input')?.focus(); }, 60);
+}
+
+// Seamlessly upgrade the existing Smart AI Assistant button everywhere in the app!
+(function hookGeminiAdvisorIntoExistingSmartAi() {
+  const prevOpen = typeof window.openSmartAiAssistantModal === 'function' ? window.openSmartAiAssistantModal : null;
+  window._legacyOpenSmartAiAssistantModal = prevOpen;
+  window.openSmartAiAssistantModal = function() {
+    openGeminiAiAdvisorModal();
+  };
+})();
