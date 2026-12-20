@@ -14,6 +14,98 @@ let _aiAdvisorLoading = false;
 let _aiAdvisorLastQuotationDraft = null;
 let _aiAdvisorListening = false;
 let _aiAdvisorRecognition = null;
+let _aiLiveCallActive = false;
+let _aiActiveAudioEl = null;
+let _aiIsSpeakingNow = false;
+let _aiCapturedScreenCtx = null;
+
+function getAiAdvisorVoiceGender() {
+  try {
+    return localStorage.getItem('al_asimah_ai_voice_gender') === 'male' ? 'male' : 'female';
+  } catch (_) {
+    return 'female';
+  }
+}
+
+function toggleAiAdvisorVoiceGender() {
+  const next = getAiAdvisorVoiceGender() === 'male' ? 'female' : 'male';
+  try { localStorage.setItem('al_asimah_ai_voice_gender', next); } catch (_) {}
+  const btn = document.getElementById('ai-advisor-voice-gender-btn');
+  if (btn) btn.textContent = next === 'male' ? '👨 صوت: شاكر' : '👩 صوت: سلمى';
+}
+
+function captureCurrentScreenContextForAi() {
+  try {
+    const tab = typeof activeTab !== 'undefined' ? String(activeTab || '') : '';
+    const mainEl = document.querySelector('.content-container') || document.querySelector('main');
+    const titleEl = mainEl ? (mainEl.querySelector('.card-title, h1, h2') || null) : null;
+    const title = titleEl ? String(titleEl.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 140) : tab;
+    const rawTxt = mainEl ? String(mainEl.innerText || mainEl.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 450) : '';
+    _aiCapturedScreenCtx = { tab, title, snippet: rawTxt };
+  } catch (_) {
+    _aiCapturedScreenCtx = null;
+  }
+}
+
+function stopAiAdvisorAudioAndMic(endLiveCall = false) {
+  if (endLiveCall) _aiLiveCallActive = false;
+  _aiIsSpeakingNow = false;
+  try {
+    if (_aiActiveAudioEl) {
+      _aiActiveAudioEl.onended = null;
+      _aiActiveAudioEl.onerror = null;
+      _aiActiveAudioEl.pause();
+      _aiActiveAudioEl.src = '';
+      _aiActiveAudioEl = null;
+    }
+  } catch (_) {}
+  try {
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  } catch (_) {}
+  try {
+    if (_aiAdvisorRecognition) {
+      _aiAdvisorRecognition.onend = null;
+      _aiAdvisorRecognition.stop();
+    }
+  } catch (_) {}
+  _aiAdvisorListening = false;
+  updateAiLiveCallUiState();
+}
+
+function updateAiLiveCallUiState() {
+  const liveBtn = document.getElementById('ai-advisor-live-call-btn');
+  const micBtn = document.getElementById('ai-advisor-mic-btn');
+  const bar = document.getElementById('ai-live-call-banner');
+
+  if (liveBtn) {
+    if (_aiLiveCallActive) {
+      liveBtn.style.background = '#dc2626';
+      liveBtn.textContent = '🔴 إنهاء المكالمة اللايف';
+    } else {
+      liveBtn.style.background = 'linear-gradient(135deg,#16a34a,#047857)';
+      liveBtn.textContent = '📞 مكالمة لايف';
+    }
+  }
+  if (micBtn) {
+    micBtn.textContent = _aiAdvisorListening ? '🔴 سامعك...' : '🎙️ تكلم';
+  }
+  if (bar) {
+    if (_aiLiveCallActive) {
+      bar.style.display = 'flex';
+      const stTxt = _aiAdvisorLoading
+        ? '🧠 بفكّر وبراجع بيانات المصنع...'
+        : _aiIsSpeakingNow
+          ? '🔊 المستشار بيتكلم معاك دلوقتي... (اضغط قاطع لو عايز تتكلم)'
+          : _aiAdvisorListening
+            ? '🎙️ المكالمة اللايف شغالة — أنا سامعك، اتفضل اتكلم بدون ضغط!'
+            : '📞 جاري فتح الميكروفون للاستماع تلقائياً...';
+      const span = document.getElementById('ai-live-call-status-text');
+      if (span) span.textContent = stTxt;
+    } else {
+      bar.style.display = 'none';
+    }
+  }
+}
 
 const DEFAULT_AI_ADVISOR_ALLOWED_USERS = ['u-1', 'u-2', 'u-3', 'u-4'];
 
@@ -101,21 +193,87 @@ function pickBestNaturalArabicVoice() {
   }
 }
 
-function speakAiAdvisorNaturally(rawText) {
-  if (typeof aiTtsEnabled !== 'undefined' && !aiTtsEnabled) return;
-  if (!('speechSynthesis' in window) || !rawText) return;
+async function speakAiAdvisorNaturally(rawText) {
+  const onDone = () => {
+    _aiIsSpeakingNow = false;
+    updateAiLiveCallUiState();
+    // In Live Call Mode, automatically re-open microphone as soon as AI finishes speaking!
+    if (_aiLiveCallActive && document.getElementById('ai-advisor-messages-box') && !_aiAdvisorLoading) {
+      setTimeout(() => {
+        if (_aiLiveCallActive && !_aiIsSpeakingNow && !_aiAdvisorLoading && !_aiAdvisorListening) {
+          startAiAdvisorSpeechRecognition();
+        }
+      }, 380);
+    }
+  };
+
+  if (typeof aiTtsEnabled !== 'undefined' && !aiTtsEnabled) {
+    onDone();
+    return;
+  }
+  const clean = String(rawText || '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/ج\.م/g, ' جنيه ')
+    .replace(/م³/g, ' متر مكعب ')
+    .replace(/%/g, ' في المية ')
+    .replace(/[•▪◦★☆*#_`~|<>[\]{}()\/\\]/g, ' ')
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) {
+    onDone();
+    return;
+  }
+
+  // Stop any previous audio or mic before speaking
   try {
-    window.speechSynthesis.cancel();
-    const clean = String(rawText)
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/ج\.م/g, ' جنيه ')
-      .replace(/م³/g, ' متر مكعب ')
-      .replace(/%/g, ' في المية ')
-      .replace(/[•▪◦★☆*#_`~|<>[\]{}()]/g, ' ')
-      .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-    if (!clean) return;
+    if (_aiAdvisorRecognition && _aiAdvisorListening) {
+      _aiAdvisorRecognition.onend = null;
+      _aiAdvisorRecognition.stop();
+      _aiAdvisorListening = false;
+    }
+  } catch (_) {}
+  try {
+    if (_aiActiveAudioEl) { _aiActiveAudioEl.pause(); _aiActiveAudioEl = null; }
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  } catch (_) {}
+
+  _aiIsSpeakingNow = true;
+  updateAiLiveCallUiState();
+
+  // Tier 1 & 2: Cloud Natural Human Audio (Gemini Native TTS / Google Arabic MP3) -> sounds natural on Chrome, Edge, Android, iPhone!
+  const base = getAiAdvisorBridgeBaseUrl();
+  if (base) {
+    try {
+      const res = await fetch(`${base}/api/ai/tts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: currentUser?.id || '',
+          text: clean.slice(0, 620),
+          voice: getAiAdvisorVoiceGender()
+        })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.ok && data.audioBase64) {
+          const audio = new Audio(`data:${data.mimeType || 'audio/mpeg'};base64,${data.audioBase64}`);
+          _aiActiveAudioEl = audio;
+          audio.onended = onDone;
+          audio.onerror = onDone;
+          await audio.play();
+          return;
+        }
+      }
+    } catch (_) {}
+  }
+
+  // Tier 3 Fallback: Browser TTS
+  try {
+    if (!('speechSynthesis' in window)) {
+      onDone();
+      return;
+    }
     const utter = new SpeechSynthesisUtterance(clean.slice(0, 420));
     const bestVoice = pickBestNaturalArabicVoice();
     if (bestVoice) {
@@ -126,8 +284,12 @@ function speakAiAdvisorNaturally(rawText) {
     }
     utter.rate = 1.04;
     utter.pitch = 1.02;
+    utter.onend = onDone;
+    utter.onerror = onDone;
     window.speechSynthesis.speak(utter);
-  } catch (_) {}
+  } catch (_) {
+    onDone();
+  }
 }
 
 function executeAiAdvisorNavigationAction(target) {
@@ -587,6 +749,7 @@ async function sendAiAdvisorMessage(overrideText = '', mode = 'chat') {
           userId: currentUser?.id || '',
           message: msgText,
           mode,
+          activeScreen: _aiCapturedScreenCtx,
           history: _aiAdvisorHistory.slice(-7, -1).map(h => ({ role: h.role, text: h.text }))
         })
       });
@@ -636,47 +799,98 @@ async function sendAiAdvisorMessage(overrideText = '', mode = 'chat') {
   }
 }
 
-function toggleAiAdvisorVoiceInput() {
+function startAiAdvisorSpeechRecognition() {
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRec) {
     alert('⚠️ متصفحك الحالي لا يدعم الإدخال الصوتي — استخدم متصفح Chrome أو Edge.');
-    return;
-  }
-  const btn = document.getElementById('ai-advisor-mic-btn');
-  if (_aiAdvisorListening && _aiAdvisorRecognition) {
-    try { _aiAdvisorRecognition.stop(); } catch (_) {}
-    _aiAdvisorListening = false;
-    if (btn) btn.textContent = '🎙️ تكلم';
+    _aiLiveCallActive = false;
+    updateAiLiveCallUiState();
     return;
   }
   try {
-    _aiAdvisorRecognition = new SpeechRec();
-    _aiAdvisorRecognition.lang = 'ar-EG';
-    _aiAdvisorRecognition.interimResults = false;
-    _aiAdvisorRecognition.maxAlternatives = 1;
+    if (_aiAdvisorRecognition && _aiAdvisorListening) {
+      _aiAdvisorRecognition.onend = null;
+      _aiAdvisorRecognition.stop();
+    }
+  } catch (_) {}
+  try {
+    const rec = new SpeechRec();
+    _aiAdvisorRecognition = rec;
+    rec.lang = 'ar-EG';
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
     _aiAdvisorListening = true;
-    if (btn) btn.textContent = '🔴 استمع...';
-    _aiAdvisorRecognition.onresult = (ev) => {
+    updateAiLiveCallUiState();
+
+    let gotResult = false;
+    rec.onresult = (ev) => {
+      gotResult = true;
       const transcript = ev.results?.[0]?.[0]?.transcript || '';
       _aiAdvisorListening = false;
-      if (btn) btn.textContent = '🎙️ تكلم';
+      updateAiLiveCallUiState();
       if (transcript.trim()) {
         sendAiAdvisorMessage(transcript.trim(), 'chat');
+      } else if (_aiLiveCallActive) {
+        setTimeout(() => { if (_aiLiveCallActive && !_aiIsSpeakingNow && !_aiAdvisorLoading) startAiAdvisorSpeechRecognition(); }, 400);
       }
     };
-    _aiAdvisorRecognition.onerror = () => {
+    rec.onerror = (ev) => {
       _aiAdvisorListening = false;
-      if (btn) btn.textContent = '🎙️ تكلم';
+      const errCode = String(ev?.error || '');
+      if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
+        _aiLiveCallActive = false;
+        alert('⚠️ يرجى السماح بصلاحية الميكروفون للمتصفح عشان تقدر تتكلم مع المستشار الذكي.');
+      }
+      updateAiLiveCallUiState();
     };
-    _aiAdvisorRecognition.onend = () => {
+    rec.onend = () => {
       _aiAdvisorListening = false;
-      if (btn) btn.textContent = '🎙️ تكلم';
+      updateAiLiveCallUiState();
+      // If Live Call Mode is active and silence caused Chrome to time out without a result, seamlessly keep listening!
+      if (!gotResult && _aiLiveCallActive && !_aiIsSpeakingNow && !_aiAdvisorLoading && document.getElementById('ai-advisor-messages-box')) {
+        setTimeout(() => {
+          if (_aiLiveCallActive && !_aiIsSpeakingNow && !_aiAdvisorLoading && !_aiAdvisorListening) {
+            startAiAdvisorSpeechRecognition();
+          }
+        }, 450);
+      }
     };
-    _aiAdvisorRecognition.start();
+    rec.start();
   } catch (_) {
     _aiAdvisorListening = false;
-    if (btn) btn.textContent = '🎙️ تكلم';
+    updateAiLiveCallUiState();
   }
+}
+
+function toggleAiAdvisorVoiceInput() {
+  if (_aiIsSpeakingNow) {
+    stopAiAdvisorAudioAndMic(false);
+    startAiAdvisorSpeechRecognition();
+    return;
+  }
+  if (_aiAdvisorListening && _aiAdvisorRecognition) {
+    try { _aiAdvisorRecognition.onend = null; _aiAdvisorRecognition.stop(); } catch (_) {}
+    _aiAdvisorListening = false;
+    updateAiLiveCallUiState();
+    return;
+  }
+  startAiAdvisorSpeechRecognition();
+}
+
+function toggleAiAdvisorLiveCallMode() {
+  if (_aiLiveCallActive) {
+    stopAiAdvisorAudioAndMic(true);
+    return;
+  }
+  if (typeof aiTtsEnabled !== 'undefined') aiTtsEnabled = true;
+  _aiLiveCallActive = true;
+  updateAiLiveCallUiState();
+  startAiAdvisorSpeechRecognition();
+}
+
+function interruptAiAndListenNow() {
+  stopAiAdvisorAudioAndMic(false);
+  startAiAdvisorSpeechRecognition();
 }
 
 async function openGeminiAiAdvisorModal() {
@@ -684,13 +898,14 @@ async function openGeminiAiAdvisorModal() {
     alert('⛔ المستشار الذكي غير مفعّل لحسابك حالياً — يمكن للإدارة (عبد المنعم / وهدان) تفعيله لك من الإعدادات.');
     return;
   }
+  captureCurrentScreenContextForAi();
   const modalRoot = document.getElementById('modal-root');
   if (!modalRoot) return;
   const isAdmin = typeof isFullAdmin === 'function' && isFullAdmin(currentUser);
   const chips = getAiAdvisorQuickChips();
 
   modalRoot.innerHTML = `
-    <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+    <div class="modal-backdrop" onclick="if(event.target===this){stopAiAdvisorAudioAndMic(true);closeModal();}">
       <div class="modal-box" style="max-width:860px;display:flex;flex-direction:column;max-height:92vh;">
         <div class="card-header" style="border-bottom:2px solid #7c3aed;padding-bottom:10px;flex-shrink:0;">
           <div>
@@ -701,20 +916,34 @@ async function openGeminiAiAdvisorModal() {
               </span>
             </div>
             <small style="color:var(--text-muted);font-weight:700;">
-              يفهم العامية المصرية • يفتح لك أي شاشة • يراجع حسابات العملاء والمخزن حسب صلاحيتك فقط (${escapeAiHtml(currentUser?.name || '')})
+              محادثة صوتية لايف + صوت بشري طبيعي • يقرأ الشاشة المفتوحة • يراجع حسابات العملاء حسب صلاحيتك فقط (${escapeAiHtml(currentUser?.name || '')})
             </small>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button id="ai-advisor-live-call-btn" type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#16a34a,#047857);color:#fff;font-weight:900;" onclick="toggleAiAdvisorLiveCallMode()" title="اضغط مرة واحدة للتحدث المستمر بدون الضغط قبل كل سؤال">
+              📞 مكالمة لايف
+            </button>
+            <button id="ai-advisor-voice-gender-btn" type="button" class="btn btn-sm btn-outline" style="font-weight:800;" onclick="toggleAiAdvisorVoiceGender()" title="تبديل صوت المستشار بين سيدة أو رجل">
+              ${getAiAdvisorVoiceGender() === 'male' ? '👨 صوت: شاكر' : '👩 صوت: سلمى'}
+            </button>
             ${isAdmin ? `
-              <button type="button" class="btn btn-sm" style="background:#7c3aed;color:#fff;font-weight:900;" onclick="openAiAdvisorConfigModal()" title="إعداد مفتاح Gemini المجاني والسقف اليومي">
+              <button type="button" class="btn btn-sm" style="background:#7c3aed;color:#fff;font-weight:900;" onclick="stopAiAdvisorAudioAndMic(true);openAiAdvisorConfigModal()" title="إعداد مفتاح Gemini المجاني والسقف اليومي وصلاحيات المستخدمين">
                 ⚙️ إعداد Gemini
               </button>
             ` : ''}
-            <button type="button" class="btn btn-sm btn-outline" onclick="aiTtsEnabled=!aiTtsEnabled; this.textContent=aiTtsEnabled?'🔊 صوت: شغال':'🔇 صوت: صامت';" title="تشغيل أو إيقاف النطق الصوتي للردود">
+            <button type="button" class="btn btn-sm btn-outline" onclick="aiTtsEnabled=!aiTtsEnabled; if(!aiTtsEnabled) stopAiAdvisorAudioAndMic(false); this.textContent=aiTtsEnabled?'🔊 صوت: شغال':'🔇 صوت: صامت';" title="تشغيل أو إيقاف الصوت">
               ${typeof aiTtsEnabled !== 'undefined' && aiTtsEnabled ? '🔊 صوت: شغال' : '🔇 صوت: صامت'}
             </button>
             <button type="button" class="btn btn-sm btn-outline" onclick="_aiAdvisorHistory=[]; refreshAiAdvisorBody();" title="مسح المحادثة">🧹</button>
-            <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕</button>
+            <button type="button" class="btn btn-sm btn-outline" onclick="stopAiAdvisorAudioAndMic(true);closeModal()">✕</button>
+          </div>
+        </div>
+
+        <div id="ai-live-call-banner" style="display:none;align-items:center;justify-content:space-between;gap:10px;background:rgba(22,163,74,0.12);border:2px solid #16a34a;border-radius:10px;padding:8px 12px;margin-top:8px;flex-shrink:0;">
+          <span id="ai-live-call-status-text" style="font-weight:900;color:#166534;font-size:0.86rem;">🎙️ المكالمة اللايف شغالة — اتفضل اتكلم!</span>
+          <div style="display:flex;gap:6px;">
+            <button type="button" class="btn btn-sm" style="background:#0284c7;color:#fff;font-weight:900;" onclick="interruptAiAndListenNow()">🎙️ قاطع وتكلم الآن</button>
+            <button type="button" class="btn btn-sm btn-danger" style="font-weight:900;" onclick="stopAiAdvisorAudioAndMic(true)">🔴 إنهاء</button>
           </div>
         </div>
 
