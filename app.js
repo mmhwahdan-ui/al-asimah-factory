@@ -1552,6 +1552,187 @@ function getSeenNotifIds() {
   }
 }
 
+function getOpenedChatReadSet(uid = currentUser?.id) {
+  const uidKey = uid || 'anon';
+  try {
+    return new Set(JSON.parse(localStorage.getItem(`al_asimah_opened_chat_ids_${uidKey}`) || '[]'));
+  } catch (_) {
+    return new Set();
+  }
+}
+
+function getChatUnreadBaselineMs(uid = currentUser?.id) {
+  const uidKey = uid || 'anon';
+  try {
+    return Number(localStorage.getItem(`al_asimah_chat_unread_baseline_${uidKey}`) || 0) || 0;
+  } catch (_) {
+    return 0;
+  }
+}
+
+function ensureChatUnreadBaselineInitialized(uid = currentUser?.id) {
+  const uidKey = uid || 'anon';
+  if (!uidKey || uidKey === 'anon') return;
+  const existing = getChatUnreadBaselineMs(uidKey);
+  if (existing > 0) return;
+  let maxTs = Date.now();
+  for (const c of (state?.chatMessages || [])) {
+    const t = getChatMsgTimestampMs(c);
+    if (t > maxTs) maxTs = t;
+  }
+  try {
+    localStorage.setItem(`al_asimah_chat_unread_baseline_${uidKey}`, String(maxTs));
+  } catch (_) {}
+}
+
+function getChatMsgTargetChannelForUser(msg, user = currentUser) {
+  if (!msg || !user) return 'general';
+  const ch = String(msg.channel || 'general');
+  if (ch.startsWith('dm_')) {
+    const otherId = msg.senderId === user.id ? (msg.recipientUserId || ch.replace('dm_', '')) : msg.senderId;
+    return `dm_${otherId}`;
+  }
+  if (msg.recipientUserId && (msg.recipientUserId === user.id || msg.senderId === user.id) && !ch.startsWith('wag_') && !['general', 'warehouses', 'production', 'accounting'].includes(ch)) {
+    const otherId = msg.senderId === user.id ? msg.recipientUserId : msg.senderId;
+    return `dm_${otherId}`;
+  }
+  return ch || 'general';
+}
+
+function isChatMsgUnreadForUser(msg, user = currentUser) {
+  if (!msg || !msg.id || !user) return false;
+  if (msg.senderId === user.id) return false;
+  if (!canUserSeeChatMessage(user, msg)) return false;
+  const openedSet = getOpenedChatReadSet(user.id);
+  if (openedSet.has(msg.id)) return false;
+  const baselineMs = getChatUnreadBaselineMs(user.id);
+  const msgTs = getChatMsgTimestampMs(msg);
+  if (baselineMs > 0 && msgTs > 0 && msgTs <= baselineMs) return false;
+  return true;
+}
+
+function getMyUnreadChatMessagesList() {
+  if (!state || !currentUser) return [];
+  ensureChatUnreadBaselineInitialized(currentUser.id);
+  const list = (state.chatMessages || []).filter(c => isChatMsgUnreadForUser(c, currentUser));
+  return list.sort((a, b) => getChatMsgTimestampMs(b) - getChatMsgTimestampMs(a));
+}
+
+function getUnreadCountForChatChannel(chId) {
+  if (!state || !currentUser) return 0;
+  ensureChatUnreadBaselineInitialized(currentUser.id);
+  return (state.chatMessages || []).filter(m => {
+    if (!isChatMsgUnreadForUser(m, currentUser)) return false;
+    if (String(chId).startsWith('dm_')) {
+      const otherUid = String(chId).replace('dm_', '');
+      return isDirectConversationBetween(m, currentUser.id, otherUid);
+    }
+    return (m.channel || 'general') === chId;
+  }).length;
+}
+
+function markChatChannelReadByUser(chId) {
+  if (!state || !currentUser) return;
+  const openedSet = getOpenedChatReadSet(currentUser.id);
+  let changed = false;
+  for (const m of (state.chatMessages || [])) {
+    if (!m || !m.id || m.senderId === currentUser.id) continue;
+    const matches = String(chId).startsWith('dm_')
+      ? isDirectConversationBetween(m, currentUser.id, String(chId).replace('dm_', ''))
+      : ((m.channel || 'general') === chId);
+    if (matches && !openedSet.has(m.id)) {
+      openedSet.add(m.id);
+      changed = true;
+    }
+  }
+  if (changed) {
+    try {
+      localStorage.setItem(`al_asimah_opened_chat_ids_${currentUser.id}`, JSON.stringify(Array.from(openedSet).slice(-2000)));
+    } catch (_) {}
+  }
+}
+
+function markAllMyUnreadChatsRead() {
+  if (!state || !currentUser) return;
+  const openedSet = getOpenedChatReadSet(currentUser.id);
+  for (const m of (state.chatMessages || [])) {
+    if (m && m.id && m.senderId !== currentUser.id && canUserSeeChatMessage(currentUser, m)) {
+      openedSet.add(m.id);
+    }
+  }
+  try {
+    localStorage.setItem(`al_asimah_opened_chat_ids_${currentUser.id}`, JSON.stringify(Array.from(openedSet).slice(-2000)));
+  } catch (_) {}
+  render();
+}
+
+function openUnreadChatChannelNow(chId = '') {
+  closeMobileSidebar();
+  closeModal();
+  const unread = getMyUnreadChatMessagesList();
+  const targetCh = chId || (unread.length > 0 ? getChatMsgTargetChannelForUser(unread[0], currentUser) : (activeChatChannel || 'general'));
+  activeTab = 'chat';
+  selectChatChannel(targetCh);
+}
+
+function getChatChannelFriendlyLabel(msg, user = currentUser) {
+  if (!msg) return 'الشات';
+  const ch = getChatMsgTargetChannelForUser(msg, user);
+  if (ch.startsWith('dm_')) return 'محادثة مباشرة خاصة';
+  if (ch === 'general') return 'جروب المصنع العام';
+  if (ch === 'warehouses') return 'جروب المخازن';
+  if (ch === 'production') return 'جروب الإنتاج والتجهيز';
+  if (ch === 'accounting') return 'جروب الحسابات والمبيعات';
+  if (msg.channelLabel) return msg.channelLabel;
+  if (ch.startsWith('wag_') && typeof getClientLinkedGroupRooms === 'function') {
+    const rm = getClientLinkedGroupRooms().find(r => r && (r.id === ch || `wag_${r.id}` === ch));
+    if (rm && rm.name) return `جروب ${rm.name}`;
+  }
+  return 'جروب الشات';
+}
+
+function renderFlashingUnreadChatsBannerHtml(unreadList) {
+  const list = Array.isArray(unreadList) ? unreadList : getMyUnreadChatMessagesList();
+  if (list.length === 0) return '';
+  if (activeTab === 'chat') {
+    markChatChannelReadByUser(activeChatChannel);
+    const remaining = list.filter(m => getChatMsgTargetChannelForUser(m, currentUser) !== activeChatChannel);
+    if (remaining.length === 0) return '';
+    return renderFlashingUnreadChatsBannerHtml(remaining);
+  }
+  const latest = list[0];
+  const targetCh = getChatMsgTargetChannelForUser(latest, currentUser);
+  const whereLabel = getChatChannelFriendlyLabel(latest, currentUser);
+  const preview = String(latest.text || 'مرفق جديد').replace(/</g, '&lt;').slice(0, 95);
+  const senderSafe = String(latest.senderName || 'مستخدم').replace(/</g, '&lt;');
+
+  return `
+    <div class="flash-approval-banner" style="margin-bottom:10px;padding:10px 14px;border-radius:12px;background:linear-gradient(135deg,#eff6ff,#eef2ff);border:2px solid #2563eb;box-shadow:0 6px 20px rgba(37,99,235,0.18);">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;flex:1;min-width:200px;">
+          <span class="badge flash-approval-badge" style="background:#2563eb;color:#fff;font-size:0.8rem;padding:5px 11px;border-radius:999px;flex-shrink:0;">
+            💬 ${list.length === 1 ? 'رسالة شات جديدة' : `${list.length} رسائل شات جديدة`}
+          </span>
+          <div style="flex:1;min-width:180px;">
+            <div style="font-weight:900;font-size:0.9rem;color:#1e3a8a;line-height:1.4;">
+              من <strong>${senderSafe}</strong> <span style="color:#4f46e5;">(${whereLabel})</span>:
+              <span style="color:#0f172a;font-weight:700;">«${preview}${String(latest.text || '').length > 95 ? '...' : ''}»</span>
+            </div>
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <button type="button" class="btn btn-sm flash-approval-btn" style="background:linear-gradient(135deg,#16a34a,#047857);color:#fff;padding:6px 13px;font-weight:900;" onclick="openUnreadChatChannelNow('${targetCh}')">
+            📩 افتح الشات والرد الآن
+          </button>
+          <button type="button" class="btn btn-sm btn-outline" style="padding:5px 10px;font-size:0.76rem;font-weight:800;border-color:#93c5fd;color:#1d4ed8;" onclick="markAllMyUnreadChatsRead()" title="إخفاء التنبيه واعتبار الرسائل مقروءة">
+            ✓ تمت القراءة
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 function getSeenChatIds(userId = '') {
   const uidKey = userId || (currentUser ? currentUser.id : '');
   if (!uidKey) return new Set();
@@ -5891,6 +6072,9 @@ function setTab(tabName) {
     window._savedMobileLandscapeScrollTop = 0;
   }
   activeTab = tabName;
+  if (tabName === 'chat' && currentUser) {
+    markChatChannelReadByUser(activeChatChannel || 'general');
+  }
   closeMobileSidebar();
   render();
   if (typeof saveCurrentViewState === 'function') saveCurrentViewState(true);
@@ -6563,6 +6747,12 @@ function render() {
   const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
   const myDelayedApprovals = getMyDelayedApprovalsList();
   const myDelayedCount = myDelayedApprovals.length;
+  if (activeTab === 'chat' && currentUser) {
+    markChatChannelReadByUser(activeChatChannel || 'general');
+  }
+  const myUnreadChats = getMyUnreadChatMessagesList();
+  const myUnreadChatCount = myUnreadChats.length;
+  const totalChatBadgeCount = myUnreadChatCount + openTasksForMeCount;
 
   const isBrowserFullScreen = typeof document !== 'undefined' && Boolean(document.fullscreenElement);
 
@@ -6598,6 +6788,13 @@ function render() {
           <button class="nav-item flash-approval-nav" onclick="closeMobileSidebar(); openDelayedApprovalsWindowModal();">
             <span>🚨 موافقات متأخرة بانتظارك</span>
             <span class="nav-badge flash-approval-badge">${myDelayedCount}</span>
+          </button>
+          ` : ''}
+
+          ${myUnreadChatCount > 0 ? `
+          <button class="nav-item flash-approval-nav" style="border-color:#2563eb !important;background:rgba(37,99,235,0.16) !important;" onclick="openUnreadChatChannelNow()">
+            <span>💬 رسائل شات جديدة بانتظارك</span>
+            <span class="nav-badge flash-approval-badge" style="background:#2563eb !important;">${myUnreadChatCount}</span>
           </button>
           ` : ''}
 
@@ -6680,7 +6877,7 @@ function render() {
               chat: `
           <button class="nav-item ${activeTab === 'chat' ? 'active' : ''}" onclick="setTab('chat')">
             <span>💬 الشات والمهام بين الحسابات</span>
-            ${openTasksForMeCount > 0 ? `<span class="nav-badge" style="background:#2563eb;">${openTasksForMeCount}</span>` : ''}
+            ${totalChatBadgeCount > 0 ? `<span class="nav-badge" style="background:${myUnreadChatCount > 0 ? '#dc2626' : '#2563eb'};">${totalChatBadgeCount}</span>` : ''}
           </button>`,
               reports: hasPerm('reports') ? `
           <button class="nav-item ${activeTab === 'reports' ? 'active' : ''}" onclick="setTab('reports')">
@@ -6743,6 +6940,11 @@ function render() {
               ${myDelayedCount > 0 && !topbarExpanded ? `
                 <button type="button" class="btn btn-sm flash-approval-btn" style="background:#dc2626;color:#fff;padding:4px 9px;font-size:0.74rem;" onclick="openDelayedApprovalsWindowModal()" title="موافقات متأخرة">
                   🚨 (${myDelayedCount})
+                </button>
+              ` : ''}
+              ${myUnreadChatCount > 0 ? `
+                <button type="button" class="btn btn-sm flash-approval-btn" style="background:linear-gradient(135deg,#2563eb,#4f46e5);color:#fff;padding:4px 10px;font-size:0.75rem;font-weight:900;" onclick="openUnreadChatChannelNow()" title="لديك رسائل شات جديدة غير مقروءة — اضغط لفتح الشات فوراً">
+                  💬 رسالة (${myUnreadChatCount})
                 </button>
               ` : ''}
               ${isQuickAccessPilotUser(currentUser) ? `
@@ -6831,13 +7033,14 @@ function render() {
         <main class="content-container">
           ${renderFactoryLanRelayBannerHtml()}
           ${renderOfflineOutboxBannerHtml()}
+          ${renderFlashingUnreadChatsBannerHtml(myUnreadChats)}
           ${renderFlashingDelayedApprovalsBannerHtml(myDelayedApprovals)}
           ${renderActiveTabContent()}
         </main>
       </div>
     </div>
 
-    ${renderFloatingDockHtml(openTasksForMeCount)}
+    ${renderFloatingDockHtml(totalChatBadgeCount)}
   `;
   renderLiveBannerDOM();
   initFloatingDockDragEvents();
@@ -8257,6 +8460,7 @@ function selectChatChannel(chId) {
   } else {
     chatAssignedUserId = '';
   }
+  markChatChannelReadByUser(chId);
   render();
   setTimeout(() => {
     const box = document.getElementById('chat-messages-scroll');
@@ -8476,13 +8680,17 @@ function renderChatAndTasksTab() {
         <div id="chat-channels-scroll" style="overflow-y:auto;flex:1;">
           ${baseChannels.map(ch => {
             const count = allMsgs.filter(m => m.channel === ch.id && m.msgType === 'task' && m.taskStatus !== 'completed').length;
+            const chUnread = getUnreadCountForChatChannel(ch.id);
             return `
               <button class="chat-channel-btn ${activeChatChannel === ch.id ? 'active' : ''}" onclick="selectChatChannel('${ch.id}')">
                 <div>
                   <div>${ch.name}</div>
                   <small style="color:var(--text-muted);font-weight:500;font-size:0.72rem;">${ch.desc}</small>
                 </div>
-                ${count > 0 ? `<span class="badge badge-danger">${count}</span>` : ''}
+                <div style="display:flex;gap:4px;align-items:center;">
+                  ${chUnread > 0 ? `<span class="badge flash-approval-badge" style="background:#2563eb;color:#fff;">${chUnread} جديد</span>` : ''}
+                  ${count > 0 ? `<span class="badge badge-danger">${count}</span>` : ''}
+                </div>
               </button>
             `;
           }).join('')}
@@ -8504,6 +8712,7 @@ function renderChatAndTasksTab() {
               const gMsgs = allMsgs.filter(m => m.channel === ch.id);
               const lastG = gMsgs.length > 0 ? gMsgs[gMsgs.length - 1] : null;
               const pendingT = gMsgs.filter(m => m.msgType === 'task' && m.taskStatus !== 'completed').length;
+              const gUnread = getUnreadCountForChatChannel(ch.id);
               return `
                 <button class="chat-channel-btn ${activeChatChannel === ch.id ? 'active' : ''}" onclick="selectChatChannel('${ch.id}')">
                   <div style="overflow:hidden;text-align:right;">
@@ -8515,7 +8724,10 @@ function renderChatAndTasksTab() {
                       ${lastG ? `${lastG.senderName}: ${lastG.text}` : ch.desc}
                     </small>
                   </div>
-                  ${pendingT > 0 ? `<span class="badge badge-danger">${pendingT}</span>` : ''}
+                  <div style="display:flex;gap:4px;align-items:center;">
+                    ${gUnread > 0 ? `<span class="badge flash-approval-badge" style="background:#2563eb;color:#fff;">${gUnread} جديد</span>` : ''}
+                    ${pendingT > 0 ? `<span class="badge badge-danger">${pendingT}</span>` : ''}
+                  </div>
                 </button>
               `;
             }).join('')}
@@ -8529,6 +8741,7 @@ function renderChatAndTasksTab() {
             const dmKey = `dm_${u.id}`;
             const dmAllMsgs = allMsgs.filter(m => isDirectConversationBetween(m, currentUser.id, u.id));
             const dmTasks = dmAllMsgs.filter(m => m.msgType === 'task' && m.taskStatus !== 'completed').length;
+            const dmUnread = getUnreadCountForChatChannel(dmKey);
             const lastMsg = dmAllMsgs.length > 0 ? dmAllMsgs[dmAllMsgs.length - 1] : null;
             return `
               <button class="chat-channel-btn ${activeChatChannel === dmKey ? 'active' : ''}" onclick="selectChatChannel('${dmKey}')">
@@ -8542,6 +8755,7 @@ function renderChatAndTasksTab() {
                   </div>
                 </div>
                 <div style="display:flex;flex-direction:column;gap:3px;align-items:flex-end;">
+                  ${dmUnread > 0 ? `<span class="badge flash-approval-badge" style="background:#dc2626;color:#fff;">${dmUnread} جديد</span>` : ''}
                   ${dmTasks > 0 ? `<span class="badge badge-danger">${dmTasks} مهمة</span>` : ''}
                   ${dmAllMsgs.length > 0 ? `<span class="badge badge-info" style="font-size:0.66rem;">${dmAllMsgs.length} رسالة</span>` : ''}
                 </div>
