@@ -38393,11 +38393,13 @@ function computePartnersDailyActivityByUser(dateStr) {
     });
   }
 
-  // 1. Processed Logs (جذوع تم تشغيلها)
+  // 1. Processed Logs (جذوع تم تشغيلها) — track serials to avoid duplicate raw_materials log-processing entries
+  const processedLogSerialsToday = new Set();
   for (const l of (state?.logItems || [])) {
     if (!l || l.status !== 'processed') continue;
     const ts = l.processedAt || l.updatedAt || '';
     if (!matchesDailySummaryDate(ts, d)) continue;
+    if (l.serialNumber) processedLogSerialsToday.add(String(l.serialNumber).trim());
     pushStructured(l.processedById, l.processedBy, 'operations_manager', {
       sortIso: ts,
       category: '🌲 تشغيل جذع',
@@ -38412,6 +38414,16 @@ function computePartnersDailyActivityByUser(dateStr) {
     if (!mv) continue;
     const mvDate = mv.operationDate || mv.date || mv.updatedAt || '';
     if (!matchesDailySummaryDate(mvDate, d)) continue;
+    // Skip duplicate raw-materials log-processing voucher rows already listed cleanly under (🌲 تشغيل جذع)
+    const dirLblRaw = String(mv.directionLabel || '');
+    const itemSumRaw = String(mv.itemSummary || mv.notes || '');
+    const isDupProcessedLogMv = mv.warehouseType === 'raw_materials' && (
+      dirLblRaw.includes('تشغيل جذع') ||
+      dirLblRaw.includes('تشغيل جذوع') ||
+      mv.movementCategory === 'log_processing' ||
+      (processedLogSerialsToday.size > 0 && itemSumRaw.includes('تشغيل جذع'))
+    );
+    if (isDupProcessedLogMv) continue;
     const det = mv.warehouseType === 'finished_veneers' && mv.direction === 'in' && mv.movementCategory !== 'sales_return_in'
       ? extractProductionEntryDetails(mv)
       : null;
@@ -38812,51 +38824,51 @@ function renderPartnersDailyActivityByUserHtml(dateStr) {
   });
 
   return `
-    <!-- Executive Overview KPI Strip -->
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px;margin-bottom:12px;">
-      <div style="background:linear-gradient(135deg,rgba(217,119,6,0.12),rgba(180,83,9,0.06));padding:10px 12px;border-radius:10px;border-right:4px solid #d97706;">
-        <small style="color:var(--text-muted);font-weight:800;">👥 المستخدمون النشطون اليوم</small>
-        <div style="font-weight:900;font-size:1.15rem;color:#b45309;">${report.activeUsersCount} / ${report.buckets.length} مستخدم</div>
+    <!-- Executive Overview KPI Strip (Compact 3-col mobile-friendly strip) -->
+    <div class="daily-act-kpi-grid" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:8px;">
+      <div style="background:linear-gradient(135deg,rgba(217,119,6,0.12),rgba(180,83,9,0.06));padding:7px 9px;border-radius:9px;border-right:3px solid #d97706;">
+        <small style="color:var(--text-muted);font-weight:800;font-size:0.7rem;display:block;line-height:1.25;">👥 النشطون</small>
+        <div style="font-weight:900;font-size:0.96rem;color:#b45309;">${report.activeUsersCount} / ${report.buckets.length}</div>
       </div>
-      <div style="background:var(--bg-elevated);padding:10px 12px;border-radius:10px;border-right:4px solid #0284c7;">
-        <small style="color:var(--text-muted);font-weight:800;">📊 قيود وعمليات تشغيلية ومالية</small>
-        <div style="font-weight:900;font-size:1.15rem;color:#0369a1;">${report.totalStructuredAll} عملية</div>
+      <div style="background:var(--bg-elevated);padding:7px 9px;border-radius:9px;border-right:3px solid #0284c7;">
+        <small style="color:var(--text-muted);font-weight:800;font-size:0.7rem;display:block;line-height:1.25;">📊 العمليات</small>
+        <div style="font-weight:900;font-size:0.96rem;color:#0369a1;">${report.totalStructuredAll} عملية</div>
       </div>
-      <div style="background:var(--bg-elevated);padding:10px 12px;border-radius:10px;border-right:4px solid #059669;">
-        <small style="color:var(--text-muted);font-weight:800;">🕒 حركات سجل التنفيذ اللحظي</small>
-        <div style="font-weight:900;font-size:1.15rem;color:#047857;">${report.totalAuditAll} إجراء مسجل</div>
+      <div style="background:var(--bg-elevated);padding:7px 9px;border-radius:9px;border-right:3px solid #059669;">
+        <small style="color:var(--text-muted);font-weight:800;font-size:0.7rem;display:block;line-height:1.25;">🕒 السجل</small>
+        <div style="font-weight:900;font-size:0.96rem;color:#047857;">${report.totalAuditAll} إجراء</div>
       </div>
     </div>
 
-    <!-- Per-User Quick Selector Cards (All 8 Users) -->
-    <div style="background:var(--bg-card);border:1.5px solid var(--border-color);border-radius:12px;padding:10px 12px;margin-bottom:12px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
-        <strong style="font-size:0.86rem;color:var(--primary);">🎯 اختر مستخدماً لعرض تفاصيله أو استعرض جميع المستخدمين كلٌ على حدة:</strong>
-        <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.78rem;font-weight:800;cursor:pointer;margin:0;">
+    <!-- Per-User Quick Selector Cards (Compact pills so details table gets full screen space) -->
+    <div style="background:var(--bg-card);border:1.5px solid var(--border-color);border-radius:10px;padding:8px 10px;margin-bottom:10px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+        <strong style="font-size:0.78rem;color:var(--primary);">🎯 تصفية حسب المستخدم:</strong>
+        <label style="display:inline-flex;align-items:center;gap:5px;font-size:0.73rem;font-weight:800;cursor:pointer;margin:0;">
           <input type="checkbox" ${dailySummaryOnlyActiveUsers ? 'checked' : ''} onchange="dailySummaryOnlyActiveUsers=this.checked;openDailyFactorySummaryWindowModal('${report.date}', 'by_user', '${dailySummaryUserFilterId}')" />
-          عرض المستخدمين ذوي النشاط فقط
+          النشطون فقط
         </label>
       </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;">
-        <button type="button" class="btn btn-sm ${dailySummaryUserFilterId === 'all' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openDailyFactorySummaryWindowModal('${report.date}', 'by_user', 'all')">
-          👥 الكل (${report.buckets.length} مستخدم — ${report.totalCombinedAll})
+      <div style="display:flex;gap:5px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-sm ${dailySummaryUserFilterId === 'all' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;padding:4px 8px;font-size:0.74rem;" onclick="openDailyFactorySummaryWindowModal('${report.date}', 'by_user', 'all')">
+          👥 الكل (${report.totalCombinedAll})
         </button>
         ${report.buckets.map(b => {
           const isSelected = dailySummaryUserFilterId === b.user.id;
           const col = b.user.avatarColor || '#0284c7';
           return `
             <button type="button" class="btn btn-sm ${isSelected ? 'btn-primary' : 'btn-outline'}"
-              style="font-weight:800;${!isSelected ? `border-color:${b.totalCount > 0 ? col : 'var(--border-color)'};color:${b.totalCount > 0 ? col : 'var(--text-muted)'};` : `background:${col};border-color:${col};color:#fff;`}"
+              style="font-weight:800;padding:4px 8px;font-size:0.74rem;${!isSelected ? `border-color:${b.totalCount > 0 ? col : 'var(--border-color)'};color:${b.totalCount > 0 ? col : 'var(--text-muted)'};` : `background:${col};border-color:${col};color:#fff;`}"
               onclick="openDailyFactorySummaryWindowModal('${report.date}', 'by_user', '${b.user.id}')">
-              ${b.user.name} <span class="badge" style="background:${isSelected ? 'rgba(255,255,255,0.22)' : (b.totalCount > 0 ? col : '#94a3b8')};color:#fff;margin-right:3px;">${b.totalCount}</span>
+              ${b.user.name} <span class="badge" style="background:${isSelected ? 'rgba(255,255,255,0.22)' : (b.totalCount > 0 ? col : '#94a3b8')};color:#fff;margin-right:3px;font-size:0.68rem;padding:1px 5px;">${b.totalCount}</span>
             </button>
           `;
         }).join('')}
       </div>
     </div>
 
-    <!-- Detailed Per-User Cards -->
-    <div style="max-height:46vh;overflow-y:auto;display:flex;flex-direction:column;gap:12px;">
+    <!-- Detailed Per-User Cards (Unified smooth scroll — NO cramped inner 46vh scroll trap!) -->
+    <div style="display:flex;flex-direction:column;gap:12px;padding-bottom:68px;">
       ${visibleBuckets.length === 0 ? `
         <div style="text-align:center;padding:24px;background:var(--bg-card);border-radius:10px;border:1px solid var(--border-color);color:var(--text-muted);font-weight:800;">
           لا توجد عمليات مسجلة في يوم (${report.date}) وفق الفلتر المحدد.
@@ -38895,15 +38907,15 @@ function renderPartnersDailyActivityByUserHtml(dateStr) {
                 <div style="font-weight:900;font-size:0.82rem;color:#0f172a;margin-bottom:5px;">
                   📌 1) العمليات والقيود التفصيلية المسجلة باسم (${b.user.name}) — (${b.structuredItems.length} عملية):
                 </div>
-                <div class="table-responsive">
-                  <table style="font-size:0.78rem;">
+                <div class="table-responsive" style="-webkit-overflow-scrolling:touch;">
+                  <table style="font-size:0.78rem;min-width:540px;">
                     <thead>
                       <tr>
-                        <th>#</th>
-                        <th>الوقت</th>
-                        <th>نوع العملية / القسم</th>
-                        <th>التفاصيل الكاملة</th>
-                        <th>القيمة / الكمية</th>
+                        <th style="width:32px;">#</th>
+                        <th style="width:54px;">الوقت</th>
+                        <th style="width:125px;">نوع العملية</th>
+                        <th style="min-width:210px;">التفاصيل الكاملة</th>
+                        <th style="width:95px;">القيمة / الكمية</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -38911,8 +38923,8 @@ function renderPartnersDailyActivityByUserHtml(dateStr) {
                         <tr>
                           <td><strong>${idx + 1}</strong></td>
                           <td style="white-space:nowrap;font-weight:800;color:var(--text-muted);">${it.timeStr}</td>
-                          <td><span class="badge" style="background:${it.color};color:#fff;font-weight:800;">${it.category}</span></td>
-                          <td><strong>${it.details}</strong></td>
+                          <td><span class="badge" style="background:${it.color};color:#fff;font-weight:800;white-space:normal;line-height:1.35;">${it.category}</span></td>
+                          <td style="min-width:210px;line-height:1.55;"><strong>${it.details}</strong></td>
                           <td style="white-space:nowrap;font-weight:900;color:#0f172a;">${it.metric}</td>
                         </tr>
                       `).join('')}

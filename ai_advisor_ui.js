@@ -223,7 +223,20 @@ function renderFloatingAiAdvisorWidget() {
       return;
     }
 
-    host.innerHTML = `
+    const isSmallMob = typeof window !== 'undefined' && window.innerWidth <= 640;
+    host.style.bottom = isSmallMob ? '10px' : '16px';
+    host.style.left = isSmallMob ? '10px' : '16px';
+    host.innerHTML = isSmallMob ? `
+      <div style="pointer-events:auto;display:flex;align-items:center;gap:5px;opacity:0.93;">
+        <button type="button" onclick="openGeminiAiAdvisorModal()" title="افتح المستشار الذكي" style="display:flex;align-items:center;gap:4px;border:1.5px solid rgba(255,255,255,0.45);background:linear-gradient(135deg,#6d28d9,#7c3aed);color:#fff;padding:7px 11px;border-radius:999px;font-weight:900;font-size:0.74rem;cursor:pointer;box-shadow:0 6px 16px rgba(109,40,217,0.38);">
+          <span style="font-size:0.95rem;">🤖</span>
+          <span>المستشار</span>
+        </button>
+        <button type="button" onclick="startFloatingLiveCallDirectly()" title="مكالمة صوتية لايف" style="display:flex;align-items:center;justify-content:center;border:1.5px solid rgba(255,255,255,0.5);background:linear-gradient(135deg,#16a34a,#047857);color:#fff;width:36px;height:36px;border-radius:50%;font-weight:900;font-size:0.9rem;cursor:pointer;box-shadow:0 6px 16px rgba(22,163,74,0.36);">
+          📞
+        </button>
+      </div>
+    ` : `
       <div style="pointer-events:auto;display:flex;align-items:center;gap:6px;">
         <button type="button" onclick="openGeminiAiAdvisorModal()" title="افتح المستشار الذكي (يقرأ الشاشة المفتوحة الآن)" style="display:flex;align-items:center;gap:7px;border:2px solid rgba(255,255,255,0.45);background:linear-gradient(135deg,#6d28d9,#7c3aed);color:#fff;padding:10px 15px;border-radius:999px;font-weight:900;font-size:0.84rem;cursor:pointer;box-shadow:0 8px 24px rgba(109,40,217,0.42);">
           <span style="font-size:1.1rem;">🤖</span>
