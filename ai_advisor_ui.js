@@ -1011,6 +1011,108 @@ function refreshAiAdvisorBody() {
   }
 }
 
+function buildLiveErpSnapshotForAi() {
+  try {
+    const showPrices = typeof canSeeFinancialPrices === 'function' && canSeeFinancialPrices();
+    if (!showPrices) return null;
+    const snap = { computedAt: new Date().toISOString() };
+
+    if (typeof computePartnerCustodyMetrics === 'function') {
+      const ab = computePartnerCustodyMetrics('abdelmonem', 'unsettled');
+      const wh = computePartnerCustodyMetrics('wahdan', 'unsettled');
+      snap.partnerCustody = {
+        abdelmonem: {
+          partnerName: 'م. عبدالمنعم',
+          liveBalanceEgp: Number(ab?.liveBalance ?? ab?.closingBalance ?? 0),
+          initialOpeningBalanceEgp: Number(ab?.initialOpeningBalance || 0),
+          openingBalanceEgp: Number(ab?.openingBalance || 0),
+          openInflowsEgp: Number(ab?.totalIn || 0),
+          openOutflowsEgp: Number(ab?.totalOut || 0),
+          openTxsCount: Number(ab?.openTxsCount || 0),
+          latestSettlementCode: ab?.latestClosed?.code || ''
+        },
+        wahdan: {
+          partnerName: 'م. وهدان',
+          liveBalanceEgp: Number(wh?.liveBalance ?? wh?.closingBalance ?? 0),
+          initialOpeningBalanceEgp: Number(wh?.initialOpeningBalance || 0),
+          openingBalanceEgp: Number(wh?.openingBalance || 0),
+          openInflowsEgp: Number(wh?.totalIn || 0),
+          openOutflowsEgp: Number(wh?.totalOut || 0),
+          openTxsCount: Number(wh?.openTxsCount || 0),
+          latestSettlementCode: wh?.latestClosed?.code || ''
+        }
+      };
+    }
+
+    if (typeof computeAccountsTreasurySettlementMetrics === 'function') {
+      const at = computeAccountsTreasurySettlementMetrics('unsettled');
+      snap.accountsTreasury = {
+        liveBalanceEgp: Number(at?.closingBalance || 0),
+        openingBalanceEgp: Number(at?.openingBalance || 0),
+        openReceiptsEgp: Number(at?.totalReceipts || 0),
+        openDisbursementsEgp: Number(at?.totalDisbursements || 0),
+        openTxsCount: Number(at?.openTxsCount || 0),
+        latestSettlementCode: at?.latestClosed?.code || ''
+      };
+    }
+
+    if (typeof computeFxCurrencyVaultMetrics === 'function') {
+      const fx = computeFxCurrencyVaultMetrics();
+      snap.fxCurrencyVault = (fx?.summaries || []).map(x => ({
+        currency: x.code,
+        liveBalance: Number(x.liveBalance || 0),
+        openingBalance: Number(x.openingBalance || 0),
+        totalIn: Number(x.totalIn || 0),
+        totalOut: Number(x.totalOut || 0)
+      }));
+    }
+
+    if (typeof computePalletDepositVaultMetrics === 'function') {
+      const pd = computePalletDepositVaultMetrics();
+      snap.palletDepositVault = {
+        liveVaultBalanceEgp: Number(pd?.liveVaultBalance || 0),
+        openingBalanceEgp: Number(pd?.openingBalance || 0),
+        totalCollectedCashEgp: Number(pd?.totalCollected || 0),
+        totalRefundedCashEgp: Number(pd?.totalRefunded || 0),
+        activeDepositClientsCount: Number(pd?.activeDepositClientsCount || 0),
+        totalPalletsAtAllClients: Number(pd?.totalPalletsAtAllClients || 0)
+      };
+    }
+
+    if (typeof computeCompanyCreditVisaSummary === 'function') {
+      const cv = computeCompanyCreditVisaSummary();
+      snap.companyCreditVisa = {
+        totalPurchasesEgp: Number(cv?.totalPurchases || 0),
+        totalSettledEgp: Number(cv?.totalSettled || 0),
+        outstandingEgp: Number(cv?.outstanding || 0),
+        nextDebitDateStr: cv?.nextDebitDateStr || '',
+        daysUntilDebit: Number(cv?.daysUntilDebit || 0)
+      };
+    }
+
+    if (typeof computeIndependentFollowUpLedgers === 'function') {
+      const fl = computeIndependentFollowUpLedgers();
+      snap.banksAccounts = (fl?.bankAccountsSummary || []).map(b => ({
+        bankName: b.bankName,
+        accountNumber: b.accountNumber || '',
+        currency: b.currency || 'EGP',
+        lastActualBalance: Number(b.lastActualBalanceAmount || 0),
+        currentCalculatedBalance: Number(b.currentBalance || 0),
+        totalDeposits: Number(b.totalDeposits || 0),
+        totalWithdrawals: Number(b.totalWithdrawals || 0)
+      }));
+      snap.workerLoansRemainingEgp = Number(fl?.totalLoansRemaining || 0);
+      snap.sisterCompaniesNetEgp = Number(fl?.sisterNet || 0);
+      snap.assetsTotalOutEgp = Number(fl?.assetTotalOut || 0);
+    }
+
+    return snap;
+  } catch (err) {
+    console.warn('buildLiveErpSnapshotForAi error:', err);
+    return null;
+  }
+}
+
 async function sendAiAdvisorMessage(overrideText = '', mode = 'chat') {
   if (_aiAdvisorLoading) return;
   unlockAiAdvisorAudioElement();
@@ -1046,6 +1148,7 @@ async function sendAiAdvisorMessage(overrideText = '', mode = 'chat') {
             message: msgText,
             mode,
             activeScreen: _aiCapturedScreenCtx,
+            liveErpSnapshot: buildLiveErpSnapshotForAi(),
             history: _aiAdvisorHistory.slice(-7, -1).map(h => ({ role: h.role, text: h.text }))
           })
         });
