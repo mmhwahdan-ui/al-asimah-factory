@@ -1,9 +1,10 @@
-# مصنع العاصمة للصناعات المتخصصة (Al-Asimah Factory for Specialized Industries)
+# مصنع العاصمة للصناعات المتخصصة (Capital CSI — Capital for Specialized Industry)
 
-> مصنع مصري رائد متخصص في إنتاج وتصنيع القشرة الخشبية عالية الجودة من الحور البلجيكي والجذوع الأوروبية المستوردة لمصانع الكونتر والأبلكاش في مصر.
+> مصنع مصري رائد تأسس عام 2018 متخصص في إنتاج وتصنيع القشرة الخشبية عالية الجودة من الحور البلجيكي والجذوع الأوروبية المستوردة لمصانع الكونتر والأبلكاش في مصر.
 
-## الموقع الرسمي (Official Public Page)
-- https://mmhwahdan-ui.github.io/al-asimah-factory/about/
+## الموقع الرسمي وبوابة العملاء (Official Website & Client Portal)
+- الموقع الرسمي التعريفي وتكويد العملاء الجدد: https://mmhwahdan-ui.github.io/al-asimah-factory/about/
+- بوابة العملاء المسجلين: https://mmhwahdan-ui.github.io/al-asimah-factory/portal.html
 
 ## بيانات التواصل (Contact Information)
 - **إدارة المبيعات (Sales):** +201116798884 (01116798884 — اتصال وواتساب)
