@@ -3576,11 +3576,13 @@ async function pullLatestFromFactoryPcLan(manualTrigger = false) {
     if (!lanData || !Array.isArray(lanData.users) || lanData.users.length === 0) return false;
 
     const prevJson = state ? JSON.stringify(state) : '';
+    const prevUiJson = JSON.stringify(stripVolatileForUiDiff(state));
     const merged = state && Array.isArray(state.users) && state.users.length > 0
       ? smartMergeClientState(state, lanData)
       : normalizeState(lanData);
     const nextJson = JSON.stringify(merged);
     const dataChanged = prevJson !== nextJson;
+    const uiChanged = prevUiJson !== JSON.stringify(stripVolatileForUiDiff(merged));
 
     if (dataChanged) {
       state = merged;
@@ -3625,7 +3627,7 @@ async function pullLatestFromFactoryPcLan(manualTrigger = false) {
     }
 
     updateSyncIndicator();
-    if ((dataChanged || manualTrigger) && isSafeToAutoRenderFromPoll()) render();
+    if ((uiChanged || manualTrigger) && isSafeToAutoRenderFromPoll()) render();
     return true;
   } catch (_) {
     return false;
@@ -4227,6 +4229,28 @@ function scheduleDeferredPollRender() {
 }
 
 let _isPollingTickRunning = false;
+function stripVolatileForUiDiff(obj) {
+  if (!obj || typeof obj !== 'object') return obj;
+  const { syncStamp, lastCloudSyncAt, ...core } = obj;
+  const stripChatReadBy = (list) => (Array.isArray(list) ? list : []).map(m => {
+    if (!m || typeof m !== 'object') return m;
+    const { readBy, ...rest } = m;
+    return rest;
+  });
+  const next = { ...core, chatMessages: stripChatReadBy(core.chatMessages) };
+  if (next.whatsappBridge && typeof next.whatsappBridge === 'object') {
+    const { bridgeHeartbeatAt, commands, updatedAt: _bUpd, ...restBridge } = next.whatsappBridge;
+    const cleanSessions = {};
+    for (const [uid, s] of Object.entries(restBridge.sessions || {})) {
+      if (!s || typeof s !== 'object') continue;
+      const { updatedAt, lastSeenAt, ...restSess } = s;
+      cleanSessions[uid] = restSess;
+    }
+    next.whatsappBridge = { ...restBridge, sessions: cleanSessions };
+  }
+  return next;
+}
+
 async function runLiveCloudPollTick(forceFull = false) {
   if (!window._initialDataLoadCompleted || _isPollingTickRunning || window._isSavingState || window._isPrintingActive) return;
   const nowMs = Date.now();
@@ -4308,24 +4332,9 @@ async function runLiveCloudPollTick(forceFull = false) {
         const { readBy, ...rest } = m;
         return rest;
       });
-      const stripVolatile = (obj) => {
-        if (!obj || typeof obj !== 'object') return obj;
-        const next = { ...obj, chatMessages: stripChatReadBy(obj.chatMessages) };
-        if (next.whatsappBridge && typeof next.whatsappBridge === 'object') {
-          const { bridgeHeartbeatAt, commands, ...restBridge } = next.whatsappBridge;
-          const cleanSessions = {};
-          for (const [uid, s] of Object.entries(restBridge.sessions || {})) {
-            if (!s || typeof s !== 'object') continue;
-            const { updatedAt, ...restSess } = s;
-            cleanSessions[uid] = restSess;
-          }
-          next.whatsappBridge = { ...restBridge, sessions: cleanSessions };
-        }
-        return next;
-      };
       const oldJson = JSON.stringify(state);
       const newJson = JSON.stringify(mergedFresh);
-      const uiChanged = JSON.stringify(stripVolatile(state)) !== JSON.stringify(stripVolatile(mergedFresh));
+      const uiChanged = JSON.stringify(stripVolatileForUiDiff(state)) !== JSON.stringify(stripVolatileForUiDiff(mergedFresh));
       if (oldJson !== newJson) {
         const prevLogs = state?.auditLogs || [];
         const prevChats = state?.chatMessages || [];
@@ -5400,35 +5409,38 @@ function updateSyncIndicator() {
   const pill = document.getElementById('sync-status-pill');
   if (!pill) return;
   const pendingCount = getPendingOfflineQueue().length;
+  let nextCls = 'sync-pill';
+  let nextBg = '';
+  let nextCol = '';
+  let nextHtml = '';
+
   if (isFactoryLanRelayActive() && !isOnline) {
     const carrierMeta = getLanCarrierMeta();
     const carried = Math.max(pendingCount, Number(carrierMeta.pendingCarrierChangesCount || 0));
-    pill.className = 'sync-pill';
-    pill.style.background = '#0284c7';
-    pill.style.color = '#ffffff';
-    pill.innerHTML = _factoryLanRuntime.lanReachable
+    nextBg = '#0284c7';
+    nextCol = '#ffffff';
+    nextHtml = _factoryLanRuntime.lanReachable
       ? (carried > 0
           ? `📶 متصل بواي فاي المصنع — محمول (${carried}) بانتظار الإنترنت`
           : '📶 متصل بواي فاي المصنع (مزامنة محلية)')
       : (carried > 0
           ? `📲 حامل (${carried}) حركة من المصنع — بانتظار 4G`
           : '📴 وضع أوفلاين (بانتظار الإنترنت)');
-    return;
-  }
-  pill.style.background = '';
-  pill.style.color = '';
-  if (isOnline && pendingCount === 0) {
-    pill.className = 'sync-pill';
-    pill.innerHTML = '● متصل ومتزامن لحظياً مع جميع المستخدمين';
+  } else if (isOnline && pendingCount === 0) {
+    nextHtml = '● متصل ومتزامن لحظياً مع جميع المستخدمين';
   } else if (isOnline && pendingCount > 0) {
-    pill.className = 'sync-pill';
-    pill.innerHTML = `● جاري رفع (${pendingCount}) عملية محفوظة...`;
+    nextHtml = `● جاري رفع (${pendingCount}) عملية محفوظة...`;
   } else {
-    pill.className = 'sync-pill offline';
-    pill.innerHTML = pendingCount > 0
+    nextCls = 'sync-pill offline';
+    nextHtml = pendingCount > 0
       ? `● بدون إنترنت — محفوظ (${pendingCount}) عملية للرفع التلقائي`
       : '● وضع بدون إنترنت (النظام يعمل بحفظ محلي تلقائي)';
   }
+
+  if (pill.className !== nextCls) pill.className = nextCls;
+  if (pill.style.background !== nextBg) pill.style.background = nextBg;
+  if (pill.style.color !== nextCol) pill.style.color = nextCol;
+  if (pill.innerHTML !== nextHtml) pill.innerHTML = nextHtml;
 }
 
 window.addEventListener('online', () => {
@@ -6485,6 +6497,12 @@ function render() {
   const savedSidebarScroll = Number(window._savedSidebarScrollTop || 0);
   const savedMobileLandscapeScroll = Number(window._savedMobileLandscapeScrollTop || 0);
   const savedWindowScrollY = typeof window !== 'undefined' ? (window.scrollY || window.pageYOffset || 0) : 0;
+  const prevMainContent = document.querySelector('.main-content');
+  const savedMainContentScrollTop = prevMainContent ? prevMainContent.scrollTop : 0;
+  const savedMatrixScrolls = Array.from(document.querySelectorAll('.matrix-wrapper, .table-responsive')).map(el => ({
+    left: el.scrollLeft || 0,
+    top: el.scrollTop || 0
+  }));
 
   const activeEl = document.activeElement;
   const focusedId = (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA') && activeEl.id) ? activeEl.id : null;
@@ -6829,6 +6847,19 @@ function render() {
   }
   if (typeof window !== 'undefined' && savedWindowScrollY > 0) {
     window.scrollTo(0, savedWindowScrollY);
+  }
+  const newMainContent = document.querySelector('.main-content');
+  if (newMainContent && savedMainContentScrollTop > 0) {
+    newMainContent.scrollTop = savedMainContentScrollTop;
+  }
+  if (savedMatrixScrolls.length > 0) {
+    const newWrappers = document.querySelectorAll('.matrix-wrapper, .table-responsive');
+    newWrappers.forEach((el, idx) => {
+      const s = savedMatrixScrolls[idx];
+      if (!s) return;
+      if (s.left) el.scrollLeft = s.left;
+      if (s.top) el.scrollTop = s.top;
+    });
   }
 
   if (focusedId) {
