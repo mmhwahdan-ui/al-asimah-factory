@@ -10589,36 +10589,36 @@ function renderFinishedVeneerWarehouse() {
                   const canMoveLeft = gIdx < grades.length - 1;
                   return `
                     <th class="matrix-grade-th" style="border-top:3px solid ${g.color || '#3b82f6'};">
-                      <div style="display:flex;align-items:center;justify-content:space-between;gap:3px;">
-                        <span class="badge" style="background:${g.color || '#3b82f6'};color:#fff;font-size:0.7rem;padding:2px 7px;">${g.code}</span>
-                        ${canEditWh ? `
-                          <div style="display:inline-flex;align-items:center;gap:2px;">
-                            <button type="button" class="del-icon-btn" style="padding:1px 4px;font-size:0.65rem;color:var(--primary);${canMoveRight ? '' : 'opacity:0.28;cursor:not-allowed;'}"
-                              ${canMoveRight ? '' : 'disabled'}
-                              title="نقل عمود (${g.name}) خطوة لليمين"
-                              onclick="moveGradeColumnInMatrix('${g.id}', -1)">
-                              ▶
-                            </button>
-                            <button type="button" class="del-icon-btn" style="padding:1px 4px;font-size:0.65rem;color:var(--primary);${canMoveLeft ? '' : 'opacity:0.28;cursor:not-allowed;'}"
-                              ${canMoveLeft ? '' : 'disabled'}
-                              title="نقل عمود (${g.name}) خطوة لليسار"
-                              onclick="moveGradeColumnInMatrix('${g.id}', 1)">
-                              ◀
-                            </button>
-                            <button type="button" class="del-icon-btn" style="padding:1px 4px;font-size:0.68rem;"
-                              title="تعديل مسمى ورمز الجودة (${g.name})"
-                              onclick="openEditGradeModal('${g.id}')">
-                              ✏️
-                            </button>
-                            <button type="button" class="del-icon-btn" style="padding:1px 4px;font-size:0.7rem;"
-                              title="${canDeleteGrade ? 'إلغاء هذه الجودة (الرصيد صفر)' : 'لا يمكن إلغاء جودة لها رصيد بالمخزن (' + totalGradeSheetsAll + ' قطعة)'}"
-                              onclick="deleteGradeFromMatrix('${g.id}')">
-                              🗑️
-                            </button>
-                          </div>
-                        ` : ''}
+                      ${canEditWh ? `
+                        <div style="display:flex;align-items:center;justify-content:center;gap:2px;margin-bottom:3px;flex-wrap:nowrap;">
+                          <button type="button" class="del-icon-btn" style="padding:1px 4px;font-size:0.65rem;color:var(--primary);${canMoveRight ? '' : 'opacity:0.28;cursor:not-allowed;'}"
+                            ${canMoveRight ? '' : 'disabled'}
+                            title="نقل عمود (${g.name}) خطوة لليمين"
+                            onclick="moveGradeColumnInMatrix('${g.id}', -1)">
+                            ▶
+                          </button>
+                          <button type="button" class="del-icon-btn" style="padding:1px 4px;font-size:0.65rem;color:var(--primary);${canMoveLeft ? '' : 'opacity:0.28;cursor:not-allowed;'}"
+                            ${canMoveLeft ? '' : 'disabled'}
+                            title="نقل عمود (${g.name}) خطوة لليسار"
+                            onclick="moveGradeColumnInMatrix('${g.id}', 1)">
+                            ◀
+                          </button>
+                          <button type="button" class="del-icon-btn" style="padding:1px 4px;font-size:0.68rem;"
+                            title="تعديل مسمى ورمز الجودة (${g.name})"
+                            onclick="openEditGradeModal('${g.id}')">
+                            ✏️
+                          </button>
+                          <button type="button" class="del-icon-btn" style="padding:1px 4px;font-size:0.7rem;"
+                            title="${canDeleteGrade ? 'إلغاء هذه الجودة (الرصيد صفر)' : 'لا يمكن إلغاء جودة لها رصيد بالمخزن (' + totalGradeSheetsAll + ' قطعة)'}"
+                            onclick="deleteGradeFromMatrix('${g.id}')">
+                            🗑️
+                          </button>
+                        </div>
+                      ` : ''}
+                      <div style="display:flex;align-items:center;justify-content:center;">
+                        <span class="badge" style="background:${g.color || '#3b82f6'};color:#fff;font-size:0.68rem;padding:2px 6px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${g.code}</span>
                       </div>
-                      <div style="margin-top:2px;font-size:0.76rem;font-weight:800;">${g.name}</div>
+                      <div style="margin-top:2px;font-size:0.74rem;font-weight:800;">${g.name}</div>
                     </th>
                   `;
                 }).join('')}
@@ -10711,7 +10711,7 @@ function renderFinishedVeneerWarehouse() {
                   <tr>
                     <!-- First Column on Right: Thickness + Direction (Qas / Sada) -->
                     <td class="matrix-thickness-td">
-                      <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
+                      <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap;">
                         <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
                           <span class="badge badge-info" style="font-size:0.76rem;padding:2px 7px;">${t.customName ? `${t.customName}` : `${t.mm} مم`}</span>
                           <span class="badge" style="background:${dirBadgeBg};color:#fff;font-size:0.68rem;padding:2px 6px;">${dirBadgeText}</span>
