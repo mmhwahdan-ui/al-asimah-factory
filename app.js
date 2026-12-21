@@ -41286,6 +41286,7 @@ const ADMIN_CUSTODY_EXPENSE_CATEGORIES = [
   { key: 'admin_water', label: '1️⃣1️⃣ المياه' },
   { key: 'pallet_deposit_refund_admin', label: '1️⃣2️⃣ رد تأمين الطبالي' },
   { key: 'worker_housing_gas_cylinders', label: '1️⃣3️⃣ أنابيب بوتاجاز لسكن العمال' },
+  { key: 'worker_advances_timesheet', label: '1️⃣4️⃣ 💵 سلف العمال (من التايم شيت الورقي)' },
   { key: 'return_to_company_treasury', label: '🏦↩️ رد / توريد عهدة إلى خزينة الشركة (عهدة مدير الحسابات)', isTreasuryTransfer: true },
   { key: 'opening_deficit_carryover', label: '⏮️ عجز / مديونية عهدة مرحّلة سابقة للمدير الإداري (قبل البرنامج)', isCarryover: true },
   { key: 'settlement_deficit_carryover', label: '🔄 عجز عهدة مرحّل أوتوماتيك من التسوية السابقة (مستحق للمدير الإداري)', isCarryover: true }
@@ -42830,6 +42831,14 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
             💼➡️🏦 7️⃣ تسليم تحصيلات العملاء للخزينة${chM.pendingCount > 0 ? ` (${chM.pendingCount} معلّق — ${fmtMoney(chM.pendingTotal)})` : ''}
           </button>`;
           })() : ''}
+          ${(() => {
+            const advMonth = _adminCustodySelectedMonth === 'all' ? getCurrentYearMonthStr() : _adminCustodySelectedMonth;
+            const advM = typeof computeMonthlyWorkerAdvancesSummary === 'function' ? computeMonthlyWorkerAdvancesSummary(advMonth) : { totalAdvances: 0 };
+            return `
+          <button type="button" class="btn btn-sm ${_adminCustodyModalSubTab === 'worker_advances' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;border-color:#ca8a04;${_adminCustodyModalSubTab === 'worker_advances' ? 'background:#ca8a04;color:#fff;' : 'color:#a16207;'}" onclick="openAdminCustodyAndTimesheetWindowModal('worker_advances')">
+            💵 8️⃣ كشف سلف العمال${advM.totalAdvances > 0 ? ` (${fmtMoney(advM.totalAdvances)})` : ''}
+          </button>`;
+          })()}
         </div>
 
         ${_adminCustodyModalSubTab === 'custody' ? `
@@ -43644,8 +43653,34 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
           ${typeof renderPalletDepositVaultTabHtml === 'function' ? renderPalletDepositVaultTabHtml() : ''}
         ` : _adminCustodyModalSubTab === 'cash_handover' ? `
           ${typeof renderClientCashHandoverTabHtml === 'function' ? renderClientCashHandoverTabHtml() : ''}
+        ` : _adminCustodyModalSubTab === 'worker_advances' ? `
+          ${renderWorkerAdvancesMonthlyTabHtml(_adminCustodySelectedMonth === 'all' ? getCurrentYearMonthStr() : _adminCustodySelectedMonth, canEdit)}
         ` : `
           <!-- Tab 4: Formal Custody Settlement Between Scrap Sales, Custody Feeds & Expenses + Close & Start Fresh Settlement -->
+          ${(() => {
+            const advM = computeMonthlyWorkerAdvancesSummary(_adminCustodySelectedMonth === 'all' ? getCurrentYearMonthStr() : _adminCustodySelectedMonth);
+            if (!canEdit || advM.unpostedDelta <= 0) return '';
+            return `
+              <div style="background:linear-gradient(135deg,#fefce8,#fef9c3);border:2px solid #ca8a04;border-radius:12px;padding:10px 14px;margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+                <div>
+                  <div style="font-weight:900;color:#854d0e;font-size:0.9rem;">
+                    💵 يوجد سلف عمال مسجلة بالتايم شيت لشهر (${advM.month}) بقيمة (${fmtMoney(advM.unpostedDelta)}) لم تُضمّ بعد لعهدة المدير الإداري!
+                  </div>
+                  <small style="color:#a16207;font-weight:700;">
+                    عدد العمال: ${advM.byWorker.length} عامل (${advM.entries.length} حركة سلفة) — اضغط الزر لخصمها دفعة واحدة داخل التسوية الجارية.
+                  </small>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#ca8a04,#a16207);color:#fff;font-weight:900;padding:7px 14px;" onclick="postWorkerAdvancesToAdminCustodySettlement('${advM.month}')">
+                    💸 ضم السلف إلى التسوية (${fmtMoney(advM.unpostedDelta)})
+                  </button>
+                  <button type="button" class="btn btn-sm btn-outline" style="border-color:#ca8a04;color:#854d0e;font-weight:800;" onclick="openAdminCustodyAndTimesheetWindowModal('worker_advances', '${advM.month}')">
+                    👁️ مراجعة كشف السلف
+                  </button>
+                </div>
+              </div>
+            `;
+          })()}
           ${(() => {
             const activeSelectedSettlement = (_adminCustodySettlementFilter && _adminCustodySettlementFilter !== 'unsettled' && _adminCustodySettlementFilter !== 'all')
               ? allSettlements.find(s => s && s.id === _adminCustodySettlementFilter)
@@ -44065,6 +44100,229 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
   if (!skipCloudSync) {
     syncWorkerRosterLiveFromCloud(false);
   }
+}
+
+function computeMonthlyWorkerAdvancesSummary(monthStr) {
+  const ym = (monthStr && monthStr !== 'all') ? String(monthStr).slice(0, 7) : getCurrentYearMonthStr();
+  const entries = (state?.workerTimesheetEntries || [])
+    .filter(r => r && String(r.date || '').startsWith(ym) && Number(r.manualCashDeduction || 0) > 0)
+    .map(r => ({
+      id: r.id,
+      date: r.date || '',
+      workerId: r.workerId || '',
+      workerCode: r.workerCode || '',
+      workerName: r.workerName || 'عامل',
+      amount: +Number(r.manualCashDeduction || 0).toFixed(2),
+      notes: r.notes || ''
+    }))
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+
+  const workerMap = new Map();
+  let totalAdvances = 0;
+  for (const e of entries) {
+    totalAdvances = +(totalAdvances + e.amount).toFixed(2);
+    const key = e.workerId || e.workerCode || e.workerName;
+    if (!workerMap.has(key)) {
+      workerMap.set(key, { workerId: e.workerId, workerCode: e.workerCode, workerName: e.workerName, count: 0, total: 0, dates: [] });
+    }
+    const w = workerMap.get(key);
+    w.count += 1;
+    w.total = +(w.total + e.amount).toFixed(2);
+    if (e.date && !w.dates.includes(e.date)) w.dates.push(e.date);
+  }
+  const byWorker = Array.from(workerMap.values()).sort((a, b) => b.total - a.total);
+
+  const postedTxs = (state?.adminCustodyTransactions || []).filter(tx =>
+    tx && tx.direction === 'out' && tx.linkedAdvancesMonth === ym
+  );
+  const alreadyPostedAmount = +postedTxs.reduce((s, tx) => s + Number(tx.amount || 0), 0).toFixed(2);
+  const openPostedTx = postedTxs.find(tx => !tx.settlementId && !tx.isSettled) || null;
+  const lockedPostedTxs = postedTxs.filter(tx => Boolean(tx.settlementId || tx.isSettled));
+  const lockedPostedAmount = +lockedPostedTxs.reduce((s, tx) => s + Number(tx.amount || 0), 0).toFixed(2);
+  const unpostedDelta = Math.max(0, +(totalAdvances - alreadyPostedAmount).toFixed(2));
+
+  return {
+    month: ym,
+    entries,
+    byWorker,
+    totalAdvances,
+    postedTxs,
+    alreadyPostedAmount,
+    openPostedTx,
+    lockedPostedTxs,
+    lockedPostedAmount,
+    unpostedDelta
+  };
+}
+
+function renderWorkerAdvancesMonthlyTabHtml(monthStr, canEdit) {
+  const s = computeMonthlyWorkerAdvancesSummary(monthStr);
+  const isFullyPosted = s.totalAdvances > 0 && s.unpostedDelta <= 0;
+  const canPostNow = canEdit && s.totalAdvances > 0 && (s.unpostedDelta > 0 || (s.openPostedTx && Math.abs(Number(s.openPostedTx.amount || 0) - (s.totalAdvances - s.lockedPostedAmount)) > 0.01));
+
+  return `
+    <div style="background:linear-gradient(135deg,rgba(202,138,4,0.08),rgba(245,158,11,0.05));border:2px solid #ca8a04;border-radius:14px;padding:14px;margin-bottom:14px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+        <div>
+          <div style="font-weight:900;color:#854d0e;font-size:1.02rem;">
+            💵 كشف سلف العمال الشهري (من التايم شيت الورقي) — شهر (${s.month})
+          </div>
+          <small style="color:#a16207;font-weight:700;">
+            يجمع كل السلف اليومية التي سجلها المدير الإداري للعمال بالأسماء والتواريخ، لضمّها وخصمها دفعة واحدة من عهدة المدير الإداري وقت التسوية وصرف المرتبات (1 – 5 من الشهر التالي).
+          </small>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <input id="adv-post-date-input" type="date" class="form-control" style="width:150px;font-weight:800;border-color:#ca8a04;padding:5px 8px;" value="${todayStr()}" title="تاريخ قيد ضم السلف في عهدة المدير الإداري" />
+          ${canPostNow ? `
+            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#16a34a,#047857);color:#fff;font-weight:900;padding:8px 16px;font-size:0.88rem;box-shadow:0 6px 16px rgba(22,163,74,0.32);" onclick="postWorkerAdvancesToAdminCustodySettlement('${s.month}')">
+              💸 ضم السلف إلى التسوية (${fmtMoney(s.openPostedTx ? (s.totalAdvances - s.lockedPostedAmount) : s.unpostedDelta)})
+            </button>
+          ` : isFullyPosted ? `
+            <span class="badge" style="background:#16a34a;color:#fff;padding:7px 14px;font-size:0.84rem;font-weight:900;">
+              ✅ تم ضم كامل سلف الشهر إلى التسوية (${fmtMoney(s.alreadyPostedAmount)})
+            </span>
+          ` : ''}
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin-bottom:12px;">
+        <div style="background:var(--bg-card);padding:10px 12px;border-radius:10px;border-right:4px solid #ca8a04;">
+          <small style="color:var(--text-muted);font-weight:800;">💰 إجمالي سلف شهر (${s.month})</small>
+          <div style="font-weight:900;font-size:1.15rem;color:#854d0e;">${fmtMoney(s.totalAdvances)}</div>
+        </div>
+        <div style="background:var(--bg-card);padding:10px 12px;border-radius:10px;border-right:4px solid #0284c7;">
+          <small style="color:var(--text-muted);font-weight:800;">👷 عدد العمال / الحركات</small>
+          <div style="font-weight:900;font-size:1.1rem;color:#0369a1;">${s.byWorker.length} عامل (${s.entries.length} سلفة)</div>
+        </div>
+        <div style="background:var(--bg-card);padding:10px 12px;border-radius:10px;border-right:4px solid #16a34a;">
+          <small style="color:var(--text-muted);font-weight:800;">✅ المضموم لعهدة الإداري</small>
+          <div style="font-weight:900;font-size:1.1rem;color:#15803d;">${fmtMoney(s.alreadyPostedAmount)}</div>
+        </div>
+        <div style="background:var(--bg-card);padding:10px 12px;border-radius:10px;border-right:4px solid ${s.unpostedDelta > 0 ? '#dc2626' : '#16a34a'};">
+          <small style="color:var(--text-muted);font-weight:800;">⏳ متبقي للضم للتسوية</small>
+          <div style="font-weight:900;font-size:1.1rem;color:${s.unpostedDelta > 0 ? '#dc2626' : '#15803d'};">${fmtMoney(s.unpostedDelta)}</div>
+        </div>
+      </div>
+
+      ${s.entries.length === 0 ? `
+        <div style="text-align:center;padding:24px;background:var(--bg-card);border-radius:10px;color:var(--text-muted);font-weight:800;">
+          لا توجد أي سلف عمال مسجلة في التايم شيت الورقي خلال شهر (${s.month}).
+        </div>
+      ` : `
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;">
+          <div style="background:var(--bg-card);border:1px solid var(--border-color);border-radius:12px;padding:12px;">
+            <div style="font-weight:900;color:#0f172a;font-size:0.9rem;margin-bottom:8px;">👷‍♂️ 1) إجمالي السلف مجمّع لكل عامل (${s.byWorker.length} عامل):</div>
+            <div class="table-responsive">
+              <table style="font-size:0.82rem;">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>الكود</th>
+                    <th>اسم العامل</th>
+                    <th>عدد السلف</th>
+                    <th>إجمالي السلف</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${s.byWorker.map((w, i) => `
+                    <tr>
+                      <td><strong>${i + 1}</strong></td>
+                      <td><span class="badge badge-info">${w.workerCode || '—'}</span></td>
+                      <td><strong>${w.workerName}</strong></td>
+                      <td style="text-align:center;font-weight:800;">${w.count}</td>
+                      <td style="font-weight:900;color:#b45309;">${fmtMoney(w.total)}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div style="background:var(--bg-card);border:1px solid var(--border-color);border-radius:12px;padding:12px;">
+            <div style="font-weight:900;color:#0f172a;font-size:0.9rem;margin-bottom:8px;">📅 2) تفاصيل كل سلفة بالتاريخ (${s.entries.length} حركة):</div>
+            <div class="table-responsive">
+              <table style="font-size:0.8rem;">
+                <thead>
+                  <tr>
+                    <th>التاريخ</th>
+                    <th>اسم العامل</th>
+                    <th>مبلغ السلفة</th>
+                    <th>ملاحظات</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${s.entries.map(e => `
+                    <tr>
+                      <td style="white-space:nowrap;font-weight:800;">${e.date}</td>
+                      <td><strong>${e.workerName}</strong></td>
+                      <td style="font-weight:900;color:#dc2626;white-space:nowrap;">${fmtMoney(e.amount)}</td>
+                      <td>${e.notes || '—'}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `}
+    </div>
+  `;
+}
+
+function postWorkerAdvancesToAdminCustodySettlement(monthStr) {
+  if (!canEditAdminCustodyRecords(currentUser)) {
+    alert('⛔ عفواً، ضم السلف إلى تسوية عهدة المدير الإداري مسموح للمدير الإداري والمحاسب ومدير الحسابات والشركاء فقط.');
+    return;
+  }
+  const s = computeMonthlyWorkerAdvancesSummary(monthStr);
+  if (s.totalAdvances <= 0) {
+    alert(`⚠️ لا توجد سلف مسجلة بالتايم شيت في شهر (${s.month}) لضمّها إلى التسوية.`);
+    return;
+  }
+  const postDate = document.getElementById('adv-post-date-input')?.value || todayStr();
+  const targetOpenAmount = +(s.totalAdvances - s.lockedPostedAmount).toFixed(2);
+  if (targetOpenAmount <= 0) {
+    alert(`✅ تم ضم كامل سلف شهر (${s.month}) بإجمالي (${fmtMoney(s.alreadyPostedAmount)}) مسبقاً في تسوية مقفلة.`);
+    return;
+  }
+
+  const workersBrief = s.byWorker.slice(0, 8).map(w => `${w.workerName}: ${fmtNum(w.total, 0)}`).join(' | ') + (s.byWorker.length > 8 ? ` (+${s.byWorker.length - 8} آخرين)` : '');
+  const notesText = `ضم سلف العمال المسجلة بالتايم شيت الورقي لشهر (${s.month}) — ${s.byWorker.length} عامل (${s.entries.length} حركة): ${workersBrief}`;
+  const isUpdatingOpen = Boolean(s.openPostedTx);
+
+  if (!confirm(
+    isUpdatingOpen
+      ? `هل تريد تحديث بند «سلف العمال» في التسوية الجارية لشهر (${s.month}) إلى المبلغ المحدّث (${fmtMoney(targetOpenAmount)}) بتاريخ (${postDate})؟`
+      : `هل تريد ضم إجمالي سلف العمال لشهر (${s.month}) بقيمة (${fmtMoney(targetOpenAmount)}) إلى عهدة وتسوية المدير الإداري بتاريخ (${postDate})؟\n\nسيتم خصم المبلغ من رصيد عهدة المدير الإداري دفعة واحدة.`
+  )) return;
+
+  const now = getMonotonicIso();
+  state.adminCustodyTransactions = Array.isArray(state.adminCustodyTransactions) ? state.adminCustodyTransactions : [];
+
+  if (s.openPostedTx) {
+    s.openPostedTx.date = postDate;
+    s.openPostedTx.amount = targetOpenAmount;
+    s.openPostedTx.notes = notesText;
+    s.openPostedTx.updatedAt = now;
+    s.openPostedTx.editedBy = currentUser?.name || '';
+  } else {
+    state.adminCustodyTransactions.unshift({
+      id: uid('admcust'),
+      date: postDate,
+      direction: 'out',
+      categoryKey: 'worker_advances_timesheet',
+      categoryLabel: '1️⃣4️⃣ 💵 سلف العمال (من التايم شيت الورقي)',
+      amount: targetOpenAmount,
+      linkedAdvancesMonth: s.month,
+      notes: notesText,
+      createdBy: currentUser?.name || 'المدير الإداري',
+      createdAt: now,
+      updatedAt: now
+    });
+  }
+
+  saveState(`💵 ضم سلف العمال لشهر (${s.month}) بقيمة (${fmtMoney(targetOpenAmount)}) إلى تسوية عهدة المدير الإداري (${s.byWorker.length} عامل)`);
+  openAdminCustodyAndTimesheetWindowModal('settlement', s.month, 'unsettled');
 }
 
 function submitAdminOpeningCustodyCarryoverForm(e) {
