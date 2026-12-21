@@ -42661,9 +42661,6 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                   <button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;font-weight:800;padding:4px 10px;" onclick="sendReportViaWhatsAppImage(() => printDailyPaperTimesheetPdf('${_timesheetSelectedDayDate}'))">
                     🖼️ واتساب صورة
                   </button>
-                  <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0f766e,#16a34a);color:#fff;font-weight:900;padding:4px 10px;box-shadow:0 2px 6px rgba(15,118,110,0.3);" onclick="if(typeof sendDailyTimesheetToWhatsAppGroup==='function') sendDailyTimesheetToWhatsAppGroup('${_timesheetSelectedDayDate}');" title="إرسال جدول التيم شيت الورقي لليوم كصورة واضحة مباشرة لجروب تيم شيت المصنع على الواتساب">
-                    📤 إرسال لجروب التيم شيت (صورة)
-                  </button>
                 </div>
               </div>
 
@@ -44611,7 +44608,13 @@ async function submitBatchDailyPaperTimesheetForm(e) {
   // v233 CRITICAL FIX: ALWAYS await saveState() so the timesheet is GUARANTEED uploaded to Firebase Cloud BEFORE showing alert or letting user print!
   const saveRes = await saveState(`👷⏱️ حفظ واعتماد كشف التايم شيت الورقي اليومي الكامل ليوم (${getArabicDayNameFromDate(dateStr)} ${dateStr}) لعدد (${savedCount} عامل) — إجمالي إضافي اليوم: ${fmtMoney(totalDayOvertimeAmt)}`);
   if (saveRes && saveRes.synced) {
-    alert(`☁️✅ تم حفظ واعتماد كشف التايم شيت ليوم (${getArabicDayNameFromDate(dateStr)} ${dateStr}) ورفعه للسحابة بنجاح لعدد (${savedCount} عامل)!\n\nيمكنك الآن الطباعة بأمان.`);
+    if (savedCount > 0 && typeof sendDailyTimesheetToWhatsAppGroup === 'function') {
+      // Auto-send paper timesheet image directly to WhatsApp Timesheet group right after cloud approval!
+      setTimeout(() => {
+        try { sendDailyTimesheetToWhatsAppGroup(dateStr); } catch (_) {}
+      }, 600);
+    }
+    alert(`☁️✅ تم حفظ واعتماد كشف التايم شيت ليوم (${getArabicDayNameFromDate(dateStr)} ${dateStr}) ورفعه للسحابة بنجاح لعدد (${savedCount} عامل)!${savedCount > 0 ? '\n\n📤 جاري إرسال صورة جدول التيم شيت تلقائياً إلى جروب تيم شيت المصنع على الواتساب.' : ''}`);
   } else {
     alert(`📴⚠️ تم حفظ كشف التايم شيت ليوم (${getArabicDayNameFromDate(dateStr)} ${dateStr}) على جهازك محلياً فقط (لم يصل للسحابة لضعف/انقطاع الإنترنت)!\n\nبياناتك محفوظة ولن تُمسح — فقط أعد فتح البرنامج عند توفر الإنترنت للتأكد من رفعها للسحابة.`);
   }
