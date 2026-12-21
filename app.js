@@ -2207,7 +2207,7 @@ function normalizeState(s) {
     t.direction = dir;
     t.directionLabel = dir === 'sada' ? 'اتجاه سدا' : 'اتجاه قص';
     t.category = t.directionLabel;
-    t.label = `${t.mm} مم — ${t.directionLabel}`;
+    t.label = t.customName ? `${t.customName} (${t.directionLabel})` : `${t.mm} مم — ${t.directionLabel}`;
   });
   if (s.catalog.thicknesses.some(t => t && typeof t.sortOrder === 'number' && Number.isFinite(t.sortOrder))) {
     s.catalog.thicknesses = s.catalog.thicknesses
@@ -10605,6 +10605,11 @@ function renderFinishedVeneerWarehouse() {
                               onclick="moveGradeColumnInMatrix('${g.id}', 1)">
                               ◀
                             </button>
+                            <button type="button" class="del-icon-btn" style="padding:1px 4px;font-size:0.68rem;"
+                              title="تعديل مسمى ورمز الجودة (${g.name})"
+                              onclick="openEditGradeModal('${g.id}')">
+                              ✏️
+                            </button>
                             <button type="button" class="del-icon-btn" style="padding:1px 4px;font-size:0.7rem;"
                               title="${canDeleteGrade ? 'إلغاء هذه الجودة (الرصيد صفر)' : 'لا يمكن إلغاء جودة لها رصيد بالمخزن (' + totalGradeSheetsAll + ' قطعة)'}"
                               onclick="deleteGradeFromMatrix('${g.id}')">
@@ -10708,7 +10713,7 @@ function renderFinishedVeneerWarehouse() {
                     <td class="matrix-thickness-td">
                       <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
                         <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
-                          <span class="badge badge-info" style="font-size:0.76rem;padding:2px 7px;">${t.mm} مم</span>
+                          <span class="badge badge-info" style="font-size:0.76rem;padding:2px 7px;">${t.customName ? `${t.customName}` : `${t.mm} مم`}</span>
                           <span class="badge" style="background:${dirBadgeBg};color:#fff;font-size:0.68rem;padding:2px 6px;">${dirBadgeText}</span>
                         </div>
                         ${canEditWh ? `
@@ -10724,6 +10729,11 @@ function renderFinishedVeneerWarehouse() {
                               title="نقل صف التخانة (${t.mm} مم) خطوة لأسفل"
                               onclick="moveThicknessRowInMatrix('${t.id}', 1, '${nextVisThk ? nextVisThk.id : ''}')">
                               ▼
+                            </button>
+                            <button type="button" class="del-icon-btn" style="padding:1px 4px;font-size:0.68rem;"
+                              title="تعديل مسمى التخانة (${t.mm} مم)"
+                              onclick="openEditThicknessModal('${t.id}')">
+                              ✏️
                             </button>
                             <button type="button" class="del-icon-btn" style="padding:1px 4px;font-size:0.7rem;"
                               title="${canDeleteThk ? 'إلغاء هذه التخانة (الرصيد صفر)' : 'لا يمكن إلغاء تخانة لها رصيد بالمخزن (' + totalThkSheetsAll + ' قطعة)'}"
@@ -22877,6 +22887,141 @@ function moveGradeColumnInMatrix(gradeId, delta) {
 
   const dirTxt = delta < 0 ? 'يميناً' : 'يساراً';
   saveState(`تغيير ترتيب عمود الجودة (${movedGrade.name}) ${dirTxt} إلى العمود رقم ${targetIdx + 1}`);
+}
+
+function openEditGradeModal(gradeId) {
+  if (!canEditWarehouseAndCatalog(currentUser)) {
+    alert('⛔ عفواً، حسابك مخصص للاطلاع فقط — غير مسموح بتعديل مسمى درجات الجودة.');
+    return;
+  }
+  const g = (state?.catalog?.grades || []).find(x => x && x.id === gradeId);
+  if (!g) return;
+  const modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) return;
+  modalRoot.innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+      <div class="modal-box" style="max-width:460px;">
+        <div class="card-header">
+          <div>
+            <div class="card-title">✏️ تعديل مسمى درجة الجودة</div>
+            <small style="color:var(--text-muted);">يتحدّث المسمى في جدول المنتج التام والأسعار وكل البالتات بدون أي تأثير على الأرصدة أو الأسعار</small>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕</button>
+        </div>
+        <form onsubmit="submitEditGradeModal(event, '${g.id}')">
+          <div class="form-grid">
+            <div class="form-group">
+              <label>رمز الجودة (الشارة المختصرة)</label>
+              <input id="edit-gr-code" class="form-control" value="${String(g.code || '').replace(/"/g, '&quot;')}" required autofocus />
+            </div>
+            <div class="form-group">
+              <label>اسم الجودة في الجدول</label>
+              <input id="edit-gr-name" class="form-control" value="${String(g.name || '').replace(/"/g, '&quot;')}" required />
+            </div>
+            <div class="form-group" style="grid-column:1 / -1;">
+              <label>لون شارة العمود (اختياري)</label>
+              <input id="edit-gr-color" type="color" class="form-control" style="height:40px;padding:4px;" value="${g.color || '#0f766e'}" />
+            </div>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
+            <button type="button" class="btn btn-outline" onclick="closeModal()">إلغاء</button>
+            <button type="submit" class="btn btn-primary">💾 حفظ المسمى الجديد</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  `;
+}
+
+function submitEditGradeModal(e, gradeId) {
+  if (e) e.preventDefault();
+  const g = (state?.catalog?.grades || []).find(x => x && x.id === gradeId);
+  if (!g) return;
+  const newCode = (document.getElementById('edit-gr-code')?.value || '').trim();
+  const newName = (document.getElementById('edit-gr-name')?.value || '').trim();
+  const newColor = (document.getElementById('edit-gr-color')?.value || g.color || '#0f766e').trim();
+  if (!newCode || !newName) return;
+
+  const oldName = g.name;
+  const nowIso = new Date().toISOString();
+  g.code = newCode;
+  g.name = newName;
+  g.color = newColor;
+  g.updatedAt = nowIso;
+
+  // Keep in-stock pallets grade labels synchronized without touching quantities or prices
+  for (const p of (state.pallets || [])) {
+    if (p && p.gradeId === gradeId) {
+      p.gradeCode = newCode;
+      p.gradeName = newName;
+      p.updatedAt = nowIso;
+    }
+  }
+
+  closeModal();
+  saveState(`تعديل مسمى درجة الجودة من (${oldName}) إلى (${newName})`);
+}
+
+function openEditThicknessModal(thkId) {
+  if (!canEditWarehouseAndCatalog(currentUser)) {
+    alert('⛔ عفواً، حسابك مخصص للاطلاع فقط — غير مسموح بتعديل مسمى التخانات.');
+    return;
+  }
+  const t = (state?.catalog?.thicknesses || []).find(x => x && x.id === thkId);
+  if (!t) return;
+  const modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) return;
+  modalRoot.innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+      <div class="modal-box" style="max-width:480px;">
+        <div class="card-header">
+          <div>
+            <div class="card-title">✏️ تعديل مسمى التخانة (${t.mm} مم — ${t.direction === 'sada' ? 'سدا' : 'قص'})</div>
+            <small style="color:var(--text-muted);">يمكنك تغيير المسمى الظاهر للتخانة في الجدول بدون التأثير على الأرصدة أو الأسعار أو الحسابات</small>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕</button>
+        </div>
+        <form onsubmit="submitEditThicknessModal(event, '${t.id}')">
+          <div class="form-grid">
+            <div class="form-group" style="grid-column:1 / -1;">
+              <label>المسمى الظاهر للتخانة في الجدول (اتركه فارغاً للعودة إلى "${t.mm} مم")</label>
+              <input id="edit-thk-name" class="form-control" value="${String(t.customName || `${t.mm} مم`).replace(/"/g, '&quot;')}" placeholder="مثال: 1.5 مم ممتاز" autofocus />
+            </div>
+            <div class="form-group" style="grid-column:1 / -1;">
+              <label>عدد القطع القياسي بالبالتة (اختياري)</label>
+              <input id="edit-thk-sheets" type="number" min="1" class="form-control" value="${Number(t.standardSheetsPerPallet || 400)}" />
+            </div>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
+            <button type="button" class="btn btn-outline" onclick="closeModal()">إلغاء</button>
+            <button type="submit" class="btn btn-primary">💾 حفظ المسمى الجديد</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  `;
+}
+
+function submitEditThicknessModal(e, thkId) {
+  if (e) e.preventDefault();
+  const t = (state?.catalog?.thicknesses || []).find(x => x && x.id === thkId);
+  if (!t) return;
+  const rawName = (document.getElementById('edit-thk-name')?.value || '').trim();
+  const sheets = Number(document.getElementById('edit-thk-sheets')?.value || t.standardSheetsPerPallet || 400);
+  const oldLabel = t.customName || `${t.mm} مم`;
+  const nowIso = new Date().toISOString();
+
+  if (!rawName || rawName === `${t.mm} مم`) {
+    delete t.customName;
+  } else {
+    t.customName = rawName;
+  }
+  if (sheets > 0) t.standardSheetsPerPallet = sheets;
+  t.label = t.customName ? `${t.customName} (${t.directionLabel || (t.direction === 'sada' ? 'اتجاه سدا' : 'اتجاه قص')})` : `${t.mm} مم — ${t.directionLabel || (t.direction === 'sada' ? 'اتجاه سدا' : 'اتجاه قص')}`;
+  t.updatedAt = nowIso;
+
+  closeModal();
+  saveState(`تعديل مسمى التخانة من (${oldLabel}) إلى (${t.customName || `${t.mm} مم`})`);
 }
 
 function deleteGradeFromMatrix(gradeId) {
