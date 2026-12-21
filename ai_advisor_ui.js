@@ -879,6 +879,193 @@ async function submitAiAdvisorConfigForm(e) {
   }
 }
 
+const AI_MEMORY_CAT_LABELS = {
+  general: '📌 قاعدة عامة',
+  terminology: '🏷️ مصطلح مصنع',
+  clients: '🤝 عملاء',
+  financials: '💰 مالي وأسعار (سري)',
+  style: '🗣️ أسلوب كلام'
+};
+
+async function aiMemoryApiFetch(path, options = {}) {
+  let base = getAiAdvisorBridgeBaseUrl();
+  if (!base) base = await refreshAiBridgeUrlFromFirebase();
+  if (!base) throw new Error('السيرفر السحابي غير متصل حالياً.');
+  try {
+    const res = await fetch(`${base}${path}`, options);
+    const data = await res.json();
+    return { res, data };
+  } catch (err) {
+    const fresh = await refreshAiBridgeUrlFromFirebase();
+    if (fresh && fresh !== base) {
+      const res2 = await fetch(`${fresh}${path}`, options);
+      const data2 = await res2.json();
+      return { res: res2, data: data2 };
+    }
+    throw err;
+  }
+}
+
+function toggleAiInlineCorrectBox(idx) {
+  const box = document.getElementById(`ai-correct-box-${idx}`);
+  if (!box) return;
+  const open = box.style.display === 'block';
+  box.style.display = open ? 'none' : 'block';
+  if (!open) {
+    setTimeout(() => document.getElementById(`ai-correct-input-${idx}`)?.focus(), 40);
+  }
+}
+
+async function submitAiInlineCorrection(idx) {
+  const inp = document.getElementById(`ai-correct-input-${idx}`);
+  const catEl = document.getElementById(`ai-correct-cat-${idx}`);
+  const statusEl = document.getElementById(`ai-correct-status-${idx}`);
+  const rule = String(inp?.value || '').trim();
+  const category = catEl?.value || 'general';
+  if (rule.length < 4) {
+    if (statusEl) { statusEl.style.display = 'block'; statusEl.style.color = '#dc2626'; statusEl.textContent = '⚠️ اكتب القاعدة أو التصحيح بوضوح (4 حروف على الأقل).'; }
+    return;
+  }
+  if (statusEl) { statusEl.style.display = 'block'; statusEl.style.color = '#0369a1'; statusEl.textContent = '⏳ جاري الحفظ في ذاكرة المصنع الدائمة...'; }
+  try {
+    const { res, data } = await aiMemoryApiFetch('/api/ai/memory/add', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: currentUser?.id || '', rule, category })
+    });
+    if (!res.ok || !data.ok) throw new Error(data.error || 'تعذر حفظ القاعدة');
+    if (data.status) _aiAdvisorStatus = data.status;
+    if (_aiAdvisorHistory[idx]) _aiAdvisorHistory[idx].savedMemoryRule = data.item;
+    refreshAiAdvisorBody();
+  } catch (err) {
+    if (statusEl) { statusEl.style.display = 'block'; statusEl.style.color = '#dc2626'; statusEl.textContent = `❌ ${err.message}`; }
+  }
+}
+
+async function openAiAdvisorMemoryModal() {
+  if (typeof isFullAdmin !== 'function' || !isFullAdmin(currentUser)) {
+    alert('⛔ إدارة ذاكرة المصنع الدائمة متاحة للشركاء (عبد المنعم / وهدان) فقط.');
+    return;
+  }
+  const modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) return;
+  modalRoot.innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)openSmartAiAssistantModal()">
+      <div class="modal-box" style="max-width:680px;max-height:90vh;display:flex;flex-direction:column;">
+        <div class="card-header" style="border-bottom:2px solid #059669;padding-bottom:10px;">
+          <div>
+            <div class="card-title" style="color:#065f46;">🧠 ذاكرة المصنع الدائمة (ما تعلّمه المستشار الذكي)</div>
+            <small style="color:var(--text-muted);font-weight:700;">كل قاعدة تُحفظ هنا يلتزم بها المستشار في كل المحادثات للأبد ولا ينساها بعد قفل الجهاز</small>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline" onclick="openSmartAiAssistantModal()">↩️ رجوع للشات</button>
+        </div>
+
+        <form onsubmit="submitAiNewMemoryRuleForm(event)" style="margin:12px 0;background:rgba(5,150,105,0.07);border:1.5px solid #059669;border-radius:12px;padding:10px 12px;">
+          <label style="font-weight:900;color:#065f46;font-size:0.84rem;display:block;margin-bottom:6px;">➕ علّم المستشار قاعدة جديدة أو مصطلح شغل:</label>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <input id="ai-mem-new-rule" type="text" class="form-control" style="flex:1;min-width:220px;font-weight:700;" placeholder="مثال: لما أقولك عميل الفلاني قصدي كود CL-104... أو خشب الحريق خاص بالغلاية" required />
+            <select id="ai-mem-new-cat" class="form-control" style="max-width:170px;font-weight:800;">
+              <option value="general">📌 قاعدة عامة</option>
+              <option value="terminology">🏷️ مصطلح مصنع</option>
+              <option value="clients">🤝 عملاء</option>
+              <option value="financials">💰 مالي وأسعار (سري)</option>
+              <option value="style">🗣️ أسلوب كلام</option>
+            </select>
+            <button id="ai-mem-add-btn" type="submit" class="btn" style="background:#059669;color:#fff;font-weight:900;">💾 حفظ دائم</button>
+          </div>
+          <div id="ai-mem-msg" style="display:none;margin-top:6px;font-weight:800;font-size:0.8rem;"></div>
+        </form>
+
+        <div id="ai-mem-list-box" style="flex:1;overflow-y:auto;padding:4px 0;">
+          <div style="text-align:center;padding:24px;color:var(--text-muted);font-weight:800;">⏳ جاري تحميل ذاكرة المصنع من السيرفر...</div>
+        </div>
+      </div>
+    </div>
+  `;
+  await reloadAiAdvisorMemoryList();
+}
+
+async function reloadAiAdvisorMemoryList() {
+  const listEl = document.getElementById('ai-mem-list-box');
+  if (!listEl) return;
+  try {
+    const { res, data } = await aiMemoryApiFetch(`/api/ai/memory?userId=${encodeURIComponent(currentUser?.id || '')}`, { cache: 'no-store' });
+    if (!res.ok || !data.ok) throw new Error(data.error || 'تعذر قراءة الذاكرة');
+    const items = Array.isArray(data.items) ? data.items : [];
+    if (_aiAdvisorStatus) _aiAdvisorStatus.memoryCount = items.length;
+    if (items.length === 0) {
+      listEl.innerHTML = `
+        <div style="text-align:center;padding:26px 12px;color:var(--text-muted);font-weight:700;line-height:1.7;">
+          🧠 لا توجد قواعد مخصصة محفوظة بعد.<br/>
+          أضف أول قاعدة من الخانة فوق، أو قل للمستشار في الشات: <strong>«احفظ عندك إن...»</strong> وسيسجلها هنا تلقائياً!
+        </div>
+      `;
+      return;
+    }
+    listEl.innerHTML = items.map(m => `
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;background:var(--bg-card);border:1.5px solid var(--border-color);border-radius:10px;padding:10px 12px;margin-bottom:8px;">
+        <div style="flex:1;">
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:4px;">
+            <span style="font-size:0.72rem;font-weight:900;padding:2px 8px;border-radius:999px;background:#ecfdf5;color:#065f46;">
+              ${AI_MEMORY_CAT_LABELS[m.category] || AI_MEMORY_CAT_LABELS.general}
+            </span>
+            <span style="font-size:0.7rem;color:var(--text-muted);font-weight:700;">
+              بواسطة ${escapeAiHtml(m.addedBy || 'الإدارة')} • ${escapeAiHtml(String(m.createdAt || '').slice(0, 10))} ${m.source === 'auto' ? '• ✨ تعلّم تلقائي من الشات' : ''}
+            </span>
+          </div>
+          <div style="font-weight:800;font-size:0.88rem;line-height:1.55;">${escapeAiHtml(m.rule)}</div>
+        </div>
+        <button type="button" class="btn btn-sm btn-outline" style="color:#dc2626;border-color:#fca5a5;font-weight:900;" onclick="deleteAiAdvisorMemoryRule('${escapeAiHtml(m.id)}')" title="حذف هذه القاعدة">🗑️</button>
+      </div>
+    `).join('');
+  } catch (err) {
+    listEl.innerHTML = `<div style="padding:14px;color:#dc2626;font-weight:800;">❌ ${escapeAiHtml(err.message)}</div>`;
+  }
+}
+
+async function submitAiNewMemoryRuleForm(e) {
+  e.preventDefault();
+  const inp = document.getElementById('ai-mem-new-rule');
+  const cat = document.getElementById('ai-mem-new-cat')?.value || 'general';
+  const msg = document.getElementById('ai-mem-msg');
+  const btn = document.getElementById('ai-mem-add-btn');
+  const rule = String(inp?.value || '').trim();
+  if (!rule) return;
+  if (btn) { btn.disabled = true; btn.textContent = '⏳...'; }
+  try {
+    const { res, data } = await aiMemoryApiFetch('/api/ai/memory/add', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: currentUser?.id || '', rule, category: cat })
+    });
+    if (!res.ok || !data.ok) throw new Error(data.error || 'تعذر الحفظ');
+    if (data.status) _aiAdvisorStatus = data.status;
+    if (inp) inp.value = '';
+    if (msg) { msg.style.display = 'block'; msg.style.color = '#065f46'; msg.textContent = '✅ تم حفظ القاعدة في ذاكرة المصنع الدائمة بنجاح!'; }
+    await reloadAiAdvisorMemoryList();
+  } catch (err) {
+    if (msg) { msg.style.display = 'block'; msg.style.color = '#dc2626'; msg.textContent = `❌ ${err.message}`; }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '💾 حفظ دائم'; }
+  }
+}
+
+async function deleteAiAdvisorMemoryRule(id) {
+  if (!confirm('هل تريد حذف هذه القاعدة من ذاكرة المستشار الذكي؟')) return;
+  try {
+    const { res, data } = await aiMemoryApiFetch('/api/ai/memory/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: currentUser?.id || '', id })
+    });
+    if (!res.ok || !data.ok) throw new Error(data.error || 'تعذر الحذف');
+    if (data.status) _aiAdvisorStatus = data.status;
+    await reloadAiAdvisorMemoryList();
+  } catch (err) {
+    alert(`❌ ${err.message}`);
+  }
+}
+
 function getAiAdvisorQuickChips() {
   const isAdmin = typeof isFullAdmin === 'function' && isFullAdmin(currentUser);
   const showPrices = typeof canSeeFinancialPrices === 'function' && canSeeFinancialPrices();
@@ -924,6 +1111,7 @@ function renderAiAdvisorMessagesHtml() {
     `;
   }
 
+  const isPartnerAdmin = typeof isFullAdmin === 'function' && isFullAdmin(currentUser);
   return _aiAdvisorHistory.map((m, idx) => {
     const isUser = m.role === 'user';
     const actionsHtml = (!isUser && Array.isArray(m.actions) && m.actions.length > 0) ? `
@@ -933,6 +1121,34 @@ function renderAiAdvisorMessagesHtml() {
             ${escapeAiHtml(act.label || 'فتح الشاشة')}
           </button>
         `).join('')}
+      </div>
+    ` : '';
+
+    const savedMemHtml = (!isUser && m.savedMemoryRule?.rule) ? `
+      <div style="margin-top:8px;padding:6px 10px;border-radius:9px;background:#ecfdf5;border:1.5px solid #10b981;color:#065f46;font-size:0.78rem;font-weight:900;">
+        🧠✅ تم حفظها في ذاكرة المصنع الدائمة: «${escapeAiHtml(m.savedMemoryRule.rule)}»
+      </div>
+    ` : '';
+
+    const quickCorrectHtml = (!isUser && isPartnerAdmin) ? `
+      <div style="margin-top:8px;padding-top:6px;border-top:1px solid rgba(15,23,42,0.07);">
+        <button type="button" onclick="toggleAiInlineCorrectBox(${idx})" style="border:none;background:transparent;color:#059669;font-size:0.74rem;font-weight:900;cursor:pointer;padding:0;">
+          ✏️ علّم / صحّح للمستشار (احفظها في الذاكرة الدائمة)
+        </button>
+        <div id="ai-correct-box-${idx}" style="display:none;margin-top:6px;background:#f8fafc;border:1.5px solid #10b981;border-radius:10px;padding:8px;">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <input id="ai-correct-input-${idx}" type="text" class="form-control" style="flex:1;min-width:190px;font-size:0.8rem;font-weight:700;padding:5px 8px;" placeholder="اكتب التصحيح أو القاعدة اللي عايزه يفتكرها للأبد..." />
+            <select id="ai-correct-cat-${idx}" class="form-control" style="max-width:150px;font-size:0.76rem;font-weight:800;padding:4px 6px;">
+              <option value="general">📌 قاعدة عامة</option>
+              <option value="terminology">🏷️ مصطلح مصنع</option>
+              <option value="clients">🤝 عملاء</option>
+              <option value="financials">💰 مالي (سري)</option>
+              <option value="style">🗣️ أسلوب كلام</option>
+            </select>
+            <button type="button" class="btn btn-sm" style="background:#059669;color:#fff;font-weight:900;" onclick="submitAiInlineCorrection(${idx})">💾 احفظ</button>
+          </div>
+          <div id="ai-correct-status-${idx}" style="display:none;margin-top:5px;font-size:0.76rem;font-weight:800;"></div>
+        </div>
       </div>
     ` : '';
 
@@ -974,7 +1190,9 @@ function renderAiAdvisorMessagesHtml() {
             ${isUser ? escapeAiHtml(m.text) : formatAiReplyHtml(m.text)}
           </div>
           ${actionsHtml}
+          ${savedMemHtml}
           ${quoteCardHtml}
+          ${quickCorrectHtml}
         </div>
       </div>
     `;
@@ -1008,6 +1226,10 @@ function refreshAiAdvisorBody() {
       badge.style.color = '#92400e';
       badge.textContent = '⚙️ بانتظار وضع مفتاح Gemini المجاني (يعمل محلياً مؤقتاً)';
     }
+  }
+  const memBtn = document.getElementById('ai-advisor-memory-btn');
+  if (memBtn && _aiAdvisorStatus && typeof _aiAdvisorStatus.memoryCount === 'number') {
+    memBtn.textContent = `🧠 الذاكرة (${_aiAdvisorStatus.memoryCount})`;
   }
 }
 
@@ -1176,7 +1398,8 @@ async function sendAiAdvisorMessage(overrideText = '', mode = 'chat') {
           engine: 'gemini',
           text: data.reply || '',
           actions: data.actions || [],
-          quotationDraft: data.quotationDraft || null
+          quotationDraft: data.quotationDraft || null,
+          savedMemoryRule: data.savedMemoryRule || null
         });
         if (data.spokenSummary || data.reply) {
           speakAiAdvisorNaturally(data.spokenSummary || data.reply);
@@ -1353,6 +1576,9 @@ async function openGeminiAiAdvisorModal() {
               ${getAiAdvisorVoiceGender() === 'male' ? '👨 صوت: شاكر' : '👩 صوت: سلمى'}
             </button>
             ${isAdmin ? `
+              <button id="ai-advisor-memory-btn" type="button" class="btn btn-sm" style="background:#059669;color:#fff;font-weight:900;" onclick="openAiAdvisorMemoryModal()" title="إدارة ذاكرة المصنع الدائمة والقواعد التي تعلّمها المستشار">
+                🧠 الذاكرة${typeof _aiAdvisorStatus?.memoryCount === 'number' ? ` (${_aiAdvisorStatus.memoryCount})` : ''}
+              </button>
               <button type="button" class="btn btn-sm" style="background:#7c3aed;color:#fff;font-weight:900;" onclick="openAiAdvisorConfigModal()" title="إعداد مفتاح Gemini المجاني والسقف اليومي وصلاحيات المستخدمين">
                 ⚙️ إعداد Gemini
               </button>
