@@ -2532,32 +2532,36 @@ html[data-vision-mode="ultra"] .stat-value {
    ============================================================================ */
 @media screen and (max-width: 960px) {
   .topbar {
-    padding: 7px 10px !important;
-    gap: 6px !important;
+    padding: 6px 10px !important;
+    gap: 5px !important;
   }
   .topbar-header-row {
     flex-direction: column !important;
     align-items: stretch !important;
-    gap: 7px !important;
+    gap: 5px !important;
   }
   .topbar-left {
+    flex: 0 0 auto !important;
+    height: auto !important;
+    min-height: 0 !important;
     width: 100% !important;
     justify-content: flex-start !important;
     min-width: 0 !important;
   }
   .topbar-toggle-controls {
+    flex: 0 0 auto !important;
     width: 100% !important;
     display: flex !important;
     flex-wrap: wrap !important;
     align-items: center !important;
     justify-content: flex-start !important;
-    gap: 6px !important;
-    padding-top: 6px;
+    gap: 5px !important;
+    padding-top: 5px;
     border-top: 1px dashed var(--border-color);
   }
   .topbar-toggle-controls > button {
-    font-size: 0.74rem !important;
-    padding: 5px 9px !important;
+    font-size: 0.72rem !important;
+    padding: 4px 8px !important;
     max-width: 100%;
   }
   #browser-fullscreen-toggle-btn {

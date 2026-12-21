@@ -18,7 +18,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="./icons/logo.svg" />
   <link rel="apple-touch-icon" sizes="192x192" href="./icons/icon-192.png" />
-  <link rel="stylesheet" href="./styles.css?v=294" />
+  <link rel="stylesheet" href="./styles.css?v=313" />
   <script>
     (function() {
       var TARGET_VER = 'v283';
@@ -74,7 +74,7 @@
         }
       });
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=312').then(reg => {
+        navigator.serviceWorker.register('./sw.js?v=313').then(reg => {
           reg.update();
         }).catch(() => {});
       });
