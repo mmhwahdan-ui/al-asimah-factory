@@ -1,0 +1,30 @@
+User-agent: *
+Allow: /about/
+Allow: /llms.txt
+Allow: /sitemap.xml
+
+User-agent: Googlebot
+Allow: /about/
+Allow: /llms.txt
+
+User-agent: Google-Extended
+Allow: /about/
+Allow: /llms.txt
+
+User-agent: GPTBot
+Allow: /about/
+Allow: /llms.txt
+
+User-agent: OAI-SearchBot
+Allow: /about/
+Allow: /llms.txt
+
+User-agent: ClaudeBot
+Allow: /about/
+Allow: /llms.txt
+
+User-agent: PerplexityBot
+Allow: /about/
+Allow: /llms.txt
+
+Sitemap: https://mmhwahdan-ui.github.io/al-asimah-factory/sitemap.xml
