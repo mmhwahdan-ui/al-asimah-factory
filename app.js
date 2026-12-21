@@ -3576,13 +3576,13 @@ async function pullLatestFromFactoryPcLan(manualTrigger = false) {
     if (!lanData || !Array.isArray(lanData.users) || lanData.users.length === 0) return false;
 
     const prevJson = state ? JSON.stringify(state) : '';
-    const prevUiJson = JSON.stringify(stripVolatileForUiDiff(state));
+    const prevUiJson = canonicalUiSignature(state);
     const merged = state && Array.isArray(state.users) && state.users.length > 0
       ? smartMergeClientState(state, lanData)
       : normalizeState(lanData);
     const nextJson = JSON.stringify(merged);
     const dataChanged = prevJson !== nextJson;
-    const uiChanged = prevUiJson !== JSON.stringify(stripVolatileForUiDiff(merged));
+    const uiChanged = prevUiJson !== canonicalUiSignature(merged);
 
     if (dataChanged) {
       state = merged;
@@ -4229,26 +4229,43 @@ function scheduleDeferredPollRender() {
 }
 
 let _isPollingTickRunning = false;
-function stripVolatileForUiDiff(obj) {
-  if (!obj || typeof obj !== 'object') return obj;
-  const { syncStamp, lastCloudSyncAt, ...core } = obj;
-  const stripChatReadBy = (list) => (Array.isArray(list) ? list : []).map(m => {
-    if (!m || typeof m !== 'object') return m;
-    const { readBy, ...rest } = m;
-    return rest;
-  });
-  const next = { ...core, chatMessages: stripChatReadBy(core.chatMessages) };
-  if (next.whatsappBridge && typeof next.whatsappBridge === 'object') {
-    const { bridgeHeartbeatAt, commands, updatedAt: _bUpd, ...restBridge } = next.whatsappBridge;
-    const cleanSessions = {};
-    for (const [uid, s] of Object.entries(restBridge.sessions || {})) {
-      if (!s || typeof s !== 'object') continue;
-      const { updatedAt, lastSeenAt, ...restSess } = s;
-      cleanSessions[uid] = restSess;
-    }
-    next.whatsappBridge = { ...restBridge, sessions: cleanSessions };
+function canonicalizeForUiDiff(val, parentKey = '') {
+  if (val === null || val === undefined) return undefined;
+  if (Array.isArray(val)) {
+    if (val.length === 0) return undefined;
+    return val.map(item => canonicalizeForUiDiff(item, parentKey));
   }
-  return next;
+  if (typeof val === 'object') {
+    const out = {};
+    const keys = Object.keys(val).sort();
+    for (const k of keys) {
+      if (
+        k === 'syncStamp' ||
+        k === 'lastCloudSyncAt' ||
+        k === 'bridgeHeartbeatAt' ||
+        k === 'commands' ||
+        k === 'readBy' ||
+        (parentKey === 'sessions' && (k === 'updatedAt' || k === 'lastSeenAt')) ||
+        (parentKey === 'whatsappBridge' && k === 'updatedAt')
+      ) continue;
+      const cv = canonicalizeForUiDiff(val[k], k);
+      if (cv !== undefined) out[k] = cv;
+    }
+    return Object.keys(out).length === 0 ? undefined : out;
+  }
+  return val;
+}
+
+function canonicalUiSignature(obj) {
+  try {
+    return JSON.stringify(canonicalizeForUiDiff(obj || {}) || {});
+  } catch (_) {
+    return '';
+  }
+}
+
+function stripVolatileForUiDiff(obj) {
+  return canonicalizeForUiDiff(obj || {}) || {};
 }
 
 async function runLiveCloudPollTick(forceFull = false) {
@@ -4334,7 +4351,7 @@ async function runLiveCloudPollTick(forceFull = false) {
       });
       const oldJson = JSON.stringify(state);
       const newJson = JSON.stringify(mergedFresh);
-      const uiChanged = JSON.stringify(stripVolatileForUiDiff(state)) !== JSON.stringify(stripVolatileForUiDiff(mergedFresh));
+      const uiChanged = canonicalUiSignature(state) !== canonicalUiSignature(mergedFresh);
       if (oldJson !== newJson) {
         const prevLogs = state?.auditLogs || [];
         const prevChats = state?.chatMessages || [];
