@@ -1937,6 +1937,8 @@ function addAuditLog(actionText, explicitPermKeys = null, explicitTargetTab = nu
 
 const FIREBASE_CLOUD_URL = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean.json';
 const FIREBASE_SYNC_STAMP_URL = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean/syncStamp.json';
+const FIREBASE_LAST_LOG_ID_URL = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean/auditLogs/0/id.json';
+let _lastSeenAuditLogId = '';
 let _lastSeenCloudStamp = 0;
 let _lastFullCloudFetchAt = 0;
 let _lastPollAttemptAt = 0;
@@ -4217,16 +4219,27 @@ async function runLiveCloudPollTick(forceFull = false) {
       await syncWithFactoryLanRelayTick();
     }
 
-    // Bandwidth Saver (99.5% savings): check tiny 25-byte sync stamp FIRST before downloading the 2.34 MB root JSON!
+    // Bandwidth Saver (99.5% savings): check tiny 25-byte sync stamp + 28-byte latest auditLog id FIRST before downloading root JSON!
+    // Checking auditLogs/0/id ensures even older cached mobile PWAs that don't bump syncStamp still trigger instant <4s refresh!
     let remoteStampV = 0;
+    let remoteLastLogId = '';
     if (!forceFull) {
       try {
-        const stRes = await fetchWithTimeout(FIREBASE_SYNC_STAMP_URL, { cache: 'no-store' }, isPrivateLanHttpOrigin() ? 4500 : 8000);
+        const pollTimeout = isPrivateLanHttpOrigin() ? 4500 : 8000;
+        const [stRes, logRes] = await Promise.all([
+          fetchWithTimeout(FIREBASE_SYNC_STAMP_URL, { cache: 'no-store' }, pollTimeout),
+          fetchWithTimeout(FIREBASE_LAST_LOG_ID_URL, { cache: 'no-store' }, pollTimeout).catch(() => null)
+        ]);
         if (stRes.ok) {
           _factoryLanRuntime.cloudReachable = true;
           const stObj = await stRes.json();
           remoteStampV = Number(stObj?.v || 0);
-          if (remoteStampV > 0 && remoteStampV === _lastSeenCloudStamp && (document.hidden || (nowMs - _lastFullCloudFetchAt) < 900000)) {
+          if (logRes && logRes.ok) {
+            try { remoteLastLogId = String((await logRes.json()) || ''); } catch (_) {}
+          }
+          const stampUnchanged = remoteStampV > 0 && remoteStampV === _lastSeenCloudStamp;
+          const logUnchanged = !remoteLastLogId || remoteLastLogId === _lastSeenAuditLogId;
+          if (stampUnchanged && logUnchanged && (document.hidden || (nowMs - _lastFullCloudFetchAt) < 900000)) {
             // Nothing changed in Firebase -> 0 MB downloaded!
             if (window._hasDeferredPollRender && isSafeToAutoRenderFromPoll()) {
               window._hasDeferredPollRender = false;
@@ -4259,6 +4272,8 @@ async function runLiveCloudPollTick(forceFull = false) {
     if (window._isSavingState) return;
     if (fresh && fresh.users) {
       if (remoteStampV > 0) _lastSeenCloudStamp = remoteStampV;
+      const freshTopLogId = Array.isArray(fresh.auditLogs) && fresh.auditLogs[0]?.id ? String(fresh.auditLogs[0].id) : remoteLastLogId;
+      if (freshTopLogId) _lastSeenAuditLogId = freshTopLogId;
       _lastFullCloudFetchAt = Date.now();
       const mergedFresh = state && state.users ? smartMergeClientState(state, fresh) : fresh;
       const stripChatReadBy = (list) => (Array.isArray(list) ? list : []).map(m => {
