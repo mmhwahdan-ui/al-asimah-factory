@@ -17,6 +17,8 @@ let _aiAdvisorRecognition = null;
 let _aiLiveCallActive = false;
 let _aiActiveAudioEl = null;
 let _aiSharedAudioEl = null;
+let _aiActiveBlobUrl = '';
+let _aiLastVoiceEngineLabel = '';
 let _aiAudioUnlocked = false;
 let _aiIsSpeakingNow = false;
 let _aiCapturedScreenCtx = null;
@@ -379,9 +381,38 @@ function pickBestNaturalArabicVoice() {
   }
 }
 
+function base64AudioToBlobUrl(base64Str, mimeType = 'audio/mpeg') {
+  const binStr = atob(base64Str);
+  const len = binStr.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) bytes[i] = binStr.charCodeAt(i);
+  const blob = new Blob([bytes], { type: mimeType || 'audio/mpeg' });
+  return URL.createObjectURL(blob);
+}
+
+function updateAiVoiceEngineBadge(engine, voiceName) {
+  let lbl = '';
+  if (engine === 'gemini_live') lbl = `✨ صوت بشري: Gemini Live (${voiceName || 'Aoede'})`;
+  else if (engine === 'edge_neural_eg') lbl = `🎙️ صوت سحابي: ${voiceName || 'Ava'}`;
+  else if (engine === 'google_tts') lbl = '🔊 صوت احتياطي';
+  else if (engine === 'browser') lbl = '🔇 صوت المتصفح';
+  _aiLastVoiceEngineLabel = lbl;
+  const el = document.getElementById('ai-advisor-voice-engine-tag');
+  if (el && lbl) {
+    el.textContent = lbl;
+    el.style.display = 'inline-block';
+  }
+}
+
 async function speakAiAdvisorNaturally(rawText) {
   const onDone = () => {
     _aiIsSpeakingNow = false;
+    try {
+      if (_aiActiveBlobUrl) {
+        URL.revokeObjectURL(_aiActiveBlobUrl);
+        _aiActiveBlobUrl = '';
+      }
+    } catch (_) {}
     updateAiLiveCallUiState();
     // In Live Call Mode, keep listening seamlessly whether chat modal is open OR minimized to floating pill!
     if (_aiLiveCallActive && !_aiAdvisorLoading) {
@@ -427,29 +458,17 @@ async function speakAiAdvisorNaturally(rawText) {
       _aiActiveAudioEl.pause();
       _aiActiveAudioEl = null;
     }
+    if (_aiActiveBlobUrl) {
+      URL.revokeObjectURL(_aiActiveBlobUrl);
+      _aiActiveBlobUrl = '';
+    }
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
   } catch (_) {}
 
   _aiIsSpeakingNow = true;
   updateAiLiveCallUiState();
 
-  // Tier 0 (BEST & 0ms LAG): Native Microsoft Edge Neural Egyptian voice (Salma / Shakir Online Natural)!
-  const edgeNeuralVoice = pickNaturalEdgeEgyptianVoice();
-  if (edgeNeuralVoice) {
-    try {
-      const utter = new SpeechSynthesisUtterance(clean.slice(0, 560));
-      utter.voice = edgeNeuralVoice;
-      utter.lang = edgeNeuralVoice.lang || 'ar-EG';
-      utter.rate = 1.04;
-      utter.pitch = 1.0;
-      utter.onend = onDone;
-      utter.onerror = onDone;
-      window.speechSynthesis.speak(utter);
-      return;
-    } catch (_) {}
-  }
-
-  // Tier 1 & 2 (Chrome / Mobile): Cloud Natural Audio (Edge Neural Egyptian Salma / Hamed MP3) via pre-unlocked audio element!
+  // Tier 1 (PRIMARY ALWAYS): Cloud Human Voice (Gemini Live 1 Conversational Egyptian -> Edge AvaMultilingualNeural)!
   let base = getAiAdvisorBridgeBaseUrl();
   if (!base) base = await refreshAiBridgeUrlFromFirebase();
   if (base) {
@@ -466,13 +485,16 @@ async function speakAiAdvisorNaturally(rawText) {
       if (!res.ok) return false;
       const data = await res.json();
       if (data?.ok && data.audioBase64) {
+        updateAiVoiceEngineBadge(data.engine || '', data.voice || '');
+        const blobUrl = base64AudioToBlobUrl(data.audioBase64, data.mimeType || 'audio/mpeg');
+        _aiActiveBlobUrl = blobUrl;
         const audio = _aiSharedAudioEl || new Audio();
         _aiSharedAudioEl = audio;
         _aiActiveAudioEl = audio;
         audio.onended = onDone;
         audio.onerror = onDone;
-        audio.src = `data:${data.mimeType || 'audio/mpeg'};base64,${data.audioBase64}`;
-        audio.currentTime = 0;
+        audio.src = blobUrl;
+        audio.load();
         await audio.play();
         return true;
       }
@@ -483,30 +505,33 @@ async function speakAiAdvisorNaturally(rawText) {
       const fresh = await refreshAiBridgeUrlFromFirebase();
       if (fresh && fresh !== base && (await tryPlayCloudTts(fresh))) return;
     } catch (playErr) {
+      console.warn('AI Cloud TTS playback error:', playErr?.message || playErr);
+      // Try once more with a brand-new Audio instance if shared element failed
       try {
         const fresh = await refreshAiBridgeUrlFromFirebase();
-        if (fresh && fresh !== base && (await tryPlayCloudTts(fresh))) return;
+        const useBase = fresh || base;
+        if (useBase && (await tryPlayCloudTts(useBase))) return;
       } catch (_) {}
-      console.warn('AI Cloud TTS playback fallback:', playErr?.message || playErr);
     }
   }
 
-  // Tier 3 Fallback: Local Browser TTS
+  // Tier 2 Fallback (ONLY when cloud server is completely unreachable): Browser TTS
+  updateAiVoiceEngineBadge('browser', '');
   try {
     if (!('speechSynthesis' in window)) {
       onDone();
       return;
     }
     const utter = new SpeechSynthesisUtterance(clean.slice(0, 420));
-    const bestVoice = pickBestNaturalArabicVoice();
+    const bestVoice = pickNaturalEdgeEgyptianVoice() || pickBestNaturalArabicVoice();
     if (bestVoice) {
       utter.voice = bestVoice;
       utter.lang = bestVoice.lang || 'ar-EG';
     } else {
       utter.lang = 'ar-EG';
     }
-    utter.rate = 1.04;
-    utter.pitch = 1.02;
+    utter.rate = 1.03;
+    utter.pitch = 1.0;
     utter.onend = onDone;
     utter.onerror = onDone;
     window.speechSynthesis.speak(utter);
@@ -1208,6 +1233,9 @@ async function openGeminiAiAdvisorModal() {
               <span>🤖 المستشار الذكي — مصنع العاصمة (Gemini AI)</span>
               <span id="ai-advisor-status-badge" style="font-size:0.72rem;padding:3px 9px;border-radius:999px;background:#e0f2fe;color:#0369a1;font-weight:900;">
                 ⏳ جاري فحص الاتصال...
+              </span>
+              <span id="ai-advisor-voice-engine-tag" style="display:${_aiLastVoiceEngineLabel ? 'inline-block' : 'none'};font-size:0.7rem;padding:3px 8px;border-radius:999px;background:#f3e8ff;color:#6b21a8;font-weight:900;">
+                ${escapeAiHtml(_aiLastVoiceEngineLabel)}
               </span>
             </div>
             <small style="color:var(--text-muted);font-weight:700;">
