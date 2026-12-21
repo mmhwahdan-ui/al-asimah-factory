@@ -2185,6 +2185,16 @@ function normalizeState(s) {
     if (!g.name || g.name.includes('\uFFFD')) g.name = `جودة (${g.code})`;
     if (!g.description || g.description.includes('\uFFFD')) g.description = 'درجة جودة';
   });
+  if (s.catalog.grades.some(g => g && typeof g.sortOrder === 'number' && Number.isFinite(g.sortOrder))) {
+    s.catalog.grades = s.catalog.grades
+      .map((g, idx) => ({ g, idx }))
+      .sort((a, b) => {
+        const oa = (a.g && typeof a.g.sortOrder === 'number' && Number.isFinite(a.g.sortOrder)) ? a.g.sortOrder : (10000 + a.idx);
+        const ob = (b.g && typeof b.g.sortOrder === 'number' && Number.isFinite(b.g.sortOrder)) ? b.g.sortOrder : (10000 + b.idx);
+        return oa !== ob ? oa - ob : a.idx - b.idx;
+      })
+      .map(x => x.g);
+  }
   s.catalog.thicknesses.forEach(t => {
     const dir = t.direction === 'sada' ? 'sada' : 'qas';
     t.direction = dir;
@@ -10555,19 +10565,35 @@ function renderFinishedVeneerWarehouse() {
                   </div>
                 </th>
 
-                ${grades.map(g => {
+                ${grades.map((g, gIdx) => {
                   const totalGradeSheetsAll = getTotalSheetsForGradeAllWoods(g.id);
                   const canDeleteGrade = totalGradeSheetsAll === 0;
+                  const canMoveRight = gIdx > 0;
+                  const canMoveLeft = gIdx < grades.length - 1;
                   return `
                     <th class="matrix-grade-th" style="border-top:3px solid ${g.color || '#3b82f6'};">
-                      <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
+                      <div style="display:flex;align-items:center;justify-content:space-between;gap:3px;">
                         <span class="badge" style="background:${g.color || '#3b82f6'};color:#fff;font-size:0.7rem;padding:2px 7px;">${g.code}</span>
                         ${canEditWh ? `
-                          <button class="del-icon-btn" style="padding:1px 4px;font-size:0.7rem;"
-                            title="${canDeleteGrade ? 'إلغاء هذه الجودة (الرصيد صفر)' : 'لا يمكن إلغاء جودة لها رصيد بالمخزن (' + totalGradeSheetsAll + ' قطعة)'}"
-                            onclick="deleteGradeFromMatrix('${g.id}')">
-                            🗑️
-                          </button>
+                          <div style="display:inline-flex;align-items:center;gap:2px;">
+                            <button type="button" class="del-icon-btn" style="padding:1px 4px;font-size:0.65rem;color:var(--primary);${canMoveRight ? '' : 'opacity:0.28;cursor:not-allowed;'}"
+                              ${canMoveRight ? '' : 'disabled'}
+                              title="نقل عمود (${g.name}) خطوة لليمين"
+                              onclick="moveGradeColumnInMatrix('${g.id}', -1)">
+                              ▶
+                            </button>
+                            <button type="button" class="del-icon-btn" style="padding:1px 4px;font-size:0.65rem;color:var(--primary);${canMoveLeft ? '' : 'opacity:0.28;cursor:not-allowed;'}"
+                              ${canMoveLeft ? '' : 'disabled'}
+                              title="نقل عمود (${g.name}) خطوة لليسار"
+                              onclick="moveGradeColumnInMatrix('${g.id}', 1)">
+                              ◀
+                            </button>
+                            <button type="button" class="del-icon-btn" style="padding:1px 4px;font-size:0.7rem;"
+                              title="${canDeleteGrade ? 'إلغاء هذه الجودة (الرصيد صفر)' : 'لا يمكن إلغاء جودة لها رصيد بالمخزن (' + totalGradeSheetsAll + ' قطعة)'}"
+                              onclick="deleteGradeFromMatrix('${g.id}')">
+                              🗑️
+                            </button>
+                          </div>
                         ` : ''}
                       </div>
                       <div style="margin-top:2px;font-size:0.76rem;font-weight:800;">${g.name}</div>
@@ -22624,13 +22650,14 @@ function addGradePrompt() {
   }
   const modalRoot = document.getElementById('modal-root');
   if (!modalRoot) return;
+  const existingGrades = Array.isArray(state?.catalog?.grades) ? state.catalog.grades : [];
   modalRoot.innerHTML = `
     <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
       <div class="modal-box" style="max-width:480px;">
         <div class="card-header">
           <div>
             <div class="card-title">➕ إضافة درجة جودة جديدة لجدول المخازن</div>
-            <small style="color:var(--text-muted);">تضاف كعمود مستقل في مصفوفة كميات القشرة وجدول الأسعار</small>
+            <small style="color:var(--text-muted);">تضاف كعمود مستقل في مصفوفة كميات القشرة وجدول الأسعار بالترتيب الذي تختاره</small>
           </div>
           <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕</button>
         </div>
@@ -22643,6 +22670,14 @@ function addGradePrompt() {
             <div class="form-group">
               <label>اسم درجة الجودة في الجدول</label>
               <input id="gr-new-name" class="form-control" placeholder="مثال: جودة (A+)" oninput="this.dataset.edited='1'" required />
+            </div>
+            <div class="form-group" style="grid-column: 1 / -1;">
+              <label>📍 مكان العمود في جدول المنتج التام</label>
+              <select id="gr-new-pos" class="form-control">
+                <option value="end">في آخر الجدول (الافتراضي)</option>
+                <option value="start">في أول الجدول (العمود الأول يميناً)</option>
+                ${existingGrades.map((g, idx) => `<option value="after:${g.id}">بعد عمود رقم ${idx + 1}: ${g.name} (${g.code})</option>`).join('')}
+              </select>
             </div>
             ${canSeeFinancialPrices() ? `
               <div class="form-group" style="grid-column: 1 / -1;">
@@ -22666,18 +22701,37 @@ function submitAddGradeModal(e) {
   const code = (document.getElementById('gr-new-code')?.value || '').trim();
   if (!code) return;
   const name = (document.getElementById('gr-new-name')?.value || `جودة (${code})`).trim() || code;
+  const posVal = String(document.getElementById('gr-new-pos')?.value || 'end');
   const defaultPiecePrice = canSeeFinancialPrices()
     ? Number(document.getElementById('gr-new-price')?.value || 0)
     : 0;
   const newGradeId = uid('gr');
+  const nowIso = new Date().toISOString();
 
-  state.catalog.grades.push({
+  const newGradeObj = {
     id: newGradeId,
     code,
     name,
     color: '#0f766e',
     defaultPricePerM3: 20000,
-    description: 'درجة جودة'
+    description: 'درجة جودة',
+    updatedAt: nowIso
+  };
+
+  state.catalog.grades = Array.isArray(state.catalog.grades) ? state.catalog.grades : [];
+  let insertIdx = state.catalog.grades.length;
+  if (posVal === 'start') {
+    insertIdx = 0;
+  } else if (posVal.startsWith('after:')) {
+    const afterId = posVal.slice(6);
+    const foundIdx = state.catalog.grades.findIndex(g => g && g.id === afterId);
+    if (foundIdx >= 0) insertIdx = foundIdx + 1;
+  }
+  state.catalog.grades.splice(insertIdx, 0, newGradeObj);
+  state.catalog.grades.forEach((g, idx) => {
+    if (!g) return;
+    g.sortOrder = idx;
+    g.updatedAt = nowIso;
   });
 
   if (defaultPiecePrice > 0) {
@@ -22688,7 +22742,34 @@ function submitAddGradeModal(e) {
   }
 
   closeModal();
-  saveState(`إضافة درجة جودة جديدة للجدول: ${name}`);
+  saveState(`إضافة درجة جودة جديدة للجدول: ${name} (في العمود رقم ${insertIdx + 1})`);
+}
+
+function moveGradeColumnInMatrix(gradeId, delta) {
+  if (!canEditWarehouseAndCatalog(currentUser)) {
+    alert('⛔ عفواً، حسابك مخصص للاطلاع فقط — غير مسموح بتعديل ترتيب أعمدة الجودات.');
+    return;
+  }
+  const list = Array.isArray(state?.catalog?.grades) ? state.catalog.grades : [];
+  const idx = list.findIndex(g => g && g.id === gradeId);
+  if (idx < 0) return;
+  const targetIdx = idx + Number(delta || 0);
+  if (targetIdx < 0 || targetIdx >= list.length) return;
+
+  const movedGrade = list[idx];
+  const tmp = list[targetIdx];
+  list[targetIdx] = movedGrade;
+  list[idx] = tmp;
+
+  const nowIso = new Date().toISOString();
+  list.forEach((g, i) => {
+    if (!g) return;
+    g.sortOrder = i;
+    g.updatedAt = nowIso;
+  });
+
+  const dirTxt = delta < 0 ? 'يميناً' : 'يساراً';
+  saveState(`تغيير ترتيب عمود الجودة (${movedGrade.name}) ${dirTxt} إلى العمود رقم ${targetIdx + 1}`);
 }
 
 function deleteGradeFromMatrix(gradeId) {

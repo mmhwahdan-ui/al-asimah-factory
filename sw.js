@@ -1,4 +1,4 @@
-const CACHE_NAME = 'al-asimah-factory-v305';
+const CACHE_NAME = 'al-asimah-factory-v306';
 const META_CACHE_NAME = 'al-asimah-sw-meta-v1';
 const FIREBASE_DEFAULT_URL = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean.json';
 const FIREBASE_SYNC_STAMP_URL = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean/syncStamp.json';
@@ -27,7 +27,7 @@ const ASSETS = [
   './client_portal_admin.js?v=291',
   './factory_push_pwa.js?v=262',
   './whatsapp_chat_bridge.js?v=291',
-  './app.js?v=305',
+  './app.js?v=306',
   './ai_advisor_ui.js?v=303',
   './manifest.webmanifest',
   './icons/logo.svg',
