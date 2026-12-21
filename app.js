@@ -723,7 +723,14 @@ function mergeCellPricesMaps(curPrices = {}, incPrices = {}, curTs = {}, incTs =
 }
 
 function getSortedThicknesses() {
-  return [...(state?.catalog?.thicknesses || [])].sort((a, b) => {
+  const list = [...(state?.catalog?.thicknesses || [])];
+  const hasCustomOrder = list.some(t => t && typeof t.sortOrder === 'number' && Number.isFinite(t.sortOrder));
+  return list.sort((a, b) => {
+    if (hasCustomOrder) {
+      const oa = (a && typeof a.sortOrder === 'number' && Number.isFinite(a.sortOrder)) ? a.sortOrder : 100000;
+      const ob = (b && typeof b.sortOrder === 'number' && Number.isFinite(b.sortOrder)) ? b.sortOrder : 100000;
+      if (oa !== ob) return oa - ob;
+    }
     if (Number(a.mm) !== Number(b.mm)) return Number(a.mm) - Number(b.mm);
     return (a.direction || 'qas').localeCompare(b.direction || 'qas');
   });
@@ -2202,6 +2209,16 @@ function normalizeState(s) {
     t.category = t.directionLabel;
     t.label = `${t.mm} مم — ${t.directionLabel}`;
   });
+  if (s.catalog.thicknesses.some(t => t && typeof t.sortOrder === 'number' && Number.isFinite(t.sortOrder))) {
+    s.catalog.thicknesses = s.catalog.thicknesses
+      .map((t, idx) => ({ t, idx }))
+      .sort((a, b) => {
+        const oa = (a.t && typeof a.t.sortOrder === 'number' && Number.isFinite(a.t.sortOrder)) ? a.t.sortOrder : (100000 + a.idx);
+        const ob = (b.t && typeof b.t.sortOrder === 'number' && Number.isFinite(b.t.sortOrder)) ? b.t.sortOrder : (100000 + b.idx);
+        return oa !== ob ? oa - ob : a.idx - b.idx;
+      })
+      .map(x => x.t);
+  }
 
   const arrayKeys = [
     'users', 'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
@@ -10618,9 +10635,11 @@ function renderFinishedVeneerWarehouse() {
                     ${canEditWh ? `<button class="btn btn-sm btn-primary" style="font-weight:900;margin-top:6px;" onclick="openMultiProductionEntryModal()">📥 إضافة كميات إنتاج للمخازن</button>` : ''}
                   </td>
                 </tr>
-              ` : activeThicknesses.map(t => {
+              ` : activeThicknesses.map((t, tIdx) => {
                 const totalThkSheetsAll = getTotalSheetsForThicknessRowAllWoods(t);
                 const canDeleteThk = totalThkSheetsAll === 0;
+                const prevVisThk = tIdx > 0 ? activeThicknesses[tIdx - 1] : null;
+                const nextVisThk = tIdx < activeThicknesses.length - 1 ? activeThicknesses[tIdx + 1] : null;
                 const isSada = t.direction === 'sada';
                 const dirBadgeBg = isSada ? '#0284c7' : '#d97706';
                 const dirBadgeText = isSada ? '📏 سدا' : '✂️ قص';
@@ -10693,11 +10712,25 @@ function renderFinishedVeneerWarehouse() {
                           <span class="badge" style="background:${dirBadgeBg};color:#fff;font-size:0.68rem;padding:2px 6px;">${dirBadgeText}</span>
                         </div>
                         ${canEditWh ? `
-                          <button class="del-icon-btn" style="padding:1px 4px;font-size:0.7rem;"
-                            title="${canDeleteThk ? 'إلغاء هذه التخانة (الرصيد صفر)' : 'لا يمكن إلغاء تخانة لها رصيد بالمخزن (' + totalThkSheetsAll + ' قطعة)'}"
-                            onclick="deleteThicknessFromMatrix('${t.id}')">
-                            🗑️
-                          </button>
+                          <div style="display:inline-flex;align-items:center;gap:2px;">
+                            <button type="button" class="del-icon-btn" style="padding:1px 4px;font-size:0.64rem;color:var(--primary);${prevVisThk ? '' : 'opacity:0.28;cursor:not-allowed;'}"
+                              ${prevVisThk ? '' : 'disabled'}
+                              title="نقل صف التخانة (${t.mm} مم) خطوة لأعلى"
+                              onclick="moveThicknessRowInMatrix('${t.id}', -1, '${prevVisThk ? prevVisThk.id : ''}')">
+                              ▲
+                            </button>
+                            <button type="button" class="del-icon-btn" style="padding:1px 4px;font-size:0.64rem;color:var(--primary);${nextVisThk ? '' : 'opacity:0.28;cursor:not-allowed;'}"
+                              ${nextVisThk ? '' : 'disabled'}
+                              title="نقل صف التخانة (${t.mm} مم) خطوة لأسفل"
+                              onclick="moveThicknessRowInMatrix('${t.id}', 1, '${nextVisThk ? nextVisThk.id : ''}')">
+                              ▼
+                            </button>
+                            <button type="button" class="del-icon-btn" style="padding:1px 4px;font-size:0.7rem;"
+                              title="${canDeleteThk ? 'إلغاء هذه التخانة (الرصيد صفر)' : 'لا يمكن إلغاء تخانة لها رصيد بالمخزن (' + totalThkSheetsAll + ' قطعة)'}"
+                              onclick="deleteThicknessFromMatrix('${t.id}')">
+                              🗑️
+                            </button>
+                          </div>
                         ` : ''}
                       </div>
                     </td>
@@ -22449,6 +22482,7 @@ function openAddThicknessModal() {
     alert('⛔ عفواً، حسابك مخصص للاطلاع والطباعة وإرسال الواتساب فقط — غير مسموح بإضافة أو تعديل التخانات.');
     return;
   }
+  const existingThks = getSortedThicknesses();
   const modalRoot = document.getElementById('modal-root');
   modalRoot.innerHTML = `
     <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
@@ -22456,7 +22490,7 @@ function openAddThicknessModal() {
         <div class="card-header">
           <div>
             <div class="card-title">➕ إضافة تخانة قشرة جديدة (تحديد الاتجاه: قص / سدا)</div>
-            <small style="color:var(--text-muted);">كل اتجاه (قص أو سدا) يعتبر منتجاً مستقلاً بصف خاص في جميع درجات الجودة</small>
+            <small style="color:var(--text-muted);">كل اتجاه (قص أو سدا) يعتبر منتجاً مستقلاً بصف خاص في جميع درجات الجودة بالترتيب الذي تختاره</small>
           </div>
           <button class="btn btn-sm btn-outline" onclick="closeModal()">✕</button>
         </div>
@@ -22474,6 +22508,16 @@ function openAddThicknessModal() {
                 <option value="qas">✂️ اتجاه قص (صف مستقل بالمخزن)</option>
                 <option value="sada">📏 اتجاه سدا (صف مستقل بالمخزن)</option>
                 <option value="both">🔄 إضافة الاتجاهين معاً (صف قص + صف سدا منفصلين)</option>
+              </select>
+            </div>
+
+            <div class="form-group" style="grid-column:1 / -1;">
+              <label>📍 مكان صف التخانة في جدول المنتج التام</label>
+              <select id="new-thk-pos" class="form-control">
+                <option value="auto">الترتيب الرقمي التلقائي حسب التخانة (الافتراضي)</option>
+                <option value="start">في أول الجدول (الصف الأول)</option>
+                <option value="end">في آخر الجدول (الصف الأخير)</option>
+                ${existingThks.map((t, idx) => `<option value="after:${t.id}">بعد صف رقم ${idx + 1}: ${t.mm} مم (${t.direction === 'sada' ? 'سدا' : 'قص'})</option>`).join('')}
               </select>
             </div>
 
@@ -22517,14 +22561,17 @@ function submitAddThicknessModal(e) {
     return;
   }
   const dirChoice = document.getElementById('new-thk-dir')?.value || 'qas';
+  const posChoice = String(document.getElementById('new-thk-pos')?.value || 'auto');
   const customLabel = (document.getElementById('new-thk-label')?.value || '').trim();
   const sheets = Number(document.getElementById('new-thk-sheets')?.value || 400);
   const defaultPiecePrice = Number(document.getElementById('new-thk-piece-price')?.value || 0);
 
   const directionsToAdd = dirChoice === 'both' ? ['qas', 'sada'] : [dirChoice];
   const addedNames = [];
+  const addedObjs = [];
+  const nowIso = new Date().toISOString();
 
-  state.catalog.thicknesses = state.catalog.thicknesses || [];
+  state.catalog.thicknesses = getSortedThicknesses();
   state.catalog.cellPrices = state.catalog.cellPrices || {};
 
   for (const dir of directionsToAdd) {
@@ -22542,14 +22589,15 @@ function submitAddThicknessModal(e) {
     }
 
     state.deletedIds = (state.deletedIds || []).filter(id => id !== rowId);
-    state.catalog.thicknesses.push({
+    addedObjs.push({
       id: rowId,
       mm,
       direction: dir,
       directionLabel: dirLabel,
       label: customLabel ? `${customLabel} (${dirLabel})` : `${mm} مم — ${dirLabel}`,
       category: dirLabel,
-      standardSheetsPerPallet: sheets
+      standardSheetsPerPallet: sheets,
+      updatedAt: nowIso
     });
 
     if (defaultPiecePrice > 0) {
@@ -22561,15 +22609,74 @@ function submitAddThicknessModal(e) {
     addedNames.push(`${mm} مم (${dirLabel})`);
   }
 
-  state.catalog.thicknesses.sort((a, b) => {
-    if (Number(a.mm) !== Number(b.mm)) return Number(a.mm) - Number(b.mm);
-    return (a.direction || 'qas').localeCompare(b.direction || 'qas');
-  });
+  if (addedObjs.length > 0) {
+    if (posChoice === 'auto') {
+      const hadCustomOrder = state.catalog.thicknesses.some(t => t && typeof t.sortOrder === 'number' && Number.isFinite(t.sortOrder));
+      state.catalog.thicknesses.push(...addedObjs);
+      if (!hadCustomOrder) {
+        state.catalog.thicknesses.sort((a, b) => {
+          if (Number(a.mm) !== Number(b.mm)) return Number(a.mm) - Number(b.mm);
+          return (a.direction || 'qas').localeCompare(b.direction || 'qas');
+        });
+      } else {
+        // Re-sort newly added rows into their natural numeric slot while keeping existing custom order intact
+        state.catalog.thicknesses.forEach((t, idx) => {
+          if (!t) return;
+          if (typeof t.sortOrder !== 'number') t.sortOrder = idx;
+          t.updatedAt = nowIso;
+        });
+      }
+    } else {
+      let insertIdx = state.catalog.thicknesses.length;
+      if (posChoice === 'start') {
+        insertIdx = 0;
+      } else if (posChoice.startsWith('after:')) {
+        const afterId = posChoice.slice(6);
+        const foundIdx = state.catalog.thicknesses.findIndex(t => t && t.id === afterId);
+        if (foundIdx >= 0) insertIdx = foundIdx + 1;
+      }
+      state.catalog.thicknesses.splice(insertIdx, 0, ...addedObjs);
+      state.catalog.thicknesses.forEach((t, idx) => {
+        if (!t) return;
+        t.sortOrder = idx;
+        t.updatedAt = nowIso;
+      });
+    }
+  }
 
   closeModal();
   if (addedNames.length > 0) {
     saveState(`إضافة تخانة جديدة لجدول المخازن وجدول الأسعار: ${addedNames.join(' + ')}`);
   }
+}
+
+function moveThicknessRowInMatrix(thkId, delta, swapWithId = '') {
+  if (!canEditWarehouseAndCatalog(currentUser)) {
+    alert('⛔ عفواً، حسابك مخصص للاطلاع فقط — غير مسموح بتعديل ترتيب صفوف التخانات.');
+    return;
+  }
+  const fullList = getSortedThicknesses();
+  const idx = fullList.findIndex(t => t && t.id === thkId);
+  if (idx < 0) return;
+
+  let targetIdx = swapWithId ? fullList.findIndex(t => t && t.id === swapWithId) : (idx + Number(delta || 0));
+  if (targetIdx < 0 || targetIdx >= fullList.length || targetIdx === idx) return;
+
+  const movedThk = fullList[idx];
+  const tmp = fullList[targetIdx];
+  fullList[targetIdx] = movedThk;
+  fullList[idx] = tmp;
+
+  const nowIso = new Date().toISOString();
+  fullList.forEach((t, i) => {
+    if (!t) return;
+    t.sortOrder = i;
+    t.updatedAt = nowIso;
+  });
+  state.catalog.thicknesses = fullList;
+
+  const dirTxt = delta < 0 ? 'لأعلى' : 'لأسفل';
+  saveState(`تغيير ترتيب صف التخانة (${movedThk.mm} مم ${movedThk.direction === 'sada' ? 'سدا' : 'قص'}) ${dirTxt}`);
 }
 
 function deleteThicknessFromMatrix(thkIdOrMm) {
