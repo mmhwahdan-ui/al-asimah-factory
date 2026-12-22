@@ -3370,3 +3370,107 @@ textarea.form-control {
     grid-column: span 1 !important;
   }
 }
+
+/* ============================================================================
+   v321: UNIVERSAL TOP-SECTION LIFT / COLLAPSE & FREE FULL-PAGE MODAL SCROLL
+   ============================================================================ */
+.top-lift-btn,
+.modal-top-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 9px;
+  border: 1.5px solid #0f766e;
+  background: rgba(15, 118, 110, 0.1);
+  color: #0f766e;
+  font-weight: 900;
+  font-size: 0.77rem;
+  cursor: pointer;
+  transition: all 0.16s ease;
+  white-space: nowrap;
+}
+.top-lift-btn:hover,
+.modal-top-collapse-btn:hover {
+  background: #0f766e;
+  color: #ffffff;
+}
+.modal-top-collapse-btn.is-collapsed {
+  background: linear-gradient(135deg, #d97706, #b45309);
+  border-color: #f59e0b;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(217, 119, 6, 0.35);
+}
+
+/* Floating restore pill when main screen top area is lifted */
+#top-area-restore-pill {
+  position: fixed;
+  top: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 960;
+  display: none;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  border: 1.5px solid #f59e0b;
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.94), rgba(30, 41, 59, 0.94));
+  color: #fde68a;
+  font-size: 0.78rem;
+  font-weight: 900;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(6px);
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+#top-area-restore-pill:hover {
+  transform: translateX(-50%) scale(1.04);
+  background: linear-gradient(135deg, #b45309, #92400e);
+  color: #ffffff;
+}
+
+body.top-area-lifted #top-area-restore-pill {
+  display: inline-flex !important;
+}
+body.top-area-lifted .topbar {
+  display: none !important;
+}
+body.top-area-lifted .content-container {
+  padding-top: 34px !important;
+}
+body.top-area-lifted .content-container .stats-grid,
+body.top-area-lifted .content-container [data-screen-top-collapsible="1"] {
+  display: none !important;
+}
+
+/* Modal top-section collapse mode */
+.modal-box.modal-top-collapsed [data-modal-top-collapsible="1"] {
+  display: none !important;
+}
+.modal-box.modal-top-collapsed > .card-header {
+  padding: 6px 10px !important;
+  margin-bottom: 8px !important;
+  gap: 6px !important;
+}
+.modal-box.modal-top-collapsed > .card-header small {
+  display: none !important;
+}
+.modal-box.modal-top-collapsed > .card-header .card-title {
+  font-size: 0.92rem !important;
+}
+
+/* Free unified full-page scroll inside large modals (no cramped 45vh-66vh traps) */
+.modal-free-scroll-body {
+  max-height: none !important;
+  overflow-y: visible !important;
+}
+.modal-free-scroll-body.table-responsive {
+  overflow-x: auto !important;
+  overflow-y: visible !important;
+}
+.modal-backdrop {
+  overflow-y: auto !important;
+  -webkit-overflow-scrolling: touch;
+}
+

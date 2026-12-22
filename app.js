@@ -13,6 +13,166 @@ let selectedLoginUserId = 'u-1';
 let isOnline = navigator.onLine;
 let sidebarOpen = false;
 let topbarExpanded = false; // collapsed (raised) by default so mobile screen has full workspace, toggleable via top-left arrow
+const TOP_AREA_LIFTED_KEY = 'al_asimah_top_area_lifted_v1';
+let topAreaLifted = (() => {
+  try { return localStorage.getItem(TOP_AREA_LIFTED_KEY) === '1'; } catch (_) { return false; }
+})();
+
+function syncTopAreaLiftedUI() {
+  try {
+    const isLoggedIn = Boolean(typeof currentUser !== 'undefined' && currentUser);
+    const active = Boolean(topAreaLifted && isLoggedIn);
+    if (document.body) {
+      document.body.classList.toggle('top-area-lifted', active);
+    }
+    let pill = document.getElementById('top-area-restore-pill');
+    if (active) {
+      if (!pill && document.body) {
+        pill = document.createElement('button');
+        pill.id = 'top-area-restore-pill';
+        pill.type = 'button';
+        pill.innerHTML = '⬇️ إظهار الجزء العلوي';
+        pill.title = 'إعادة إظهار الشريط العلوي والملخصات';
+        pill.onclick = () => toggleTopAreaLifted(false);
+        document.body.appendChild(pill);
+      }
+    }
+    const btn = document.getElementById('btn-lift-top-area');
+    if (btn) {
+      btn.innerHTML = active ? '⬇️ إظهار الجزء العلوي' : '⬆️ رفع الجزء العلوي';
+    }
+  } catch (_) {}
+}
+
+function toggleTopAreaLifted(forceVal) {
+  topAreaLifted = typeof forceVal === 'boolean' ? forceVal : !topAreaLifted;
+  try { localStorage.setItem(TOP_AREA_LIFTED_KEY, topAreaLifted ? '1' : '0'); } catch (_) {}
+  if (topAreaLifted) topbarExpanded = false;
+  syncTopAreaLiftedUI();
+  markScreenTopCollapsibles();
+}
+
+function markScreenTopCollapsibles() {
+  try {
+    const container = document.querySelector('main.content-container');
+    if (!container) return;
+    // Mark standalone KPI grids & top summary banners that sit above data tables inside cards or directly in content-container
+    container.querySelectorAll('.stats-grid').forEach(el => {
+      if (!el.querySelector('table')) el.setAttribute('data-screen-top-collapsible', '1');
+    });
+    // Inside each card containing a table/matrix, mark top KPI summary grids above the table
+    container.querySelectorAll('.card').forEach(card => {
+      const hasTable = card.querySelector('table, .matrix-wrapper, .table-responsive');
+      if (!hasTable) return;
+      const children = Array.from(card.children);
+      for (const ch of children) {
+        if (ch.classList.contains('card-header')) continue;
+        if (ch.matches('table, .table-responsive, .matrix-wrapper, form') || ch.querySelector('table, .matrix-wrapper')) break;
+        // Only mark pure summary/KPI/alert strips (not primary filter inputs unless inside a pure summary box)
+        const hasInputs = ch.querySelector('input, select, textarea');
+        if (!hasInputs && (ch.classList.contains('stats-grid') || (ch.style && ch.style.display === 'grid') || ch.classList.contains('alert') || ch.classList.contains('kpi-grid'))) {
+          ch.setAttribute('data-screen-top-collapsible', '1');
+        }
+      }
+    });
+  } catch (_) {}
+}
+
+function toggleModalTopSection(btnEl) {
+  try {
+    const modalBox = btnEl ? btnEl.closest('.modal-box') : document.querySelector('#modal-root .modal-box');
+    if (!modalBox) return;
+    const nowCollapsed = modalBox.classList.toggle('modal-top-collapsed');
+    if (btnEl) {
+      btnEl.classList.toggle('is-collapsed', nowCollapsed);
+      btnEl.innerHTML = nowCollapsed ? '⬇️ إظهار الجزء العلوي' : '⬆️ رفع الجزء العلوي';
+      btnEl.title = nowCollapsed ? 'إعادة إظهار الملخص والأزرار العلوية' : 'رفع وإخفاء الجزء العلوي لتوسيع الجداول';
+    }
+    const backdrop = modalBox.closest('.modal-backdrop');
+    if (backdrop) backdrop.scrollTop = 0;
+  } catch (_) {}
+}
+
+function enhanceModalWithTopCollapseToggle(modalBox) {
+  try {
+    if (!modalBox || modalBox.dataset.topCollapseEnhanced === '1') return;
+    modalBox.dataset.topCollapseEnhanced = '1';
+
+    // Skip compact confirmation / tiny input modals (<= 580px)
+    const inlineStyle = String(modalBox.getAttribute('style') || '');
+    const mwMatch = inlineStyle.match(/max-width:\s*(\d+)px/i);
+    if (mwMatch && Number(mwMatch[1]) <= 580) return;
+
+    // 1. Free cramped inner vh scroll boxes inside large modals so the ENTIRE modal scrolls cleanly as one full screen!
+    modalBox.querySelectorAll('[style*="overflow-y:auto"], [style*="overflow-y: auto"]').forEach(el => {
+      const st = String(el.getAttribute('style') || '');
+      const vhMatch = st.match(/max-height:\s*(\d+)vh/i);
+      if (vhMatch && Number(vhMatch[1]) >= 40 && Number(vhMatch[1]) <= 75) {
+        el.classList.add('modal-free-scroll-body');
+      }
+    });
+
+    // 2. Find .card-header and mark top summary / action / alert blocks above the main table/body
+    const header = Array.from(modalBox.children).find(ch => ch.classList && ch.classList.contains('card-header'));
+    if (!header) return;
+
+    const children = Array.from(modalBox.children);
+    const hdrIdx = children.indexOf(header);
+    const bodyChildren = children.slice(hdrIdx + 1);
+    if (bodyChildren.length < 2) return;
+
+    let markedCount = modalBox.querySelectorAll('[data-modal-top-collapsible="1"]').length;
+    if (markedCount === 0) {
+      for (let i = 0; i < bodyChildren.length - 1; i++) {
+        const ch = bodyChildren[i];
+        if (!ch || ch.nodeType !== 1) continue;
+        // Stop when reaching the main table/form container
+        if (ch.matches('table, .table-responsive, .modal-free-scroll-body') || ch.querySelector('table')) break;
+        if (ch.tagName === 'FORM' && ch.querySelectorAll('input, select, textarea').length > 2) break;
+        ch.setAttribute('data-modal-top-collapsible', '1');
+        markedCount++;
+      }
+    }
+
+    if (markedCount === 0) return;
+    if (header.querySelector('.modal-top-collapse-btn')) return;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-sm modal-top-collapse-btn';
+    btn.innerHTML = '⬆️ رفع الجزء العلوي';
+    btn.title = 'رفع وإخفاء الجزء العلوي لتوسيع الجداول على كامل الشاشة';
+    btn.onclick = function() { toggleModalTopSection(this); };
+
+    // Insert right before the close button (✕) inside header's action group, or directly into header
+    const closeBtn = Array.from(header.querySelectorAll('button')).find(b => /✕|✖|إغلاق/.test((b.textContent || '').trim()));
+    if (closeBtn && closeBtn.parentElement) {
+      closeBtn.parentElement.insertBefore(btn, closeBtn);
+    } else {
+      header.appendChild(btn);
+    }
+  } catch (_) {}
+}
+
+(function initUniversalModalTopCollapseObserver() {
+  if (typeof window === 'undefined' || typeof MutationObserver === 'undefined') return;
+  const attach = () => {
+    const mr = document.getElementById('modal-root');
+    if (!mr || mr.dataset.topCollapseObs === '1') return;
+    mr.dataset.topCollapseObs = '1';
+    const scan = () => {
+      mr.querySelectorAll('.modal-box').forEach(enhanceModalWithTopCollapseToggle);
+    };
+    const obs = new MutationObserver(scan);
+    obs.observe(mr, { childList: true, subtree: true });
+    scan();
+  };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', attach);
+  } else {
+    attach();
+  }
+})();
 let movementDateFilterFrom = '';
 let movementDateFilterTo = '';
 
@@ -7000,6 +7160,9 @@ function render() {
                 <span class="arrow-icon">${topbarExpanded ? '🔼' : '🔽'}</span>
                 <span class="arrow-label">${topbarExpanded ? 'رفع الشريط' : 'الأدوات'}</span>
               </button>
+              <button id="btn-lift-top-area" type="button" class="top-lift-btn" onclick="toggleTopAreaLifted()" title="رفع وإخفاء الجزء العلوي بالكامل (الشريط العلوي والملخصات) لتوسيع الجداول على كامل الشاشة">
+                ${topAreaLifted ? '⬇️ إظهار الجزء العلوي' : '⬆️ رفع الجزء العلوي'}
+              </button>
             </div>
           </div>
 
@@ -7077,6 +7240,8 @@ function render() {
   renderLiveBannerDOM();
   initFloatingDockDragEvents();
   syncMobileLandscapePortal();
+  syncTopAreaLiftedUI();
+  markScreenTopCollapsibles();
   _lastMobilePortraitMatrixState = isMobilePortraitForMatrixLandscape();
 
   const newSidebarNav = document.querySelector('.sidebar-nav');
@@ -20858,7 +21023,7 @@ function openClientFullHistoryModal(clientId, activeSection = 'all') {
         </div>
 
         <!-- Top Client KPI Summary (Only non-zero cards are displayed) -->
-        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(190px, 1fr));gap:10px;margin-bottom:16px;">
+        <div data-modal-top-collapsible="1" style="display:grid;grid-template-columns:repeat(auto-fit, minmax(190px, 1fr));gap:10px;margin-bottom:16px;">
           ${(m.openingDebit > 0 || m.openingCredit > 0 || isFullAdmin(currentUser)) ? `
           <div style="background:rgba(217,119,6,0.08);padding:12px;border-radius:10px;border-right:4px solid #d97706;">
             <small style="color:#92400e;font-weight:800;">🏁 الرصيد الافتتاحي للعميل</small>
@@ -20916,7 +21081,7 @@ function openClientFullHistoryModal(clientId, activeSection = 'all') {
           ` : ''}
         </div>
 
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;align-items:center;">
+        <div data-modal-top-collapsible="1" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;align-items:center;">
           ${canIssueOrders ? `<button class="btn btn-sm btn-primary" onclick="closeModal(); openNewClientOrderPrepModal('${pt.id}');">📋 إنشاء طلبية جديدة لهذا العميل</button>` : ''}
           ${canEditFin ? `<button class="btn btn-sm btn-success" onclick="openClientPaymentModal('${pt.id}')">💵 تسجيل تحصيل دفعة مالية</button>` : ''}
           <button class="btn btn-sm" style="background:linear-gradient(135deg,#0f766e,#115e59);color:#fff;font-weight:900;" onclick="openClientActionsWindowModal('${pt.id}')">
@@ -20930,7 +21095,7 @@ function openClientFullHistoryModal(clientId, activeSection = 'all') {
         </div>
 
         ${m.ordersWithRemainingLoad && m.ordersWithRemainingLoad.length > 0 ? `
-          <div style="background:rgba(217,119,6,0.12);border:2px solid #d97706;padding:12px 16px;border-radius:10px;margin-bottom:16px;">
+          <div data-modal-top-collapsible="1" style="background:rgba(217,119,6,0.12);border:2px solid #d97706;padding:12px 16px;border-radius:10px;margin-bottom:16px;">
             <div style="font-weight:900;font-size:0.95rem;color:#b45309;margin-bottom:6px;">
               🚚⏳ تنبيه: للعميل باقي طلبية قديمة/جارية لم يتم تحميلها بعد (إجمالي الباقي: ${fmtNum(m.totalRemainingUnloadedSheets, 0)} قطعة)
             </div>
@@ -20961,7 +21126,7 @@ function openClientFullHistoryModal(clientId, activeSection = 'all') {
           </div>
         ` : ''}
 
-        <div style="max-height:58vh;overflow-y:auto;padding-left:4px;">
+        <div class="modal-free-scroll-body" style="padding-left:4px;">
           <!-- 1. All Past & Current Orders -->
           <div style="margin-bottom:18px;">
             <h4 style="margin-bottom:8px;color:var(--primary);">1️⃣ التحقق من جميع الطلبيات الفائتة والحالية للعميل (${m.orders.length} طلبية):</h4>
@@ -30962,7 +31127,7 @@ function openClientPiecePriceAdjustmentModal(preselectedClientId = '', focusOrde
           </div>
         </div>
 
-        <div style="max-height:66vh;overflow-y:auto;padding-left:4px;">
+        <div class="modal-free-scroll-body" style="padding-left:4px;">
           <!-- SECTION 1: Opening Balance + Edit Piece Prices, Warehouse Exit & Paid Amounts in Client's Orders, Returns & Payments -->
           <div style="border:2px solid var(--primary);border-radius:12px;padding:14px;margin-bottom:18px;background:var(--bg-surface);">
             <form onsubmit="submitClientOrderPiecePricesBatch(event, '${selectedClient.id}')">
