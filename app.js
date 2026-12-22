@@ -1651,12 +1651,11 @@ async function triggerNativeOsNotification(title, bodyText, targetTab = 'dashboa
     const n = new Notification(notifTitle, notifOpts);
     n.onclick = () => {
       window.focus();
-      if (targetTab === 'chat' && targetChatChannel) {
-        activeTab = 'chat';
-        selectChatChannel(targetChatChannel);
-      } else if (targetTab) {
-        setTab(targetTab);
-      }
+      navigateToNotificationTarget({
+        targetTab: targetTab || 'dashboard',
+        targetChatChannel: targetChatChannel || '',
+        action: `${notifTitle || ''} ${cleanBody || ''}`
+      });
       n.close();
     };
   } catch (_) {}
@@ -2028,18 +2027,164 @@ function dismissLiveBannerAlert() {
   renderLiveBannerDOM();
 }
 
+function navigateToNotificationTarget(item = {}) {
+  try {
+    if (!currentUser) return;
+    const actionTxt = String(item?.action || item?.body || item?.title || '').trim();
+    const roleTxt = String(item?.roleTitle || '').trim();
+    const combinedTxt = `${roleTxt} ${actionTxt}`;
+    const inferred = inferActionScope(combinedTxt);
+    let targetTab = String(item?.targetTab || inferred.targetTab || 'dashboard').trim();
+    const chatCh = String(item?.targetChatChannel || '').trim();
+
+    // Always close any open modal or mobile landscape overlay first so the review page is immediately visible!
+    if (typeof closeModal === 'function') closeModal();
+    if (typeof mobileMatrixLandscapeDismissed !== 'undefined') mobileMatrixLandscapeDismissed = true;
+
+    const finishWithScrollAndToast = (labelAr) => {
+      try {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        const mc = document.querySelector('.main-content, main.content-container');
+        if (mc) mc.scrollTop = 0;
+      } catch (_) {}
+      if (typeof showToast === 'function' && labelAr) {
+        showToast(`👁️ تم فتح: ${labelAr}`, 'info');
+      }
+    };
+
+    // 1) Client Portal orders / bank transfers
+    if (/بوابة العملاء|طلب من البوابة|تحويل.*البوابة|client_portal/i.test(combinedTxt) && typeof openClientPortalAdminModal === 'function') {
+      openClientPortalAdminModal();
+      return;
+    }
+
+    // 2) Admin Custody / Scrap Sales / Timesheet / Worker Advances
+    if (/عهدة الإداري|المدير الإداري|تسوية العهدة|تسوية عهدة|هوالك|هالك|تايم شيت|تيم شيت|سلف العمال|سلفة/i.test(combinedTxt) && typeof openAdminCustodyAndTimesheetWindowModal === 'function' && typeof canAccessAdminCustodyWindow === 'function' && canAccessAdminCustodyWindow(currentUser)) {
+      openAdminCustodyAndTimesheetWindowModal();
+      return;
+    }
+
+    // 3) Accounts Manager Treasury / Break-even / Expenses
+    if (/نقطة التعادل|خزينة مدير الحسابات|تسوية خزينة|مصروفات تشغيل|جاري الشركاء/i.test(combinedTxt) && typeof openAccountsManagerBreakEvenWindowModal === 'function' && typeof canAccessAccountsManagerConfidentialWindow === 'function' && canAccessAccountsManagerConfidentialWindow(currentUser)) {
+      openAccountsManagerBreakEvenWindowModal();
+      return;
+    }
+
+    // 4) Chat & Tasks
+    if (targetTab === 'chat' || /شات|رسالة جديدة|مهمة عمل|رسالة لم ترها/i.test(combinedTxt)) {
+      activeTab = 'chat';
+      if (chatCh && typeof selectChatChannel === 'function') {
+        selectChatChannel(chatCh);
+      } else {
+        setTab('chat');
+      }
+      finishWithScrollAndToast('الشات والمهام');
+      return;
+    }
+
+    // 5) Warehouse Returns / Raw Logs / Finished Veneers (auto-switch the exact warehouse sub-tab!)
+    if (/مرتجع/i.test(combinedTxt)) {
+      activeWarehouseSubTab = 'finished';
+      setTab('warehouses');
+      finishWithScrollAndToast('مخزن المنتج التام والمرتجعات');
+      return;
+    }
+    if (/جذع|جذوع|حاوية|خام/i.test(combinedTxt) && (targetTab === 'warehouses' || targetTab === 'dashboard')) {
+      activeWarehouseSubTab = 'raw';
+      setTab('warehouses');
+      finishWithScrollAndToast('مخزن الجذوع الخام');
+      return;
+    }
+    if (targetTab === 'warehouses' || /منتج تام|بالتة|باليتة|مخزن|قشرة/i.test(combinedTxt)) {
+      activeWarehouseSubTab = 'finished';
+      setTab('warehouses');
+      finishWithScrollAndToast('مخزن المنتج التام');
+      return;
+    }
+
+    // 6) Approvals & Car Dispatches & Delayed Approvals
+    if (/موافقات متأخرة/i.test(combinedTxt) && typeof openDelayedApprovalsWindowModal === 'function') {
+      openDelayedApprovalsWindowModal();
+      return;
+    }
+    if (targetTab === 'approvals' || /اعتماد|إذن صرف|صرف للسيارة|تحميل سيارة|موافقة/i.test(combinedTxt)) {
+      setTab('approvals');
+      finishWithScrollAndToast('الاعتمادات وأذون الصرف');
+      return;
+    }
+
+    // 7) Production / Prep Orders
+    if (targetTab === 'production' || /أمر تجهيز|تجهيز طلبية|بيان طلبية|طلبية/i.test(combinedTxt)) {
+      setTab('production');
+      finishWithScrollAndToast('أوامر التجهيز والطلبيات');
+      return;
+    }
+
+    // 8) Accounting / Client Ledger / Payments / Checks / Banks
+    if (targetTab === 'accounting' || /عميل|مبيعات|فاتورة|شيك|بنك|دفعة|تحصيل|خزينة/i.test(combinedTxt)) {
+      setTab('accounting');
+      // If a specific registered client name appears in the notification text, open their full profile modal directly!
+      const partners = Array.isArray(state?.partners) ? state.partners : [];
+      const matchedClient = partners.find(p => p && p.type === 'client' && p.name && p.name.trim().length >= 3 && combinedTxt.includes(p.name.trim()));
+      if (matchedClient && typeof openClientProfileModal === 'function') {
+        setTimeout(() => openClientProfileModal(matchedClient.id), 60);
+        return;
+      }
+      finishWithScrollAndToast('الحسابات والمبيعات والعملاء');
+      return;
+    }
+
+    // 9) Settings
+    if (targetTab === 'settings') {
+      setTab('settings');
+      finishWithScrollAndToast('الإعدادات');
+      return;
+    }
+
+    // 10) Fallback: if targetTab is dashboard and user has pending approvals, open Delayed Approvals window so click is always actionable!
+    if (targetTab === 'dashboard' && typeof getMyDelayedApprovals === 'function' && typeof openDelayedApprovalsWindowModal === 'function') {
+      const delayed = getMyDelayedApprovals();
+      if (Array.isArray(delayed) && delayed.length > 0 && /موافقة|اعتماد|معلق|بانتظار/i.test(combinedTxt)) {
+        openDelayedApprovalsWindowModal();
+        return;
+      }
+    }
+
+    setTab(targetTab || 'dashboard');
+    finishWithScrollAndToast(targetTab === 'dashboard' ? 'لوحة التحكم الرئيسية' : 'صفحة المراجعة');
+  } catch (err) {
+    console.warn('[NotifNav] fallback error:', err);
+    try { if (typeof closeModal === 'function') closeModal(); setTab('dashboard'); } catch (_) {}
+  }
+}
+
+function applyPendingNotificationHashIfAny() {
+  try {
+    if (!currentUser || typeof window === 'undefined' || !window.location) return false;
+    const rawHash = String(window.location.hash || '').replace(/^#/, '').trim();
+    if (!rawHash) return false;
+    const validTabs = ['dashboard', 'warehouses', 'production', 'approvals', 'accounting', 'chat', 'reports', 'settings', 'quick_home'];
+    const parts = rawHash.split('|');
+    const hashTab = parts[0];
+    const hashChat = parts[1] || '';
+    if (!validTabs.includes(hashTab)) return false;
+    try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch (_) { window.location.hash = ''; }
+    navigateToNotificationTarget({ targetTab: hashTab, targetChatChannel: hashChat });
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('hashchange', () => { applyPendingNotificationHashIfAny(); });
+}
+
 function openBannerAlertTarget() {
   if (!activeBannerAlert) return;
-  const item = activeBannerAlert;
-  const targetTab = item.targetTab || inferActionScope(item.action).targetTab || 'dashboard';
-  const chatCh = item.targetChatChannel || '';
+  const item = { ...activeBannerAlert };
   dismissLiveBannerAlert();
-  if (targetTab === 'chat' && chatCh) {
-    activeTab = 'chat';
-    selectChatChannel(chatCh);
-  } else {
-    setTab(targetTab);
-  }
+  navigateToNotificationTarget(item);
 }
 
 function renderLiveBannerDOM() {
@@ -2068,10 +2213,10 @@ function renderLiveBannerDOM() {
         </div>
       </div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-        <button class="btn btn-sm btn-primary" onclick="openBannerAlertTarget();">
+        <button type="button" class="btn btn-sm btn-primary" onclick="openBannerAlertTarget();">
           👁️ فتح ومراجعة الآن
         </button>
-        <button class="btn btn-sm btn-outline" style="color:#fff;border-color:#94a3b8;" onclick="dismissLiveBannerAlert()">
+        <button type="button" class="btn btn-sm btn-outline" style="color:#fff;border-color:#94a3b8;" onclick="dismissLiveBannerAlert()">
           🔇 إيقاف الصوت وإغلاق
         </button>
       </div>
@@ -4486,7 +4631,8 @@ async function loadData() {
   } else {
     updateSyncIndicator();
   }
-  if (currentUser && typeof restoreSavedModalAndScrollAfterBoot === 'function') {
+  const handledHash = applyPendingNotificationHashIfAny();
+  if (!handledHash && currentUser && typeof restoreSavedModalAndScrollAfterBoot === 'function') {
     restoreSavedModalAndScrollAfterBoot(currentUser);
   }
   if (isOnline && getPendingOfflineQueue().length > 0) {
@@ -4500,12 +4646,11 @@ if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
     const data = e.data;
     if (!data || typeof data !== 'object') return;
     if (data.type === 'OPEN_TARGET_TAB' && data.targetTab) {
-      if (data.targetTab === 'chat' && data.targetChatChannel) {
-        activeTab = 'chat';
-        selectChatChannel(data.targetChatChannel);
-      } else {
-        setTab(data.targetTab);
-      }
+      navigateToNotificationTarget({
+        targetTab: data.targetTab,
+        targetChatChannel: data.targetChatChannel || '',
+        action: data.action || data.title || ''
+      });
     } else if (data.type === 'OFFLINE_SYNC_COMPLETED') {
       clearPendingOfflineQueue();
       isOnline = true;
