@@ -2830,17 +2830,33 @@ function normalizeState(s) {
       const discAmt = Number(ord.discountAmount || 0);
       const delivCost = ord.deliveryMode === 'paid_delivery' ? Math.max(0, Number(ord.deliveryCost || 0)) : 0;
       ord.netTotalAmount = Math.max(0, +(calcSub - discAmt + delivCost).toFixed(2));
+      const bmSync = typeof computeOrderBillableLoadedMetrics === 'function'
+        ? computeOrderBillableLoadedMetrics(ord)
+        : null;
+      const effectiveBillableNet = (bmSync && bmSync.requiresDeliveryBilling && (bmSync.isPartiallyLoaded || bmSync.isUnloaded))
+        ? Number(bmSync.billableNet || 0)
+        : ord.netTotalAmount;
       if (ord.financialSettlement) {
         ord.financialSettlement.netTotal = ord.netTotalAmount;
-        ord.financialSettlement.remainingDebt = Math.max(0, +(ord.netTotalAmount - Number(ord.financialSettlement.paidAmount || 0)).toFixed(2));
+        ord.financialSettlement.billableLoadedNet = effectiveBillableNet;
+        ord.financialSettlement.remainingDebt = Math.max(0, +(effectiveBillableNet - Number(ord.financialSettlement.paidAmount || 0)).toFixed(2));
       }
       const linkedInv = (s.financialTransactions || []).find(tx =>
         tx && tx.type === 'sales_invoice' && (tx.orderId === ord.id || (!tx.orderId && tx.voucherNo === `INV-${ord.orderNumber}`))
       );
       if (linkedInv) {
-        linkedInv.totalAmount = ord.netTotalAmount;
-        linkedInv.remainingAmount = Math.max(0, +(ord.netTotalAmount - Number(linkedInv.paidAmount || 0)).toFixed(2));
-        linkedInv.description = buildCompactOrderInvoiceDescription(ord);
+        if (bmSync && bmSync.requiresDeliveryBilling && bmSync.isUnloaded) {
+          // Do not force-bill an unloaded order on startup
+        } else {
+          linkedInv.totalAmount = effectiveBillableNet;
+          linkedInv.remainingAmount = Math.max(0, +(effectiveBillableNet - Number(linkedInv.paidAmount || 0)).toFixed(2));
+          linkedInv.isPartiallyBilled = Boolean(bmSync && bmSync.isPartiallyLoaded);
+          if (bmSync) {
+            linkedInv.loadedSheetsCount = bmSync.totalLoadedSheets;
+            linkedInv.orderedSheetsCount = bmSync.totalOrderedSheets;
+          }
+          linkedInv.description = buildCompactOrderInvoiceDescription(ord);
+        }
       }
     }
     // Completely separate pallets from veneer order statements
@@ -23594,9 +23610,17 @@ function renderMatrixCellModalUI(selectedWoodId, defaultSheets = 400) {
               <input id="cell-m3-input" type="number" step="0.0001" class="form-control" placeholder="اكتب الـ م³ للتحويل..." oninput="syncSheetsFromM3Input(this.value)" />
             </div>
 
-            ${(ctx.op === 'out' || ctx.op === 'sales_return') ? `
+            ${ctx.op === 'sales_return' ? `
               <div class="form-group">
-                <label>${ctx.op === 'sales_return' ? 'اسم العميل صاحب المرتجع' : 'اسم العميل / المبيعات'}</label>
+                <label style="font-weight:900;color:#7c3aed;">👤 اختر العميل المسجّل صاحب المرتجع (إجباري لخصم القيمة من حسابه) *</label>
+                <select id="cell-client-id" class="form-control" style="font-weight:800;border-color:#7c3aed;" required>
+                  <option value="">-- اختر العميل المسجّل في النظام --</option>
+                  ${clients.map(c => `<option value="${c.id}">${c.code ? c.code + ' — ' : ''}${c.name}</option>`).join('')}
+                </select>
+              </div>
+            ` : ctx.op === 'out' ? `
+              <div class="form-group">
+                <label>اسم العميل / المبيعات</label>
                 <input id="cell-client-name" class="form-control" list="clients-datalist" placeholder="اكتب اسم العميل أو اختره..." value="${clients[0]?.name || 'عميل مبيعات قشرة'}" required />
                 <datalist id="clients-datalist">
                   ${clients.map(c => `<option value="${c.name}"></option>`).join('')}
@@ -24029,7 +24053,7 @@ function addSheetsToCellPallets(thkId, gradeId, woodId, sheetsToAdd, notes = '',
 
   const m = calculateVeneerMetrics(len, wid, thkObj.mm, remainingToAdd);
   const now = getMonotonicIso();
-  const code = `PLT-2026-00${(state.pallets?.length || 0) + 1}`;
+  const code = generateUniquePalletCode(voucherMeta?.preferredPalletCode || '');
   const totalVal = effectiveUnitPrice > 0
     ? +(remainingToAdd * effectiveUnitPrice).toFixed(2)
     : +(m.totalVolumeM3 * (gradeObj.defaultPricePerM3 || 20000)).toFixed(2);
@@ -24178,7 +24202,14 @@ function submitMatrixCellOperation(e) {
       alert('يرجى إدخال كمية مرتجع المبيعات (عدد القطع أكبر من صفر)!');
       return;
     }
-    const clientName = (document.getElementById('cell-client-name')?.value || 'عميل مبيعات').trim();
+    const selClientId = (document.getElementById('cell-client-id')?.value || '').trim();
+    const rawTypedName = (document.getElementById('cell-client-name')?.value || '').trim();
+    const matchedClient = resolveRegisteredClientPartner(selClientId, rawTypedName);
+    if (!matchedClient) {
+      alert('⚠️ يرجى اختيار العميل المسجّل في النظام صاحب المرتجع حتى يتم خصم قيمة المرتجع من حسابه بدقة وعدم ضياع القيد.');
+      return;
+    }
+    const clientName = matchedClient.name;
     const rawRetReceiptNo = canEditWarehouseVoucherNumbers(currentUser)
       ? (document.getElementById('cell-receipt-voucher-no')?.value || '').trim()
       : '';
@@ -24189,6 +24220,8 @@ function submitMatrixCellOperation(e) {
       returnNumber: retNum,
       receiptVoucherNo: retReceiptNo,
       date: opDate,
+      clientId: matchedClient.id,
+      clientCode: matchedClient.code || '',
       clientName,
       woodTypeId: woodObj.id,
       woodTypeName: woodObj.name,
@@ -24426,6 +24459,56 @@ function submitMatrixCellOperation(e) {
   }
 }
 
+// Helper: Always generate a 100% unique pallet code (never collides with existing pallets)
+function generateUniquePalletCode(preferredCode = '') {
+  const existing = new Set((state?.pallets || []).filter(Boolean).map(p => String(p.palletCode || '').trim()));
+  const pref = String(preferredCode || '').trim();
+  if (pref && !existing.has(pref)) return pref;
+  const year = new Date().getFullYear();
+  let maxNum = (state?.pallets || []).length;
+  for (const c of existing) {
+    const m = c.match(/^PLT-\d{4}-0*(\d+)$/);
+    if (m) {
+      const n = Number(m[1]);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+  }
+  let candidate = '';
+  do {
+    maxNum += 1;
+    candidate = `PLT-${year}-${String(maxNum).padStart(4, '0')}`;
+  } while (existing.has(candidate));
+  return candidate;
+}
+
+// Helper: Normalize Arabic client names so "مصنع الجيزه" reliably matches "شركه الجيزه"
+function normalizeArabicClientKey(str) {
+  return String(str || '')
+    .trim()
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/^(شركه|شركة|مصنع|مؤسسه|مؤسسة|العميل|عميل)\s+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function resolveRegisteredClientPartner(clientId = '', clientName = '') {
+  const list = Array.isArray(state?.partners) ? state.partners.filter(Boolean) : [];
+  if (clientId) {
+    const byId = list.find(p => p.id === clientId);
+    if (byId) return byId;
+  }
+  const raw = String(clientName || '').trim();
+  if (!raw) return null;
+  const exact = list.find(p => p.name && p.name.trim() === raw);
+  if (exact) return exact;
+  const norm = normalizeArabicClientKey(raw);
+  if (!norm) return null;
+  return list.find(p => p.name && normalizeArabicClientKey(p.name) === norm) || null;
+}
+
 // ============================================================================
 // SALES RETURN APPROVAL WORKFLOW (الموافقة لعبد المنعم أو وهدان أو المحاسب فقط)
 // ============================================================================
@@ -24440,6 +24523,13 @@ function approveSalesReturn(retId) {
   if (ret.status === 'approved') {
     alert('تمت الموافقة على هذا المرتجع وإدخاله للمخزن بالفعل.');
     return;
+  }
+
+  const matchedPartner = resolveRegisteredClientPartner(ret.clientId || '', ret.clientName || '');
+  if (matchedPartner) {
+    ret.clientId = matchedPartner.id;
+    ret.clientCode = matchedPartner.code || ret.clientCode || '';
+    ret.clientName = matchedPartner.name;
   }
 
   const now = new Date().toISOString();
@@ -24468,7 +24558,8 @@ function approveSalesReturn(retId) {
     {
       receiptVoucherNo: resolvedRetReceiptNo,
       receiptSourceType: 'sales_return',
-      returnClientName: ret.clientName || ''
+      returnClientName: ret.clientName || '',
+      preferredPalletCode: `PLT-RET-${String(ret.returnNumber || resolvedRetReceiptNo).replace(/^RET-/i, '')}`
     }
   );
 
@@ -24499,16 +24590,19 @@ function approveSalesReturn(retId) {
     updatedAt: now
   });
 
-  // 3) Credit the client's account if totalReturnAmount > 0
+  // 3) Credit the client's account if totalReturnAmount > 0 (ALWAYS linked via partnerId!)
   if (totalReturnAmount > 0) {
     state.financialTransactions = state.financialTransactions || [];
     state.financialTransactions.unshift({
       id: uid('fin'),
       voucherNo: `CRD-${ret.returnNumber}`,
+      returnId: ret.id,
       date: opDate,
       type: 'client_credit',
       typeLabel: 'إشعار دائن (مرتجع مبيعات معتمد)',
-      partnerName: ret.clientName || 'عميل مبيعات',
+      partnerId: matchedPartner ? matchedPartner.id : (ret.clientId || ''),
+      partnerCode: matchedPartner ? (matchedPartner.code || '') : (ret.clientCode || ''),
+      partnerName: matchedPartner ? matchedPartner.name : (ret.clientName || 'عميل مبيعات'),
       description: `مرتجع مبيعات معتمد رقم (${ret.returnNumber}) — ${ret.sheetsCount} قطعة (${ret.thkMm} مم ${ret.directionLabel || ''} × ${ret.gradeName || ''})`,
       totalAmount: totalReturnAmount,
       paidAmount: totalReturnAmount,
@@ -24518,6 +24612,9 @@ function approveSalesReturn(retId) {
       approvedBy: currentUser.name,
       updatedAt: now
     });
+    if (matchedPartner && typeof recalculateClientAccountChainFromOpeningBalance === 'function') {
+      try { recalculateClientAccountChainFromOpeningBalance(matchedPartner.id, true); } catch (_) {}
+    }
   }
 
   // 4) Update salesReturn status
@@ -30689,7 +30786,10 @@ function recalculateClientAccountChainFromOpeningBalance(clientId, forceRelinkAl
       ord.previousDebtLabel = buildPreviousDebtStatementText(ord.oldVeneerDebt, oldPalletsCount, palletUnitPrice, pt);
     }
 
-    const net = Number(ord.netTotalAmount || 0);
+    const bmChain = typeof computeOrderBillableLoadedMetrics === 'function' ? computeOrderBillableLoadedMetrics(ord) : null;
+    const net = (bmChain && bmChain.requiresDeliveryBilling && (bmChain.isPartiallyLoaded || bmChain.isUnloaded))
+      ? Number(bmChain.billableNet || 0)
+      : Number(ord.netTotalAmount || 0);
     const prevDebt = Number(ord.previousDebtAmount || 0);
     const retPalletsDed = Number(ord.returnedPalletsDeduction || 0);
     ord.paidTowardOrderAmount = paidTowardOrd;
@@ -30697,7 +30797,8 @@ function recalculateClientAccountChainFromOpeningBalance(clientId, forceRelinkAl
     ord.totalRequiredInWords = numberToArabicTafqeet(Math.max(0, ord.totalRequiredAmount));
 
     if (ord.financialSettlement) {
-      ord.financialSettlement.netTotal = net;
+      ord.financialSettlement.netTotal = Number(ord.netTotalAmount || net);
+      ord.financialSettlement.billableLoadedNet = net;
       ord.financialSettlement.remainingDebt = Math.max(0, +(net - paidTowardOrd).toFixed(2));
       ord.financialSettlement.cumulativeClientDebt = ord.totalRequiredAmount;
     }
@@ -43000,6 +43101,17 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                     </div>
                   </div>
                 </div>
+                <div id="adm-cust-pallet-refund-client-box" style="display:none;grid-column:1 / -1;background:rgba(15,118,110,0.08);border:2px solid #0f766e;border-radius:10px;padding:10px 12px;">
+                  <div style="font-weight:900;color:#0f766e;font-size:0.84rem;margin-bottom:6px;">🛡️ ربط رد تأمين الطبالي بحساب العميل تلقائياً (يخصم المبلغ فوراً من رصيد تأمين العميل لمنع الرد مرتين):</div>
+                  <select id="adm-cust-pallet-refund-client-id" class="form-control" style="font-weight:900;border:2px solid #0f766e;">
+                    <option value="">-- اختر العميل المسترد له تأمين الطبالي --</option>
+                    ${(state.partners || []).filter(Boolean).map(p => {
+                      const cm = typeof computeClientMetrics === 'function' ? computeClientMetrics(p) : null;
+                      const depHint = cm && cm.netPalletDepositPaid > 0 ? ` (تأمين مسدد: ${fmtMoney(cm.netPalletDepositPaid)} | مستحق رد: ${fmtMoney(cm.refundablePalletDeposit)})` : '';
+                      return `<option value="${p.id}">${p.code ? p.code + ' — ' : ''}${p.name}${depHint}</option>`;
+                    }).join('')}
+                  </select>
+                </div>
                 <div class="form-group" style="margin:0;">
                   <label style="font-weight:800;color:var(--primary);">💰 المبلغ (ج.م)</label>
                   <input id="adm-cust-amt" type="number" step="0.01" min="0.01" class="form-control" placeholder="اكتب المبلغ..." required style="font-weight:900;font-size:0.95rem;" />
@@ -44759,12 +44871,17 @@ function toggleAdminCustodyBankCheckBox() {
   const bankBox = document.getElementById('adm-cust-bank-check-box');
   const scrapBox = document.getElementById('adm-cust-scrap-box');
   const scrapCatSel = document.getElementById('adm-cust-scrap-cat');
+  const palletRefundBox = document.getElementById('adm-cust-pallet-refund-client-box');
+  const palletRefundSel = document.getElementById('adm-cust-pallet-refund-client-id');
   const showMethod = dirVal === 'in' && catVal === 'custody_feed';
   const showScrap = dirVal === 'in' && catVal === 'scrap_sale';
+  const showPalletRefund = dirVal === 'out' && catVal === 'pallet_deposit_refund_admin';
   if (methodBox) methodBox.style.display = showMethod ? 'block' : 'none';
   if (bankBox) bankBox.style.display = (showMethod && methodVal === 'bank_check') ? 'block' : 'none';
   if (scrapBox) scrapBox.style.display = showScrap ? 'block' : 'none';
   if (scrapCatSel) scrapCatSel.required = showScrap;
+  if (palletRefundBox) palletRefundBox.style.display = showPalletRefund ? 'block' : 'none';
+  if (palletRefundSel) palletRefundSel.required = showPalletRefund;
 }
 
 function toggleAdminCustodyCategoryOptions() {
@@ -44846,6 +44963,18 @@ function submitAdminCustodyTransactionForm(e) {
   }
 
   const isTreasuryReturnOut = direction === 'out' && categoryKey === 'return_to_company_treasury';
+  const isPalletRefundOut = direction === 'out' && categoryKey === 'pallet_deposit_refund_admin';
+  let palletRefundClientObj = null;
+  let linkedClientPalletRefundFinId = '';
+  if (isPalletRefundOut) {
+    const selRefundClientId = (document.getElementById('adm-cust-pallet-refund-client-id')?.value || '').trim();
+    palletRefundClientObj = (state.partners || []).find(p => p && p.id === selRefundClientId) || null;
+    if (!palletRefundClientObj) {
+      alert('⚠️ يرجى اختيار العميل المسترد له تأمين الطبالي حتى يُخصم المبلغ من رصيد تأمين العميل تلقائياً ولا يتكرر رده.');
+      return;
+    }
+    linkedClientPalletRefundFinId = uid('fin');
+  }
   const newAdminTxId = uid('admcust');
   state.adminCustodyTransactions = state.adminCustodyTransactions || [];
   state.adminCustodyTransactions.unshift({
@@ -44854,6 +44983,11 @@ function submitAdminCustodyTransactionForm(e) {
     direction,
     categoryKey,
     categoryLabel,
+    ...(isPalletRefundOut && palletRefundClientObj ? {
+      linkedClientId: palletRefundClientObj.id,
+      linkedClientName: palletRefundClientObj.name,
+      linkedFinancialTxId: linkedClientPalletRefundFinId
+    } : {}),
     ...(isTreasuryReturnOut ? {
       isTreasuryTransfer: true,
       treasuryTransferStatus: 'in_transit',
@@ -44885,6 +45019,37 @@ function submitAdminCustodyTransactionForm(e) {
     createdAt: now,
     updatedAt: now
   });
+
+  if (isPalletRefundOut && palletRefundClientObj && linkedClientPalletRefundFinId) {
+    const unitPltPrice = Number(palletRefundClientObj.palletUnitPrice || state?.catalog?.woodenPalletUnitPrice || 500);
+    const estPalletsCnt = unitPltPrice > 0 ? Math.round(amount / unitPltPrice) : 0;
+    state.financialTransactions = Array.isArray(state.financialTransactions) ? state.financialTransactions : [];
+    state.financialTransactions.unshift({
+      id: linkedClientPalletRefundFinId,
+      voucherNo: 'PDEP-ADM-' + String(Date.now()).slice(-5),
+      date,
+      type: 'pallet_deposit_refund',
+      typeLabel: '🔄 رد تأمين طبالي للعميل (من عهدة المدير الإداري)',
+      accountType: 'pallet_deposit',
+      custodyVault: 'admin_custody',
+      linkedAdminCustodyTxId: newAdminTxId,
+      partnerId: palletRefundClientObj.id,
+      partnerCode: palletRefundClientObj.code || 'CL',
+      partnerName: palletRefundClientObj.name,
+      palletsCount: estPalletsCnt,
+      totalAmount: +amount.toFixed(2),
+      paidAmount: +amount.toFixed(2),
+      remainingAmount: 0,
+      paymentMethod: 'رد من عهدة المدير الإداري',
+      description: notes || `رد تأمين طبالي للعميل ${palletRefundClientObj.name} من عهدة المدير الإداري`,
+      createdBy: currentUser?.name || 'المدير الإداري',
+      createdAt: now,
+      updatedAt: now
+    });
+    if (typeof recalculateClientPalletBalanceInstant === 'function') {
+      try { recalculateClientPalletBalanceInstant(palletRefundClientObj.id); } catch (_) {}
+    }
+  }
 
   if (isTreasuryReturnOut && typeof sendStaffBackgroundPushToUsers === 'function' && typeof getFactoryStaffUserIdsByRoleFilter === 'function') {
     const targetIds = getFactoryStaffUserIdsByRoleFilter(u => u && (u.roleKey === 'ceo' || u.roleKey === 'projects_manager' || u.roleKey === 'accounts_manager' || u.roleKey === 'accountant'));

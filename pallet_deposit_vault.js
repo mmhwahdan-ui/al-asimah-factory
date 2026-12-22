@@ -405,32 +405,55 @@ function submitPalletDepositVaultTxForm(e) {
 
   const isRefund = mode === 'refund';
   const isOld = mode === 'old_collect';
+  const targetTxType = isRefund ? 'pallet_deposit_refund' : 'pallet_deposit_payment';
+  const existingDup = (state.financialTransactions || []).find(tx =>
+    tx &&
+    tx.type === targetTxType &&
+    tx.partnerId === clientObj.id &&
+    String(tx.date || '').slice(0, 10) === String(date || '').slice(0, 10) &&
+    Math.abs(Number(tx.paidAmount || tx.totalAmount || 0) - amount) < 0.01
+  );
+  if (existingDup) {
+    const okDup = confirm(
+      `⚠️ تنبيه منع التكرار:\nيوجد بالفعل سند ${isRefund ? 'رد' : 'تحصيل'} تأمين طبالي مطابق تماماً للعميل (${clientObj.name}) بنفس المبلغ (${fmtMoney(amount)}) ونفس التاريخ (${date}) — رقم السند: ${existingDup.voucherNo || existingDup.id}.\n\nاضغط «إلغاء» لمنع التكرار، أو «موافق» فقط إذا كانت هذه حركة ثانية مختلفة فعلياً.`
+    );
+    if (!okDup) return;
+  }
+
   const voucherNo = 'PDEP-' + String(Date.now()).slice(-5);
   const txId = typeof uid === 'function' ? uid('fin') : ('fin-' + Date.now());
 
   let linkedPmId = '';
   if (isRefund && syncReturnPalletsOnRefund && palletsCount > 0) {
-    state.palletMovements = Array.isArray(state.palletMovements) ? state.palletMovements : [];
-    linkedPmId = typeof uid === 'function' ? uid('plm') : ('plm-' + Date.now());
-    state.palletMovements.unshift({
-      id: linkedPmId,
-      voucherNo,
-      date,
-      clientId: clientObj.id,
-      clientCode: clientObj.code || 'CL',
-      clientName: clientObj.name,
-      deliveredCount: 0,
-      receivedCount: palletsCount,
-      palletUnitPrice: unitPrice,
-      totalDeliveredValue: 0,
-      totalReceivedValue: +(palletsCount * unitPrice).toFixed(2),
-      linkedFinancialTxId: txId,
-      source: 'pallet_deposit_vault_refund',
-      notes: `استلام (${palletsCount}) طبلية مرتجعة مع رد تأمين (${fmtMoney(amount)}) — ${desc || clientObj.name}`,
-      createdBy: currentUser?.name || 'المدير الإداري',
-      createdAt: now,
-      updatedAt: now
-    });
+    // Guard: never log extra returned pallets beyond current netPalletsAtClient (prevents double-return when car dispatch already returned them!)
+    const curPms = (state.palletMovements || []).filter(pm => pm && (pm.clientId === clientObj.id || (!pm.clientId && pm.clientName && clientObj.name && pm.clientName.trim() === clientObj.name.trim())));
+    const curDel = Number(clientObj.openingPalletsDelivered || 0) + curPms.reduce((s, pm) => s + Number(pm.deliveredCount || 0), 0);
+    const curRec = Number(clientObj.openingPalletsReceived || 0) + curPms.reduce((s, pm) => s + Number(pm.receivedCount || 0), 0);
+    const curNetAtClient = Math.max(0, curDel - curRec);
+    const effectiveReturnCount = Math.min(palletsCount, curNetAtClient);
+    if (effectiveReturnCount > 0) {
+      state.palletMovements = Array.isArray(state.palletMovements) ? state.palletMovements : [];
+      linkedPmId = typeof uid === 'function' ? uid('plm') : ('plm-' + Date.now());
+      state.palletMovements.unshift({
+        id: linkedPmId,
+        voucherNo,
+        date,
+        clientId: clientObj.id,
+        clientCode: clientObj.code || 'CL',
+        clientName: clientObj.name,
+        deliveredCount: 0,
+        receivedCount: effectiveReturnCount,
+        palletUnitPrice: unitPrice,
+        totalDeliveredValue: 0,
+        totalReceivedValue: +(effectiveReturnCount * unitPrice).toFixed(2),
+        linkedFinancialTxId: txId,
+        source: 'pallet_deposit_vault_refund',
+        notes: `استلام (${effectiveReturnCount}) طبلية مرتجعة مع رد تأمين (${fmtMoney(amount)}) — ${desc || clientObj.name}`,
+        createdBy: currentUser?.name || 'المدير الإداري',
+        createdAt: now,
+        updatedAt: now
+      });
+    }
   } else if (!isRefund && syncDeliverPalletsOnCollect && palletsCount > 0) {
     state.palletMovements = Array.isArray(state.palletMovements) ? state.palletMovements : [];
     linkedPmId = typeof uid === 'function' ? uid('plm') : ('plm-' + Date.now());
