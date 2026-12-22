@@ -1,4 +1,4 @@
-const CACHE_NAME = 'al-asimah-factory-v318';
+const CACHE_NAME = 'al-asimah-factory-v319';
 const META_CACHE_NAME = 'al-asimah-sw-meta-v1';
 const FIREBASE_DEFAULT_URL = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean.json';
 const FIREBASE_SYNC_STAMP_URL = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean/syncStamp.json';
@@ -7,7 +7,7 @@ const CRITICAL_ASSETS = [
   './',
   './index.html',
   './styles.css?v=313',
-  './app.js?v=318',
+  './app.js?v=319',
   './pallet_deposit_vault.js?v=317'
 ];
 
@@ -35,7 +35,7 @@ const ASSETS = [
   './client_portal_admin.js?v=291',
   './factory_push_pwa.js?v=262',
   './whatsapp_chat_bridge.js?v=291',
-  './app.js?v=318',
+  './app.js?v=319',
   './ai_advisor_ui.js?v=312',
   './manifest.webmanifest',
   './icons/logo.svg',
@@ -60,7 +60,7 @@ self.addEventListener('activate', (event) => {
     (async () => {
       // Only delete old caches if the new cache actually succeeded in storing index.html & app.js (prevents bricking offline mode!)
       const newCache = await caches.open(CACHE_NAME);
-      const hasNewApp = Boolean(await newCache.match('./app.js?v=318', { ignoreSearch: true }));
+      const hasNewApp = Boolean(await newCache.match('./app.js?v=319', { ignoreSearch: true }));
       if (hasNewApp) {
         const keys = await caches.keys();
         const oldKeys = keys.filter((k) => k !== CACHE_NAME && k !== META_CACHE_NAME && !k.startsWith('al-asimah-client-portal-'));
@@ -84,7 +84,8 @@ self.addEventListener('fetch', (event) => {
   }
   if (event.request.method !== 'GET') return;
 
-  // v317 Hardened Immutable Assets (?v=...) & icons: Cache-First + Fast Timeout + Safe Offline Fallback across all caches!
+  // v319 Hardened Immutable Assets (?v=...) & icons:
+  // Exact cache hit -> instant (5ms). Offline -> instant fallback. Online -> generous 30s timeout so large app.js (~3MB) NEVER aborts mid-download!
   const isImmutableAsset = /[?&]v=\d+/.test(reqUrl) || reqUrl.includes('/icons/') || reqUrl.includes('cdnjs.cloudflare.com');
   if (isImmutableAsset) {
     event.respondWith(
@@ -94,8 +95,11 @@ self.addEventListener('fetch', (event) => {
         if (exactHit) return exactHit;
 
         const anyFallback = await caches.match(event.request, { ignoreSearch: true });
+        if (anyFallback && typeof self !== 'undefined' && self.navigator && self.navigator.onLine === false) {
+          return anyFallback;
+        }
         const controller = (anyFallback && typeof AbortController === 'function') ? new AbortController() : null;
-        const timer = controller ? setTimeout(() => { try { controller.abort(); } catch (_) {} }, 3500) : null;
+        const timer = controller ? setTimeout(() => { try { controller.abort(); } catch (_) {} }, 30000) : null;
         try {
           const res = await fetch(event.request, controller ? { signal: controller.signal } : undefined);
           if (timer) clearTimeout(timer);
@@ -115,8 +119,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // v317 HARDENED HTML Navigation (index.html):
-  // Instant offline/weak-network fallback (2.5s timeout when cached copy exists).
+  // v319 HARDENED HTML Navigation (index.html):
+  // Offline -> instant cached copy. Online -> 4s timeout when cached copy exists.
   event.respondWith(
     (async () => {
       const cachedHit =
@@ -124,8 +128,11 @@ self.addEventListener('fetch', (event) => {
         (await caches.match(event.request, { ignoreSearch: true })) ||
         (await caches.match('./index.html'));
 
+      if (cachedHit && typeof self !== 'undefined' && self.navigator && self.navigator.onLine === false) {
+        return cachedHit;
+      }
       const controller = (cachedHit && typeof AbortController === 'function') ? new AbortController() : null;
-      const timer = controller ? setTimeout(() => { try { controller.abort(); } catch (_) {} }, 2500) : null;
+      const timer = controller ? setTimeout(() => { try { controller.abort(); } catch (_) {} }, 4000) : null;
       try {
         const netReq = new Request(event.request.url, { cache: 'no-cache', credentials: 'same-origin' });
         const res = await fetch(netReq, controller ? { signal: controller.signal } : undefined);

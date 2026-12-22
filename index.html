@@ -21,6 +21,13 @@
   <link rel="stylesheet" href="./styles.css?v=313" />
   <script>
     (function() {
+      window.__bootErrors = [];
+      window.addEventListener('error', function(ev) {
+        try { window.__bootErrors.push((ev && ev.message ? ev.message : 'Error') + (ev && ev.filename ? ' @ ' + ev.filename.split('/').pop() + ':' + ev.lineno : '')); } catch (_) {}
+      });
+      window.addEventListener('unhandledrejection', function(ev) {
+        try { var r = ev && ev.reason; window.__bootErrors.push('Promise: ' + (r && r.message ? r.message : String(r || 'rejected'))); } catch (_) {}
+      });
       var TARGET_VER = 'v283';
       var rawState = localStorage.getItem('al_asimah_factory_v1_state') || '';
       if (rawState.indexOf('\uFFFD') !== -1 || rawState.indexOf('lcnt-mwkktok3-fwvs') !== -1 || rawState.indexOf('2026-11-17T19:36:39.295Z') !== -1 || rawState.indexOf('2026-11-17T19:41:06.134Z') !== -1) {
@@ -39,6 +46,7 @@
     <div style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;font-family:Tahoma,Arial,sans-serif;background:#f8fafc;color:#0f172a;direction:rtl;">
       <div style="font-size:2rem;">🏭</div>
       <strong style="font-size:1.05rem;color:#b45309;">جاري فتح نظام مصنع العاصمة...</strong>
+      <small id="boot-ver-hint" style="font-size:0.75rem;color:#64748b;">الإصدار v319 — يرجى الانتظار لحظات لتحميل التحديث...</small>
     </div>
   </div>
   <div id="mobile-landscape-portal" style="display:none;"></div>
@@ -64,7 +72,7 @@
   <script src="./client_portal_admin.js?v=291"></script>
   <script src="./factory_push_pwa.js?v=262"></script>
   <script src="./whatsapp_chat_bridge.js?v=291"></script>
-  <script src="./app.js?v=318"></script>
+  <script src="./app.js?v=319"></script>
   <script src="./ai_advisor_ui.js?v=312"></script>
   <script>
     if ('serviceWorker' in navigator) {
@@ -74,28 +82,44 @@
         }
       });
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=318').then(reg => {
+        navigator.serviceWorker.register('./sw.js?v=319').then(reg => {
           reg.update();
         }).catch(() => {});
       });
     }
-    // v317 Boot Watchdog: if #app stays stuck on loading splash for >8s, show instant 1-click cache recovery button
+    // v319 Boot Watchdog (22s so slow ~13s 3MB app.js downloads finish cleanly!):
+    // Displays exact error if any occurred, and fully resets stale Service Workers + caches on click.
     setTimeout(function() {
       var appEl = document.getElementById('app');
-      if (appEl && appEl.textContent && appEl.textContent.indexOf('جاري فتح نظام مصنع العاصمة') !== -1 && appEl.innerHTML.length < 900) {
+      if (appEl && appEl.textContent && appEl.textContent.indexOf('جاري فتح نظام مصنع العاصمة') !== -1 && appEl.innerHTML.length < 1400) {
+        var errs = Array.isArray(window.__bootErrors) ? window.__bootErrors : [];
+        var errHtml = errs.length > 0
+          ? '<div style="margin:8px auto 12px;max-width:460px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;padding:8px 12px;border-radius:8px;font-size:0.76rem;direction:ltr;text-align:left;word-break:break-word;">' + errs.slice(0, 3).join('<br>') + '</div>'
+          : '';
         var box = document.createElement('div');
-        box.style.cssText = 'margin-top:16px;text-align:center;';
-        box.innerHTML = '<p style="font-size:0.85rem;color:#64748b;margin:0 0 10px;">تأخر تحميل الملفات المحدّثة — اضغط للإنعاش السريع:</p><button id="boot-recover-btn" style="background:#0f766e;color:#fff;border:none;border-radius:10px;padding:10px 20px;font-size:0.95rem;font-weight:bold;cursor:pointer;">🔄 تحديث وفتح النظام الآن</button>';
+        box.style.cssText = 'margin-top:14px;text-align:center;';
+        box.innerHTML = errHtml + '<p style="font-size:0.85rem;color:#64748b;margin:0 0 10px;">تأخر فتح النظام — اضغط لتنظيف الكاش القديم وفتحه فوراً:</p><button id="boot-recover-btn" style="background:#0f766e;color:#fff;border:none;border-radius:10px;padding:10px 22px;font-size:0.95rem;font-weight:bold;cursor:pointer;">🔄 تحديث وفتح النظام الآن</button>';
         appEl.firstElementChild ? appEl.firstElementChild.appendChild(box) : appEl.appendChild(box);
         var btn = document.getElementById('boot-recover-btn');
         if (btn) btn.onclick = function() {
-          btn.disabled = true; btn.textContent = 'جاري التحديث...';
-          Promise.resolve().then(function() {
-            return ('caches' in window) ? caches.keys().then(function(ks){ return Promise.all(ks.map(function(k){ return caches.delete(k); })); }) : null;
-          }).catch(function(){}).finally(function(){ location.reload(); });
+          btn.disabled = true; btn.textContent = 'جاري تنظيف الكاش والتحديث...';
+          try {
+            Object.keys(localStorage).forEach(function(k) {
+              if (k.indexOf('al_asimah_seen_') === 0 || k === 'al_asimah_factory_v1_state') localStorage.removeItem(k);
+            });
+          } catch (_) {}
+          var pSw = ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations)
+            ? navigator.serviceWorker.getRegistrations().then(function(rs){ return Promise.all(rs.map(function(r){ return r.unregister(); })); }).catch(function(){})
+            : Promise.resolve();
+          var pCache = ('caches' in window)
+            ? caches.keys().then(function(ks){ return Promise.all(ks.map(function(k){ return caches.delete(k); })); }).catch(function(){})
+            : Promise.resolve();
+          Promise.all([pSw, pCache]).finally(function() {
+            window.location.replace(window.location.pathname + '?r=' + Date.now());
+          });
         };
       }
-    }, 8000);
+    }, 22000);
   </script>
 </body>
 </html>

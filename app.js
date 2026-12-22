@@ -3569,7 +3569,7 @@ window.addEventListener('beforeinstallprompt', (e) => {
 
 window.addEventListener('appinstalled', () => {
   deferredInstallPrompt = null;
-  localStorage.setItem('al_asimah_app_installed', 'true');
+  try { localStorage.setItem('al_asimah_app_installed', 'true'); } catch (_) {}
   closeModal();
   render();
 });
@@ -5698,7 +5698,7 @@ async function triggerOneClickInstall() {
       const choice = await deferredInstallPrompt.userChoice;
       if (choice && choice.outcome === 'accepted') {
         deferredInstallPrompt = null;
-        localStorage.setItem('al_asimah_app_installed', 'true');
+        try { localStorage.setItem('al_asimah_app_installed', 'true'); } catch (_) {}
         closeModal();
         render();
       }
@@ -5845,7 +5845,7 @@ function getApprovalFlashMode() {
 
 function setApprovalFlashMode(mode, reopenModalFn = null) {
   const valid = (mode === 'strong' || mode === 'off') ? mode : 'soft';
-  localStorage.setItem(FLASH_MODE_KEY, valid);
+  try { localStorage.setItem(FLASH_MODE_KEY, valid); } catch (_) {}
   document.documentElement.setAttribute('data-flash-mode', valid);
   render();
   if (typeof reopenModalFn === 'function') {
@@ -5886,7 +5886,7 @@ function getVisionModeFullLabel(mode = getVisionMode()) {
 function setVisionMode(mode) {
   const valid = (mode === 'high' || mode === 'ultra') ? mode : 'standard';
   document.documentElement.setAttribute('data-vision-mode', valid);
-  localStorage.setItem(VISION_MODE_KEY, valid);
+  try { localStorage.setItem(VISION_MODE_KEY, valid); } catch (_) {}
   if (typeof showToast === 'function') {
     showToast(`👁️ وضع الرؤية الآن: ${getVisionModeFullLabel(valid)}`, 'success');
   }
@@ -5913,7 +5913,7 @@ function toggleTheme() {
   const current = document.documentElement.getAttribute('data-theme') || 'light';
   const next = current === 'dark' ? 'light' : 'dark';
   document.documentElement.setAttribute('data-theme', next);
-  localStorage.setItem(THEME_KEY, next);
+  try { localStorage.setItem(THEME_KEY, next); } catch (_) {}
   if (typeof getActiveUiPreferences === 'function' && typeof saveLocalUiPreferences === 'function') {
     const prefs = getActiveUiPreferences();
     prefs.colorMode = next;
@@ -8319,7 +8319,7 @@ function openWarehouseOperationsHubModal() {
 // ============================================================================
 function toggleSoundPreference() {
   soundEnabled = !soundEnabled;
-  localStorage.setItem('al_asimah_sound_enabled', soundEnabled ? 'true' : 'false');
+  try { localStorage.setItem('al_asimah_sound_enabled', soundEnabled ? 'true' : 'false'); } catch (_) {}
   if (soundEnabled) playLongAlertSound(false);
   else stopLongAlertSound();
   openNotificationsCenterModal();
@@ -8957,7 +8957,7 @@ function getQuickAccessAutoHomeEnabled(user = currentUser) {
 function toggleQuickAccessAutoHome() {
   if (!isQuickAccessPilotUser(currentUser)) return;
   const next = !getQuickAccessAutoHomeEnabled(currentUser);
-  localStorage.setItem(getQuickAccessAutoHomeStorageKey(currentUser), next ? '1' : '0');
+  try { localStorage.setItem(getQuickAccessAutoHomeStorageKey(currentUser), next ? '1' : '0'); } catch (_) {}
   if (typeof showToast === 'function') {
     showToast(next ? '🎯 تم تفعيل فتح شاشة الوصول السريع تلقائياً عند الدخول' : '📂 تم إيقاف الفتح التلقائي — سيفتح النظام على اللوحة الكاملة', 'success');
   }
@@ -9015,7 +9015,7 @@ function toggleQuickAccessFavorite(actionId, ev) {
   } else {
     favs.unshift(actionId);
   }
-  localStorage.setItem(getQuickAccessFavoritesStorageKey(currentUser), JSON.stringify(favs));
+  try { localStorage.setItem(getQuickAccessFavoritesStorageKey(currentUser), JSON.stringify(favs)); } catch (_) {}
   render();
 }
 
