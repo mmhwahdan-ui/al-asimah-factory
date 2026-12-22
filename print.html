@@ -831,7 +831,7 @@
       paginateTablesForPrintAndPdf(container, isLandscape);
       normalizeDomForHtml2CanvasArabic(container);
       const h2c = await ensureHtml2CanvasLoaded();
-      const targetA4PxNum = isLandscape ? 1060 : 760;
+      const targetA4PxNum = isLandscape ? 1060 : 860;
       const sideBufferPx = 240;
       const outerStageWidth = targetA4PxNum + sideBufferPx * 2;
 
@@ -1207,6 +1207,9 @@
         for (const tbl of tables) {
           tbl.style.pageBreakInside = 'auto';
           tbl.style.breakInside = 'auto';
+          if (tbl.style.tableLayout === 'fixed' && tbl.getAttribute('data-keep-fixed') !== '1') {
+            tbl.style.tableLayout = 'auto';
+          }
           if (tbl.tHead) {
             tbl.tHead.style.display = 'table-header-group';
           }

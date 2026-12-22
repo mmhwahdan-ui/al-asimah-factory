@@ -21345,7 +21345,7 @@ function openClientFullHistoryModal(clientId, activeSection = 'all') {
           <div style="margin-bottom:18px;">
             <h4 style="margin-bottom:8px;color:var(--primary);">2️⃣ بيان المديونيات والمستحقات والفواتير والدفعات (${m.txs.length} حركة مالية):</h4>
             <div class="table-responsive">
-              <table>
+              <table data-no-auto-total="1">
                 <thead>
                   <tr>
                     <th>رقم المستند</th>
@@ -21354,46 +21354,73 @@ function openClientFullHistoryModal(clientId, activeSection = 'all') {
                     <th>البيان</th>
                     <th>مدين (عليه)</th>
                     <th>دائن (مسدد / له)</th>
+                    <th>الرصيد التراكمي</th>
                     ${isFullAdmin(currentUser) ? '<th>تعديل / حذف</th>' : ''}
                   </tr>
                 </thead>
                 <tbody>
-                  ${(m.openingDebit > 0 || m.openingCredit > 0) ? `
-                    <tr style="background:var(--bg-elevated);">
-                      <td><strong>OPEN-BAL</strong></td>
-                      <td>${pt.entryDate || '-'}</td>
-                      <td>رصيد افتتاحي</td>
-                      <td>الرصيد الافتتاحي المسجل عند تكويد العميل</td>
-                      <td style="color:var(--danger);font-weight:700;">${fmtMoney(m.openingDebit)}</td>
-                      <td style="color:var(--success);font-weight:700;">${fmtMoney(m.openingCredit)}</td>
-                      ${isFullAdmin(currentUser) ? `<td><button class="btn btn-sm btn-outline" onclick="openEditPartnerModal('${pt.id}')">✏️ تعديل</button></td>` : ''}
-                    </tr>
-                  ` : ''}
-                  ${m.txs.map(tx => {
-                    const isInv = tx.type === 'sales_invoice';
-                    return `
-                      <tr>
-                        <td><strong>${tx.voucherNo}</strong></td>
-                        <td>${tx.date}</td>
-                        <td><span class="badge ${isInv ? 'badge-warning' : 'badge-success'}">${tx.typeLabel}</span></td>
-                        <td>${formatFinancialTxDescriptionHtml(tx, false)}</td>
-                        <td style="color:var(--danger);font-weight:700;">${isInv ? fmtMoney(tx.totalAmount) : fmtMoney(0)}</td>
-                        <td style="color:var(--success);font-weight:700;">${fmtMoney(tx.paidAmount || (!isInv ? tx.totalAmount : 0))}</td>
-                        ${isFullAdmin(currentUser) ? `
-                          <td>
-                            <div style="display:flex;gap:4px;">
-                              ${(isInv || tx.type === 'client_credit') ? `
-                                <button class="btn btn-sm" style="background:#dc2626;color:#fff;padding:3px 7px;font-weight:800;" onclick="${tx.orderId ? `openClientPiecePriceAdjustmentModal('${pt.id}', '${tx.orderId}')` : `openEditFinancialTxModal('${tx.id}')`}" title="تعديل سعر القطعة والحساب">💲</button>
-                              ` : ''}
-                              <button class="btn btn-sm btn-outline" style="padding:3px 7px;" onclick="openEditFinancialTxModal('${tx.id}')">✏️</button>
-                              <button class="btn btn-sm btn-danger" style="padding:3px 7px;" onclick="deleteFinancialTxRecord('${tx.id}')">🗑️</button>
-                            </div>
-                          </td>
-                        ` : ''}
+                  ${(() => {
+                    let runBal = +(Number(m.openingDebit || 0) - Number(m.openingCredit || 0)).toFixed(2);
+                    const openRowHtml = (m.openingDebit > 0 || m.openingCredit > 0) ? `
+                      <tr style="background:var(--bg-elevated);">
+                        <td><strong>OPEN-BAL</strong></td>
+                        <td style="white-space:nowrap;">${pt.entryDate || '-'}</td>
+                        <td>رصيد افتتاحي</td>
+                        <td>الرصيد الافتتاحي المسجل عند تكويد العميل</td>
+                        <td style="color:var(--danger);font-weight:700;white-space:nowrap;">${m.openingDebit > 0 ? fmtMoney(m.openingDebit) : '—'}</td>
+                        <td style="color:var(--success);font-weight:700;white-space:nowrap;">${m.openingCredit > 0 ? fmtMoney(m.openingCredit) : '—'}</td>
+                        <td style="font-weight:900;white-space:nowrap;color:${runBal > 0 ? 'var(--danger)' : runBal < 0 ? 'var(--success)' : 'var(--text-main)'};">
+                          ${fmtMoney(Math.abs(runBal))} ${runBal > 0 ? '<small>(عليه)</small>' : runBal < 0 ? '<small>(له)</small>' : ''}
+                        </td>
+                        ${isFullAdmin(currentUser) ? `<td><button class="btn btn-sm btn-outline" onclick="openEditPartnerModal('${pt.id}')">✏️ تعديل</button></td>` : ''}
                       </tr>
-                    `;
-                  }).join('')}
+                    ` : '';
+                    const chronoTxs = (m.txs || []).slice().sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+                    const txRowsHtml = chronoTxs.map(tx => {
+                      const isInv = tx.type === 'sales_invoice';
+                      const isCreditNote = tx.type === 'client_credit';
+                      const rowDebit = isInv ? Number(tx.totalAmount || 0) : 0;
+                      const rowCredit = isInv ? Number(tx.paidAmount || 0) : (isCreditNote ? Number(tx.totalAmount || tx.paidAmount || 0) : Number(tx.paidAmount || tx.totalAmount || 0));
+                      runBal = +(runBal + rowDebit - rowCredit).toFixed(2);
+                      return `
+                        <tr>
+                          <td style="white-space:nowrap;"><strong>${tx.voucherNo || '-'}</strong></td>
+                          <td style="white-space:nowrap;">${tx.date || '-'}</td>
+                          <td><span class="badge ${isInv ? 'badge-warning' : 'badge-success'}">${tx.typeLabel || (isInv ? 'فاتورة مبيعات' : isCreditNote ? 'مرتجع مبيعات' : 'تحصيل عميل')}</span></td>
+                          <td>${formatFinancialTxDescriptionHtml(tx, false)}</td>
+                          <td style="color:var(--danger);font-weight:700;white-space:nowrap;">${rowDebit > 0 ? fmtMoney(rowDebit) : '—'}</td>
+                          <td style="color:var(--success);font-weight:700;white-space:nowrap;">${rowCredit > 0 ? fmtMoney(rowCredit) : '—'}</td>
+                          <td style="font-weight:900;white-space:nowrap;color:${runBal > 0 ? 'var(--danger)' : runBal < 0 ? 'var(--success)' : 'var(--text-main)'};">
+                            ${fmtMoney(Math.abs(runBal))} ${runBal > 0 ? '<small>(عليه)</small>' : runBal < 0 ? '<small>(له)</small>' : ''}
+                          </td>
+                          ${isFullAdmin(currentUser) ? `
+                            <td>
+                              <div style="display:flex;gap:4px;">
+                                ${(isInv || tx.type === 'client_credit') ? `
+                                  <button class="btn btn-sm" style="background:#dc2626;color:#fff;padding:3px 7px;font-weight:800;" onclick="${tx.orderId ? `openClientPiecePriceAdjustmentModal('${pt.id}', '${tx.orderId}')` : `openEditFinancialTxModal('${tx.id}')`}" title="تعديل سعر القطعة والحساب">💲</button>
+                                ` : ''}
+                                <button class="btn btn-sm btn-outline" style="padding:3px 7px;" onclick="openEditFinancialTxModal('${tx.id}')">✏️</button>
+                                <button class="btn btn-sm btn-danger" style="padding:3px 7px;" onclick="deleteFinancialTxRecord('${tx.id}')">🗑️</button>
+                              </div>
+                            </td>
+                          ` : ''}
+                        </tr>
+                      `;
+                    }).join('');
+                    return openRowHtml + txRowsHtml;
+                  })()}
                 </tbody>
+                <tfoot>
+                  <tr style="background:var(--bg-elevated);font-weight:900;">
+                    <td colspan="4" style="text-align:right;padding-right:10px;">📊 الإجمالي النهائي لحساب القشرة (${m.txs.length} حركة)</td>
+                    <td style="color:var(--danger);white-space:nowrap;">${fmtMoney(m.totalDebit)}</td>
+                    <td style="color:var(--success);white-space:nowrap;">${fmtMoney(m.totalCredit)}</td>
+                    <td style="color:${m.netDebt > 0 ? 'var(--danger)' : 'var(--success)'};white-space:nowrap;">
+                      ${fmtMoney(Math.abs(m.netDebt || 0))} ${m.netDebt > 0 ? '(عليه)' : m.netDebt < 0 ? '(له)' : '(خالص)'}
+                    </td>
+                    ${isFullAdmin(currentUser) ? '<td>—</td>' : ''}
+                  </tr>
+                </tfoot>
               </table>
             </div>
           </div>
@@ -25321,6 +25348,9 @@ function paginateTablesForPrintAndPdf(rootEl, isLandscape = false) {
     for (const tbl of tables) {
       tbl.style.pageBreakInside = 'auto';
       tbl.style.breakInside = 'auto';
+      if (tbl.style.tableLayout === 'fixed' && tbl.getAttribute('data-keep-fixed') !== '1') {
+        tbl.style.tableLayout = 'auto';
+      }
       if (tbl.tHead) {
         tbl.tHead.style.display = 'table-header-group';
       }
@@ -25892,7 +25922,7 @@ function computeSmartCanvasPageRanges(centeredCanvas, contentEl = null, isLandsc
   return sliceRangeWithWhiteScan(0, imgH);
 }
 
-async function captureReportElementToCenteredCanvas(contentEl, isLandscape = false) {
+async function captureReportElementToCenteredCanvas(contentEl, isLandscape = false, opts = {}) {
   if (!contentEl || !contentEl.innerHTML.trim()) return null;
   paginateTablesForPrintAndPdf(contentEl, isLandscape);
   normalizeDomForHtml2CanvasArabic(contentEl);
@@ -25900,7 +25930,7 @@ async function captureReportElementToCenteredCanvas(contentEl, isLandscape = fal
   const h2c = await ensureHtml2CanvasLoaded();
   if (typeof h2c !== 'function' && typeof window.html2pdf !== 'function') return null;
 
-  const targetA4PxNum = isLandscape ? 1060 : 760;
+  const targetA4PxNum = isLandscape ? 1060 : 860;
   const sideBufferPx = 240;
   const outerStageWidth = targetA4PxNum + sideBufferPx * 2;
 
@@ -25995,8 +26025,10 @@ async function captureReportElementToCenteredCanvas(contentEl, isLandscape = fal
       ]);
     }
 
-    // v178: Split overflowing multi-page tables & repeat <thead> cleanly at top of Page 2, 3, ...
-    capturedSmartBreakCssYs = injectSmartMultiPageTableHeaderBreaks(cloneEl, stageOuter, isLandscape);
+    // v178/v323: Split overflowing multi-page tables ONLY for multi-page PDFs — NEVER chop single-image PNG shares in half!
+    capturedSmartBreakCssYs = (opts && opts.skipSmartPageSplits)
+      ? []
+      : injectSmartMultiPageTableHeaderBreaks(cloneEl, stageOuter, isLandscape);
 
     const stageW = Math.max(outerStageWidth, stageOuter.scrollWidth || stageOuter.offsetWidth || outerStageWidth);
     const stageH = Math.max(200, stageOuter.scrollHeight || stageOuter.offsetHeight || 600);
@@ -26252,7 +26284,7 @@ async function generateCurrentReportImageBlob() {
     const safePdfName = buildCleanAsciiPdfFileName(_lastPrintDocumentTitle || 'Report');
     const safeImgName = safePdfName.replace(/\.pdf$/i, '.png');
 
-    const canvasObj = await captureReportElementToCenteredCanvas(contentEl, _lastPrintLandscape);
+    const canvasObj = await captureReportElementToCenteredCanvas(contentEl, _lastPrintLandscape, { skipSmartPageSplits: true });
     if (!canvasObj || !canvasObj.width || !canvasObj.height) return null;
 
     let dataUrl = '';
@@ -27358,7 +27390,7 @@ function buildRealPrintPageUrl(docHtml, docTitle, landscape, extraOptions = null
     }).catch(() => {});
   } catch (_) {}
 
-  const urlObj = new URL('./print.html?v=219', window.location.href);
+  const urlObj = new URL('./print.html?v=323', window.location.href);
   urlObj.searchParams.set('job', jobId);
   urlObj.searchParams.set('v', '219');
   if (landscape) urlObj.searchParams.set('l', '1');
@@ -28462,87 +28494,121 @@ function printClientFullStatement(clientId) {
   const openDebitVal = Number(m.openingDebit || 0);
   const openCreditVal = Number(m.openingCredit || 0);
   const openAbs = Math.max(openDebitVal, openCreditVal);
-  const openDir = openCreditVal > 0 ? 'credit' : 'debit';
+  const openDir = openCreditVal > 0 && openDebitVal === 0 ? 'credit' : 'debit';
 
   const clientTxs = (m.txs || []).slice().sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+  const ordersTotalDiscount = (m.orders || []).reduce((s, o) => s + Number(o.discountAmount || 0), 0);
+  const ordersTotalNet = (m.orders || []).reduce((s, o) => s + Number(o.netTotalAmount || 0), 0);
+
+  let runningBal = +(openDebitVal - openCreditVal).toFixed(2);
+  let ledgerTotalDebit = openDebitVal;
+  let ledgerTotalCredit = openCreditVal;
+  const ledgerRowsHtml = clientTxs.map(tx => {
+    const isInv = tx.type === 'sales_invoice';
+    const isCreditNote = tx.type === 'client_credit';
+    const rowDebit = isInv ? Number(tx.totalAmount || 0) : 0;
+    const rowCredit = isInv
+      ? Number(tx.paidAmount || 0)
+      : (isCreditNote ? Number(tx.totalAmount || tx.paidAmount || 0) : Number(tx.paidAmount || tx.totalAmount || 0));
+    ledgerTotalDebit = +(ledgerTotalDebit + rowDebit).toFixed(2);
+    ledgerTotalCredit = +(ledgerTotalCredit + rowCredit).toFixed(2);
+    runningBal = +(runningBal + rowDebit - rowCredit).toFixed(2);
+    const balClr = runningBal > 0 ? '#b91c1c' : runningBal < 0 ? '#15803d' : '#0f172a';
+    const balTag = runningBal > 0 ? 'عليه' : runningBal < 0 ? 'له' : '';
+    return `
+      <tr>
+        <td style="border:1.5px solid #000;padding:5px 6px;text-align:center;font-weight:800;direction:ltr;white-space:nowrap;font-size:10.5px;">${tx.voucherNo || '-'}</td>
+        <td style="border:1.5px solid #000;padding:5px 6px;text-align:center;direction:ltr;white-space:nowrap;font-size:10.5px;">${tx.date || '-'}</td>
+        <td style="border:1.5px solid #000;padding:5px 7px;text-align:right;line-height:1.45;font-size:11px;">${formatFinancialTxDescriptionHtml(tx, true)}</td>
+        <td style="border:1.5px solid #000;padding:5px 6px;text-align:center;font-weight:800;color:#b91c1c;white-space:nowrap;font-size:11px;">${rowDebit > 0 ? fmtMoney(rowDebit) : '—'}</td>
+        <td style="border:1.5px solid #000;padding:5px 6px;text-align:center;font-weight:800;color:#15803d;white-space:nowrap;font-size:11px;">${rowCredit > 0 ? fmtMoney(rowCredit) : '—'}</td>
+        <td style="border:1.5px solid #000;padding:5px 6px;text-align:center;font-weight:900;color:${balClr};white-space:nowrap;font-size:11px;">${fmtMoney(Math.abs(runningBal))}${balTag ? ` <span style="font-size:9.5px;">(${balTag})</span>` : ''}</td>
+      </tr>
+    `;
+  }).join('');
+
+  const finalNetBal = +(ledgerTotalDebit - ledgerTotalCredit).toFixed(2);
+  const unpaidPalletsVal = Number(m.unpaidPalletDeposit || 0);
+  const grandTotalWithPallets = +(finalNetBal + unpaidPalletsVal).toFixed(2);
 
   const html = `
-    <div style="border:3px solid #000;padding:22px;font-family:'Cairo',sans-serif;direction:rtl;background:#fff;color:#000;box-sizing:border-box;">
-      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2.5px solid #000;padding-bottom:12px;margin-bottom:16px;gap:14px;">
+    <div data-no-auto-total="1" style="border:3px solid #000;padding:18px;font-family:Tahoma,Arial,'Segoe UI',sans-serif;direction:rtl;background:#fff;color:#000;box-sizing:border-box;">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2.5px solid #000;padding-bottom:10px;margin-bottom:14px;gap:14px;">
         <div style="text-align:right;">
-          <h1 style="margin:0;font-size:21px;font-weight:900;color:#000;">${factoryName}</h1>
-          <div style="margin:5px 0 0;font-size:14px;font-weight:700;color:#1e293b;">
+          <h1 style="margin:0;font-size:20px;font-weight:900;color:#000;">${factoryName}</h1>
+          <div style="margin:5px 0 0;font-size:13.5px;font-weight:700;color:#1e293b;">
             بيان كشف حساب عميل شامل للطلبيات وأذون السيارات والمدفوعات وحساب البالتات
           </div>
         </div>
         ${getPrintTopLeftLogoHtml(`
-          <table style="border-collapse:collapse;border:1.5px solid #000;background:#f8fafc;font-size:12px;direction:rtl;">
+          <table data-no-auto-total="1" style="border-collapse:collapse;border:1.5px solid #000;background:#f8fafc;font-size:12px;direction:rtl;width:auto;">
             <tr>
-              <td style="border:1px solid #000;padding:3px 8px;font-weight:800;text-align:right;">كود العميل</td>
+              <td style="border:1px solid #000;padding:3px 8px;font-weight:800;text-align:right;white-space:nowrap;">كود العميل</td>
               <td style="border:1px solid #000;padding:3px 8px;font-weight:900;text-align:center;direction:ltr;white-space:nowrap;">${pt.code || 'CL'}</td>
             </tr>
             <tr>
-              <td style="border:1px solid #000;padding:3px 8px;font-weight:800;text-align:right;">اسم العميل</td>
-              <td style="border:1px solid #000;padding:3px 8px;font-weight:800;text-align:right;">${pt.name}</td>
+              <td style="border:1px solid #000;padding:3px 8px;font-weight:800;text-align:right;white-space:nowrap;">اسم العميل</td>
+              <td style="border:1px solid #000;padding:3px 8px;font-weight:800;text-align:right;white-space:nowrap;">${pt.name}</td>
             </tr>
             <tr>
-              <td style="border:1px solid #000;padding:3px 8px;font-weight:800;text-align:right;">تاريخ البيان</td>
+              <td style="border:1px solid #000;padding:3px 8px;font-weight:800;text-align:right;white-space:nowrap;">تاريخ البيان</td>
               <td style="border:1px solid #000;padding:3px 8px;font-weight:800;text-align:center;direction:ltr;white-space:nowrap;">${todayStr()}</td>
             </tr>
           </table>
         `)}
       </div>
 
-      <table style="width:100%;table-layout:fixed;border-collapse:collapse;margin-bottom:16px;font-size:13px;direction:rtl;">
+      <table data-no-auto-total="1" data-keep-fixed="1" style="width:100%;table-layout:fixed;border-collapse:collapse;margin-bottom:14px;font-size:12.5px;direction:rtl;">
         <tr style="background:#f1f5f9;">
           <td style="width:32%;border:1.5px solid #000;padding:8px;text-align:center;vertical-align:middle;">
-            <div style="font-weight:800;color:#334155;margin-bottom:4px;">إجمالي المسحوبات والطلبيات مدين</div>
-            <div style="font-size:15px;font-weight:900;color:#0f172a;">${fmtMoney(m.totalDebit)}</div>
+            <div style="font-weight:800;color:#334155;margin-bottom:4px;">إجمالي المسحوبات والطلبيات (مدين)</div>
+            <div style="font-size:15px;font-weight:900;color:#0f172a;white-space:nowrap;">${fmtMoney(m.totalDebit)}</div>
           </td>
           <td style="width:32%;border:1.5px solid #000;padding:8px;text-align:center;vertical-align:middle;">
-            <div style="font-weight:800;color:#334155;margin-bottom:4px;">إجمالي المدفوعات والمرتجعات دائن</div>
-            <div style="font-size:15px;font-weight:900;color:#15803d;">${fmtMoney(m.totalCredit)}</div>
+            <div style="font-weight:800;color:#334155;margin-bottom:4px;">إجمالي المدفوعات والمرتجعات (دائن)</div>
+            <div style="font-size:15px;font-weight:900;color:#15803d;white-space:nowrap;">${fmtMoney(m.totalCredit)}</div>
           </td>
           <td style="width:36%;border:1.5px solid #000;padding:8px;text-align:center;vertical-align:middle;background:#fffbeb;">
             <div style="font-weight:800;color:#0f172a;margin-bottom:4px;">
-              ${m.netDebt > 0 ? 'صافي الرصيد المالي مدين عليه للمصنع' : m.netDebt < 0 ? 'صافي الرصيد المالي دائن له مستحقات' : 'صافي الرصيد المالي خالص'}
+              ${m.netDebt > 0 ? 'صافي رصيد القشرة مدين (عليه للمصنع)' : m.netDebt < 0 ? 'صافي رصيد القشرة دائن (له مستحقات)' : 'صافي رصيد القشرة (خالص)'}
             </div>
-            <div style="font-size:16px;font-weight:900;color:${m.netDebt > 0 ? '#b91c1c' : '#15803d'};">
+            <div style="font-size:16px;font-weight:900;color:${m.netDebt > 0 ? '#b91c1c' : '#15803d'};white-space:nowrap;">
               ${fmtMoney(Math.abs(m.netDebt || 0))}
             </div>
+            ${unpaidPalletsVal > 0 ? `<div style="font-size:11px;font-weight:800;color:#b45309;margin-top:3px;">شامل الطبالي (${fmtMoney(unpaidPalletsVal)}): ${fmtMoney(grandTotalWithPallets)}</div>` : ''}
           </td>
         </tr>
         <tr>
-          <td style="border:1.5px solid #000;padding:8px;text-align:center;vertical-align:middle;">
+          <td style="border:1.5px solid #000;padding:7px;text-align:center;vertical-align:middle;">
             <div style="font-weight:800;color:#334155;margin-bottom:3px;">بالتات مسلمة للعميل</div>
-            <div style="font-weight:900;font-size:14px;">${m.palletsDelivered} بالتة — بقيمة ${fmtMoney(m.palletsDeliveredValue || 0)}</div>
+            <div style="font-weight:900;font-size:13px;">${m.palletsDelivered} بالتة — بقيمة ${fmtMoney(m.palletsDeliveredValue || 0)}</div>
           </td>
-          <td style="border:1.5px solid #000;padding:8px;text-align:center;vertical-align:middle;">
+          <td style="border:1.5px solid #000;padding:7px;text-align:center;vertical-align:middle;">
             <div style="font-weight:800;color:#334155;margin-bottom:3px;">بالتات مستلمة من العميل</div>
-            <div style="font-weight:900;font-size:14px;">${m.palletsReceived} بالتة — بقيمة ${fmtMoney(m.palletsReceivedValue || 0)}</div>
+            <div style="font-weight:900;font-size:13px;">${m.palletsReceived} بالتة — بقيمة ${fmtMoney(m.palletsReceivedValue || 0)}</div>
           </td>
-          <td style="border:1.5px solid #000;padding:8px;text-align:center;vertical-align:middle;">
+          <td style="border:1.5px solid #000;padding:7px;text-align:center;vertical-align:middle;">
             <div style="font-weight:800;color:#0f172a;margin-bottom:3px;">حساب تأمين البالتات طرف العميل</div>
-            <div style="font-weight:900;font-size:14px;">${m.netPalletsAtClient} بالتة — بقيمة ${fmtMoney(Math.abs(m.netPalletsValue || 0))}</div>
-            <div style="font-size:11.5px;margin-top:3px;color:#334155;">
-              سعر البالتة ${fmtMoney(m.palletUnitPrice || 0)} | المسدد في التأمين ${fmtMoney(m.netPalletDepositPaid || 0)}
+            <div style="font-weight:900;font-size:13px;">${m.netPalletsAtClient} بالتة — بقيمة ${fmtMoney(Math.abs(m.netPalletsValue || 0))}</div>
+            <div style="font-size:11px;margin-top:2px;color:#334155;">
+              سعر البالتة ${fmtMoney(m.palletUnitPrice || 0)} | المسدد بالتأمين ${fmtMoney(m.netPalletDepositPaid || 0)}
             </div>
           </td>
         </tr>
       </table>
 
-      <div style="margin:12px 0 6px;font-size:14px;font-weight:900;color:#000;text-align:right;">
-        أولاً — بيان الطلبيات وأذون صرف السيارات وعددها ${m.orders.length} طلبية
+      <div style="margin:10px 0 6px;font-size:13.5px;font-weight:900;color:#000;text-align:right;">
+        أولاً — بيان الطلبيات وأذون صرف السيارات (عددها ${m.orders.length} طلبية)
       </div>
-      <table style="width:100%;table-layout:fixed;border-collapse:collapse;margin-bottom:16px;font-size:12.5px;direction:rtl;">
+      <table data-no-auto-total="1" style="width:100%;table-layout:auto;border-collapse:collapse;margin-bottom:14px;font-size:11.5px;direction:rtl;">
         <thead>
           <tr style="background:#e2e8f0;">
-            <th style="width:15%;border:1.5px solid #000;padding:6px 4px;text-align:center;font-weight:900;">رقم الطلبية</th>
-            <th style="width:12%;border:1.5px solid #000;padding:6px 4px;text-align:center;font-weight:900;">التاريخ</th>
-            <th style="width:37%;border:1.5px solid #000;padding:6px 6px;text-align:right;font-weight:900;">الأصناف والتخانات والجودات</th>
-            <th style="width:18%;border:1.5px solid #000;padding:6px 4px;text-align:center;font-weight:900;">إذن السيارة والسائق</th>
-            <th style="width:8%;border:1.5px solid #000;padding:6px 4px;text-align:center;font-weight:900;">الخصم</th>
-            <th style="width:10%;border:1.5px solid #000;padding:6px 4px;text-align:center;font-weight:900;">الصافي</th>
+            <th style="border:1.5px solid #000;padding:6px;text-align:center;font-weight:900;white-space:nowrap;">رقم الطلبية</th>
+            <th style="border:1.5px solid #000;padding:6px;text-align:center;font-weight:900;white-space:nowrap;">التاريخ</th>
+            <th style="border:1.5px solid #000;padding:6px 8px;text-align:right;font-weight:900;">الأصناف والتخانات والجودات</th>
+            <th style="border:1.5px solid #000;padding:6px;text-align:center;font-weight:900;">إذن السيارة والسائق</th>
+            <th style="border:1.5px solid #000;padding:6px;text-align:center;font-weight:900;white-space:nowrap;">الخصم</th>
+            <th style="border:1.5px solid #000;padding:6px;text-align:center;font-weight:900;white-space:nowrap;">الصافي</th>
           </tr>
         </thead>
         <tbody>
@@ -28550,63 +28616,75 @@ function printClientFullStatement(clientId) {
             const itemsLines = formatCompactOrderItemsHtml(o.items || [], { includePrice: false, isPdf: true });
             return `
             <tr>
-              <td style="border:1.5px solid #000;padding:5px 4px;font-weight:800;text-align:center;direction:ltr;white-space:nowrap;font-size:11.5px;">${o.orderNumber}</td>
-              <td style="border:1.5px solid #000;padding:5px 4px;font-weight:700;text-align:center;direction:ltr;white-space:nowrap;font-size:11.5px;">${o.date || '-'}</td>
+              <td style="border:1.5px solid #000;padding:5px 6px;font-weight:800;text-align:center;direction:ltr;white-space:nowrap;font-size:11px;">${o.orderNumber}</td>
+              <td style="border:1.5px solid #000;padding:5px 6px;font-weight:700;text-align:center;direction:ltr;white-space:nowrap;font-size:11px;">${o.date || '-'}</td>
               <td style="border:1.5px solid #000;padding:5px 8px;text-align:right;line-height:1.45;">${itemsLines || '-'}</td>
-              <td style="border:1.5px solid #000;padding:5px 4px;text-align:center;line-height:1.45;font-size:11.5px;">
+              <td style="border:1.5px solid #000;padding:5px 6px;text-align:center;line-height:1.45;font-size:11px;">
                 ${formatCompactCarDispatchHtml(o, true)}
               </td>
-              <td style="border:1.5px solid #000;padding:5px 4px;text-align:center;font-weight:700;">${fmtMoney(o.discountAmount || 0)}</td>
-              <td style="border:1.5px solid #000;padding:5px 4px;text-align:center;font-weight:900;">${fmtMoney(o.netTotalAmount || 0)}</td>
+              <td style="border:1.5px solid #000;padding:5px 6px;text-align:center;font-weight:700;white-space:nowrap;">${fmtMoney(o.discountAmount || 0)}</td>
+              <td style="border:1.5px solid #000;padding:5px 6px;text-align:center;font-weight:900;white-space:nowrap;">${fmtMoney(o.netTotalAmount || 0)}</td>
             </tr>
           `;}).join('')}
         </tbody>
+        ${m.orders.length > 0 ? `
+          <tfoot>
+            <tr style="background:#f1f5f9;font-weight:900;">
+              <td colspan="4" style="border:1.5px solid #000;padding:6px 8px;text-align:right;">إجمالي الطلبيات (${m.orders.length} طلبية)</td>
+              <td style="border:1.5px solid #000;padding:6px;text-align:center;white-space:nowrap;">${fmtMoney(ordersTotalDiscount)}</td>
+              <td style="border:1.5px solid #000;padding:6px;text-align:center;white-space:nowrap;">${fmtMoney(ordersTotalNet)}</td>
+            </tr>
+          </tfoot>
+        ` : ''}
       </table>
 
       ${(openAbs > 0 || clientTxs.length > 0) ? `
-        <div style="margin:12px 0 6px;font-size:14px;font-weight:900;color:#000;text-align:right;">
-          ثانياً — بيان الرصيد الافتتاحي والفواتير والدفعات المسددة
+        <div style="margin:10px 0 6px;font-size:13.5px;font-weight:900;color:#000;text-align:right;">
+          ثانياً — كشف الحساب التفصيلي (الرصيد الافتتاحي والفواتير والدفعات والمرتجعات)
         </div>
-        <table style="width:100%;table-layout:fixed;border-collapse:collapse;margin-bottom:16px;font-size:11.5px;direction:rtl;">
+        <table data-no-auto-total="1" style="width:100%;table-layout:auto;border-collapse:collapse;margin-bottom:14px;font-size:11px;direction:rtl;">
           <thead>
             <tr style="background:#e2e8f0;">
-              <th style="width:17%;border:1.5px solid #000;padding:5px 3px;text-align:center;font-weight:900;">رقم المستند</th>
-              <th style="width:11%;border:1.5px solid #000;padding:5px 3px;text-align:center;font-weight:900;">التاريخ</th>
-              <th style="width:41%;border:1.5px solid #000;padding:5px 6px;text-align:right;font-weight:900;">البيان والتفاصيل</th>
-              <th style="width:11%;border:1.5px solid #000;padding:5px 3px;text-align:center;font-weight:900;">إجمالي الفاتورة</th>
-              <th style="width:10%;border:1.5px solid #000;padding:5px 3px;text-align:center;font-weight:900;">المدفوع والمحصل</th>
-              <th style="width:10%;border:1.5px solid #000;padding:5px 3px;text-align:center;font-weight:900;">المتبقي</th>
+              <th style="border:1.5px solid #000;padding:6px;text-align:center;font-weight:900;white-space:nowrap;">رقم المستند</th>
+              <th style="border:1.5px solid #000;padding:6px;text-align:center;font-weight:900;white-space:nowrap;">التاريخ</th>
+              <th style="border:1.5px solid #000;padding:6px 8px;text-align:right;font-weight:900;">البيان والتفاصيل</th>
+              <th style="border:1.5px solid #000;padding:6px;text-align:center;font-weight:900;white-space:nowrap;">مدين (عليه)</th>
+              <th style="border:1.5px solid #000;padding:6px;text-align:center;font-weight:900;white-space:nowrap;">دائن (مدفوع)</th>
+              <th style="border:1.5px solid #000;padding:6px;text-align:center;font-weight:900;white-space:nowrap;">الرصيد</th>
             </tr>
           </thead>
           <tbody>
             ${openAbs > 0 ? `
               <tr style="background:#fef3c7;font-weight:800;">
-                <td style="border:1.5px solid #000;padding:5px 3px;text-align:center;">رصيد افتتاحي</td>
-                <td style="border:1.5px solid #000;padding:5px 3px;text-align:center;direction:ltr;">${pt.openingBalanceDate || '-'}</td>
-                <td style="border:1.5px solid #000;padding:5px 6px;text-align:right;">
+                <td style="border:1.5px solid #000;padding:5px 6px;text-align:center;white-space:nowrap;">رصيد افتتاحي</td>
+                <td style="border:1.5px solid #000;padding:5px 6px;text-align:center;direction:ltr;white-space:nowrap;">${pt.openingBalanceDate || pt.entryDate || '-'}</td>
+                <td style="border:1.5px solid #000;padding:5px 7px;text-align:right;">
                   ${openDir === 'credit' ? 'رصيد افتتاحي سابق دائن لصالح العميل' : 'رصيد افتتاحي سابق مدين على العميل'}
                   ${pt.openingBalanceNotes ? ' — ' + pt.openingBalanceNotes : ''}
                 </td>
-                <td style="border:1.5px solid #000;padding:5px 3px;text-align:center;">${openDir === 'debit' ? fmtMoney(openAbs) : fmtMoney(0)}</td>
-                <td style="border:1.5px solid #000;padding:5px 3px;text-align:center;">${openDir === 'credit' ? fmtMoney(openAbs) : fmtMoney(0)}</td>
-                <td style="border:1.5px solid #000;padding:5px 3px;text-align:center;">${fmtMoney(openAbs)}</td>
+                <td style="border:1.5px solid #000;padding:5px 6px;text-align:center;color:#b91c1c;white-space:nowrap;">${openDebitVal > 0 ? fmtMoney(openDebitVal) : '—'}</td>
+                <td style="border:1.5px solid #000;padding:5px 6px;text-align:center;color:#15803d;white-space:nowrap;">${openCreditVal > 0 ? fmtMoney(openCreditVal) : '—'}</td>
+                <td style="border:1.5px solid #000;padding:5px 6px;text-align:center;font-weight:900;color:${(openDebitVal - openCreditVal) > 0 ? '#b91c1c' : '#15803d'};white-space:nowrap;">
+                  ${fmtMoney(Math.abs(openDebitVal - openCreditVal))} <span style="font-size:9.5px;">(${(openDebitVal - openCreditVal) >= 0 ? 'عليه' : 'له'})</span>
+                </td>
               </tr>
             ` : ''}
-            ${clientTxs.map(tx => `
-              <tr>
-                <td style="border:1.5px solid #000;padding:5px 3px;text-align:center;font-weight:800;direction:ltr;white-space:nowrap;font-size:10.5px;">${tx.voucherNo || '-'}</td>
-                <td style="border:1.5px solid #000;padding:5px 3px;text-align:center;direction:ltr;white-space:nowrap;font-size:10.5px;">${tx.date || '-'}</td>
-                <td style="border:1.5px solid #000;padding:5px 6px;text-align:right;line-height:1.45;">${formatFinancialTxDescriptionHtml(tx, true)}</td>
-                <td style="border:1.5px solid #000;padding:5px 3px;text-align:center;font-weight:700;">${fmtMoney(tx.totalAmount || 0)}</td>
-                <td style="border:1.5px solid #000;padding:5px 3px;text-align:center;font-weight:800;color:#15803d;">${fmtMoney(tx.paidAmount || 0)}</td>
-                <td style="border:1.5px solid #000;padding:5px 3px;text-align:center;font-weight:800;">${fmtMoney(tx.remainingAmount || 0)}</td>
-              </tr>
-            `).join('')}
+            ${ledgerRowsHtml}
           </tbody>
+          <tfoot>
+            <tr style="background:#f1f5f9;font-weight:900;font-size:11.5px;">
+              <td colspan="3" style="border:1.5px solid #000;padding:7px 8px;text-align:right;">الإجمالي النهائي وصافي رصيد القشرة</td>
+              <td style="border:1.5px solid #000;padding:7px 6px;text-align:center;color:#b91c1c;white-space:nowrap;">${fmtMoney(ledgerTotalDebit)}</td>
+              <td style="border:1.5px solid #000;padding:7px 6px;text-align:center;color:#15803d;white-space:nowrap;">${fmtMoney(ledgerTotalCredit)}</td>
+              <td style="border:1.5px solid #000;padding:7px 6px;text-align:center;background:#fffbeb;color:${finalNetBal > 0 ? '#b91c1c' : '#15803d'};white-space:nowrap;">
+                ${fmtMoney(Math.abs(finalNetBal))} ${finalNetBal > 0 ? '(عليه)' : finalNetBal < 0 ? '(له)' : '(خالص)'}
+              </td>
+            </tr>
+          </tfoot>
         </table>
       ` : ''}
 
-      <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:14px;margin-top:24px;padding-top:12px;border-top:1.5px dashed #334155;font-weight:800;font-size:13px;text-align:center;align-items:start;">
+      <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:14px;margin-top:20px;padding-top:12px;border-top:1.5px dashed #334155;font-weight:800;font-size:13px;text-align:center;align-items:start;break-inside:avoid;page-break-inside:avoid;">
         <div>
           <div>إعداد ومراجعة الحسابات</div>
           <div style="margin-top:8px;font-weight:900;">${currentUser?.name || 'إدارة الحسابات'}</div>
