@@ -48,7 +48,7 @@
   <script src="./ui_customizer.js?v=252"></script>
   <script src="./treasury_settlements.js?v=282"></script>
   <script src="./bank_customs_ledger.js?v=252"></script>
-  <script src="./pallet_deposit_vault.js?v=316"></script>
+  <script src="./pallet_deposit_vault.js?v=317"></script>
   <script src="./fx_currency_vault.js?v=252"></script>
   <script src="./scrap_analytics.js?v=252"></script>
   <script src="./table_auto_totals.js?v=252"></script>
@@ -64,7 +64,7 @@
   <script src="./client_portal_admin.js?v=291"></script>
   <script src="./factory_push_pwa.js?v=262"></script>
   <script src="./whatsapp_chat_bridge.js?v=291"></script>
-  <script src="./app.js?v=316"></script>
+  <script src="./app.js?v=317"></script>
   <script src="./ai_advisor_ui.js?v=312"></script>
   <script>
     if ('serviceWorker' in navigator) {
@@ -74,11 +74,28 @@
         }
       });
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=316').then(reg => {
+        navigator.serviceWorker.register('./sw.js?v=317').then(reg => {
           reg.update();
         }).catch(() => {});
       });
     }
+    // v317 Boot Watchdog: if #app stays stuck on loading splash for >8s, show instant 1-click cache recovery button
+    setTimeout(function() {
+      var appEl = document.getElementById('app');
+      if (appEl && appEl.textContent && appEl.textContent.indexOf('جاري فتح نظام مصنع العاصمة') !== -1 && appEl.innerHTML.length < 900) {
+        var box = document.createElement('div');
+        box.style.cssText = 'margin-top:16px;text-align:center;';
+        box.innerHTML = '<p style="font-size:0.85rem;color:#64748b;margin:0 0 10px;">تأخر تحميل الملفات المحدّثة — اضغط للإنعاش السريع:</p><button id="boot-recover-btn" style="background:#0f766e;color:#fff;border:none;border-radius:10px;padding:10px 20px;font-size:0.95rem;font-weight:bold;cursor:pointer;">🔄 تحديث وفتح النظام الآن</button>';
+        appEl.firstElementChild ? appEl.firstElementChild.appendChild(box) : appEl.appendChild(box);
+        var btn = document.getElementById('boot-recover-btn');
+        if (btn) btn.onclick = function() {
+          btn.disabled = true; btn.textContent = 'جاري التحديث...';
+          Promise.resolve().then(function() {
+            return ('caches' in window) ? caches.keys().then(function(ks){ return Promise.all(ks.map(function(k){ return caches.delete(k); })); }) : null;
+          }).catch(function(){}).finally(function(){ location.reload(); });
+        };
+      }
+    }, 8000);
   </script>
 </body>
 </html>

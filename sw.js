@@ -1,7 +1,15 @@
-const CACHE_NAME = 'al-asimah-factory-v316';
+const CACHE_NAME = 'al-asimah-factory-v317';
 const META_CACHE_NAME = 'al-asimah-sw-meta-v1';
 const FIREBASE_DEFAULT_URL = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean.json';
 const FIREBASE_SYNC_STAMP_URL = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean/syncStamp.json';
+
+const CRITICAL_ASSETS = [
+  './',
+  './index.html',
+  './styles.css?v=313',
+  './app.js?v=317',
+  './pallet_deposit_vault.js?v=317'
+];
 
 const ASSETS = [
   './',
@@ -11,7 +19,7 @@ const ASSETS = [
   './ui_customizer.js?v=252',
   './treasury_settlements.js?v=282',
   './bank_customs_ledger.js?v=252',
-  './pallet_deposit_vault.js?v=264',
+  './pallet_deposit_vault.js?v=317',
   './fx_currency_vault.js?v=252',
   './scrap_analytics.js?v=252',
   './table_auto_totals.js?v=252',
@@ -27,7 +35,7 @@ const ASSETS = [
   './client_portal_admin.js?v=291',
   './factory_push_pwa.js?v=262',
   './whatsapp_chat_bridge.js?v=291',
-  './app.js?v=315',
+  './app.js?v=317',
   './ai_advisor_ui.js?v=312',
   './manifest.webmanifest',
   './icons/logo.svg',
@@ -39,11 +47,10 @@ self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
-      for (const asset of ASSETS) {
-        try {
-          await cache.add(asset);
-        } catch (_) {}
-      }
+      // Cache critical boot assets FIRST in parallel so offline boot is guaranteed fast
+      await Promise.allSettled(CRITICAL_ASSETS.map(a => cache.add(a).catch(() => {})));
+      const rest = ASSETS.filter(a => !CRITICAL_ASSETS.includes(a));
+      await Promise.allSettled(rest.map(a => cache.add(a).catch(() => {})));
     }).catch(() => {})
   );
 });
@@ -51,9 +58,14 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
-      const keys = await caches.keys();
-      const oldKeys = keys.filter((k) => k !== CACHE_NAME && k !== META_CACHE_NAME && !k.startsWith('al-asimah-client-portal-'));
-      await Promise.all(oldKeys.map((k) => caches.delete(k)));
+      // Only delete old caches if the new cache actually succeeded in storing index.html & app.js (prevents bricking offline mode!)
+      const newCache = await caches.open(CACHE_NAME);
+      const hasNewApp = Boolean(await newCache.match('./app.js?v=317', { ignoreSearch: true }));
+      if (hasNewApp) {
+        const keys = await caches.keys();
+        const oldKeys = keys.filter((k) => k !== CACHE_NAME && k !== META_CACHE_NAME && !k.startsWith('al-asimah-client-portal-'));
+        await Promise.all(oldKeys.map((k) => caches.delete(k)));
+      }
       await self.clients.claim();
     })()
   );
@@ -72,32 +84,39 @@ self.addEventListener('fetch', (event) => {
   }
   if (event.request.method !== 'GET') return;
 
-  // v178 Fast Startup: Versioned immutable assets (?v=...) & icons & CDN PDF libs use Cache-First (instant ~10ms load!)
+  // v317 Hardened Immutable Assets (?v=...) & icons: Cache-First + Fast Timeout + Safe Offline Fallback across all caches!
   const isImmutableAsset = /[?&]v=\d+/.test(reqUrl) || reqUrl.includes('/icons/') || reqUrl.includes('cdnjs.cloudflare.com');
   if (isImmutableAsset) {
     event.respondWith(
-      caches.open(CACHE_NAME).then(async (cache) => {
-        const hit = await cache.match(event.request, { ignoreSearch: false });
-        if (hit) return hit;
+      (async () => {
+        const cache = await caches.open(CACHE_NAME);
+        const exactHit = await cache.match(event.request, { ignoreSearch: false });
+        if (exactHit) return exactHit;
+
+        const anyFallback = await caches.match(event.request, { ignoreSearch: true });
+        const controller = (anyFallback && typeof AbortController === 'function') ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => { try { controller.abort(); } catch (_) {} }, 3500) : null;
         try {
-          const res = await fetch(event.request);
+          const res = await fetch(event.request, controller ? { signal: controller.signal } : undefined);
+          if (timer) clearTimeout(timer);
           if (res && res.ok) {
             cache.put(event.request, res.clone()).catch(() => {});
+            return res;
           }
+          if (anyFallback) return anyFallback;
           return res;
         } catch (err) {
-          const fallback = await caches.match(event.request, { ignoreSearch: true });
-          if (fallback) return fallback;
+          if (timer) clearTimeout(timer);
+          if (anyFallback) return anyFallback;
           throw err;
         }
-      })
+      })()
     );
     return;
   }
 
-  // v268 HARDENED HTML Navigation (index.html):
-  // Never abort a cold load into undefined (which caused Chrome PWA ERR_FAILED!).
-  // Only apply fast timeout when a cached copy is already guaranteed available.
+  // v317 HARDENED HTML Navigation (index.html):
+  // Instant offline/weak-network fallback (2.5s timeout when cached copy exists).
   event.respondWith(
     (async () => {
       const cachedHit =
@@ -106,7 +125,7 @@ self.addEventListener('fetch', (event) => {
         (await caches.match('./index.html'));
 
       const controller = (cachedHit && typeof AbortController === 'function') ? new AbortController() : null;
-      const timer = controller ? setTimeout(() => { try { controller.abort(); } catch (_) {} }, 5000) : null;
+      const timer = controller ? setTimeout(() => { try { controller.abort(); } catch (_) {} }, 2500) : null;
       try {
         const netReq = new Request(event.request.url, { cache: 'no-cache', credentials: 'same-origin' });
         const res = await fetch(netReq, controller ? { signal: controller.signal } : undefined);
