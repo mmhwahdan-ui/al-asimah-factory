@@ -1815,9 +1815,13 @@ function markChatMessagesSeen(messagesOrIds = [], updateTimestamp = true) {
   if (updateTimestamp && maxTs > 0) {
     setLastChatSeenTimestampMs(maxTs, currentUser.id);
   }
-  localStorage.setItem(`al_asimah_seen_chats_${currentUser.id}`, JSON.stringify(Array.from(chatSet).slice(-1500)));
-  localStorage.setItem(`al_asimah_seen_notifs_${currentUser.id}`, JSON.stringify(Array.from(notifSet).slice(-1500)));
-  syncUserContextToServiceWorker();
+  try {
+    localStorage.setItem(`al_asimah_seen_chats_${currentUser.id}`, JSON.stringify(Array.from(chatSet).slice(-400)));
+  } catch (_) {}
+  try {
+    localStorage.setItem(`al_asimah_seen_notifs_${currentUser.id}`, JSON.stringify(Array.from(notifSet).slice(-400)));
+  } catch (_) {}
+  try { syncUserContextToServiceWorker(); } catch (_) {}
 }
 
 function markNotifIdsSeen(ids) {
@@ -1840,10 +1844,14 @@ function markNotifIdsSeen(ids) {
   if (maxChatTs > 0) {
     setLastChatSeenTimestampMs(maxChatTs, currentUser.id);
   }
-  localStorage.setItem(`al_asimah_seen_chats_${currentUser.id}`, JSON.stringify(Array.from(chatSet).slice(-1500)));
-  const arr = Array.from(set).slice(-1500);
-  localStorage.setItem(`al_asimah_seen_notifs_${currentUser.id}`, JSON.stringify(arr));
-  syncUserContextToServiceWorker();
+  try {
+    localStorage.setItem(`al_asimah_seen_chats_${currentUser.id}`, JSON.stringify(Array.from(chatSet).slice(-400)));
+  } catch (_) {}
+  try {
+    const arr = Array.from(set).slice(-400);
+    localStorage.setItem(`al_asimah_seen_notifs_${currentUser.id}`, JSON.stringify(arr));
+  } catch (_) {}
+  try { syncUserContextToServiceWorker(); } catch (_) {}
 }
 
 function showLiveBannerAlert(logItem) {
@@ -4220,16 +4228,16 @@ async function loadData() {
           activeTab = 'quick_home';
         }
         if (hadPreExistingCachedChats) {
-          markChatMessagesSeen(state.chatMessages, true);
+          try { markChatMessagesSeen(state.chatMessages, true); } catch (_) {}
         }
       }
     }
-    updateUndoBaselineSnapshot(state);
+    try { updateUndoBaselineSnapshot(state); } catch (_) {}
     render();
     if (currentUser && typeof restoreSavedModalAndScrollAfterBoot === 'function') {
-      restoreSavedModalAndScrollAfterBoot(currentUser);
+      try { restoreSavedModalAndScrollAfterBoot(currentUser); } catch (_) {}
     }
-    setInitialCloudSyncPillVisible(true);
+    try { setInitialCloudSyncPillVisible(true); } catch (_) {}
   }
 
   let didCloudMerge = false;
@@ -4244,12 +4252,12 @@ async function loadData() {
     isOnline = false;
   }
 
-  setInitialCloudSyncPillVisible(false);
+  try { setInitialCloudSyncPillVisible(false); } catch (_) {}
 
   if (!hasValidCache || didCloudMerge) {
     state = normalizeState(state);
     applyRolePermissionGuardsToUsers(state.users);
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (_) {}
+    safePersistStateToLocalStorage(state);
   }
 
   if (state && state.users) {
@@ -4386,24 +4394,32 @@ function isSafeToAutoRenderFromPoll() {
 
 // Live Polling (every 2.5s via both main thread & unthrottled background Web Worker) so any order preparation, approval, warehouse update, or chat triggers immediate long sound alert & OS notification
 function safePersistStateToLocalStorage(stateObj, preSerializedJson = '') {
+  if (!stateObj || typeof stateObj !== 'object') return false;
+  // v318 Quota-Safe Local Cache: Always trim non-essential heavy history arrays (undoHistory, huge auditLogs, availableGroups)
+  // ONLY inside the localStorage copy (NEVER mutates live state or cloud!) so localStorage stays ~2MB instead of hitting 5MB QuotaExceededError!
+  const buildSlimCache = (maxLogs = 150) => ({
+    ...stateObj,
+    undoHistory: [],
+    auditLogs: Array.isArray(stateObj?.auditLogs) ? stateObj.auditLogs.slice(0, maxLogs) : [],
+    whatsappBridge: stateObj?.whatsappBridge
+      ? { ...stateObj.whatsappBridge, availableGroups: [] }
+      : undefined
+  });
   try {
-    localStorage.setItem(STORAGE_KEY, preSerializedJson || JSON.stringify(stateObj));
-    return true;
-  } catch (err) {
-    // QuotaExceededError protection on mobile browsers (5MB UTF-16 limit):
-    // Strip heavy cache-only arrays ONLY in localStorage copy (NEVER mutates live state or cloud!)
-    try {
-      const slim = {
-        ...stateObj,
-        undoHistory: [],
-        auditLogs: Array.isArray(stateObj?.auditLogs) ? stateObj.auditLogs.slice(0, 120) : [],
-        whatsappBridge: stateObj?.whatsappBridge
-          ? { ...stateObj.whatsappBridge, availableGroups: [] }
-          : undefined
-      };
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(slim));
+    const raw = preSerializedJson || '';
+    if (raw && raw.length < 1600000) {
+      localStorage.setItem(STORAGE_KEY, raw);
       return true;
-    } catch (_) {
+    }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(buildSlimCache(150)));
+    return true;
+  } catch (_) {
+    try {
+      // Remove legacy oversized keys if any exist to free quota immediately
+      try { localStorage.removeItem('al_asimah_factory_v1_state'); } catch (__) {}
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(buildSlimCache(40)));
+      return true;
+    } catch (__) {
       return false;
     }
   }
@@ -5936,7 +5952,7 @@ function selectLoginUser(userId) {
 function activateLoggedInUserContext(user) {
   if (!user) return;
   currentUser = user;
-  localStorage.setItem(SESSION_USER_KEY, user.id);
+  try { localStorage.setItem(SESSION_USER_KEY, user.id); } catch (_) {}
   if (isQuickAccessPilotUser(user) && getQuickAccessAutoHomeEnabled(user)) {
     activeTab = 'quick_home';
   } else if (activeTab === 'quick_home' && !isQuickAccessPilotUser(user)) {
@@ -49799,5 +49815,11 @@ if (typeof document !== 'undefined') {
 }
 
 // Initialize
-initTheme();
-loadData();
+try { initTheme(); } catch (_) {}
+loadData().catch(err => {
+  console.error('[Boot Recovery] loadData error:', err);
+  try {
+    if (!state || !Array.isArray(state.users)) state = normalizeState(null);
+    render();
+  } catch (_) {}
+});
