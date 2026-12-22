@@ -23628,16 +23628,17 @@ function renderMatrixCellModalUI(selectedWoodId, defaultSheets = 400) {
 
             ${ctx.op === 'sales_return' ? `
               <div class="form-group">
-                <label style="font-weight:900;color:#7c3aed;">👤 اختر العميل المسجّل صاحب المرتجع (إجباري لخصم القيمة من حسابه) *</label>
+                <label style="font-weight:900;color:#7c3aed;">👤 اختر العميل المسجّل صاحب المرتجع (إجباري — بدون عميل افتراضي) *</label>
+                <input id="cell-client-search" type="text" class="form-control" placeholder="🔍 اكتب جزء من اسم العميل للبحث..." oninput="filterSelectBySearchText(this.value, 'cell-client-id')" style="margin-bottom:5px;padding:5px 8px;font-size:0.82rem;border-color:#7c3aed;" autocomplete="off" />
                 <select id="cell-client-id" class="form-control" style="font-weight:800;border-color:#7c3aed;" required>
-                  <option value="">-- اختر العميل المسجّل في النظام --</option>
+                  <option value="" selected>-- اختر العميل صاحب المرتجع يدوياً --</option>
                   ${clients.map(c => `<option value="${c.id}">${c.code ? c.code + ' — ' : ''}${c.name}</option>`).join('')}
                 </select>
               </div>
             ` : ctx.op === 'out' ? `
               <div class="form-group">
-                <label>اسم العميل / المبيعات</label>
-                <input id="cell-client-name" class="form-control" list="clients-datalist" placeholder="اكتب اسم العميل أو اختره..." value="${clients[0]?.name || 'عميل مبيعات قشرة'}" required />
+                <label style="font-weight:800;">👤 اسم العميل / المبيعات (إجباري — بدون عميل افتراضي) *</label>
+                <input id="cell-client-name" class="form-control" list="clients-datalist" placeholder="اكتب اسم العميل أو اختره من القائمة..." value="" autocomplete="off" required />
                 <datalist id="clients-datalist">
                   ${clients.map(c => `<option value="${c.name}"></option>`).join('')}
                 </datalist>
@@ -24282,7 +24283,11 @@ function submitMatrixCellOperation(e) {
       alert(`الكمية المطلوبة للخروج (${sheets} قطعة) أكبر من الرصيد المتاح في الخلية (${ctx.currentSheets} قطعة)!`);
       return;
     }
-    const clientName = (document.getElementById('cell-client-name')?.value || 'عميل مبيعات قشرة').trim();
+    const clientName = (document.getElementById('cell-client-name')?.value || '').trim();
+    if (!clientName) {
+      alert('⚠️ يرجى إدخال أو اختيار اسم العميل أولاً (لا يوجد عميل افتراضي).');
+      return;
+    }
     deductSheetsFromCellPallets(ctx.thkId, ctx.gradeId, woodId, sheets, unitPrice, len, wid);
 
     const rawOutIssueNo = canEditWarehouseVoucherNumbers(currentUser)
@@ -24472,6 +24477,31 @@ function submitMatrixCellOperation(e) {
     });
     closeModal();
     saveState(`تعديل رصيد خلية (${ctx.thkMm} مم ${ctx.directionLabel} × ${ctx.gradeName}) مقاس (${dimLabel}) بتاريخ ${opDate} إلى ${sheets} قطعة`);
+  }
+}
+
+// Helper: Filter any <select> options cleanly by Arabic search text (never auto-selects a wrong default)
+function filterSelectBySearchText(query, selectId) {
+  const sel = document.getElementById(selectId);
+  if (!sel) return;
+  const q = String(query || '').trim().toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+  let firstVisible = '';
+  let visibleCount = 0;
+  for (let i = 0; i < sel.options.length; i++) {
+    const opt = sel.options[i];
+    if (!opt.value) { opt.hidden = false; continue; }
+    const txt = String(opt.textContent || '').toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+    const match = !q || txt.includes(q);
+    opt.hidden = !match;
+    if (match) {
+      visibleCount++;
+      if (!firstVisible) firstVisible = opt.value;
+    }
+  }
+  if (q && visibleCount === 1 && firstVisible) {
+    sel.value = firstVisible;
+  } else if (!q) {
+    sel.value = '';
   }
 }
 

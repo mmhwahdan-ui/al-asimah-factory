@@ -46,7 +46,7 @@
     <div style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;font-family:Tahoma,Arial,sans-serif;background:#f8fafc;color:#0f172a;direction:rtl;">
       <div style="font-size:2rem;">🏭</div>
       <strong style="font-size:1.05rem;color:#b45309;">جاري فتح نظام مصنع العاصمة...</strong>
-      <small id="boot-ver-hint" style="font-size:0.75rem;color:#64748b;">الإصدار v319 — يرجى الانتظار لحظات لتحميل التحديث...</small>
+      <small id="boot-ver-hint" style="font-size:0.75rem;color:#64748b;">الإصدار v320 — يرجى الانتظار لحظات لتحميل التحديث...</small>
     </div>
   </div>
   <div id="mobile-landscape-portal" style="display:none;"></div>
@@ -72,7 +72,7 @@
   <script src="./client_portal_admin.js?v=291"></script>
   <script src="./factory_push_pwa.js?v=262"></script>
   <script src="./whatsapp_chat_bridge.js?v=291"></script>
-  <script src="./app.js?v=319"></script>
+  <script src="./app.js?v=320"></script>
   <script src="./ai_advisor_ui.js?v=312"></script>
   <script>
     if ('serviceWorker' in navigator) {
@@ -82,7 +82,7 @@
         }
       });
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=319').then(reg => {
+        navigator.serviceWorker.register('./sw.js?v=320').then(reg => {
           reg.update();
         }).catch(() => {});
       });
