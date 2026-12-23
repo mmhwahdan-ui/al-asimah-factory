@@ -21692,9 +21692,11 @@ function openClientPaymentModal(clientId) {
               <label>طريقة الدفع / الخزينة (ربط تلقائي بالتسويات)</label>
               <select id="cpay-method" class="form-control" onchange="toggleClientPaymentCheckFields()">
                 <option value="نقدي بالخزينة">💵 نقدي بالخزينة (يدخل تسوية مدير الحسابات تلقائياً)</option>
-                <option value="تحويل لم. عبدالمنعم">👤 تحويل / فودافون كاش — م. عبدالمنعم (يدخل عهدة م. عبدالمنعم تلقائياً)</option>
-                <option value="تحويل لم. محمد وهدان">👤 تحويل / فودافون كاش — م. محمد وهدان (يدخل عهدة م. وهدان تلقائياً)</option>
-                <option value="تحويل للمدير الإداري (إسلام) فودافون كاش">📱 تحويل / فودافون كاش — المدير الإداري (إسلام) (يدخل عهدة المدير الإداري تلقائياً)</option>
+                <option value="فودافون كاش لم. عبدالمنعم">📱 فودافون كاش — م. عبدالمنعم (يدخل عهدة م. عبدالمنعم تلقائياً)</option>
+                <option value="تحويل بنكي لم. عبدالمنعم">🏦 تحويل بنكي — م. عبدالمنعم (يدخل عهدة م. عبدالمنعم تلقائياً)</option>
+                <option value="فودافون كاش لم. محمد وهدان">📱 فودافون كاش — م. محمد وهدان (يدخل عهدة م. وهدان تلقائياً)</option>
+                <option value="تحويل بنكي لم. محمد وهدان">🏦 تحويل بنكي — م. محمد وهدان (يدخل عهدة م. وهدان تلقائياً)</option>
+                <option value="تحويل للمدير الإداري (إسلام) فودافون كاش">📱 فودافون كاش — المدير الإداري (إسلام) (يدخل عهدة المدير الإداري تلقائياً)</option>
                 <option value="تحويل بنكي">🏦 تحويل بنكي لحساب الشركة</option>
                 <option value="شيك تحت التحصيل">📝 شيك تحت التحصيل (يُضاف للمدفوعات عند التحصيل)</option>
                 <option value="شيك بنكي محصل فوراً">✅ شيك بنكي محصل فوراً</option>
@@ -21889,19 +21891,20 @@ function submitClientPayment(e, clientId) {
     };
     state.financialTransactions.unshift(newFinTx);
 
+    const isPartnerOrAdminPersonalTransfer = method.includes('عبدالمنعم') || method.includes('عبد المنعم') || method.includes('وهدان') || method.includes('المدير الإداري') || method.includes('إسلام') || method.includes('اسلام') || method.includes('فودافون كاش');
     if (finalType === 'pallet_deposit_refund') {
-      if (method.includes('بنك') || method.includes('شيك')) {
+      if (!isPartnerOrAdminPersonalTransfer && (method.includes('بنك') || method.includes('شيك'))) {
         state.treasuryBalances.bankAccount = Number(state.treasuryBalances.bankAccount || 0) - amount;
-      } else if (method.includes('نقدي')) {
+      } else if (!isPartnerOrAdminPersonalTransfer && method.includes('نقدي')) {
         state.treasuryBalances.cashVault = Number(state.treasuryBalances.cashVault || 0) - amount;
       }
       if (typeof autoSyncClientPaymentToTreasuryAndPartnerCustody === 'function') {
         autoSyncClientPaymentToTreasuryAndPartnerCustody(newFinTx, pt, linkedOrderObj);
       }
     } else if (finalType === 'client_payment' || finalType === 'pallet_deposit_payment') {
-      if (method.includes('بنك') || method.includes('شيك')) {
+      if (!isPartnerOrAdminPersonalTransfer && (method.includes('بنك') || method.includes('شيك'))) {
         state.treasuryBalances.bankAccount = Number(state.treasuryBalances.bankAccount || 0) + amount;
-      } else if (method.includes('نقدي')) {
+      } else if (!isPartnerOrAdminPersonalTransfer && method.includes('نقدي')) {
         state.treasuryBalances.cashVault = Number(state.treasuryBalances.cashVault || 0) + amount;
       }
       if (typeof autoSyncClientPaymentToTreasuryAndPartnerCustody === 'function') {

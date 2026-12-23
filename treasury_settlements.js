@@ -1820,6 +1820,10 @@ function autoSyncClientPaymentToTreasuryAndPartnerCustody(finTx, clientObj, orde
     const pName = getPartnerProfileByKey(pKey).name;
     const pcId = uid('pcust');
 
+    const pTransferMethod = method.includes('فودافون')
+      ? 'vodafone_cash'
+      : (method.includes('بنك') || method.includes('إنستا') ? 'bank_transfer' : '');
+
     state.partnerCustodyTransactions.push({
       id: pcId,
       partnerKey: pKey,
@@ -1828,6 +1832,8 @@ function autoSyncClientPaymentToTreasuryAndPartnerCustody(finTx, clientObj, orde
       direction: isRefundOut ? 'out' : 'in',
       txType: isRefundOut ? 'other_settlement' : 'client_transfer_in',
       txTypeLabel: isRefundOut ? '🛡️ رد تأمين بالتات للعميل من عهدة الشريك' : '👤 تحويل عميل لحساب الشريك',
+      transferMethod: pTransferMethod,
+      paymentMethod: method,
       amount: amt,
       voucherNo: 'بدون',
       description: isRefundOut
