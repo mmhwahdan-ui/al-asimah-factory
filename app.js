@@ -39,7 +39,7 @@ function syncTopAreaLiftedUI() {
     }
     const btn = document.getElementById('btn-lift-top-area');
     if (btn) {
-      btn.innerHTML = active ? '⬇️ إظهار الجزء العلوي' : '⬆️ رفع الجزء العلوي';
+      btn.innerHTML = active ? '⬇️ إظهار' : '⬆️ رفع';
     }
   } catch (_) {}
 }
@@ -1853,10 +1853,10 @@ function getChatChannelFriendlyLabel(msg, user = currentUser) {
 function renderFlashingUnreadChatsBannerHtml(unreadList) {
   let list = Array.isArray(unreadList) ? unreadList : getMyUnreadChatMessagesList();
   if (list.length === 0) return '';
+  // v332: Never show the big "open chat" banner when the user is ALREADY inside the Chat screen!
   if (activeTab === 'chat') {
     markChatChannelReadByUser(activeChatChannel);
-    list = list.filter(m => getChatMsgTargetChannelForUser(m, currentUser) !== activeChatChannel);
-    if (list.length === 0) return '';
+    return '';
   }
   const latest = list[0];
   const targetCh = getChatMsgTargetChannelForUser(latest, currentUser);
@@ -4360,7 +4360,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 331;
+const CLIENT_APP_VERSION = 332;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -7664,12 +7664,12 @@ function render() {
               <button id="browser-fullscreen-toggle-btn" type="button" class="desktop-sidebar-toggle-btn ${isBrowserFullScreen ? 'active' : ''}" onclick="toggleBrowserFullScreen()" title="تشغيل أو إنهاء وضع ملء الشاشة الكامل">
                 ${isBrowserFullScreen ? '🗗 خروج ملء الشاشة' : '⛶ ملء الشاشة'}
               </button>
-              <button type="button" class="topbar-arrow-toggle-btn" onclick="topbarExpanded = !topbarExpanded; render();" title="${topbarExpanded ? 'رفع وإخفاء الشريط العلوي لتوسيع الشاشة' : 'فتح وإظهار أدوات الشريط العلوي'}">
+              <button type="button" class="topbar-arrow-toggle-btn" onclick="topbarExpanded = !topbarExpanded; render();" title="${topbarExpanded ? 'إخفاء شريط الأدوات لتوسيع الشاشة' : 'فتح وإظهار شريط الأدوات'}">
                 <span class="arrow-icon">${topbarExpanded ? '🔼' : '🔽'}</span>
-                <span class="arrow-label">${topbarExpanded ? 'رفع الشريط' : 'الأدوات'}</span>
+                <span class="arrow-label">${topbarExpanded ? 'إغلاق الأدوات' : 'الأدوات'}</span>
               </button>
-              <button id="btn-lift-top-area" type="button" class="top-lift-btn" onclick="toggleTopAreaLifted()" title="رفع وإخفاء الجزء العلوي بالكامل (الشريط العلوي والملخصات) لتوسيع الجداول على كامل الشاشة">
-                ${topAreaLifted ? '⬇️ إظهار الجزء العلوي' : '⬆️ رفع الجزء العلوي'}
+              <button id="btn-lift-top-area" type="button" class="top-lift-btn" onclick="toggleTopAreaLifted()" title="رفع وإخفاء الجزء العلوي بالكامل لتوسيع الشاشة">
+                ${topAreaLifted ? '⬇️ إظهار' : '⬆️ رفع'}
               </button>
             </div>
           </div>
@@ -7680,10 +7680,6 @@ function render() {
                 🚨 موافقات متأخرة (${myDelayedCount}) ▾
               </button>
             ` : ''}
-
-            <button type="button" class="topbar-hub-btn" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;border-color:#38bdf8;" onclick="openGlobalQuickSearchWindowModal()" title="بحث سريع شامل في النظام بالكامل (عميل / طلبية / سيارة / سيريال جذع / شيك)">
-              🔍 بحث شامل
-            </button>
 
             <button type="button" class="topbar-hub-btn" style="background:linear-gradient(135deg,#d97706,#b45309);color:#fff;border-color:#fbbf24;" onclick="openDailyFactorySummaryWindowModal()" title="${isExecRole ? 'ملخص اليوم للشركاء: تفصيل كل ما تم تنفيذه عند كل مستخدم على حدة + الملخص التشغيلي للمصنع' : 'فتح شباك تقفيلة وملخص اليوم للمصنع (الجذوع المشغلة + الإنتاج + السيارات المصروفة + التحصيلات)'}">
               ${isExecRole ? '👑📅 ملخص اليوم للشركاء' : '📅 ملخص اليوم'}
@@ -8187,32 +8183,31 @@ function renderFlashingDelayedApprovalsBannerHtml(delayedList) {
     `;
   }
 
+  if (window._delayedApprovalsBannerDismissed) return '';
+
   return `
-    <div class="card flash-approval-banner" style="padding:12px 14px;margin-bottom:12px;border-radius:14px;">
-      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
-        <div style="display:flex;align-items:flex-start;flex-wrap:wrap;gap:8px;flex:1;min-width:0;width:100%;">
-          <span class="badge flash-approval-badge" style="font-size:0.82rem;padding:5px 11px;border-radius:999px;flex-shrink:0;">
-            🚨 تنبيه موافقات متأخرة (${list.length})
+    <div class="card flash-approval-banner" style="padding:6px 11px;margin-bottom:8px;border-radius:11px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+        <div style="display:flex;align-items:center;gap:7px;flex:1;min-width:200px;overflow:hidden;">
+          <span class="badge flash-approval-badge" style="font-size:0.74rem;padding:3px 9px;border-radius:999px;flex-shrink:0;">
+            🚨 موافقات متأخرة (${list.length})
           </span>
-          <div style="flex:1;min-width:200px;">
-            <div style="font-weight:900;font-size:0.92rem;color:var(--text-main);line-height:1.45;">
-              يوجد (${list.length}) موافقة معلقة بانتظار اعتمادك الآن (${currentUser.name}):
-              <span style="color:var(--danger);">${first.title}</span>
-            </div>
-            <small style="color:var(--text-muted);font-weight:700;display:block;margin-top:2px;line-height:1.4;">
-              ${first.subtitle}
-            </small>
+          <div style="font-weight:800;font-size:0.82rem;color:var(--text-main);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${first.title} — ${first.subtitle || ''}">
+            <span style="color:var(--danger);">${first.title}</span>
           </div>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-          <button type="button" class="btn btn-sm flash-approval-btn" style="background:#16a34a;color:#fff;padding:7px 14px;" onclick="${first.onClickJs}">
+        <div style="display:flex;gap:5px;flex-wrap:nowrap;align-items:center;flex-shrink:0;">
+          <button type="button" class="btn btn-sm flash-approval-btn" style="background:#16a34a;color:#fff;padding:4px 10px;font-size:0.75rem;" onclick="${first.onClickJs}">
             ${first.actionLabel}
           </button>
-          <button type="button" class="btn btn-sm btn-primary" style="background:#dc2626;border-color:#dc2626;font-weight:900;" onclick="openDelayedApprovalsWindowModal()">
-            🪟 شباك الموافقات (${list.length})
+          <button type="button" class="btn btn-sm btn-primary" style="background:#dc2626;border-color:#dc2626;font-weight:900;padding:4px 10px;font-size:0.75rem;" onclick="openDelayedApprovalsWindowModal()">
+            🪟 الكل (${list.length})
           </button>
-          <button type="button" class="btn btn-sm btn-outline" style="font-weight:800;font-size:0.76rem;padding:5px 10px;" onclick="cycleApprovalFlashMode()" title="التحكم في قوة وميض الموافقات المتأخرة (هادئ / ثابت بدون وميض / قوي)">
-            💡 الإضاءة: ${flashMode === 'off' ? 'ثابت 🔕' : flashMode === 'strong' ? 'قوي 🚨' : 'هادئ ✨'}
+          <button type="button" class="btn btn-sm btn-outline" style="font-weight:800;font-size:0.72rem;padding:3px 7px;" onclick="cycleApprovalFlashMode()" title="التحكم في قوة الوميض">
+            💡 ${flashMode === 'off' ? '🔕' : flashMode === 'strong' ? '🚨' : '✨'}
+          </button>
+          <button type="button" class="btn btn-sm btn-outline" style="font-weight:900;font-size:0.74rem;padding:3px 7px;color:#64748b;" onclick="window._delayedApprovalsBannerDismissed=true;render();" title="إخفاء الشريط مؤقتاً لتوسيع الشاشة">
+            ✕
           </button>
         </div>
       </div>

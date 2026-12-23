@@ -3396,7 +3396,7 @@ textarea.form-control {
   transition: all 0.16s ease;
   white-space: nowrap;
 }
-/* v327+v331: Keep desktop topbar buttons sleek on ONE row fitting 1366px without clipping Tools button */
+/* v327+v331+v332: Keep desktop topbar ultra-sleek on ONE row fitting 1366px with zero clipping */
 @media (min-width: 900px) {
   .topbar {
     padding: max(4px, calc(env(titlebar-area-height, 0px) + 2px)) 8px 4px 8px;
@@ -3407,12 +3407,15 @@ textarea.form-control {
     gap: 5px;
   }
   .topbar-left {
-    min-width: 125px;
-    flex: 0 1 180px;
+    min-width: 115px;
+    flex: 0 1 165px;
     gap: 6px;
   }
   .topbar-factory-name {
-    font-size: 0.84rem;
+    font-size: 0.82rem;
+  }
+  .topbar-factory-sub {
+    display: none !important;
   }
   .topbar-toggle-controls {
     gap: 3px;
@@ -3426,6 +3429,14 @@ textarea.form-control {
     font-size: 0.68rem !important;
     white-space: nowrap;
     flex-shrink: 0;
+  }
+  .topbar-actions {
+    gap: 5px;
+    padding-top: 4px;
+  }
+  .topbar-actions .topbar-hub-btn {
+    padding: 4px 9px !important;
+    font-size: 0.74rem !important;
   }
 }
 .top-lift-btn:hover,

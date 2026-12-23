@@ -202,7 +202,7 @@ function applyAiFabPosition(host, isSmallMob) {
   } else {
     host.style.top = 'auto';
     host.style.right = 'auto';
-    host.style.bottom = isChatTabOpen ? (isSmallMob ? '138px' : '152px') : (isSmallMob ? '10px' : '16px');
+    host.style.bottom = isChatTabOpen ? (isSmallMob ? '118px' : '112px') : (isSmallMob ? '10px' : '16px');
     host.style.left = isSmallMob ? '10px' : '16px';
   }
 }
@@ -362,13 +362,13 @@ function renderFloatingAiAdvisorWidget() {
         </button>
       </div>
     ` : `
-      <div style="pointer-events:auto;display:flex;align-items:center;gap:5px;cursor:grab;">
-        <span title="اسحب بالماوس لنقل الزر لأي مكان على الشاشة" style="display:flex;align-items:center;justify-content:center;background:rgba(15,23,42,0.78);color:#fff;width:26px;height:38px;border-radius:999px;font-size:0.95rem;cursor:grab;border:1.5px solid rgba(255,255,255,0.35);box-shadow:0 4px 12px rgba(0,0,0,0.25);">⠿</span>
-        <button type="button" onclick="openGeminiAiAdvisorModal()" title="افتح المستشار الذكي (أو اسحب لنقل الزر)" style="display:flex;align-items:center;gap:7px;border:2px solid rgba(255,255,255,0.45);background:linear-gradient(135deg,#6d28d9,#7c3aed);color:#fff;padding:9px 14px;border-radius:999px;font-weight:900;font-size:0.83rem;cursor:pointer;box-shadow:0 8px 24px rgba(109,40,217,0.42);">
-          <span style="font-size:1.05rem;">🤖</span>
+      <div style="pointer-events:auto;display:flex;align-items:center;gap:4px;cursor:grab;">
+        <span title="اسحب بالماوس لنقل الزر لأي مكان على الشاشة" style="display:flex;align-items:center;justify-content:center;background:rgba(15,23,42,0.78);color:#fff;width:22px;height:32px;border-radius:999px;font-size:0.85rem;cursor:grab;border:1.5px solid rgba(255,255,255,0.35);box-shadow:0 4px 10px rgba(0,0,0,0.22);">⠿</span>
+        <button type="button" onclick="openGeminiAiAdvisorModal()" title="افتح المستشار الذكي (أو اسحب لنقل الزر)" style="display:flex;align-items:center;gap:5px;border:1.5px solid rgba(255,255,255,0.45);background:linear-gradient(135deg,#6d28d9,#7c3aed);color:#fff;padding:6px 12px;border-radius:999px;font-weight:900;font-size:0.78rem;cursor:pointer;box-shadow:0 6px 18px rgba(109,40,217,0.38);">
+          <span style="font-size:0.95rem;">🤖</span>
           <span>المستشار الذكي</span>
         </button>
-        <button type="button" onclick="startFloatingLiveCallDirectly()" title="ابدأ مكالمة صوتية لايف مباشرة فوق هذه الشاشة" style="display:flex;align-items:center;gap:5px;border:2px solid rgba(255,255,255,0.5);background:linear-gradient(135deg,#16a34a,#047857);color:#fff;padding:9px 12px;border-radius:999px;font-weight:900;font-size:0.81rem;cursor:pointer;box-shadow:0 8px 24px rgba(22,163,74,0.38);">
+        <button type="button" onclick="startFloatingLiveCallDirectly()" title="ابدأ مكالمة صوتية لايف مباشرة فوق هذه الشاشة" style="display:flex;align-items:center;gap:4px;border:1.5px solid rgba(255,255,255,0.5);background:linear-gradient(135deg,#16a34a,#047857);color:#fff;padding:6px 10px;border-radius:999px;font-weight:900;font-size:0.76rem;cursor:pointer;box-shadow:0 6px 18px rgba(22,163,74,0.35);">
           <span>📞</span>
           <span>لايف</span>
         </button>
