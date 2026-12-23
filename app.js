@@ -3889,9 +3889,17 @@ function isRunningStandaloneApp() {
   return false;
 }
 
-async function refreshServerUrls() {
+function setBootSplashStatus(msg) {
   try {
-    const res = await fetch('/api/urls', { cache: 'no-store' });
+    const el = document.getElementById('boot-ver-hint');
+    if (el && msg) el.textContent = msg;
+  } catch (_) {}
+}
+
+async function refreshServerUrls() {
+  if (!isPrivateLanHttpOrigin()) return;
+  try {
+    const res = await fetchWithTimeout('/api/urls', { cache: 'no-store' }, 2500);
     if (res.ok) {
       liveServerUrls = await res.json();
     }
@@ -4442,7 +4450,8 @@ async function fetchRemoteState() {
   }
 
   try {
-    const fbRes = await fetchJsonWithTotalTimeout(FIREBASE_CLOUD_URL, { cache: 'no-store' }, isLocalHost ? 6500 : 12000);
+    const fbTimeoutMs = isLocalHost ? 7000 : 28000;
+    const fbRes = await fetchJsonWithTotalTimeout(FIREBASE_CLOUD_URL, { cache: 'no-store' }, fbTimeoutMs);
     if (fbRes.status === 401 || fbRes.status === 403) {
       reportCloudPermissionDeniedAlert(fbRes.status, 'read');
     } else if (fbRes.ok && fbRes.data && fbRes.data.users) {
@@ -4556,6 +4565,12 @@ async function loadData() {
       try { restoreSavedModalAndScrollAfterBoot(currentUser); } catch (_) {}
     }
     try { setInitialCloudSyncPillVisible(true); } catch (_) {}
+  }
+
+  if (!hasValidCache) {
+    setBootSplashStatus(isPrivateLanHttpOrigin()
+      ? 'الإصدار v325 — جاري سحب البيانات من كمبيوتر المصنع...'
+      : 'الإصدار v325 — تم تحميل البرنامج، جاري سحب أحدث بيانات المصنع من السحابة...');
   }
 
   // v324 Instant LAN-First Boot: On Factory Wi-Fi (http://192.168.x.x:8095), if localStorage is still empty,
@@ -50270,7 +50285,14 @@ try { initTheme(); } catch (_) {}
 loadData().catch(err => {
   console.error('[Boot Recovery] loadData error:', err);
   try {
+    window.__bootErrors = window.__bootErrors || [];
+    window.__bootErrors.push('loadData: ' + (err && err.message ? err.message : String(err || 'unknown')));
     if (!state || !Array.isArray(state.users)) state = normalizeState(null);
     render();
-  } catch (_) {}
+  } catch (e2) {
+    try {
+      window.__bootErrors = window.__bootErrors || [];
+      window.__bootErrors.push('renderFallback: ' + (e2 && e2.message ? e2.message : String(e2 || 'unknown')));
+    } catch (_) {}
+  }
 });

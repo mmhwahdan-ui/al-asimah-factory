@@ -46,7 +46,7 @@
     <div style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;font-family:Tahoma,Arial,sans-serif;background:#f8fafc;color:#0f172a;direction:rtl;">
       <div style="font-size:2rem;">🏭</div>
       <strong style="font-size:1.05rem;color:#b45309;">جاري فتح نظام مصنع العاصمة...</strong>
-      <small id="boot-ver-hint" style="font-size:0.75rem;color:#64748b;">الإصدار v324 — يرجى الانتظار لحظات لتحميل التحديث...</small>
+      <small id="boot-ver-hint" style="font-size:0.75rem;color:#64748b;">الإصدار v325 — جاري تحميل ملفات النظام (قد يستغرق 15-30 ثانية في أول مرة فقط)...</small>
     </div>
   </div>
   <div id="mobile-landscape-portal" style="display:none;"></div>
@@ -72,7 +72,7 @@
   <script src="./client_portal_admin.js?v=291"></script>
   <script src="./factory_push_pwa.js?v=262"></script>
   <script src="./whatsapp_chat_bridge.js?v=291"></script>
-  <script src="./app.js?v=324"></script>
+  <script src="./app.js?v=325" onerror="try{window.__bootErrors.push('فشل تحميل app.js — تحقق من اتصال الإنترنت أو سرعة الواي فاي');}catch(_){}"></script>
   <script src="./ai_advisor_ui.js?v=312"></script>
   <script>
     if ('serviceWorker' in navigator) {
@@ -82,13 +82,13 @@
         }
       });
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=324').then(reg => {
+        navigator.serviceWorker.register('./sw.js?v=325').then(reg => {
           reg.update();
         }).catch(() => {});
       });
     }
-    // v319 Boot Watchdog (22s so slow ~13s 3MB app.js downloads finish cleanly!):
-    // Displays exact error if any occurred, and fully resets stale Service Workers + caches on click.
+    // v325 Boot Watchdog (48s so cold mobile downloads of 3MB app.js + 2.8MB cloud JSON NEVER get interrupted prematurely!):
+    // Displays exact error if any occurred, and safely reloads WITHOUT wiping saved offline data.
     setTimeout(function() {
       var appEl = document.getElementById('app');
       if (appEl && appEl.textContent && appEl.textContent.indexOf('جاري فتح نظام مصنع العاصمة') !== -1 && appEl.innerHTML.length < 1400) {
@@ -98,28 +98,15 @@
           : '';
         var box = document.createElement('div');
         box.style.cssText = 'margin-top:14px;text-align:center;';
-        box.innerHTML = errHtml + '<p style="font-size:0.85rem;color:#64748b;margin:0 0 10px;">تأخر فتح النظام — اضغط لتنظيف الكاش القديم وفتحه فوراً:</p><button id="boot-recover-btn" style="background:#0f766e;color:#fff;border:none;border-radius:10px;padding:10px 22px;font-size:0.95rem;font-weight:bold;cursor:pointer;">🔄 تحديث وفتح النظام الآن</button>';
+        box.innerHTML = errHtml + '<p style="font-size:0.85rem;color:#64748b;margin:0 0 10px;">الإنترنت بطيء جداً — اضغط لإعادة المحاولة وفتح النظام:</p><button id="boot-recover-btn" style="background:#0f766e;color:#fff;border:none;border-radius:10px;padding:10px 22px;font-size:0.95rem;font-weight:bold;cursor:pointer;">🔄 إعادة المحاولة وفتح النظام</button>';
         appEl.firstElementChild ? appEl.firstElementChild.appendChild(box) : appEl.appendChild(box);
         var btn = document.getElementById('boot-recover-btn');
         if (btn) btn.onclick = function() {
-          btn.disabled = true; btn.textContent = 'جاري تنظيف الكاش والتحديث...';
-          try {
-            Object.keys(localStorage).forEach(function(k) {
-              if (k.indexOf('al_asimah_seen_') === 0 || k === 'al_asimah_factory_v1_state') localStorage.removeItem(k);
-            });
-          } catch (_) {}
-          var pSw = ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations)
-            ? navigator.serviceWorker.getRegistrations().then(function(rs){ return Promise.all(rs.map(function(r){ return r.unregister(); })); }).catch(function(){})
-            : Promise.resolve();
-          var pCache = ('caches' in window)
-            ? caches.keys().then(function(ks){ return Promise.all(ks.map(function(k){ return caches.delete(k); })); }).catch(function(){})
-            : Promise.resolve();
-          Promise.all([pSw, pCache]).finally(function() {
-            window.location.replace(window.location.pathname + '?r=' + Date.now());
-          });
+          btn.disabled = true; btn.textContent = 'جاري إعادة التحميل...';
+          window.location.replace(window.location.pathname + '?r=' + Date.now());
         };
       }
-    }, 22000);
+    }, 48000);
   </script>
 </body>
 </html>
