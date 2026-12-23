@@ -4360,7 +4360,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 332;
+const CLIENT_APP_VERSION = 333;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -7734,6 +7734,7 @@ function render() {
           ${renderOfflineOutboxBannerHtml()}
           ${renderFlashingUnreadChatsBannerHtml(myUnreadChats)}
           ${renderFlashingDelayedApprovalsBannerHtml(myDelayedApprovals)}
+          ${typeof renderPendingAbsencesAdminPromptBannerHtml === 'function' ? renderPendingAbsencesAdminPromptBannerHtml() : ''}
           ${renderActiveTabContent()}
         </main>
       </div>
@@ -42774,6 +42775,477 @@ function computeShiftDurationHours(fromTimeStr, fromPeriod, toTimeStr, toPeriod)
   return +netHours.toFixed(2);
 }
 
+// ============================================================================
+// ATTENDANCE & ABSENCE POLICY ENGINE (Effective 2026-12-01 — v333)
+// 1) Thu OR Sat absence => adjacent Friday automatically marked Absent (0 EGP).
+//    Thu AND Sat attended => adjacent Friday automatically Paid Leave.
+// 2) Sun -> Wed absence => Admin Manager MUST choose:
+//    - 'excused' (غياب بإذن): 0 EGP day wage, 0 extra penalty days.
+//    - 'unexcused' (غياب بدون إذن): 0 EGP day wage + 1 EXTRA penalty day deducted!
+// 3) ZERO double-deduction: Actual-days settlement deducts ONLY extra penalty days
+//    (never deducts the absent day wage a second time), while 30-day monthly salary
+//    deducts absent day base wage + extra penalty days (100% consistent!).
+// ============================================================================
+const ABSENCE_POLICY_START_DATE = '2026-12-01';
+
+function getDateUtcDayOfWeek(dateStr) {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(String(dateStr).trim())) return -1;
+  return new Date(`${String(dateStr).trim()}T12:00:00Z`).getUTCDay(); // 0=Sun..4=Thu,5=Fri,6=Sat
+}
+
+function isSunToWedAbsencePolicyDate(dateStr) {
+  const s = String(dateStr || '').trim().slice(0, 10);
+  if (!s || s < ABSENCE_POLICY_START_DATE) return false;
+  const dow = getDateUtcDayOfWeek(s);
+  return dow >= 0 && dow <= 3; // Sun, Mon, Tue, Wed
+}
+
+function addDaysIsoStr(dateStr, deltaDays) {
+  const s = String(dateStr || '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const d = new Date(`${s}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + Number(deltaDays || 0));
+  return d.toISOString().slice(0, 10);
+}
+
+function resolveEffectiveAbsencePenaltyInfo(entry, dailyBaseWageOverride = null) {
+  const status = entry?.attendanceStatus || entry?.status || 'present';
+  const dateStr = String(entry?.date || '').slice(0, 10);
+  const dailyBaseWage = Number(dailyBaseWageOverride !== null ? dailyBaseWageOverride : (entry?.dailyBaseWage || 0));
+  const manualPenaltyDays = Math.max(0, Number(entry?.penaltyDays || 0));
+  const isSunWed = isSunToWedAbsencePolicyDate(dateStr);
+  const absencePermission = String(entry?.absencePermission || '').trim();
+
+  if (status === 'absent') {
+    const unexcusedExtraPenaltyDays = (isSunWed && absencePermission === 'unexcused') ? 1 : 0;
+    const totalExtraPenaltyDays = +(unexcusedExtraPenaltyDays + manualPenaltyDays).toFixed(2);
+    const absenceBaseDeductionAmount = +dailyBaseWage.toFixed(2);
+    const penaltyDeductionAmount = +(totalExtraPenaltyDays * dailyBaseWage).toFixed(2);
+    const absenceAndPenaltyDeductionAmount = +(absenceBaseDeductionAmount + penaltyDeductionAmount).toFixed(2);
+    return {
+      isAbsent: true,
+      isSunWed,
+      absencePermission,
+      unexcusedExtraPenaltyDays,
+      manualPenaltyDays,
+      totalExtraPenaltyDays,
+      absenceBaseDeductionAmount,
+      penaltyDeductionAmount,
+      absenceAndPenaltyDeductionAmount
+    };
+  }
+
+  const penaltyDeductionAmount = +(manualPenaltyDays * dailyBaseWage).toFixed(2);
+  return {
+    isAbsent: false,
+    isSunWed,
+    absencePermission: '',
+    unexcusedExtraPenaltyDays: 0,
+    manualPenaltyDays,
+    totalExtraPenaltyDays: manualPenaltyDays,
+    absenceBaseDeductionAmount: 0,
+    penaltyDeductionAmount,
+    absenceAndPenaltyDeductionAmount: penaltyDeductionAmount
+  };
+}
+
+function enforceFridayAttendancePolicyFromDec2026(entriesList, workersList, maxDateStr = '') {
+  if (!Array.isArray(entriesList)) return { changed: false, updatedCount: 0, createdCount: 0 };
+  const workers = Array.isArray(workersList) ? workersList : (state?.workerRoster || []);
+  const workerMap = new Map();
+  for (const w of workers) {
+    if (w && w.id) workerMap.set(w.id, w);
+  }
+  const endLimit = String(maxDateStr || todayStr()).slice(0, 10);
+  if (endLimit < ABSENCE_POLICY_START_DATE) return { changed: false, updatedCount: 0, createdCount: 0 };
+
+  // Collect all unique worker keys that have entries >= 2026-12-01
+  const byWorker = new Map();
+  for (const e of entriesList) {
+    if (!e || !e.date || String(e.date).slice(0, 10) < ABSENCE_POLICY_START_DATE) continue;
+    const wKey = e.workerId || e.workerCode || e.workerName;
+    if (!wKey) continue;
+    if (!byWorker.has(wKey)) byWorker.set(wKey, { workerId: e.workerId, workerCode: e.workerCode, workerName: e.workerName, jobTitle: e.jobTitle, dailyBaseWage: Number(e.dailyBaseWage || 0), overtimeHourRate: Number(e.overtimeHourRate || 20), byDate: new Map() });
+    byWorker.get(wKey).byDate.set(String(e.date).slice(0, 10), e);
+  }
+
+  // Enumerate all Fridays between 2026-12-01 and endLimit
+  const fridays = [];
+  let cur = ABSENCE_POLICY_START_DATE;
+  while (cur <= endLimit) {
+    if (getDateUtcDayOfWeek(cur) === 5) fridays.push(cur);
+    cur = addDaysIsoStr(cur, 1);
+  }
+
+  let updatedCount = 0;
+  let createdCount = 0;
+  const nowIso = typeof getMonotonicIso === 'function' ? getMonotonicIso() : new Date().toISOString();
+
+  for (const [wKey, info] of byWorker.entries()) {
+    const wObj = workerMap.get(info.workerId) || workers.find(w => w && ((info.workerCode && w.code === info.workerCode) || (info.workerName && w.name === info.workerName)));
+    const totalSalary = Number(wObj?.totalSalary || ((Number(wObj?.basicSalary || 0)) + Number(wObj?.allowances || 0)) || 0);
+    const dailyBaseWage = totalSalary > 0 ? +(totalSalary / 30).toFixed(2) : (info.dailyBaseWage || 0);
+    const baseHourWage = +(dailyBaseWage / 8).toFixed(2);
+    const overtimeHourRate = Number(wObj?.hourlyRate ?? wObj?.hourlyOvertimeRate ?? info.overtimeHourRate ?? baseHourWage);
+
+    for (const friDate of fridays) {
+      const thuDate = addDaysIsoStr(friDate, -1);
+      const satDate = addDaysIsoStr(friDate, 1);
+      const thuEntry = info.byDate.get(thuDate);
+      const satEntry = info.byDate.get(satDate);
+      const friEntry = info.byDate.get(friDate);
+
+      // Skip if worker actually worked hours on Friday (overtime)
+      if (friEntry && Number(friEntry.totalWorkedHours || 0) > 0 && friEntry.attendanceStatus !== 'absent') continue;
+
+      const thuAbsent = Boolean(thuEntry && thuEntry.attendanceStatus === 'absent');
+      const satAbsent = Boolean(satEntry && satEntry.attendanceStatus === 'absent');
+      const thuPresentOrLeave = Boolean(thuEntry && thuEntry.attendanceStatus !== 'absent');
+      const satPresentOrLeave = Boolean(satEntry && satEntry.attendanceStatus !== 'absent');
+
+      if (thuAbsent || satAbsent) {
+        const autoReason = (thuAbsent && satAbsent)
+          ? 'غياب تلقائي (غياب الخميس والسبت)'
+          : (thuAbsent ? 'غياب تلقائي (غياب الخميس)' : 'غياب تلقائي (غياب السبت)');
+        if (friEntry) {
+          const needsUpdate = friEntry.attendanceStatus !== 'absent'
+            || Number(friEntry.dailyWageAmount || 0) !== 0
+            || !friEntry.autoFridayRuleApplied
+            || Number(friEntry.shortageHours || 0) !== 0
+            || Number(friEntry.penaltyDeductionAmount || 0) !== +(Math.max(0, Number(friEntry.penaltyDays || 0)) * dailyBaseWage).toFixed(2);
+          if (needsUpdate) {
+            const penInfo = resolveEffectiveAbsencePenaltyInfo({ ...friEntry, attendanceStatus: 'absent', absencePermission: 'friday_rule', date: friDate }, dailyBaseWage);
+            friEntry.attendanceStatus = 'absent';
+            friEntry.isFriday = true;
+            friEntry.autoFridayRuleApplied = true;
+            friEntry.absencePermission = 'friday_rule';
+            friEntry.daysCount = 0;
+            friEntry.totalWorkedHours = 0;
+            friEntry.regularHours = 0;
+            friEntry.overtimeHours = 0;
+            friEntry.shortageHours = 0;
+            friEntry.dailyBaseWage = dailyBaseWage;
+            friEntry.dailyWageAmount = 0;
+            friEntry.overtimeAmount = 0;
+            friEntry.shortageDeductionAmount = 0;
+            friEntry.absenceBaseDeductionAmount = penInfo.absenceBaseDeductionAmount;
+            friEntry.penaltyDeductionAmount = penInfo.penaltyDeductionAmount;
+            friEntry.absenceAndPenaltyDeductionAmount = penInfo.absenceAndPenaltyDeductionAmount;
+            friEntry.deductionAmount = +(penInfo.absenceAndPenaltyDeductionAmount + Number(friEntry.manualCashDeduction || 0)).toFixed(2);
+            friEntry.netDayEntitlement = +(-penInfo.penaltyDeductionAmount - Number(friEntry.manualCashDeduction || 0)).toFixed(2);
+            if (!friEntry.notes || String(friEntry.notes).includes('غياب تلقائي')) friEntry.notes = autoReason;
+            friEntry.updatedAt = nowIso;
+            updatedCount++;
+          }
+        } else {
+          const newFri = {
+            id: typeof uid === 'function' ? uid('ts') : `ts-fri-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+            date: friDate,
+            dayName: 'الجمعة',
+            isFriday: true,
+            autoFridayRuleApplied: true,
+            workerId: wObj?.id || info.workerId,
+            workerCode: wObj?.code || info.workerCode || '',
+            workerName: wObj?.name || info.workerName || 'عامل',
+            jobTitle: wObj?.jobTitle || info.jobTitle || 'عامل',
+            attendanceStatus: 'absent',
+            absencePermission: 'friday_rule',
+            shifts: {},
+            activeDeptsSummary: '',
+            totalWorkedHours: 0,
+            regularHours: 0,
+            overtimeHours: 0,
+            shortageHours: 0,
+            daysCount: 0,
+            dailyBaseWage,
+            baseHourWage,
+            overtimeHourRate,
+            dailyWageAmount: 0,
+            overtimeAmount: 0,
+            shortageDeductionAmount: 0,
+            penaltyDays: 0,
+            absenceBaseDeductionAmount: dailyBaseWage,
+            penaltyDeductionAmount: 0,
+            absenceAndPenaltyDeductionAmount: dailyBaseWage,
+            manualCashDeduction: 0,
+            deductionAmount: dailyBaseWage,
+            netDayEntitlement: 0,
+            paidFromCustody: false,
+            paidCustodyAmount: 0,
+            signatureText: 'غ (جمعة)',
+            notes: autoReason,
+            createdBy: 'قاعدة الجمعة التلقائية',
+            createdAt: nowIso,
+            updatedAt: nowIso
+          };
+          entriesList.push(newFri);
+          info.byDate.set(friDate, newFri);
+          createdCount++;
+        }
+      } else if (thuPresentOrLeave && satPresentOrLeave) {
+        // Worker attended BOTH Thursday and Saturday -> Friday MUST be Paid Leave!
+        if (friEntry && friEntry.autoFridayRuleApplied && friEntry.attendanceStatus === 'absent') {
+          friEntry.attendanceStatus = 'paid_leave';
+          friEntry.autoFridayRuleApplied = false;
+          friEntry.absencePermission = '';
+          friEntry.daysCount = 1;
+          friEntry.regularHours = 8;
+          friEntry.totalWorkedHours = 8;
+          friEntry.shortageHours = 0;
+          friEntry.dailyBaseWage = dailyBaseWage;
+          friEntry.dailyWageAmount = dailyBaseWage;
+          friEntry.absenceBaseDeductionAmount = 0;
+          friEntry.penaltyDeductionAmount = 0;
+          friEntry.absenceAndPenaltyDeductionAmount = 0;
+          friEntry.deductionAmount = Number(friEntry.manualCashDeduction || 0);
+          friEntry.netDayEntitlement = +(dailyBaseWage - Number(friEntry.manualCashDeduction || 0)).toFixed(2);
+          if (String(friEntry.notes || '').includes('غياب تلقائي')) friEntry.notes = '';
+          friEntry.updatedAt = nowIso;
+          updatedCount++;
+        } else if (!friEntry) {
+          const newPaidFri = {
+            id: typeof uid === 'function' ? uid('ts') : `ts-fri-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+            date: friDate,
+            dayName: 'الجمعة',
+            isFriday: true,
+            autoFridayRuleApplied: false,
+            autoFridayPaidLeave: true,
+            workerId: wObj?.id || info.workerId,
+            workerCode: wObj?.code || info.workerCode || '',
+            workerName: wObj?.name || info.workerName || 'عامل',
+            jobTitle: wObj?.jobTitle || info.jobTitle || 'عامل',
+            attendanceStatus: 'paid_leave',
+            absencePermission: '',
+            shifts: {},
+            activeDeptsSummary: '',
+            totalWorkedHours: 8,
+            regularHours: 8,
+            overtimeHours: 0,
+            shortageHours: 0,
+            daysCount: 1,
+            dailyBaseWage,
+            baseHourWage,
+            overtimeHourRate,
+            dailyWageAmount: dailyBaseWage,
+            overtimeAmount: 0,
+            shortageDeductionAmount: 0,
+            penaltyDays: 0,
+            absenceBaseDeductionAmount: 0,
+            penaltyDeductionAmount: 0,
+            absenceAndPenaltyDeductionAmount: 0,
+            manualCashDeduction: 0,
+            deductionAmount: 0,
+            netDayEntitlement: dailyBaseWage,
+            paidFromCustody: false,
+            paidCustodyAmount: 0,
+            signatureText: 'جمعة',
+            notes: 'إجازة جمعة مدفوعة (حضور الخميس والسبت)',
+            createdBy: 'قاعدة الجمعة التلقائية',
+            createdAt: nowIso,
+            updatedAt: nowIso
+          };
+          entriesList.push(newPaidFri);
+          info.byDate.set(friDate, newPaidFri);
+          createdCount++;
+        }
+      }
+    }
+  }
+  return { changed: (updatedCount + createdCount) > 0, updatedCount, createdCount };
+}
+
+function getPendingUnclassifiedAbsencesList(fromDate = ABSENCE_POLICY_START_DATE) {
+  const allTs = Array.isArray(state?.workerTimesheetEntries) ? state.workerTimesheetEntries : [];
+  return allTs
+    .filter(ts => {
+      if (!ts || ts.attendanceStatus !== 'absent') return false;
+      const d = String(ts.date || '').slice(0, 10);
+      if (d < fromDate) return false;
+      if (!isSunToWedAbsencePolicyDate(d)) return false;
+      const perm = String(ts.absencePermission || '').trim();
+      return perm !== 'excused' && perm !== 'unexcused';
+    })
+    .sort((a, b) => String(a.workerName || '').localeCompare(String(b.workerName || ''), 'ar') || String(a.date || '').localeCompare(String(b.date || '')));
+}
+
+function canReviewWorkerAbsencePermissions(user = currentUser) {
+  if (!user) return false;
+  return Boolean(
+    isFullAdmin(user) ||
+    user.roleKey === 'admin_manager' ||
+    user.id === 'u-3' ||
+    isAccountsManagerRole(user) ||
+    user.roleKey === 'accountant' ||
+    user.id === 'u-4'
+  );
+}
+
+function renderPendingAbsencesAdminPromptBannerHtml() {
+  if (!canReviewWorkerAbsencePermissions(currentUser)) return '';
+  if (window._pendingAbsencesBannerDismissed) return '';
+  const pending = getPendingUnclassifiedAbsencesList();
+  if (pending.length === 0) return '';
+  const uniqueWorkers = new Set(pending.map(p => p.workerName || p.workerId)).size;
+  return `
+    <div class="card" style="padding:7px 12px;margin-bottom:8px;border-radius:11px;background:linear-gradient(135deg,#fffbeb,#fef3c7);border:2px solid #f59e0b;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+        <div style="display:flex;align-items:center;gap:7px;flex:1;min-width:220px;">
+          <span class="badge" style="background:#d97706;color:#fff;font-size:0.75rem;padding:3px 9px;border-radius:999px;flex-shrink:0;">
+            📋 سؤال للمدير الإداري (${pending.length})
+          </span>
+          <span style="font-weight:900;font-size:0.82rem;color:#78350f;">
+            يوجد (${pending.length}) حالة غياب (الأحد ⬅ الأربعاء) من 1/12/2026 لعدد (${uniqueWorkers}) عمال تحتاج تحديد: <strong>بإذن أم بدون إذن؟</strong>
+          </span>
+        </div>
+        <div style="display:flex;gap:5px;align-items:center;flex-shrink:0;">
+          <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#d97706,#b45309);color:#fff;font-weight:900;padding:4px 11px;font-size:0.76rem;" onclick="openAdminAbsencePermissionReviewModal()">
+            ✅ تحديد المواقف الآن
+          </button>
+          <button type="button" class="btn btn-sm btn-outline" style="padding:3px 7px;font-size:0.74rem;color:#92400e;border-color:#fbbf24;" onclick="window._pendingAbsencesBannerDismissed=true;render();" title="إخفاء مؤقتاً">
+            ✕
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function setAbsencePermissionDecision(tsId, permVal) {
+  if (!canReviewWorkerAbsencePermissions(currentUser)) return;
+  if (permVal !== 'excused' && permVal !== 'unexcused') return;
+  const ts = (state?.workerTimesheetEntries || []).find(r => r && r.id === tsId);
+  if (!ts) return;
+  const wObj = (state?.workerRoster || []).find(w => w && (w.id === ts.workerId || (ts.workerCode && w.code === ts.workerCode)));
+  const totalSal = Number(wObj?.totalSalary || ((Number(wObj?.basicSalary || 0)) + Number(wObj?.allowances || 0)) || 0);
+  const dailyBase = totalSal > 0 ? +(totalSal / 30).toFixed(2) : Number(ts.dailyBaseWage || 0);
+  ts.absencePermission = permVal;
+  const penInfo = resolveEffectiveAbsencePenaltyInfo(ts, dailyBase);
+  ts.dailyBaseWage = dailyBase;
+  ts.dailyWageAmount = 0;
+  ts.shortageHours = 0;
+  ts.shortageDeductionAmount = 0;
+  ts.unexcusedExtraPenaltyDays = penInfo.unexcusedExtraPenaltyDays;
+  ts.absenceBaseDeductionAmount = penInfo.absenceBaseDeductionAmount;
+  ts.penaltyDeductionAmount = penInfo.penaltyDeductionAmount;
+  ts.absenceAndPenaltyDeductionAmount = penInfo.absenceAndPenaltyDeductionAmount;
+  ts.deductionAmount = +(penInfo.absenceAndPenaltyDeductionAmount + Number(ts.manualCashDeduction || 0)).toFixed(2);
+  ts.netDayEntitlement = +(-penInfo.penaltyDeductionAmount - Number(ts.manualCashDeduction || 0)).toFixed(2);
+  ts.absencePermissionBy = currentUser?.name || 'المدير الإداري';
+  ts.absencePermissionAt = getMonotonicIso();
+  ts.updatedAt = getMonotonicIso();
+  saveState(`📋 تحديد موقف غياب (${ts.workerName} — ${ts.date}): ${permVal === 'excused' ? 'غياب بإذن (بدون خصم إضافي)' : 'غياب بدون إذن (خصم يوم إضافي)'}`);
+  openAdminAbsencePermissionReviewModal();
+}
+
+function setWorkerAllPendingAbsencesDecision(workerKey, permVal) {
+  if (!canReviewWorkerAbsencePermissions(currentUser)) return;
+  if (permVal !== 'excused' && permVal !== 'unexcused') return;
+  const pending = getPendingUnclassifiedAbsencesList().filter(ts => (ts.workerId || ts.workerName) === workerKey);
+  if (pending.length === 0) return;
+  const wName = pending[0].workerName || 'عامل';
+  const now = getMonotonicIso();
+  for (const ts of pending) {
+    const wObj = (state?.workerRoster || []).find(w => w && (w.id === ts.workerId || (ts.workerCode && w.code === ts.workerCode)));
+    const totalSal = Number(wObj?.totalSalary || ((Number(wObj?.basicSalary || 0)) + Number(wObj?.allowances || 0)) || 0);
+    const dailyBase = totalSal > 0 ? +(totalSal / 30).toFixed(2) : Number(ts.dailyBaseWage || 0);
+    ts.absencePermission = permVal;
+    const penInfo = resolveEffectiveAbsencePenaltyInfo(ts, dailyBase);
+    ts.dailyBaseWage = dailyBase;
+    ts.dailyWageAmount = 0;
+    ts.shortageHours = 0;
+    ts.shortageDeductionAmount = 0;
+    ts.unexcusedExtraPenaltyDays = penInfo.unexcusedExtraPenaltyDays;
+    ts.absenceBaseDeductionAmount = penInfo.absenceBaseDeductionAmount;
+    ts.penaltyDeductionAmount = penInfo.penaltyDeductionAmount;
+    ts.absenceAndPenaltyDeductionAmount = penInfo.absenceAndPenaltyDeductionAmount;
+    ts.deductionAmount = +(penInfo.absenceAndPenaltyDeductionAmount + Number(ts.manualCashDeduction || 0)).toFixed(2);
+    ts.netDayEntitlement = +(-penInfo.penaltyDeductionAmount - Number(ts.manualCashDeduction || 0)).toFixed(2);
+    ts.absencePermissionBy = currentUser?.name || 'المدير الإداري';
+    ts.absencePermissionAt = now;
+    ts.updatedAt = now;
+  }
+  saveState(`📋 تحديد موقف جميع غيابات (${wName} — ${pending.length} يوم): ${permVal === 'excused' ? 'بإذن' : 'بدون إذن (+خصم يوم إضافي/يوم)'}`);
+  openAdminAbsencePermissionReviewModal();
+}
+
+function openAdminAbsencePermissionReviewModal() {
+  const pending = getPendingUnclassifiedAbsencesList();
+  const modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) return;
+
+  const grouped = new Map();
+  for (const ts of pending) {
+    const k = ts.workerId || ts.workerName || 'unknown';
+    if (!grouped.has(k)) grouped.set(k, { key: k, workerName: ts.workerName || 'عامل', workerCode: ts.workerCode || '', items: [] });
+    grouped.get(k).items.push(ts);
+  }
+
+  const groupsHtml = Array.from(grouped.values()).map(g => `
+    <div style="border:1.5px solid #cbd5e1;border-radius:10px;padding:10px;margin-bottom:10px;background:#f8fafc;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;border-bottom:1px solid #e2e8f0;padding-bottom:6px;">
+        <div>
+          <strong style="font-size:0.95rem;color:#0f172a;">👷 ${g.workerName}</strong>
+          ${g.workerCode ? `<span class="badge" style="background:#e0f2fe;color:#0369a1;margin-right:6px;">${g.workerCode}</span>` : ''}
+          <span class="badge" style="background:#fee2e2;color:#b91c1c;margin-right:4px;">${g.items.length} يوم بانتظار التحديد</span>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm" style="background:#16a34a;color:#fff;font-weight:900;padding:4px 10px;font-size:0.76rem;" onclick="setWorkerAllPendingAbsencesDecision('${String(g.key).replace(/'/g, "\\'")}', 'excused')">
+            ✅ الكل بإذن (${g.items.length})
+          </button>
+          <button type="button" class="btn btn-sm" style="background:#dc2626;color:#fff;font-weight:900;padding:4px 10px;font-size:0.76rem;" onclick="setWorkerAllPendingAbsencesDecision('${String(g.key).replace(/'/g, "\\'")}', 'unexcused')">
+            🔴 الكل بدون إذن (+خصم يوم/يوم)
+          </button>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:5px;">
+        ${g.items.map(ts => `
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;background:#fff;padding:6px 10px;border-radius:8px;border:1px solid #e2e8f0;">
+            <div style="font-size:0.84rem;font-weight:800;color:#1e293b;">
+              📅 <strong>${ts.date}</strong> (${getArabicDayNameFromDate(ts.date)})
+              ${ts.notes ? `<span style="color:#64748b;font-weight:700;margin-right:6px;">— ${ts.notes}</span>` : ''}
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="btn btn-sm btn-outline" style="border-color:#16a34a;color:#15803d;font-weight:900;padding:3px 10px;font-size:0.76rem;" onclick="setAbsencePermissionDecision('${ts.id}', 'excused')">
+                ✅ بإذن (0 جزاء)
+              </button>
+              <button type="button" class="btn btn-sm btn-outline" style="border-color:#dc2626;color:#b91c1c;font-weight:900;padding:3px 10px;font-size:0.76rem;" onclick="setAbsencePermissionDecision('${ts.id}', 'unexcused')">
+                🔴 بدون إذن (خصم يوم إضافي)
+              </button>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  `).join('');
+
+  modalRoot.innerHTML = `
+    <div class="modal-backdrop open" style="display:flex;" onclick="if(event.target===this)closeModal()">
+      <div class="modal-box" style="max-width:820px;width:96%;">
+        <div class="card-header" style="border-bottom:2px solid #d97706;padding-bottom:10px;margin-bottom:10px;">
+          <div>
+            <div class="card-title" style="color:#92400e;font-size:1.05rem;">
+              📋 مراجعة وتحديد موقف غيابات العمال (الأحد ⬅ الأربعاء) منذ 2026-12-01
+            </div>
+            <small style="color:var(--text-muted);font-weight:700;">
+              • <strong>غياب بإذن:</strong> لا يُحسب أجر اليوم فقط (0 جزاء إضافي). &nbsp;|&nbsp; • <strong>غياب بدون إذن:</strong> يُخصم يوم إضافي تلقائياً من مستحقات العامل.
+            </small>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕ إغلاق</button>
+        </div>
+        ${pending.length === 0 ? `
+          <div style="text-align:center;padding:28px 16px;background:#ecfdf5;border:1.5px solid #34d399;border-radius:12px;color:#065f46;font-weight:900;font-size:1rem;">
+            ✅ ممتاز! تم تحديد موقف جميع حالات الغياب (الأحد ⬅ الأربعاء) منذ 1/12/2026 بالكامل، ولا توجد أي حالات معلقة.
+          </div>
+        ` : `
+          <div style="max-height:68vh;overflow-y:auto;padding-left:4px;">
+            ${groupsHtml}
+          </div>
+        `}
+      </div>
+    </div>
+  `;
+}
+
 // Evaluate a full worker timesheet row across the 5 departments + attendance status + Friday rule + 8-hour rule
 function evaluateWorkerTimesheetDayCalc(workerObj, rowInput) {
   const totalMonthlySalary = Number(workerObj?.totalSalary || ((Number(workerObj?.basicSalary || 0)) + Number(workerObj?.allowances || 0)) || 0);
@@ -42811,6 +43283,7 @@ function evaluateWorkerTimesheetDayCalc(workerObj, rowInput) {
 
   const penaltyDays = Math.max(0, Number(rowInput?.penaltyDays || 0)); // مثل: خصم ٢ يوم
   const manualCashDeduction = Math.max(0, Number(rowInput?.manualCashDeduction || 0)); // سلفة أو خصم نقدي
+  const absencePermission = String(rowInput?.absencePermission || '').trim();
 
   let earnedBasicDayWage = 0;
   let regularHours = 0;
@@ -42818,17 +43291,29 @@ function evaluateWorkerTimesheetDayCalc(workerObj, rowInput) {
   let shortageHours = 0;
   let overtimeAmount = 0;
   let shortageDeductionAmount = 0;
+  let absenceBaseDeductionAmount = 0;
+  let penaltyDeductionAmount = 0;
   let absenceAndPenaltyDeductionAmount = 0;
+  let unexcusedExtraPenaltyDays = 0;
   let daysCount = 1;
 
   if (status === 'absent') {
-    // غياب (غ): لا يستحق أجر اليوم + إذا كان عليه جزاء إضافي (مثل خصم ٢ يوم) يُخصم
+    // غياب (غ): لا يستحق أجر اليوم (0 ج.م).
+    // - في كشف المستحق الفعلي (التصفية): لا يُخصم أجر اليوم مرة ثانية؛ يُخصم فقط الجزاء الإضافي (يوم إضافي لو غياب بدون إذن الأحد←الأربعاء + أي جزاء يدوي).
+    // - في راتب الشهر الكامل (30 يوم): يُخصم أجر اليوم (absenceBaseDeductionAmount) + الجزاء الإضافي (penaltyDeductionAmount).
     daysCount = 0;
     earnedBasicDayWage = 0;
-    shortageHours = 8;
-    // في حالة الموظف الشهري (30 يوم)، يوم الغياب يخصم أجر اليوم (1 يوم) + أي أيام جزاء إضافية
-    const totalAbsentAndPenaltyDays = 1 + penaltyDays;
-    absenceAndPenaltyDeductionAmount = +(totalAbsentAndPenaltyDays * dailyBaseWage).toFixed(2);
+    shortageHours = 0;
+    const penInfo = resolveEffectiveAbsencePenaltyInfo({
+      attendanceStatus: 'absent',
+      date: dateStr,
+      penaltyDays,
+      absencePermission
+    }, dailyBaseWage);
+    unexcusedExtraPenaltyDays = penInfo.unexcusedExtraPenaltyDays;
+    absenceBaseDeductionAmount = penInfo.absenceBaseDeductionAmount;
+    penaltyDeductionAmount = penInfo.penaltyDeductionAmount;
+    absenceAndPenaltyDeductionAmount = penInfo.absenceAndPenaltyDeductionAmount;
   } else if (status === 'paid_leave') {
     // إجازة مدفوعة / راحة (ولو اشتغل ساعات عمل خلالها تُحسب ساعاته إضافي)
     daysCount = 1;
@@ -42839,7 +43324,8 @@ function evaluateWorkerTimesheetDayCalc(workerObj, rowInput) {
       overtimeAmount = +(overtimeHours * overtimeHourRate).toFixed(2);
     }
     if (penaltyDays > 0) {
-      absenceAndPenaltyDeductionAmount = +(penaltyDays * dailyBaseWage).toFixed(2);
+      penaltyDeductionAmount = +(penaltyDays * dailyBaseWage).toFixed(2);
+      absenceAndPenaltyDeductionAmount = penaltyDeductionAmount;
     }
   } else {
     // حاضر (present)
@@ -42868,16 +43354,20 @@ function evaluateWorkerTimesheetDayCalc(workerObj, rowInput) {
       }
     }
     if (penaltyDays > 0) {
-      absenceAndPenaltyDeductionAmount = +(penaltyDays * dailyBaseWage).toFixed(2);
+      penaltyDeductionAmount = +(penaltyDays * dailyBaseWage).toFixed(2);
+      absenceAndPenaltyDeductionAmount = penaltyDeductionAmount;
     }
   }
 
   const totalDeductionAmount = +(shortageDeductionAmount + absenceAndPenaltyDeductionAmount + manualCashDeduction).toFixed(2);
-  const netDayEntitlement = +(earnedBasicDayWage + overtimeAmount - absenceAndPenaltyDeductionAmount - manualCashDeduction).toFixed(2);
+  // v333: Actual daily net entitlement NEVER double-deducts absent day's base wage! Only deducts EXTRA penalty days + advances!
+  const netDayEntitlement = +(earnedBasicDayWage + overtimeAmount - penaltyDeductionAmount - manualCashDeduction).toFixed(2);
 
   return {
     isFriday,
     status,
+    absencePermission,
+    unexcusedExtraPenaltyDays,
     dailyBaseWage,
     baseHourWage,
     overtimeHourRate,
@@ -42890,6 +43380,8 @@ function evaluateWorkerTimesheetDayCalc(workerObj, rowInput) {
     overtimeAmount,
     shortageDeductionAmount,
     penaltyDays,
+    absenceBaseDeductionAmount,
+    penaltyDeductionAmount,
     absenceAndPenaltyDeductionAmount,
     manualCashDeduction,
     totalDeductionAmount,
@@ -43138,6 +43630,7 @@ function computeAdminCustodyAndTimesheetMetrics(monthFilter = '', settlementScop
         totalShortageHours: 0,
         totalShortageDeduction: 0,
         totalAbsencePenaltyDeduction: 0,
+        totalExtraPenaltyDeduction: 0,
         totalDailyWages: 0,
         totalOvertimeHours: 0,
         totalOvertimeAmount: 0,
@@ -43158,29 +43651,33 @@ function computeAdminCustodyAndTimesheetMetrics(monthFilter = '', settlementScop
     }
     const isAbsent = ts.attendanceStatus === 'absent';
     const dCount = isAbsent ? 0 : Number(ts.daysCount ?? 1);
-    const dWage = Number(ts.dailyWageAmount || 0);
-    const workedHrs = Number(ts.totalWorkedHours || (dCount * 8) || 0);
-    const shortHrs = Number(ts.shortageHours || 0);
-    const shortDed = Number(ts.shortageDeductionAmount || 0);
-    const absPenDed = Number(ts.absenceAndPenaltyDeductionAmount || 0);
+    const dWage = isAbsent ? 0 : Number(ts.dailyWageAmount || 0);
+    const workedHrs = isAbsent ? 0 : Number(ts.totalWorkedHours || (dCount * 8) || 0);
+    const shortHrs = isAbsent ? 0 : Number(ts.shortageHours || 0);
+    const shortDed = isAbsent ? 0 : Number(ts.shortageDeductionAmount || 0);
+    const effDailyRate = Number(wSum.dailyRate || ts.dailyBaseWage || (wSum.totalSalary > 0 ? +(wSum.totalSalary / 30).toFixed(2) : 0));
+    const penInfo = resolveEffectiveAbsencePenaltyInfo(ts, effDailyRate);
+    const absPenDed = penInfo.absenceAndPenaltyDeductionAmount;
+    const extraPenDed = penInfo.penaltyDeductionAmount;
     const manDed = Number(ts.manualCashDeduction !== undefined ? ts.manualCashDeduction : (ts.deductionAmount && !shortDed && !absPenDed ? ts.deductionAmount : 0));
-    const totalRowDed = Number(ts.deductionAmount !== undefined ? ts.deductionAmount : (shortDed + absPenDed + manDed));
+    const totalRowDed = +(shortDed + absPenDed + manDed).toFixed(2);
     const otHrs = Number(ts.overtimeHours || 0);
     const otAmt = Number(ts.overtimeAmount || 0);
     const bon = Number(ts.bonusAmount || 0);
 
     if (isAbsent) {
-      wSum.absentDays = +(wSum.absentDays + 1 + Number(ts.penaltyDays || 0)).toFixed(2);
+      wSum.absentDays = +(wSum.absentDays + 1 + penInfo.totalExtraPenaltyDays).toFixed(2);
     } else {
       wSum.daysWorked = +(wSum.daysWorked + (dCount > 0 ? 1 : 0)).toFixed(2);
-      if (Number(ts.penaltyDays || 0) > 0) {
-        wSum.absentDays = +(wSum.absentDays + Number(ts.penaltyDays || 0)).toFixed(2);
+      if (penInfo.totalExtraPenaltyDays > 0) {
+        wSum.absentDays = +(wSum.absentDays + penInfo.totalExtraPenaltyDays).toFixed(2);
       }
     }
     wSum.totalWorkedHours = +(wSum.totalWorkedHours + workedHrs).toFixed(2);
     wSum.totalShortageHours = +(wSum.totalShortageHours + shortHrs).toFixed(2);
     wSum.totalShortageDeduction = +(wSum.totalShortageDeduction + shortDed).toFixed(2);
     wSum.totalAbsencePenaltyDeduction = +(wSum.totalAbsencePenaltyDeduction + absPenDed).toFixed(2);
+    wSum.totalExtraPenaltyDeduction = +(Number(wSum.totalExtraPenaltyDeduction || 0) + extraPenDed).toFixed(2);
     wSum.totalManualDeductions = +(wSum.totalManualDeductions + manDed).toFixed(2);
     wSum.totalDailyWages = +(wSum.totalDailyWages + dWage).toFixed(2);
     wSum.totalOvertimeHours = +(wSum.totalOvertimeHours + otHrs).toFixed(2);
@@ -43206,11 +43703,12 @@ function computeAdminCustodyAndTimesheetMetrics(monthFilter = '', settlementScop
   }
 
   for (const wSum of workerSummaryMap.values()) {
-    // 1. Net payable based on recorded daily timesheet entries (regular daily payroll basis)
-    wSum.netPayableFromTimesheetOnly = +Math.max(0, wSum.totalDailyWages + wSum.totalOvertimeAmount + wSum.totalBonus - wSum.totalAbsencePenaltyDeduction - wSum.totalManualDeductions - wSum.paidFromAdminCustody).toFixed(2);
+    const extraPen = Number(wSum.totalExtraPenaltyDeduction || 0);
+    // 1. Net payable based on recorded daily timesheet entries (NO double deduction of absent days; only EXTRA penalty days + advances!)
+    wSum.netPayableFromTimesheetOnly = +Math.max(0, wSum.totalDailyWages + wSum.totalOvertimeAmount + wSum.totalBonus - extraPen - wSum.totalManualDeductions - wSum.paidFromAdminCustody).toFixed(2);
     // 1b. Early-Settlement Net Payable (تصفية عامل): excludes base wages of paid_leave & Fridays, keeps overtime ONLY if worked!
-    wSum.earlySettlementNetPayable = +Math.max(0, wSum.earlySettlementDailyWages + wSum.earlySettlementOvertimeAmount + wSum.totalBonus - wSum.totalAbsencePenaltyDeduction - wSum.totalManualDeductions - wSum.paidFromAdminCustody).toFixed(2);
-    // 2. Full Monthly Salary basis (30 days = totalSalary + overtimeAmount + bonus - shortageDeduction - absencePenaltyDeduction - manualDeductions - insuranceAmount - paidFromAdminCustody)
+    wSum.earlySettlementNetPayable = +Math.max(0, wSum.earlySettlementDailyWages + wSum.earlySettlementOvertimeAmount + wSum.totalBonus - extraPen - wSum.totalManualDeductions - wSum.paidFromAdminCustody).toFixed(2);
+    // 2. Full Monthly Salary basis (30 days = totalSalary + overtimeAmount + bonus - shortageDeduction - absenceBaseDeduction - extraPenaltyDeduction - manualDeductions - insuranceAmount - paidFromAdminCustody)
     if (wSum.totalSalary > 0) {
       wSum.netMonthlySalaryPayable = +Math.max(0, wSum.totalSalary + wSum.totalOvertimeAmount + wSum.totalBonus - wSum.totalDeductions - wSum.insuranceAmount - wSum.paidFromAdminCustody).toFixed(2);
     } else {
@@ -44168,6 +44666,22 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
           </div>
           ${typeof renderScrapSalesAnalyticsSectionHtml === 'function' ? renderScrapSalesAnalyticsSectionHtml(true) : ''}
         ` : _adminCustodyModalSubTab === 'timesheet' ? `
+          <!-- v333: Pending Sun-Wed Absences Review Prompt for Admin Manager -->
+          ${(() => {
+            const pendList = typeof getPendingUnclassifiedAbsencesList === 'function' ? getPendingUnclassifiedAbsencesList() : [];
+            if (!pendList.length) return '';
+            const uniqW = new Set(pendList.map(p => p.workerName || p.workerId)).size;
+            return `
+              <div style="background:linear-gradient(135deg,#fffbeb,#fef3c7);border:2px solid #d97706;border-radius:10px;padding:8px 12px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+                <div style="font-weight:900;color:#78350f;font-size:0.84rem;">
+                  📋 <strong>سؤال للمدير الإداري:</strong> يوجد (${pendList.length}) حالة غياب (الأحد ⬅ الأربعاء) منذ 1/12/2026 لعدد (${uniqW}) عمال بانتظار تحديد: <strong>غياب بإذن أم بدون إذن؟</strong>
+                </div>
+                <button type="button" class="btn btn-sm" style="background:#d97706;color:#fff;font-weight:900;padding:5px 12px;" onclick="openAdminAbsencePermissionReviewModal()">
+                  ✅ تحديد مواقف الغياب الآن (${pendList.length})
+                </button>
+              </div>
+            `;
+          })()}
           <!-- Tab 3: Full-Screen Edge-to-Edge Paper-Replica Batch Daily Timesheet (Zero Horizontal or Inner Scrollbars!) -->
           <div style="background:rgba(2,132,199,0.06);border:2px solid #0284c7;border-radius:10px;padding:6px 8px;margin-bottom:8px;">
             <form onsubmit="submitBatchDailyPaperTimesheetForm(event)">
@@ -44278,6 +44792,19 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                               <option value="absent" ${stVal === 'absent' ? 'selected' : ''}>غ غياب</option>
                               <option value="paid_leave" ${stVal === 'paid_leave' ? 'selected' : ''}>إجازة</option>
                             </select>
+                            ${(() => {
+                              const isSunWedDay = typeof isSunToWedAbsencePolicyDate === 'function' && isSunToWedAbsencePolicyDate(_timesheetSelectedDayDate);
+                              if (!isSunWedDay) return '';
+                              const permVal = existingTs ? String(existingTs.absencePermission || '') : '';
+                              const showPerm = stVal === 'absent';
+                              return `
+                                <select id="ts-b-${w.id}-absperm" ${disAttr} onchange="recalcBatchWorkerRowLive('${w.id}')" style="display:${showPerm ? 'block' : 'none'};width:100%;margin-top:2px;padding:0 1px;font-weight:900;font-size:0.65rem;height:20px;border:1.5px solid ${permVal === 'unexcused' ? '#dc2626' : permVal === 'excused' ? '#16a34a' : '#f59e0b'};border-radius:3px;background:${permVal === 'unexcused' ? '#fee2e2' : permVal === 'excused' ? '#dcfce7' : '#fef3c7'};color:#0f172a;">
+                                  <option value="" ${!permVal ? 'selected' : ''}>❓ بإذن أم بدون؟</option>
+                                  <option value="excused" ${permVal === 'excused' ? 'selected' : ''}>✅ بإذن (0)</option>
+                                  <option value="unexcused" ${permVal === 'unexcused' ? 'selected' : ''}>🔴 بدون (+يوم)</option>
+                                </select>
+                              `;
+                            })()}
                           </td>
                           <td style="border:1px solid #94a3b8;border-right:2px solid #e11d48;padding:1px;background:#fff1f2;">
                             <input id="ts-b-${w.id}-penalty" type="number" step="0.5" min="0" value="${penVal > 0 ? penVal : ''}" placeholder="0" ${disAttr} oninput="recalcBatchWorkerRowLive('${w.id}')" style="width:100%;padding:0 1px;font-weight:900;text-align:center;font-size:0.72rem;height:21px;color:#dc2626;border:1px solid #fda4af;border-radius:3px;background:#ffffff;" />
@@ -46237,18 +46764,29 @@ function formatBatchRowCalcBadgeHtml(calcOrTs) {
   const otHrs = Number(calcOrTs.overtimeHours || 0);
   const otAmt = Number(calcOrTs.overtimeAmount || 0);
   const shHrs = Number(calcOrTs.shortageHours || 0);
-  const shDed = Number(calcOrTs.shortageDeductionAmount || 0);
-  const penDays = Number(calcOrTs.penaltyDays || 0);
-  const absDed = Number(calcOrTs.absenceAndPenaltyDeductionAmount || 0);
-  const net = Number(calcOrTs.netDayEntitlement !== undefined ? calcOrTs.netDayEntitlement : (Number(calcOrTs.dailyWageAmount || 0) + otAmt - Number(calcOrTs.deductionAmount || 0)));
+  const penInfo = typeof resolveEffectiveAbsencePenaltyInfo === 'function' ? resolveEffectiveAbsencePenaltyInfo(calcOrTs) : null;
+  const extraPenDays = penInfo ? penInfo.totalExtraPenaltyDays : Number(calcOrTs.penaltyDays || 0);
+  const extraPenAmt = penInfo ? penInfo.penaltyDeductionAmount : 0;
+  const perm = String(calcOrTs.absencePermission || '');
+  const net = Number(calcOrTs.netDayEntitlement !== undefined ? calcOrTs.netDayEntitlement : (Number(calcOrTs.dailyWageAmount || 0) + otAmt - extraPenAmt - Number(calcOrTs.manualCashDeduction || 0)));
 
   if (st === 'absent') {
-    return `<span style="color:#dc2626;">❌ غياب ${penDays > 0 ? `+${penDays}ي ` : ''}(−${fmtNum(absDed, 0)} ج)</span>`;
+    const isSunWed = typeof isSunToWedAbsencePolicyDate === 'function' && isSunToWedAbsencePolicyDate(calcOrTs.date);
+    if (isSunWed && perm === 'unexcused') {
+      return `<span style="color:#dc2626;">🔴 بدون إذن (−${fmtNum(extraPenAmt, 0)}ج)</span>`;
+    }
+    if (isSunWed && perm === 'excused') {
+      return `<span style="color:#b45309;">❌ غياب بإذن (0ج)</span>`;
+    }
+    if (isSunWed && !perm) {
+      return `<span style="color:#d97706;">❓ حدد بإذن/بدون</span>`;
+    }
+    return `<span style="color:#dc2626;">❌ غياب${extraPenDays > 0 ? ` +${extraPenDays}ي (−${fmtNum(extraPenAmt, 0)}ج)` : ' (0ج)'}</span>`;
   }
   if (st === 'paid_leave') {
     return `<span style="color:#16a34a;">🏖️ إجازة (${fmtNum(net, 0)} ج)</span>`;
   }
-  if (hrs <= 0 && penDays <= 0 && Number(calcOrTs.manualCashDeduction || 0) <= 0) {
+  if (hrs <= 0 && extraPenDays <= 0 && Number(calcOrTs.manualCashDeduction || 0) <= 0) {
     return `<span style="color:var(--text-muted);">—</span>`;
   }
 
@@ -46262,6 +46800,8 @@ function formatBatchRowCalcBadgeHtml(calcOrTs) {
 function readBatchRowInputForWorker(workerObj, dateStr) {
   const wId = workerObj.id;
   const attendanceStatus = document.getElementById(`ts-b-${wId}-status`)?.value || 'present';
+  const absPermEl = document.getElementById(`ts-b-${wId}-absperm`);
+  const absencePermission = (attendanceStatus === 'absent' && absPermEl) ? String(absPermEl.value || '').trim() : '';
   const penaltyDays = Math.max(0, Number(document.getElementById(`ts-b-${wId}-penalty`)?.value || 0));
   const manualCashDeduction = Math.max(0, Number(document.getElementById(`ts-b-${wId}-ded`)?.value || 0));
   const notes = (document.getElementById(`ts-b-${wId}-notes`)?.value || '').trim();
@@ -46285,6 +46825,7 @@ function readBatchRowInputForWorker(workerObj, dateStr) {
     workerObj,
     date: dateStr,
     attendanceStatus,
+    absencePermission,
     penaltyDays,
     manualCashDeduction,
     notes,
@@ -46305,6 +46846,15 @@ function recalcBatchWorkerRowLive(workerId) {
   const workerObj = (state?.workerRoster || []).find(w => w && w.id === workerId);
   if (!workerObj) return;
   const dateStr = document.getElementById('ts-paper-day-date')?.value || _timesheetSelectedDayDate || todayStr();
+  const absPermEl = document.getElementById(`ts-b-${workerId}-absperm`);
+  const stEl = document.getElementById(`ts-b-${workerId}-status`);
+  if (absPermEl && stEl) {
+    const showPerm = stEl.value === 'absent' && isSunToWedAbsencePolicyDate(dateStr);
+    absPermEl.style.display = showPerm ? 'block' : 'none';
+    const pv = absPermEl.value;
+    absPermEl.style.borderColor = pv === 'unexcused' ? '#dc2626' : pv === 'excused' ? '#16a34a' : '#f59e0b';
+    absPermEl.style.background = pv === 'unexcused' ? '#fee2e2' : pv === 'excused' ? '#dcfce7' : '#fef3c7';
+  }
   const rowInp = readBatchRowInputForWorker(workerObj, dateStr);
   const summaryCell = document.getElementById(`ts-b-${workerId}-summary`);
   const trEl = document.getElementById(`ts-batch-row-${workerId}`);
@@ -46319,7 +46869,9 @@ function recalcBatchWorkerRowLive(workerId) {
   const calc = evaluateWorkerTimesheetDayCalc(workerObj, rowInp);
   summaryCell.innerHTML = formatBatchRowCalcBadgeHtml({
     ...calc,
-    attendanceStatus: rowInp.attendanceStatus
+    date: dateStr,
+    attendanceStatus: rowInp.attendanceStatus,
+    absencePermission: rowInp.absencePermission
   });
   if (trEl) {
     trEl.style.background = rowInp.attendanceStatus === 'absent' ? 'rgba(220,38,38,0.08)' : 'rgba(22,163,74,0.06)';
@@ -46343,6 +46895,21 @@ async function submitBatchDailyPaperTimesheetForm(e) {
   const paidFromCustody = Boolean(document.getElementById('ts-batch-paid-from-custody')?.checked);
   const activeWorkers = (state?.workerRoster || []).filter(w => w && w.active !== false);
   const now = getMonotonicIso();
+
+  // v333: Mandatory Sun->Wed absence permission check (بإذن أم بدون إذن؟) before saving!
+  if (isSunToWedAbsencePolicyDate(dateStr)) {
+    const missingPermWorkers = [];
+    for (const w of activeWorkers) {
+      const inpCheck = readBatchRowInputForWorker(w, dateStr);
+      if (inpCheck.attendanceStatus === 'absent' && inpCheck.absencePermission !== 'excused' && inpCheck.absencePermission !== 'unexcused') {
+        missingPermWorkers.push(w.name);
+      }
+    }
+    if (missingPermWorkers.length > 0) {
+      alert(`⚠️ يرجى تحديد موقف الغياب (بإذن أم بدون إذن) قبل حفظ تايم شيت يوم (${getArabicDayNameFromDate(dateStr)} ${dateStr}) للعمال التاليين:\n\n• ${missingPermWorkers.join('\n• ')}\n\n(غياب بإذن = 0 جزاء إضافي | غياب بدون إذن = خصم يوم إضافي تلقائياً)`);
+      return;
+    }
+  }
 
   state.workerTimesheetEntries = Array.isArray(state.workerTimesheetEntries) ? state.workerTimesheetEntries : [];
   state.adminCustodyTransactions = Array.isArray(state.adminCustodyTransactions) ? state.adminCustodyTransactions : [];
@@ -46386,6 +46953,8 @@ async function submitBatchDailyPaperTimesheetForm(e) {
       workerName: w.name,
       jobTitle: w.jobTitle || 'عامل',
       attendanceStatus: rowInp.attendanceStatus,
+      absencePermission: rowInp.attendanceStatus === 'absent' ? (rowInp.absencePermission || (isSunToWedAbsencePolicyDate(dateStr) ? '' : 'thu_sat_friday_rule')) : '',
+      unexcusedExtraPenaltyDays: calc.unexcusedExtraPenaltyDays,
       shifts: rowInp.shifts,
       activeDeptsSummary: calc.activeDeptsSummary,
       totalWorkedHours: calc.totalWorkedHours,
@@ -46400,6 +46969,8 @@ async function submitBatchDailyPaperTimesheetForm(e) {
       overtimeAmount: calc.overtimeAmount,
       shortageDeductionAmount: calc.shortageDeductionAmount,
       penaltyDays: calc.penaltyDays,
+      absenceBaseDeductionAmount: calc.absenceBaseDeductionAmount,
+      penaltyDeductionAmount: calc.penaltyDeductionAmount,
       absenceAndPenaltyDeductionAmount: calc.absenceAndPenaltyDeductionAmount,
       manualCashDeduction: calc.manualCashDeduction,
       deductionAmount: calc.totalDeductionAmount,
@@ -46449,6 +47020,11 @@ async function submitBatchDailyPaperTimesheetForm(e) {
 
     savedCount += 1;
     totalDayOvertimeAmt += calc.overtimeAmount;
+  }
+
+  // v333: Automatically apply Friday Attendance Rule (Thu OR Sat absent => Friday absent; Thu & Sat attended => Friday paid leave) from 2026-12-01!
+  if (typeof enforceFridayAttendancePolicyFromDec2026 === 'function') {
+    enforceFridayAttendancePolicyFromDec2026(state.workerTimesheetEntries, state.workerRoster, dateStr > todayStr() ? dateStr : todayStr());
   }
 
   _timesheetSelectedDayDate = dateStr;
@@ -46952,15 +47528,24 @@ function computeWorkerEarlySettlementStatement(workerId, monthStr = '', opts = n
         : isPaidOffExcluded
           ? otHrs
           : Number(ts.totalWorkedHours || (Number(ts.daysCount ?? 1) * 8) || 0);
-      const shortHrs = isPaidOffExcluded ? 0 : Number(ts.shortageHours || 0);
+      const shortHrs = (isAbsent || isPaidOffExcluded) ? 0 : Number(ts.shortageHours || 0);
       const bonusAmt = Number(ts.bonusAmount || 0);
-      const shortDed = isPaidOffExcluded ? 0 : Number(ts.shortageDeductionAmount || 0);
-      const absPenDed = Number(ts.absenceAndPenaltyDeductionAmount || 0);
+      const shortDed = (isAbsent || isPaidOffExcluded) ? 0 : Number(ts.shortageDeductionAmount || 0);
+      const penInfo = resolveEffectiveAbsencePenaltyInfo(ts, dailyRate || Number(ts.dailyBaseWage || 0));
+      const extraPenaltyDed = penInfo.penaltyDeductionAmount;
+      const absPenDed = penInfo.absenceAndPenaltyDeductionAmount;
       const advanceDed = Number(ts.manualCashDeduction !== undefined ? ts.manualCashDeduction : (ts.deductionAmount && !shortDed && !absPenDed ? ts.deductionAmount : 0));
       const paidCustody = ts.paidFromCustody ? Number(ts.paidCustodyAmount !== undefined ? ts.paidCustodyAmount : otAmt) : 0;
-      const netDay = +(dayWage + otAmt + bonusAmt - absPenDed - advanceDed - paidCustody).toFixed(2);
+      // v333: Actual-days settlement NEVER double-deducts absent day's base wage! Only deducts EXTRA penalty days + advances!
+      const netDay = +(dayWage + otAmt + bonusAmt - extraPenaltyDed - advanceDed - paidCustody).toFixed(2);
+      const permTag = String(ts.absencePermission || '');
+      const isSunWedAbs = isAbsent && isSunToWedAbsencePolicyDate(ts.date);
       const statusLabel = isAbsent
-        ? '❌ غياب'
+        ? (isFriday
+          ? '❌ غياب (قاعدة الجمعة)'
+          : isSunWedAbs
+            ? (permTag === 'unexcused' ? '🔴 غياب بدون إذن' : permTag === 'excused' ? '❌ غياب بإذن' : '❓ غياب (بانتظار التحديد)')
+            : '❌ غياب')
         : isPaidOffExcluded
           ? (otHrs > 0
             ? (isFriday ? '⭐ جمعة (إضافي فقط)' : '🏖️ إجازة (إضافي فقط)')
@@ -46980,15 +47565,17 @@ function computeWorkerEarlySettlementStatement(workerId, monthStr = '', opts = n
         rawDayWage: +rawDayWage.toFixed(2),
         excludedDayWage: +excludedDayWage.toFixed(2),
         status,
+        absencePermission: permTag,
         statusLabel,
         workedHrs: +workedHrs.toFixed(2),
         otHrs: +otHrs.toFixed(2),
         shortHrs: +shortHrs.toFixed(2),
-        penaltyDays: Number(ts.penaltyDays || 0),
+        penaltyDays: penInfo.totalExtraPenaltyDays,
         dayWage: +dayWage.toFixed(2),
         otAmt: +otAmt.toFixed(2),
         bonusAmt: +bonusAmt.toFixed(2),
         shortDed: +shortDed.toFixed(2),
+        extraPenaltyDed: +extraPenaltyDed.toFixed(2),
         absPenDed: +absPenDed.toFixed(2),
         advanceDed: +advanceDed.toFixed(2),
         paidCustody: +paidCustody.toFixed(2),
@@ -46999,6 +47586,7 @@ function computeWorkerEarlySettlementStatement(workerId, monthStr = '', opts = n
 
   let daysWorked = 0;
   let absentDays = 0;
+  let extraPenaltyDaysTotal = 0;
   let paidLeaveDays = 0;
   let totalPaidOffCandidates = 0;
   let includedPaidOffDays = 0;
@@ -47012,6 +47600,7 @@ function computeWorkerEarlySettlementStatement(workerId, monthStr = '', opts = n
   let totalOvertimeAmount = 0;
   let totalBonus = 0;
   let totalShortageDeduction = 0;
+  let totalExtraPenaltyDeduction = 0;
   let totalAbsencePenaltyDeduction = 0;
   let totalTimesheetAdvances = 0;
   let paidFromAdminCustody = 0;
@@ -47019,18 +47608,19 @@ function computeWorkerEarlySettlementStatement(workerId, monthStr = '', opts = n
   for (const r of dayRows) {
     if (r.isPaidOffCandidate) totalPaidOffCandidates += 1;
     if (r.status === 'absent') {
-      absentDays += 1 + r.penaltyDays;
+      absentDays += 1;
+      extraPenaltyDaysTotal += r.penaltyDays;
     } else if (r.isPaidOffDay) {
       if (r.status === 'paid_leave') paidLeaveDays += 1;
       excludedPaidOffDays += 1;
       excludedPaidOffWages += r.excludedDayWage;
       if (r.otHrs > 0 || r.otAmt > 0) excludedPaidOffOvertimeDays += 1;
-      if (r.penaltyDays > 0) absentDays += r.penaltyDays;
+      extraPenaltyDaysTotal += r.penaltyDays;
     } else {
       if (r.status === 'paid_leave') paidLeaveDays += 1;
       if (r.isPaidOffCandidate) includedPaidOffDays += 1;
       daysWorked += 1;
-      if (r.penaltyDays > 0) absentDays += r.penaltyDays;
+      extraPenaltyDaysTotal += r.penaltyDays;
     }
     totalWorkedHours += r.workedHrs;
     totalOvertimeHours += r.otHrs;
@@ -47039,13 +47629,15 @@ function computeWorkerEarlySettlementStatement(workerId, monthStr = '', opts = n
     totalOvertimeAmount += r.otAmt;
     totalBonus += r.bonusAmt;
     totalShortageDeduction += r.shortDed;
+    totalExtraPenaltyDeduction += r.extraPenaltyDed;
     totalAbsencePenaltyDeduction += r.absPenDed;
     totalTimesheetAdvances += r.advanceDed;
     paidFromAdminCustody += r.paidCustody;
   }
 
   const totalEntitlementsGross = +(earnedDailyWages + totalOvertimeAmount + totalBonus).toFixed(2);
-  const totalDeductionsToDate = +(totalAbsencePenaltyDeduction + totalTimesheetAdvances + paidFromAdminCustody).toFixed(2);
+  // v333: Actual-days settlement deducts ONLY extra penalty days (Sun-Wed unexcused / manual penalty) + advances + paid from custody!
+  const totalDeductionsToDate = +(totalExtraPenaltyDeduction + totalTimesheetAdvances + paidFromAdminCustody).toFixed(2);
   const netTimesheetEntitlementToDate = +Math.max(0, totalEntitlementsGross - totalDeductionsToDate).toFixed(2);
 
   // Also check any active Worker Loans in Accounts Manager Treasury Follow-Up Ledger
@@ -47091,6 +47683,7 @@ function computeWorkerEarlySettlementStatement(workerId, monthStr = '', opts = n
     dayRows,
     daysWorked: +daysWorked.toFixed(2),
     absentDays: +absentDays.toFixed(2),
+    extraPenaltyDaysTotal: +extraPenaltyDaysTotal.toFixed(2),
     paidLeaveDays: +paidLeaveDays.toFixed(2),
     isSettlementMode,
     totalPaidOffCandidates,
@@ -47105,6 +47698,7 @@ function computeWorkerEarlySettlementStatement(workerId, monthStr = '', opts = n
     totalOvertimeAmount: +totalOvertimeAmount.toFixed(2),
     totalBonus: +totalBonus.toFixed(2),
     totalShortageDeduction: +totalShortageDeduction.toFixed(2),
+    totalExtraPenaltyDeduction: +totalExtraPenaltyDeduction.toFixed(2),
     totalAbsencePenaltyDeduction: +totalAbsencePenaltyDeduction.toFixed(2),
     totalTimesheetAdvances: +totalTimesheetAdvances.toFixed(2),
     paidFromAdminCustody: +paidFromAdminCustody.toFixed(2),
@@ -47243,7 +47837,7 @@ function openWorkerEarlySettlementModal(workerId, monthStr = '', forceSettlement
         <div style="background:var(--bg-elevated);padding:10px 12px;border-radius:10px;border-right:4px solid #dc2626;border:1px solid var(--border-color);">
           <small style="color:var(--text-muted);font-weight:800;">📤 السلف والخصومات والجزاءات (−)</small>
           <div style="font-weight:900;font-size:1.08rem;color:#b91c1c;margin-top:3px;">− ${fmtMoney(st.totalDeductionsToDate)}</div>
-          <small style="color:var(--text-muted);font-weight:700;">سلف التايم شيت: ${fmtMoney(st.totalTimesheetAdvances)} | غياب/جزاء: ${fmtMoney(st.totalAbsencePenaltyDeduction)}${st.paidFromAdminCustody > 0 ? ` | عهدة: ${fmtMoney(st.paidFromAdminCustody)}` : ''}</small>
+          <small style="color:var(--text-muted);font-weight:700;">سلف التايم شيت: ${fmtMoney(st.totalTimesheetAdvances)} | جزاءات إضافية: ${fmtMoney(st.totalExtraPenaltyDeduction)}${st.paidFromAdminCustody > 0 ? ` | عهدة: ${fmtMoney(st.paidFromAdminCustody)}` : ''}</small>
         </div>
         <div style="background:linear-gradient(135deg,#ecfdf5,#d1fae5);padding:10px 12px;border-radius:10px;border:2px solid #059669;">
           <small style="color:#065f46;font-weight:900;">💰 صافي المستحق الفعلي للتصفية الآن</small>
@@ -47282,7 +47876,7 @@ function openWorkerEarlySettlementModal(workerId, monthStr = '', forceSettlement
               <th>الإضافي / النقص</th>
               <th>أجر اليوم (+)</th>
               <th>قيمة الإضافي (+)</th>
-              <th>غياب / جزاء (−)</th>
+              <th>جزاء إضافي (−)</th>
               <th>سلفة (−)</th>
               <th>صافي اليوم</th>
               <th>ملاحظات</th>
@@ -47310,7 +47904,7 @@ function openWorkerEarlySettlementModal(workerId, monthStr = '', forceSettlement
                 </td>
                 <td style="color:#15803d;font-weight:800;">${r.isPaidOffDay ? `<span style="color:#94a3b8;text-decoration:line-through;font-size:0.74rem;">${r.excludedDayWage > 0 ? fmtMoney(r.excludedDayWage) : '—'}</span> <span style="color:#b45309;font-size:0.7rem;">(0 بالتصفية)</span>` : (r.dayWage > 0 ? fmtMoney(r.dayWage) : '—')}</td>
                 <td style="color:#0284c7;font-weight:800;">${r.otAmt > 0 ? `+ ${fmtMoney(r.otAmt)}` : '—'}</td>
-                <td style="color:#dc2626;font-weight:800;">${r.absPenDed > 0 ? `− ${fmtMoney(r.absPenDed)}` : '—'}</td>
+                <td style="color:#dc2626;font-weight:800;">${r.extraPenaltyDed > 0 ? `− ${fmtMoney(r.extraPenaltyDed)}` : '—'}</td>
                 <td style="color:#b45309;font-weight:900;">${r.advanceDed > 0 ? `− ${fmtMoney(r.advanceDed)}` : '—'}</td>
                 <td style="font-weight:900;color:${r.netDay >= 0 ? '#047857' : '#dc2626'};background:#f8fafc;">${fmtMoney(r.netDay)}</td>
                 <td><small>${r.notes || '—'}</small></td>
@@ -47320,12 +47914,12 @@ function openWorkerEarlySettlementModal(workerId, monthStr = '', forceSettlement
           ${st.dayRows.length > 0 ? `
             <tfoot>
               <tr style="background:#dcfce7;font-weight:900;">
-                <td colspan="4" style="text-align:center;">الإجمالي (${st.daysWorked} يوم حضور${st.absentDays > 0 ? ` / ${st.absentDays} غياب-جزاء` : ''})</td>
+                <td colspan="4" style="text-align:center;">الإجمالي (${st.daysWorked} يوم حضور${st.absentDays > 0 ? ` / ${st.absentDays} غياب` : ''}${st.extraPenaltyDaysTotal > 0 ? ` / ${st.extraPenaltyDaysTotal} جزاء إضافي` : ''})</td>
                 <td>${fmtNum(st.totalWorkedHours, 1)} س</td>
                 <td>${st.totalOvertimeHours > 0 ? `+${fmtNum(st.totalOvertimeHours, 1)} س` : '—'}</td>
                 <td style="color:#15803d;">${fmtMoney(st.earnedDailyWages)}</td>
                 <td style="color:#0284c7;">${fmtMoney(st.totalOvertimeAmount)}</td>
-                <td style="color:#dc2626;">${st.totalAbsencePenaltyDeduction > 0 ? `− ${fmtMoney(st.totalAbsencePenaltyDeduction)}` : '—'}</td>
+                <td style="color:#dc2626;">${st.totalExtraPenaltyDeduction > 0 ? `− ${fmtMoney(st.totalExtraPenaltyDeduction)}` : '—'}</td>
                 <td style="color:#b45309;">${st.totalTimesheetAdvances > 0 ? `− ${fmtMoney(st.totalTimesheetAdvances)}` : '—'}</td>
                 <td style="color:#065f46;font-size:0.95rem;">${fmtMoney(st.netTimesheetEntitlementToDate)}</td>
                 <td>—</td>
@@ -47361,16 +47955,16 @@ function printWorkerEarlySettlementPdf(workerId, monthStr = '') {
   const dayRowsHtml = st.dayRows.map((r, i) => `
     <tr>
       <td>${i + 1}</td>
-      <td style="white-space:nowrap;"><strong>${r.date}</strong><br/><span style="font-size:8.5px;color:#475569;">${r.dayName}</span></td>
-      <td>${r.statusLabel}</td>
-      <td><strong>${fmtNum(r.workedHrs, 1)} س</strong></td>
-      <td>${r.otHrs > 0 ? `+${fmtNum(r.otHrs, 1)} س` : r.shortHrs > 0 ? `−${fmtNum(r.shortHrs, 1)} س` : '—'}</td>
-      <td style="color:#15803d;font-weight:800;">${r.isPaidOffDay ? `<span style="color:#64748b;text-decoration:line-through;font-size:8px;">${r.excludedDayWage > 0 ? fmtMoney(r.excludedDayWage) : ''}</span> <span style="color:#b45309;font-size:8px;">0</span>` : (r.dayWage > 0 ? fmtMoney(r.dayWage) : '—')}</td>
-      <td style="color:#0369a1;font-weight:800;">${r.otAmt > 0 ? `+ ${fmtMoney(r.otAmt)}` : '—'}</td>
-      <td style="color:#b91c1c;">${r.absPenDed > 0 ? `− ${fmtMoney(r.absPenDed)}` : '—'}</td>
-      <td style="color:#b45309;font-weight:800;">${r.advanceDed > 0 ? `− ${fmtMoney(r.advanceDed)}` : '—'}</td>
-      <td style="font-weight:900;color:${r.netDay >= 0 ? '#065f46' : '#b91c1c'};background:#f8fafc;">${fmtMoney(r.netDay)}</td>
-      <td style="text-align:right;font-size:8.5px;">${r.notes || '—'}</td>
+      <td style="white-space:nowrap;"><strong>${r.date}</strong><br/><span style="font-size:8px;color:#475569;">${r.dayName}</span></td>
+      <td style="font-size:8.2px;">${r.statusLabel}</td>
+      <td style="white-space:nowrap;"><strong>${fmtNum(r.workedHrs, 1)} س</strong></td>
+      <td style="white-space:nowrap;">${r.otHrs > 0 ? `+${fmtNum(r.otHrs, 1)} س` : r.shortHrs > 0 ? `−${fmtNum(r.shortHrs, 1)} س` : '—'}</td>
+      <td style="color:#15803d;font-weight:800;white-space:nowrap;">${r.isPaidOffDay ? `<span style="color:#64748b;text-decoration:line-through;font-size:8px;">${r.excludedDayWage > 0 ? fmtMoney(r.excludedDayWage) : ''}</span> <span style="color:#b45309;font-size:8px;">0</span>` : (r.dayWage > 0 ? fmtMoney(r.dayWage) : '—')}</td>
+      <td style="color:#0369a1;font-weight:800;white-space:nowrap;">${r.otAmt > 0 ? `+ ${fmtMoney(r.otAmt)}` : '—'}</td>
+      <td style="color:#b91c1c;font-weight:800;white-space:nowrap;">${r.extraPenaltyDed > 0 ? `− ${fmtMoney(r.extraPenaltyDed)}` : '—'}</td>
+      <td style="color:#b45309;font-weight:800;white-space:nowrap;">${r.advanceDed > 0 ? `− ${fmtMoney(r.advanceDed)}` : '—'}</td>
+      <td style="font-weight:900;color:${r.netDay >= 0 ? '#065f46' : '#b91c1c'};background:#f8fafc;white-space:nowrap;">${fmtMoney(r.netDay)}</td>
+      <td style="text-align:right;font-size:8.2px;">${r.notes || '—'}</td>
     </tr>
   `).join('');
 
@@ -47444,13 +48038,19 @@ function printWorkerEarlySettlementPdf(workerId, monthStr = '') {
                 <td style="text-align:right;">سلف نقدية ومبالغ مسحوبة خلال الشهر</td>
               </tr>
             ` : ''}
-            ${st.totalAbsencePenaltyDeduction > 0 ? `
+            ${st.totalExtraPenaltyDeduction > 0 ? `
               <tr>
-                <td style="text-align:right;"><strong>➖ يخصم: الغياب والجزاءات (−)</strong></td>
-                <td style="color:#b91c1c;font-weight:900;">− ${fmtMoney(st.totalAbsencePenaltyDeduction)}</td>
-                <td style="text-align:right;">${fmtNum(st.absentDays, 1)} يوم غياب / جزاء</td>
+                <td style="text-align:right;"><strong>➖ يخصم: جزاءات إضافية (غياب بدون إذن / جزاء إداري) (−)</strong></td>
+                <td style="color:#b91c1c;font-weight:900;">− ${fmtMoney(st.totalExtraPenaltyDeduction)}</td>
+                <td style="text-align:right;">${fmtNum(st.extraPenaltyDaysTotal || 0, 1)} يوم جزاء إضافي (أيام الغياب غير المدفوعة: ${fmtNum(st.absentDays, 0)} يوم = 0 ج.م)</td>
               </tr>
-            ` : ''}
+            ` : (st.absentDays > 0 ? `
+              <tr>
+                <td style="text-align:right;"><strong>ℹ️ أيام غياب غير مدفوعة (0 ج.م)</strong></td>
+                <td style="color:#64748b;font-weight:800;">0 ج.م</td>
+                <td style="text-align:right;">${fmtNum(st.absentDays, 0)} يوم غياب غير مدفوع (لا يُخصم من أجر أيام العمل الفعلية)</td>
+              </tr>
+            ` : '')}
             ${st.paidFromAdminCustody > 0 ? `
               <tr>
                 <td style="text-align:right;"><strong>➖ يخصم: منصرف من عهدة الإداري (−)</strong></td>
@@ -47475,24 +48075,24 @@ function printWorkerEarlySettlementPdf(workerId, monthStr = '') {
       </div>
 
       <style>
-        .worker-settle-compact-tbl { width: 100% !important; table-layout: fixed !important; border-collapse: collapse !important; }
-        .worker-settle-compact-tbl th, .worker-settle-compact-tbl td { padding: 2.5px 2px !important; font-size: 8.8px !important; line-height: 1.25 !important; }
+        .worker-settle-compact-tbl { width: 100% !important; table-layout: auto !important; border-collapse: collapse !important; }
+        .worker-settle-compact-tbl th, .worker-settle-compact-tbl td { padding: 3px 4px !important; font-size: 8.5px !important; line-height: 1.25 !important; }
       </style>
       <h3 style="margin:6px 0 4px 0;font-size:11.5px;">🗓️ كشف الأيام والساعات والسلف التفصيلي (${st.dayRows.length} يوم):</h3>
       <table class="pdf-report-table worker-settle-compact-tbl">
         <thead>
           <tr>
-            <th style="width:4%;">م</th>
-            <th style="width:14%;">التاريخ / اليوم</th>
-            <th style="width:10%;">الحالة</th>
-            <th style="width:8%;">الساعات</th>
-            <th style="width:9%;">إضافي/نقص</th>
-            <th style="width:10%;">أجر اليوم</th>
-            <th style="width:9%;">الإضافي</th>
-            <th style="width:9%;">غياب/جزاء</th>
-            <th style="width:8%;">سلفة</th>
-            <th style="width:10%;">صافي اليوم</th>
-            <th style="width:9%;">ملاحظات</th>
+            <th>م</th>
+            <th>التاريخ / اليوم</th>
+            <th>الحالة</th>
+            <th>الساعات</th>
+            <th>إضافي/نقص</th>
+            <th>أجر اليوم</th>
+            <th>الإضافي</th>
+            <th>جزاء إضافي</th>
+            <th>سلفة</th>
+            <th>صافي اليوم</th>
+            <th>ملاحظات</th>
           </tr>
         </thead>
         <tbody>
@@ -47510,7 +48110,8 @@ function printWorkerEarlySettlementPdf(workerId, monthStr = '') {
         <div style="border-top:1.5px solid #0f172a;padding-top:5px;">اعتماد الشركاء (عبد المنعم / وهدان)</div>
       </div>
     `,
-    false
+    false,
+    { hideFooterSignatures: true }
   );
 }
 
