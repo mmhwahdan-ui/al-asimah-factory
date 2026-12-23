@@ -4360,7 +4360,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 335;
+const CLIENT_APP_VERSION = 336;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -35058,11 +35058,6 @@ function renderLogContainersAndSerialsSection() {
                           ${(canOperateLogs || canEditWh || isFullAdmin(currentUser)) ? `
                             <td>
                               <div style="display:flex;gap:4px;flex-wrap:wrap;">
-                                ${(canOperateLogs || canEditWh) && !isProc ? `
-                                  <button type="button" class="btn btn-sm" style="padding:3px 8px;background:linear-gradient(135deg,#d97706,#b45309);color:#fff;font-weight:800;" onclick="openAiLogToMultiPalletProductionModal('${l.id}')">
-                                    🪵📥 تشغيل + إنتاج
-                                  </button>
-                                ` : ''}
                                 ${canOperateLogs ? `
                                   ${!isProc ? `
                                     <button type="button" class="btn btn-sm btn-primary" style="padding:3px 8px;background:#7c3aed;border-color:#7c3aed;" onclick="toggleSingleLogProcessStatus('${l.id}', true)">
