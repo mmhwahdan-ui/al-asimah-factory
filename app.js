@@ -4360,7 +4360,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 336;
+const CLIENT_APP_VERSION = 337;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -35064,11 +35064,6 @@ function renderLogContainersAndSerialsSection() {
                                       ⚙️ تشغيل
                                     </button>
                                   ` : `
-                                    ${String(l.processedAt || '').slice(0, 10) !== todayStr() ? `
-                                      <button type="button" class="btn btn-sm" style="padding:3px 8px;background:#0284c7;color:#fff;font-weight:800;" onclick="processLogSerialsBatchByString('${l.serialNumber}')">
-                                        📅 إثبات اليوم
-                                      </button>
-                                    ` : ''}
                                     <button type="button" class="btn btn-sm btn-outline" style="padding:3px 8px;" onclick="toggleSingleLogProcessStatus('${l.id}', false)">
                                       ↩️ إرجاع
                                     </button>

@@ -46,7 +46,7 @@
     <div style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;font-family:Tahoma,Arial,sans-serif;background:#f8fafc;color:#0f172a;direction:rtl;">
       <div style="font-size:2rem;">🏭</div>
       <strong style="font-size:1.05rem;color:#b45309;">جاري فتح نظام مصنع العاصمة...</strong>
-      <small id="boot-ver-hint" style="font-size:0.75rem;color:#64748b;">الإصدار v336 — جاري تحميل ملفات النظام...</small>
+      <small id="boot-ver-hint" style="font-size:0.75rem;color:#64748b;">الإصدار v337 — جاري تحميل ملفات النظام...</small>
     </div>
   </div>
   <div id="mobile-landscape-portal" style="display:none;"></div>
@@ -72,7 +72,7 @@
   <script src="./client_portal_admin.js?v=291"></script>
   <script src="./factory_push_pwa.js?v=262"></script>
   <script src="./whatsapp_chat_bridge.js?v=291"></script>
-  <script src="./app.js?v=336" onerror="try{window.__bootErrors.push('فشل تحميل app.js — تحقق من اتصال الإنترنت أو سرعة الواي فاي');}catch(_){}"></script>
+  <script src="./app.js?v=337" onerror="try{window.__bootErrors.push('فشل تحميل app.js — تحقق من اتصال الإنترنت أو سرعة الواي فاي');}catch(_){}"></script>
   <script src="./ai_advisor_ui.js?v=332"></script>
   <script>
     if ('serviceWorker' in navigator) {
@@ -82,7 +82,7 @@
         }
       });
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=336').then(reg => {
+        navigator.serviceWorker.register('./sw.js?v=337').then(reg => {
           reg.update();
         }).catch(() => {});
       });
@@ -115,7 +115,7 @@
               }
             }
           } catch (_) {}
-          window.location.replace(window.location.pathname + '?v=336&r=' + Date.now());
+          window.location.replace(window.location.pathname + '?v=337&r=' + Date.now());
         };
       }
     }, 48000);
