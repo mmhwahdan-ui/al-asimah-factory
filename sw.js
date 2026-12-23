@@ -1,4 +1,4 @@
-const CACHE_NAME = 'al-asimah-factory-v333';
+const CACHE_NAME = 'al-asimah-factory-v334';
 const META_CACHE_NAME = 'al-asimah-sw-meta-v1';
 const FIREBASE_DEFAULT_URL = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean.json';
 const FIREBASE_SYNC_STAMP_URL = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean/syncStamp.json';
@@ -7,8 +7,8 @@ const CRITICAL_ASSETS = [
   './',
   './index.html',
   './version_manifest.json',
-  './styles.css?v=332',
-  './app.js?v=333',
+  './styles.css?v=334',
+  './app.js?v=334',
   './pallet_deposit_vault.js?v=317'
 ];
 
@@ -17,14 +17,14 @@ const ASSETS = [
   './index.html',
   './version_manifest.json',
   './print.html?v=323',
-  './styles.css?v=332',
+  './styles.css?v=334',
   './ui_customizer.js?v=252',
   './treasury_settlements.js?v=329',
   './bank_customs_ledger.js?v=252',
   './pallet_deposit_vault.js?v=317',
   './fx_currency_vault.js?v=252',
   './scrap_analytics.js?v=252',
-  './table_auto_totals.js?v=323',
+  './table_auto_totals.js?v=334',
   './user_guide.js?v=252',
   './cloud_shield.js?v=252',
   './quotations.js?v=273',
@@ -37,7 +37,7 @@ const ASSETS = [
   './client_portal_admin.js?v=291',
   './factory_push_pwa.js?v=262',
   './whatsapp_chat_bridge.js?v=291',
-  './app.js?v=333',
+  './app.js?v=334',
   './ai_advisor_ui.js?v=332',
   './manifest.webmanifest',
   './icons/logo.svg',
@@ -62,7 +62,7 @@ self.addEventListener('activate', (event) => {
     (async () => {
       // Only delete old caches if the new cache actually succeeded in storing index.html & app.js (prevents bricking offline mode!)
       const newCache = await caches.open(CACHE_NAME);
-      const hasNewApp = Boolean(await newCache.match('./app.js?v=333', { ignoreSearch: true }));
+      const hasNewApp = Boolean(await newCache.match('./app.js?v=334', { ignoreSearch: true }));
       if (hasNewApp) {
         const keys = await caches.keys();
         const oldKeys = keys.filter((k) => k !== CACHE_NAME && k !== META_CACHE_NAME && !k.startsWith('al-asimah-client-portal-'));

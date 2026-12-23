@@ -101,8 +101,9 @@
     const cleaned = normalizeDigits(rawText).trim();
     if (!cleaned || /^[-—–]+$/.test(cleaned)) return null;
 
-    // Look at the first non-empty line only so sub-notes/dates don't corrupt the primary metric
+    // Look at the first non-empty line, AND also keep a single-line collapsed version for wrapped money cells (e.g. "79 س =\n+1,580 ج.م")
     const firstLine = cleaned.split(/\r?\n/).map(s => s.trim()).find(Boolean) || '';
+    const singleLine = cleaned.replace(/\s+/g, ' ').trim();
     if (!firstLine) return null;
 
     // Reject long narrative log sentences on 'auto' columns so prose audit logs NEVER produce nonsense sums!
@@ -119,10 +120,11 @@
     // Reject percentages when column is auto
     if (colKind === 'auto' && /%/.test(firstLine)) return null;
 
-    // Prefer a money token first if present (e.g. "عليه: 6,000.00 ج.م" or "+1,000 ج.م")
-    const moneyMatch = firstLine.match(/([+-]?\s*\d{1,3}(?:,\d{3})*(?:\.\d+)?|[+-]?\s*\d+(?:\.\d+)?)\s*(?:ج\.م|جنيه|EGP)/);
+    // v334: Prefer a money token across BOTH firstLine and wrapped singleLine (so "79 س = +1,580 ج.م" extracts 1580 EGP, NEVER 79 hours!)
+    const moneyRe = /([+-]?\s*\d{1,3}(?:,\d{3})*(?:\.\d+)?|[+-]?\s*\d+(?:\.\d+)?)\s*(?:ج\.م|جنيه|EGP)/;
+    const moneyMatch = firstLine.match(moneyRe) || ((colKind === 'money' || /(?:ج\.م|جنيه|EGP)/.test(singleLine)) ? singleLine.match(moneyRe) : null);
     let numStr = '';
-    let unit = detectUnitFromText(firstLine);
+    let unit = detectUnitFromText(firstLine) || (moneyMatch ? 'ج.م' : '');
 
     if (moneyMatch) {
       numStr = moneyMatch[1];
@@ -144,13 +146,15 @@
     if (signed > 0) {
       if (/(?:^|\s)له\s*:|(?:^|\s)دائن\s*\(له\)/.test(firstLine)) {
         signed = -signed;
-      } else if (/^\s*[-−]/.test(firstLine) && !/^\s*-/.test(numStr)) {
+      } else if (/^\s*[-−]/.test(firstLine) && !/^\s*-/.test(numStr) && !/\+/.test(numStr)) {
         signed = -signed;
       }
     }
 
     const explicitNonMoneyUnit = Boolean(unit && unit !== 'ج.م' && unit !== '$' && unit !== '€');
-    const isMoney = !explicitNonMoneyUnit && (unit === 'ج.م' || unit === '$' || unit === '€' || colKind === 'money');
+    const isMoney = colKind === 'money'
+      ? (unit === 'ج.م' || unit === '$' || unit === '€' || !explicitNonMoneyUnit)
+      : (!explicitNonMoneyUnit && (unit === 'ج.م' || unit === '$' || unit === '€'));
     return { value: signed, isMoney, unit: isMoney ? (unit || 'ج.م') : unit };
   }
 

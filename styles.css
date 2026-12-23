@@ -3523,3 +3523,59 @@ body.top-area-lifted .content-container [data-screen-top-collapsible="1"] {
   -webkit-overflow-scrolling: touch;
 }
 
+/* ============================================================================
+   v334 GLOBAL ZERO-OVERLAP GUARD FOR ALL TABLES & CELLS SYSTEM-WIDE
+   Prevents action buttons, badges, and currency labels from bleeding into
+   adjacent table columns on ANY screen, modal, or report without exception!
+   ============================================================================ */
+.table-responsive {
+  overflow-x: auto;
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
+}
+.table-responsive table:not(.ts-paper-grid) {
+  table-layout: auto;
+  border-collapse: collapse;
+}
+.table-responsive table:not(.ts-paper-grid) th,
+.table-responsive table:not(.ts-paper-grid) td {
+  box-sizing: border-box;
+  vertical-align: middle;
+  overflow-wrap: break-word;
+}
+.table-responsive table:not(.ts-paper-grid) td:has(button),
+.table-responsive table:not(.ts-paper-grid) td:has(.btn) {
+  white-space: normal !important;
+}
+.table-responsive table:not(.ts-paper-grid) td:has(button) > button,
+.table-responsive table:not(.ts-paper-grid) td:has(.btn) > .btn {
+  margin: 2px 2px;
+  vertical-align: middle;
+}
+.table-responsive table:not(.ts-paper-grid) td .badge {
+  display: inline-block;
+  margin: 1px 1px;
+  white-space: nowrap;
+}
+.cell-money-actions {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  max-width: 100%;
+}
+.cell-money-actions .cell-money-val {
+  white-space: nowrap;
+  font-weight: 900;
+  font-size: 0.94rem;
+}
+.cell-money-actions .cell-action-btns {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+

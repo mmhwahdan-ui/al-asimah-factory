@@ -4360,7 +4360,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 333;
+const CLIENT_APP_VERSION = 334;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -43573,10 +43573,18 @@ function computeAdminCustodyAndTimesheetMetrics(monthFilter = '', settlementScop
       active: w.active !== false,
       daysWorked: 0,
       absentDays: 0,
+      rawAbsentDays: 0,
+      extraPenaltyDays: 0,
+      firstRecordedDate: '',
+      eligibleMonthDays: 30,
+      proratedMonthlyBaseSalary: totalSalary,
+      isMidMonthHire: false,
       totalWorkedHours: 0,
       totalShortageHours: 0,
       totalShortageDeduction: 0,
+      totalAbsenceBaseDeduction: 0,
       totalAbsencePenaltyDeduction: 0,
+      totalExtraPenaltyDeduction: 0,
       totalDailyWages: 0,
       totalOvertimeHours: 0,
       totalOvertimeAmount: 0,
@@ -43593,6 +43601,14 @@ function computeAdminCustodyAndTimesheetMetrics(monthFilter = '', settlementScop
       netMonthlySalaryPayable: 0,
       netPayableByAccounts: 0
     });
+  }
+
+  let factoryEarliestDateInScope = '';
+  for (const ts of scopedTs) {
+    const dCheck = String(ts?.date || '').slice(0, 10);
+    if (dCheck && (!factoryEarliestDateInScope || dCheck < factoryEarliestDateInScope)) {
+      factoryEarliestDateInScope = dCheck;
+    }
   }
 
   for (const ts of scopedTs) {
@@ -43626,9 +43642,16 @@ function computeAdminCustodyAndTimesheetMetrics(monthFilter = '', settlementScop
         active: true,
         daysWorked: 0,
         absentDays: 0,
+        rawAbsentDays: 0,
+        extraPenaltyDays: 0,
+        firstRecordedDate: '',
+        eligibleMonthDays: 30,
+        proratedMonthlyBaseSalary: 0,
+        isMidMonthHire: false,
         totalWorkedHours: 0,
         totalShortageHours: 0,
         totalShortageDeduction: 0,
+        totalAbsenceBaseDeduction: 0,
         totalAbsencePenaltyDeduction: 0,
         totalExtraPenaltyDeduction: 0,
         totalDailyWages: 0,
@@ -43649,6 +43672,10 @@ function computeAdminCustodyAndTimesheetMetrics(monthFilter = '', settlementScop
       };
       workerSummaryMap.set(wSum.workerId, wSum);
     }
+    const tsDateIso = String(ts.date || '').slice(0, 10);
+    if (tsDateIso && (!wSum.firstRecordedDate || tsDateIso < wSum.firstRecordedDate)) {
+      wSum.firstRecordedDate = tsDateIso;
+    }
     const isAbsent = ts.attendanceStatus === 'absent';
     const dCount = isAbsent ? 0 : Number(ts.daysCount ?? 1);
     const dWage = isAbsent ? 0 : Number(ts.dailyWageAmount || 0);
@@ -43657,6 +43684,7 @@ function computeAdminCustodyAndTimesheetMetrics(monthFilter = '', settlementScop
     const shortDed = isAbsent ? 0 : Number(ts.shortageDeductionAmount || 0);
     const effDailyRate = Number(wSum.dailyRate || ts.dailyBaseWage || (wSum.totalSalary > 0 ? +(wSum.totalSalary / 30).toFixed(2) : 0));
     const penInfo = resolveEffectiveAbsencePenaltyInfo(ts, effDailyRate);
+    const absBaseDed = penInfo.absenceBaseDeductionAmount;
     const absPenDed = penInfo.absenceAndPenaltyDeductionAmount;
     const extraPenDed = penInfo.penaltyDeductionAmount;
     const manDed = Number(ts.manualCashDeduction !== undefined ? ts.manualCashDeduction : (ts.deductionAmount && !shortDed && !absPenDed ? ts.deductionAmount : 0));
@@ -43666,16 +43694,20 @@ function computeAdminCustodyAndTimesheetMetrics(monthFilter = '', settlementScop
     const bon = Number(ts.bonusAmount || 0);
 
     if (isAbsent) {
-      wSum.absentDays = +(wSum.absentDays + 1 + penInfo.totalExtraPenaltyDays).toFixed(2);
+      wSum.rawAbsentDays = +(Number(wSum.rawAbsentDays || 0) + 1).toFixed(2);
+      wSum.extraPenaltyDays = +(Number(wSum.extraPenaltyDays || 0) + penInfo.totalExtraPenaltyDays).toFixed(2);
+      wSum.absentDays = +(wSum.rawAbsentDays + wSum.extraPenaltyDays).toFixed(2);
     } else {
       wSum.daysWorked = +(wSum.daysWorked + (dCount > 0 ? 1 : 0)).toFixed(2);
       if (penInfo.totalExtraPenaltyDays > 0) {
-        wSum.absentDays = +(wSum.absentDays + penInfo.totalExtraPenaltyDays).toFixed(2);
+        wSum.extraPenaltyDays = +(Number(wSum.extraPenaltyDays || 0) + penInfo.totalExtraPenaltyDays).toFixed(2);
+        wSum.absentDays = +(Number(wSum.rawAbsentDays || 0) + wSum.extraPenaltyDays).toFixed(2);
       }
     }
     wSum.totalWorkedHours = +(wSum.totalWorkedHours + workedHrs).toFixed(2);
     wSum.totalShortageHours = +(wSum.totalShortageHours + shortHrs).toFixed(2);
     wSum.totalShortageDeduction = +(wSum.totalShortageDeduction + shortDed).toFixed(2);
+    wSum.totalAbsenceBaseDeduction = +(Number(wSum.totalAbsenceBaseDeduction || 0) + absBaseDed).toFixed(2);
     wSum.totalAbsencePenaltyDeduction = +(wSum.totalAbsencePenaltyDeduction + absPenDed).toFixed(2);
     wSum.totalExtraPenaltyDeduction = +(Number(wSum.totalExtraPenaltyDeduction || 0) + extraPenDed).toFixed(2);
     wSum.totalManualDeductions = +(wSum.totalManualDeductions + manDed).toFixed(2);
@@ -43704,13 +43736,33 @@ function computeAdminCustodyAndTimesheetMetrics(monthFilter = '', settlementScop
 
   for (const wSum of workerSummaryMap.values()) {
     const extraPen = Number(wSum.totalExtraPenaltyDeduction || 0);
+    // v334: Mid-month new-hire proration — NEVER pay full 30-day salary for days BEFORE a new worker started!
+    wSum.eligibleMonthDays = 30;
+    wSum.isMidMonthHire = false;
+    wSum.proratedMonthlyBaseSalary = Number(wSum.totalSalary || 0);
+    if (
+      wSum.totalSalary > 0 &&
+      wSum.dailyRate > 0 &&
+      wSum.firstRecordedDate &&
+      factoryEarliestDateInScope &&
+      wSum.firstRecordedDate.slice(0, 7) === factoryEarliestDateInScope.slice(0, 7) &&
+      wSum.firstRecordedDate > factoryEarliestDateInScope
+    ) {
+      const startDayNum = Number(wSum.firstRecordedDate.slice(8, 10) || 1);
+      if (startDayNum > 1) {
+        wSum.eligibleMonthDays = Math.max(1, 30 - (startDayNum - 1));
+        wSum.isMidMonthHire = true;
+        wSum.proratedMonthlyBaseSalary = +(wSum.eligibleMonthDays * wSum.dailyRate).toFixed(2);
+      }
+    }
+
     // 1. Net payable based on recorded daily timesheet entries (NO double deduction of absent days; only EXTRA penalty days + advances!)
     wSum.netPayableFromTimesheetOnly = +Math.max(0, wSum.totalDailyWages + wSum.totalOvertimeAmount + wSum.totalBonus - extraPen - wSum.totalManualDeductions - wSum.paidFromAdminCustody).toFixed(2);
     // 1b. Early-Settlement Net Payable (تصفية عامل): excludes base wages of paid_leave & Fridays, keeps overtime ONLY if worked!
     wSum.earlySettlementNetPayable = +Math.max(0, wSum.earlySettlementDailyWages + wSum.earlySettlementOvertimeAmount + wSum.totalBonus - extraPen - wSum.totalManualDeductions - wSum.paidFromAdminCustody).toFixed(2);
-    // 2. Full Monthly Salary basis (30 days = totalSalary + overtimeAmount + bonus - shortageDeduction - absenceBaseDeduction - extraPenaltyDeduction - manualDeductions - insuranceAmount - paidFromAdminCustody)
+    // 2. Monthly Salary basis (uses proratedMonthlyBaseSalary for mid-month hires so pre-hire days are NEVER paid!)
     if (wSum.totalSalary > 0) {
-      wSum.netMonthlySalaryPayable = +Math.max(0, wSum.totalSalary + wSum.totalOvertimeAmount + wSum.totalBonus - wSum.totalDeductions - wSum.insuranceAmount - wSum.paidFromAdminCustody).toFixed(2);
+      wSum.netMonthlySalaryPayable = +Math.max(0, wSum.proratedMonthlyBaseSalary + wSum.totalOvertimeAmount + wSum.totalBonus - wSum.totalDeductions - wSum.insuranceAmount - wSum.paidFromAdminCustody).toFixed(2);
     } else {
       wSum.netMonthlySalaryPayable = wSum.netPayableFromTimesheetOnly;
     }
@@ -44863,9 +44915,18 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                   </tr>
                 </thead>
                 <tbody>
-                  ${m.workerSummaries.filter(w => w.active || w.daysWorked > 0 || w.totalOvertimeAmount > 0).map(w => {
+                  ${(() => {
+                    const listW = m.workerSummaries.filter(w => w.active || w.daysWorked > 0 || w.totalOvertimeAmount > 0);
                     const canEarlySettle = canViewWorkerEarlySettlementDetails(currentUser);
-                    return `
+                    return listW.map(w => {
+                      const rawAbs = Number(w.rawAbsentDays ?? w.absentDays ?? 0);
+                      const extPenD = Number(w.extraPenaltyDays || 0);
+                      const totAbsPenMan = +(Number(w.totalAbsencePenaltyDeduction || 0) + Number(w.totalManualDeductions || 0)).toFixed(2);
+                      const breakdownParts = [];
+                      if (Number(w.totalAbsenceBaseDeduction || 0) > 0) breakdownParts.push(`غياب ${fmtNum(w.totalAbsenceBaseDeduction, 0)}`);
+                      if (Number(w.totalExtraPenaltyDeduction || 0) > 0) breakdownParts.push(`جزاء ${fmtNum(w.totalExtraPenaltyDeduction, 0)}`);
+                      if (Number(w.totalManualDeductions || 0) > 0) breakdownParts.push(`سلف ${fmtNum(w.totalManualDeductions, 0)}`);
+                      return `
                     <tr>
                       <td><strong style="color:#0369a1;">${w.workerCode || '—'}</strong></td>
                       <td style="text-align:right;">
@@ -44874,24 +44935,74 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                           : `<strong>${w.workerName}</strong>`}
                       </td>
                       <td>${w.jobTitle}</td>
-                      <td><strong>${fmtMoney(w.totalSalary)}</strong> <small style="color:var(--text-muted);">(${fmtNum(w.dailyRate, 1)} ج/يوم)</small></td>
-                      <td><strong>${fmtNum(w.daysWorked, 0)} يوم</strong> <small style="color:#0369a1;">(${fmtNum(w.totalWorkedHours || 0, 1)} س)</small>${w.absentDays > 0 ? ` <span class="badge badge-danger">غياب/جزاء: ${w.absentDays}</span>` : ''}</td>
-                      <td style="color:#0284c7;font-weight:900;">${w.totalOvertimeHours > 0 ? `${fmtNum(w.totalOvertimeHours, 1)} س = +${fmtMoney(w.totalOvertimeAmount)}` : '—'}</td>
-                      <td style="color:#dc2626;font-weight:800;">${w.totalShortageDeduction > 0 ? `−${fmtMoney(w.totalShortageDeduction)} (${fmtNum(w.totalShortageHours, 1)} س)` : '—'}</td>
-                      <td style="color:#dc2626;font-weight:800;">${(w.totalAbsencePenaltyDeduction + w.totalManualDeductions) > 0 ? `−${fmtMoney(w.totalAbsencePenaltyDeduction + w.totalManualDeductions)}` : '—'}</td>
-                      <td>${w.insuranceAmount > 0 ? `−${fmtMoney(w.insuranceAmount)}` : '—'}</td>
-                      <td style="color:#5b21b6;font-weight:800;">${w.paidFromAdminCustody > 0 ? `−${fmtMoney(w.paidFromAdminCustody)}` : '—'}</td>
+                      <td>
+                        <strong style="white-space:nowrap;">${fmtMoney(w.totalSalary)}</strong>
+                        <small style="display:block;color:var(--text-muted);white-space:nowrap;">(${fmtNum(w.dailyRate, 1)} ج/يوم)</small>
+                        ${w.isMidMonthHire ? `<small style="display:block;color:#b45309;font-weight:900;">بدء ${w.firstRecordedDate.slice(5)} (${w.eligibleMonthDays} يوم)</small>` : ''}
+                      </td>
+                      <td>
+                        <strong>${fmtNum(w.daysWorked, 0)} يوم</strong> <small style="color:#0369a1;">(${fmtNum(w.totalWorkedHours || 0, 1)} س)</small>
+                        ${rawAbs > 0 ? `<div style="margin-top:2px;"><span class="badge badge-danger">غياب: ${fmtNum(rawAbs, 0)} ي</span>${extPenD > 0 ? ` <span class="badge" style="background:#7f1d1d;color:#fff;">جزاء إضافي: +${fmtNum(extPenD, 1)} ي</span>` : ''}</div>` : (extPenD > 0 ? `<div style="margin-top:2px;"><span class="badge" style="background:#7f1d1d;color:#fff;">جزاء: ${fmtNum(extPenD, 1)} ي</span></div>` : '')}
+                      </td>
+                      <td style="color:#0284c7;font-weight:900;white-space:nowrap;">${w.totalOvertimeHours > 0 ? `<div>+${fmtMoney(w.totalOvertimeAmount)}</div><small style="color:#0369a1;">(${fmtNum(w.totalOvertimeHours, 1)} س)</small>` : '—'}</td>
+                      <td style="color:#dc2626;font-weight:800;white-space:nowrap;">${w.totalShortageDeduction > 0 ? `<div>−${fmtMoney(w.totalShortageDeduction)}</div><small>(${fmtNum(w.totalShortageHours, 1)} س)</small>` : '—'}</td>
+                      <td style="color:#dc2626;font-weight:800;">
+                        ${totAbsPenMan > 0 ? `<div style="white-space:nowrap;">−${fmtMoney(totAbsPenMan)}</div>${breakdownParts.length > 1 ? `<small style="display:block;color:#7f1d1d;font-size:0.7rem;">(${breakdownParts.join(' + ')})</small>` : ''}` : '—'}
+                      </td>
+                      <td style="white-space:nowrap;">${w.insuranceAmount > 0 ? `−${fmtMoney(w.insuranceAmount)}` : '—'}</td>
+                      <td style="color:#5b21b6;font-weight:800;white-space:nowrap;">${w.paidFromAdminCustody > 0 ? `−${fmtMoney(w.paidFromAdminCustody)}` : '—'}</td>
                       ${canEarlySettle ? `
-                        <td style="background:#f0fdf4;white-space:nowrap;">
-                          <strong style="color:#047857;font-size:0.95rem;">${fmtMoney(w.netPayableFromTimesheetOnly || 0)}</strong>
-                          <button type="button" class="btn btn-sm" style="background:#059669;color:#fff;padding:1px 6px;font-size:0.7rem;font-weight:900;margin-right:4px;" onclick="openWorkerEarlySettlementModal('${w.workerId}', '${_adminCustodySelectedMonth}', false)">👁️ كشف</button>
-                          <button type="button" class="btn btn-sm" style="background:#d97706;color:#fff;padding:1px 6px;font-size:0.7rem;font-weight:900;margin-right:2px;" onclick="openWorkerEarlySettlementModal('${w.workerId}', '${_adminCustodySelectedMonth}', true)" title="فتح حساب تصفية العامل مع إلغاء أيام الإجازات المدفوعة والجمع واحتساب الإضافي فقط">⚖️ تصفية</button>
+                        <td style="background:#f0fdf4;">
+                          <div class="cell-money-actions">
+                            <span class="cell-money-val" style="color:#047857;">${fmtMoney(w.netPayableFromTimesheetOnly || 0)}</span>
+                            <div class="cell-action-btns">
+                              <button type="button" class="btn btn-sm" style="background:#059669;color:#fff;padding:1px 6px;font-size:0.7rem;font-weight:900;" onclick="openWorkerEarlySettlementModal('${w.workerId}', '${_adminCustodySelectedMonth}', false)">👁️ كشف</button>
+                              <button type="button" class="btn btn-sm" style="background:#d97706;color:#fff;padding:1px 6px;font-size:0.7rem;font-weight:900;" onclick="openWorkerEarlySettlementModal('${w.workerId}', '${_adminCustodySelectedMonth}', true)" title="فتح حساب تصفية العامل مع إلغاء أيام الإجازات المدفوعة والجمع واحتساب الإضافي فقط">⚖️ تصفية</button>
+                            </div>
+                          </div>
                         </td>
                       ` : ''}
-                      <td><strong style="color:#16a34a;font-size:0.95rem;">${fmtMoney(w.netPayableByAccounts)}</strong></td>
+                      <td style="white-space:nowrap;">
+                        <strong style="color:#16a34a;font-size:0.95rem;">${fmtMoney(w.netPayableByAccounts)}</strong>
+                        ${w.isMidMonthHire ? `<small style="display:block;color:#b45309;font-size:0.68rem;">تناسب ${w.eligibleMonthDays} يوم</small>` : ''}
+                      </td>
                     </tr>
-                  `;}).join('')}
+                  `;
+                    }).join('');
+                  })()}
                 </tbody>
+                <tfoot>
+                  ${(() => {
+                    const listW = m.workerSummaries.filter(w => w.active || w.daysWorked > 0 || w.totalOvertimeAmount > 0);
+                    const canEarlySettle = canViewWorkerEarlySettlementDetails(currentUser);
+                    const sSal = listW.reduce((s, w) => s + Number(w.totalSalary || 0), 0);
+                    const sDays = listW.reduce((s, w) => s + Number(w.daysWorked || 0), 0);
+                    const sAbs = listW.reduce((s, w) => s + Number(w.rawAbsentDays ?? w.absentDays ?? 0), 0);
+                    const sExtPen = listW.reduce((s, w) => s + Number(w.extraPenaltyDays || 0), 0);
+                    const sOtHrs = listW.reduce((s, w) => s + Number(w.totalOvertimeHours || 0), 0);
+                    const sOtAmt = listW.reduce((s, w) => s + Number(w.totalOvertimeAmount || 0), 0);
+                    const sShort = listW.reduce((s, w) => s + Number(w.totalShortageDeduction || 0), 0);
+                    const sAbsPen = listW.reduce((s, w) => s + Number(w.totalAbsencePenaltyDeduction || 0) + Number(w.totalManualDeductions || 0), 0);
+                    const sIns = listW.reduce((s, w) => s + Number(w.insuranceAmount || 0), 0);
+                    const sCust = listW.reduce((s, w) => s + Number(w.paidFromAdminCustody || 0), 0);
+                    const sEarly = listW.reduce((s, w) => s + Number(w.netPayableFromTimesheetOnly || 0), 0);
+                    const sNet = listW.reduce((s, w) => s + Number(w.netPayableByAccounts || 0), 0);
+                    return `
+                      <tr class="table-total-row" style="font-weight:900;background:#e2e8f0;">
+                        <td colspan="3" style="white-space:nowrap;">📊 الإجمالي (${listW.length} عامل)</td>
+                        <td style="white-space:nowrap;">${fmtMoney(sSal)}</td>
+                        <td style="white-space:nowrap;">${fmtNum(sDays, 0)} يوم${sAbs > 0 ? `<small style="display:block;color:#b91c1c;">غياب ${fmtNum(sAbs, 0)}${sExtPen > 0 ? ` + جزاء ${fmtNum(sExtPen, 1)}` : ''}</small>` : ''}</td>
+                        <td style="color:#0284c7;white-space:nowrap;">+${fmtMoney(sOtAmt)}<small style="display:block;">(${fmtNum(sOtHrs, 1)} س)</small></td>
+                        <td style="color:#dc2626;white-space:nowrap;">${sShort > 0 ? `−${fmtMoney(sShort)}` : '—'}</td>
+                        <td style="color:#dc2626;white-space:nowrap;">${sAbsPen > 0 ? `−${fmtMoney(sAbsPen)}` : '—'}</td>
+                        <td style="white-space:nowrap;">${sIns > 0 ? `−${fmtMoney(sIns)}` : '—'}</td>
+                        <td style="color:#5b21b6;white-space:nowrap;">${sCust > 0 ? `−${fmtMoney(sCust)}` : '—'}</td>
+                        ${canEarlySettle ? `<td style="background:#dcfce7;color:#065f46;white-space:nowrap;">${fmtMoney(sEarly)}</td>` : ''}
+                        <td style="color:#15803d;white-space:nowrap;">${fmtMoney(sNet)}</td>
+                      </tr>
+                    `;
+                  })()}
+                </tfoot>
               </table>
             </div>
           </details>
@@ -47353,29 +47464,42 @@ function printWorkersMonthlyPayrollSheetPdf(monthStr = '') {
   const activeOrWorked = m.workerSummaries.filter(w => w.active || w.daysWorked > 0 || w.totalOvertimeAmount > 0);
   const showEarlyCol = canViewWorkerEarlySettlementDetails(currentUser);
 
-  const rowsHtml = activeOrWorked.map((w, i) => `
+  const rowsHtml = activeOrWorked.map((w, i) => {
+    const rawAbs = Number(w.rawAbsentDays ?? w.absentDays ?? 0);
+    const extPenD = Number(w.extraPenaltyDays || 0);
+    return `
     <tr>
       <td>${i + 1}</td>
       <td><strong>${w.workerCode || '—'}</strong></td>
-      <td style="text-align:right;font-weight:900;">${w.workerName}</td>
+      <td style="text-align:right;font-weight:900;">${w.workerName}${w.isMidMonthHire ? ` <span style="font-size:8px;color:#b45309;">(بدء ${w.firstRecordedDate.slice(5)})</span>` : ''}</td>
       <td>${w.jobTitle}</td>
-      <td><strong>${fmtMoney(w.totalSalary)}</strong></td>
-      <td>${fmtNum(w.daysWorked, 0)} يوم (${fmtNum(w.totalWorkedHours || 0, 1)} س)${w.absentDays > 0 ? ` — غياب: ${w.absentDays}` : ''}</td>
-      <td>${w.totalOvertimeHours > 0 ? `${fmtNum(w.totalOvertimeHours, 1)} س (+${fmtMoney(w.totalOvertimeAmount)})` : '—'}</td>
-      <td>${w.totalShortageDeduction > 0 ? `−${fmtMoney(w.totalShortageDeduction)}` : '—'}</td>
-      <td>${(w.totalAbsencePenaltyDeduction + w.totalManualDeductions) > 0 ? `−${fmtMoney(w.totalAbsencePenaltyDeduction + w.totalManualDeductions)}` : '—'}</td>
-      <td>${w.insuranceAmount > 0 ? `−${fmtMoney(w.insuranceAmount)}` : '—'}</td>
-      <td>${w.paidFromAdminCustody > 0 ? `−${fmtMoney(w.paidFromAdminCustody)}` : '—'}</td>
-      ${showEarlyCol ? `<td style="font-weight:900;color:#047857;background:#f0fdf4;">${fmtMoney(w.netPayableFromTimesheetOnly || 0)}</td>` : ''}
-      <td style="font-weight:900;color:#15803d;">${fmtMoney(w.netPayableByAccounts)}</td>
+      <td style="white-space:nowrap;"><strong>${fmtMoney(w.totalSalary)}</strong></td>
+      <td>${fmtNum(w.daysWorked, 0)} يوم (${fmtNum(w.totalWorkedHours || 0, 1)} س)${rawAbs > 0 ? ` — غياب: ${fmtNum(rawAbs, 0)}` : ''}${extPenD > 0 ? ` + جزاء: ${fmtNum(extPenD, 1)}` : ''}</td>
+      <td style="white-space:nowrap;">${w.totalOvertimeHours > 0 ? `+${fmtMoney(w.totalOvertimeAmount)} (${fmtNum(w.totalOvertimeHours, 1)} س)` : '—'}</td>
+      <td style="white-space:nowrap;">${w.totalShortageDeduction > 0 ? `−${fmtMoney(w.totalShortageDeduction)}` : '—'}</td>
+      <td style="white-space:nowrap;">${(w.totalAbsencePenaltyDeduction + w.totalManualDeductions) > 0 ? `−${fmtMoney(w.totalAbsencePenaltyDeduction + w.totalManualDeductions)}` : '—'}</td>
+      <td style="white-space:nowrap;">${w.insuranceAmount > 0 ? `−${fmtMoney(w.insuranceAmount)}` : '—'}</td>
+      <td style="white-space:nowrap;">${w.paidFromAdminCustody > 0 ? `−${fmtMoney(w.paidFromAdminCustody)}` : '—'}</td>
+      ${showEarlyCol ? `<td style="font-weight:900;color:#047857;background:#f0fdf4;white-space:nowrap;">${fmtMoney(w.netPayableFromTimesheetOnly || 0)}</td>` : ''}
+      <td style="font-weight:900;color:#15803d;white-space:nowrap;">${fmtMoney(w.netPayableByAccounts)}</td>
     </tr>
-  `).join('');
+  `;
+  }).join('');
 
   const totalEarlyToDate = +activeOrWorked.reduce((s, w) => s + Number(w.netPayableFromTimesheetOnly || 0), 0).toFixed(2);
+  const totSalPdf = +activeOrWorked.reduce((s, w) => s + Number(w.totalSalary || 0), 0).toFixed(2);
+  const totDaysPdf = +activeOrWorked.reduce((s, w) => s + Number(w.daysWorked || 0), 0).toFixed(2);
+  const totOtAmtPdf = +activeOrWorked.reduce((s, w) => s + Number(w.totalOvertimeAmount || 0), 0).toFixed(2);
+  const totOtHrsPdf = +activeOrWorked.reduce((s, w) => s + Number(w.totalOvertimeHours || 0), 0).toFixed(2);
+  const totShortPdf = +activeOrWorked.reduce((s, w) => s + Number(w.totalShortageDeduction || 0), 0).toFixed(2);
+  const totAbsPenPdf = +activeOrWorked.reduce((s, w) => s + Number(w.totalAbsencePenaltyDeduction || 0) + Number(w.totalManualDeductions || 0), 0).toFixed(2);
+  const totInsPdf = +activeOrWorked.reduce((s, w) => s + Number(w.insuranceAmount || 0), 0).toFixed(2);
+  const totCustPdf = +activeOrWorked.reduce((s, w) => s + Number(w.paidFromAdminCustody || 0), 0).toFixed(2);
+  const totNetPdf = +activeOrWorked.reduce((s, w) => s + Number(w.netPayableByAccounts || 0), 0).toFixed(2);
 
   triggerOfficialReportPdf(
     `👷💵 كشف رواتب ومستحقات العمالة الشهري والفعلية حتى اليوم — شهر (${mStr})`,
-    `عدد العمالة بالكشف: ${activeOrWorked.length} عامل | إجمالي الرواتب الأساسية: ${fmtMoney(m.activeWorkersRosterTotalMonthlySalaries)}${showEarlyCol ? ` | إجمالي المستحق الفعلي حتى اليوم (تصفية): ${fmtMoney(totalEarlyToDate)}` : ''} | صافي الشهري: ${fmtMoney(m.activeWorkersNetPayableTotal)}`,
+    `عدد العمالة بالكشف: ${activeOrWorked.length} عامل | إجمالي الرواتب الأساسية: ${fmtMoney(m.activeWorkersRosterTotalMonthlySalaries)}${showEarlyCol ? ` | إجمالي المستحق الفعلي حتى اليوم (تصفية): ${fmtMoney(totalEarlyToDate)}` : ''} | صافي الشهري: ${fmtMoney(totNetPdf)}`,
     `
       <table class="pdf-report-table">
         <thead>
@@ -47388,14 +47512,28 @@ function printWorkersMonthlyPayrollSheetPdf(monthStr = '') {
             <th>أيام وساعات فعلية</th>
             <th>الإضافي</th>
             <th>خصم نقص الساعات</th>
-            <th>خصم الغياب والسلف</th>
+            <th>خصم الغياب والجزاء والسلف</th>
             <th>التأمين</th>
             <th>مصروف من العهدة</th>
             ${showEarlyCol ? `<th style="background:#dcfce7;color:#065f46;">المستحق الفعلي حتى اليوم</th>` : ''}
-            <th>صافي الشهري (30 يوم)</th>
+            <th>صافي الشهري</th>
           </tr>
         </thead>
         <tbody>${rowsHtml}</tbody>
+        <tfoot>
+          <tr style="background:#e2e8f0;font-weight:900;">
+            <td colspan="4">الإجمالي (${activeOrWorked.length} عامل)</td>
+            <td style="white-space:nowrap;">${fmtMoney(totSalPdf)}</td>
+            <td style="white-space:nowrap;">${fmtNum(totDaysPdf, 0)} يوم</td>
+            <td style="white-space:nowrap;">+${fmtMoney(totOtAmtPdf)} (${fmtNum(totOtHrsPdf, 1)} س)</td>
+            <td style="white-space:nowrap;">${totShortPdf > 0 ? `−${fmtMoney(totShortPdf)}` : '—'}</td>
+            <td style="white-space:nowrap;">${totAbsPenPdf > 0 ? `−${fmtMoney(totAbsPenPdf)}` : '—'}</td>
+            <td style="white-space:nowrap;">${totInsPdf > 0 ? `−${fmtMoney(totInsPdf)}` : '—'}</td>
+            <td style="white-space:nowrap;">${totCustPdf > 0 ? `−${fmtMoney(totCustPdf)}` : '—'}</td>
+            ${showEarlyCol ? `<td style="background:#dcfce7;color:#065f46;white-space:nowrap;">${fmtMoney(totalEarlyToDate)}</td>` : ''}
+            <td style="color:#15803d;white-space:nowrap;">${fmtMoney(totNetPdf)}</td>
+          </tr>
+        </tfoot>
       </table>
     `,
     true
@@ -49067,9 +49205,18 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
                       </tr>
                     </thead>
                     <tbody>
-                      ${am.workerSummaries.filter(w => w.active || w.daysWorked > 0 || w.totalOvertimeAmount > 0).map((w, idx) => {
+                      ${(() => {
+                        const listW = am.workerSummaries.filter(w => w.active || w.daysWorked > 0 || w.totalOvertimeAmount > 0);
                         const canEarlySettle = canViewWorkerEarlySettlementDetails(currentUser);
-                        return `
+                        return listW.map((w, idx) => {
+                          const rawAbs = Number(w.rawAbsentDays ?? w.absentDays ?? 0);
+                          const extPenD = Number(w.extraPenaltyDays || 0);
+                          const totAbsPenMan = +(Number(w.totalAbsencePenaltyDeduction || 0) + Number(w.totalManualDeductions || 0)).toFixed(2);
+                          const breakdownParts = [];
+                          if (Number(w.totalAbsenceBaseDeduction || 0) > 0) breakdownParts.push(`غياب ${fmtNum(w.totalAbsenceBaseDeduction, 0)}`);
+                          if (Number(w.totalExtraPenaltyDeduction || 0) > 0) breakdownParts.push(`جزاء ${fmtNum(w.totalExtraPenaltyDeduction, 0)}`);
+                          if (Number(w.totalManualDeductions || 0) > 0) breakdownParts.push(`سلف ${fmtNum(w.totalManualDeductions, 0)}`);
+                          return `
                         <tr>
                           <td>${idx + 1}</td>
                           <td><strong style="color:#0369a1;">${w.workerCode || '—'}</strong></td>
@@ -49079,24 +49226,74 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
                               : `<strong>${w.workerName}</strong>`}
                           </td>
                           <td>${w.jobTitle}</td>
-                          <td><strong>${fmtMoney(w.totalSalary)}</strong> <small style="color:var(--text-muted);">(${fmtNum(w.dailyRate, 1)} ج/ي)</small></td>
-                          <td><strong>${fmtNum(w.daysWorked, 0)} يوم</strong> <small style="color:#0369a1;">(${fmtNum(w.totalWorkedHours || 0, 1)} س)</small>${w.absentDays > 0 ? ` <span class="badge badge-danger">غياب: ${w.absentDays}</span>` : ''}</td>
-                          <td style="color:#0284c7;font-weight:900;">${w.totalOvertimeHours > 0 ? `${fmtNum(w.totalOvertimeHours, 1)} س (+${fmtMoney(w.totalOvertimeAmount)})` : '—'}</td>
-                          <td style="color:#dc2626;font-weight:800;">${w.totalShortageDeduction > 0 ? `−${fmtMoney(w.totalShortageDeduction)} (${fmtNum(w.totalShortageHours, 1)} س)` : '—'}</td>
-                          <td style="color:#dc2626;font-weight:800;">${(w.totalAbsencePenaltyDeduction + w.totalManualDeductions) > 0 ? `−${fmtMoney(w.totalAbsencePenaltyDeduction + w.totalManualDeductions)}` : '—'}</td>
-                          <td>${w.insuranceAmount > 0 ? `−${fmtMoney(w.insuranceAmount)}` : '—'}</td>
-                          <td style="color:#5b21b6;font-weight:800;">${w.paidFromAdminCustody > 0 ? `−${fmtMoney(w.paidFromAdminCustody)}` : '—'}</td>
+                          <td>
+                            <strong style="white-space:nowrap;">${fmtMoney(w.totalSalary)}</strong>
+                            <small style="display:block;color:var(--text-muted);white-space:nowrap;">(${fmtNum(w.dailyRate, 1)} ج/ي)</small>
+                            ${w.isMidMonthHire ? `<small style="display:block;color:#b45309;font-weight:900;">بدء ${w.firstRecordedDate.slice(5)} (${w.eligibleMonthDays} يوم)</small>` : ''}
+                          </td>
+                          <td>
+                            <strong>${fmtNum(w.daysWorked, 0)} يوم</strong> <small style="color:#0369a1;">(${fmtNum(w.totalWorkedHours || 0, 1)} س)</small>
+                            ${rawAbs > 0 ? `<div style="margin-top:2px;"><span class="badge badge-danger">غياب: ${fmtNum(rawAbs, 0)} ي</span>${extPenD > 0 ? ` <span class="badge" style="background:#7f1d1d;color:#fff;">جزاء إضافي: +${fmtNum(extPenD, 1)} ي</span>` : ''}</div>` : (extPenD > 0 ? `<div style="margin-top:2px;"><span class="badge" style="background:#7f1d1d;color:#fff;">جزاء: ${fmtNum(extPenD, 1)} ي</span></div>` : '')}
+                          </td>
+                          <td style="color:#0284c7;font-weight:900;white-space:nowrap;">${w.totalOvertimeHours > 0 ? `<div>+${fmtMoney(w.totalOvertimeAmount)}</div><small>(${fmtNum(w.totalOvertimeHours, 1)} س)</small>` : '—'}</td>
+                          <td style="color:#dc2626;font-weight:800;white-space:nowrap;">${w.totalShortageDeduction > 0 ? `<div>−${fmtMoney(w.totalShortageDeduction)}</div><small>(${fmtNum(w.totalShortageHours, 1)} س)</small>` : '—'}</td>
+                          <td style="color:#dc2626;font-weight:800;">
+                            ${totAbsPenMan > 0 ? `<div style="white-space:nowrap;">−${fmtMoney(totAbsPenMan)}</div>${breakdownParts.length > 1 ? `<small style="display:block;color:#7f1d1d;font-size:0.7rem;">(${breakdownParts.join(' + ')})</small>` : ''}` : '—'}
+                          </td>
+                          <td style="white-space:nowrap;">${w.insuranceAmount > 0 ? `−${fmtMoney(w.insuranceAmount)}` : '—'}</td>
+                          <td style="color:#5b21b6;font-weight:800;white-space:nowrap;">${w.paidFromAdminCustody > 0 ? `−${fmtMoney(w.paidFromAdminCustody)}` : '—'}</td>
                           ${canEarlySettle ? `
-                            <td style="background:#f0fdf4;white-space:nowrap;">
-                              <strong style="color:#047857;font-size:0.95rem;">${fmtMoney(w.netPayableFromTimesheetOnly || 0)}</strong>
-                              <button type="button" class="btn btn-sm" style="background:#059669;color:#fff;padding:1px 6px;font-size:0.7rem;font-weight:900;margin-right:4px;" onclick="openWorkerEarlySettlementModal('${w.workerId}', '${_acctExpSelectedMonth}', false)">👁️ كشف</button>
-                              <button type="button" class="btn btn-sm" style="background:#d97706;color:#fff;padding:1px 6px;font-size:0.7rem;font-weight:900;margin-right:2px;" onclick="openWorkerEarlySettlementModal('${w.workerId}', '${_acctExpSelectedMonth}', true)" title="فتح حساب تصفية العامل مع إلغاء أيام الإجازات المدفوعة والجمع واحتساب الإضافي فقط">⚖️ تصفية</button>
+                            <td style="background:#f0fdf4;">
+                              <div class="cell-money-actions">
+                                <span class="cell-money-val" style="color:#047857;">${fmtMoney(w.netPayableFromTimesheetOnly || 0)}</span>
+                                <div class="cell-action-btns">
+                                  <button type="button" class="btn btn-sm" style="background:#059669;color:#fff;padding:1px 6px;font-size:0.7rem;font-weight:900;" onclick="openWorkerEarlySettlementModal('${w.workerId}', '${_acctExpSelectedMonth}', false)">👁️ كشف</button>
+                                  <button type="button" class="btn btn-sm" style="background:#d97706;color:#fff;padding:1px 6px;font-size:0.7rem;font-weight:900;" onclick="openWorkerEarlySettlementModal('${w.workerId}', '${_acctExpSelectedMonth}', true)" title="فتح حساب تصفية العامل مع إلغاء أيام الإجازات المدفوعة والجمع واحتساب الإضافي فقط">⚖️ تصفية</button>
+                                </div>
+                              </div>
                             </td>
                           ` : ''}
-                          <td><strong style="color:#16a34a;font-size:0.95rem;">${fmtMoney(w.netPayableByAccounts)}</strong></td>
+                          <td style="white-space:nowrap;">
+                            <strong style="color:#16a34a;font-size:0.95rem;">${fmtMoney(w.netPayableByAccounts)}</strong>
+                            ${w.isMidMonthHire ? `<small style="display:block;color:#b45309;font-size:0.68rem;">تناسب ${w.eligibleMonthDays} يوم</small>` : ''}
+                          </td>
                         </tr>
-                      `;}).join('')}
+                      `;
+                        }).join('');
+                      })()}
                     </tbody>
+                    <tfoot>
+                      ${(() => {
+                        const listW = am.workerSummaries.filter(w => w.active || w.daysWorked > 0 || w.totalOvertimeAmount > 0);
+                        const canEarlySettle = canViewWorkerEarlySettlementDetails(currentUser);
+                        const sSal = listW.reduce((s, w) => s + Number(w.totalSalary || 0), 0);
+                        const sDays = listW.reduce((s, w) => s + Number(w.daysWorked || 0), 0);
+                        const sAbs = listW.reduce((s, w) => s + Number(w.rawAbsentDays ?? w.absentDays ?? 0), 0);
+                        const sExtPen = listW.reduce((s, w) => s + Number(w.extraPenaltyDays || 0), 0);
+                        const sOtHrs = listW.reduce((s, w) => s + Number(w.totalOvertimeHours || 0), 0);
+                        const sOtAmt = listW.reduce((s, w) => s + Number(w.totalOvertimeAmount || 0), 0);
+                        const sShort = listW.reduce((s, w) => s + Number(w.totalShortageDeduction || 0), 0);
+                        const sAbsPen = listW.reduce((s, w) => s + Number(w.totalAbsencePenaltyDeduction || 0) + Number(w.totalManualDeductions || 0), 0);
+                        const sIns = listW.reduce((s, w) => s + Number(w.insuranceAmount || 0), 0);
+                        const sCust = listW.reduce((s, w) => s + Number(w.paidFromAdminCustody || 0), 0);
+                        const sEarly = listW.reduce((s, w) => s + Number(w.netPayableFromTimesheetOnly || 0), 0);
+                        const sNet = listW.reduce((s, w) => s + Number(w.netPayableByAccounts || 0), 0);
+                        return `
+                          <tr class="table-total-row" style="font-weight:900;background:#e2e8f0;">
+                            <td colspan="4" style="white-space:nowrap;">📊 الإجمالي (${listW.length} عامل)</td>
+                            <td style="white-space:nowrap;">${fmtMoney(sSal)}</td>
+                            <td style="white-space:nowrap;">${fmtNum(sDays, 0)} يوم${sAbs > 0 ? `<small style="display:block;color:#b91c1c;">غياب ${fmtNum(sAbs, 0)}${sExtPen > 0 ? ` + جزاء ${fmtNum(sExtPen, 1)}` : ''}</small>` : ''}</td>
+                            <td style="color:#0284c7;white-space:nowrap;">+${fmtMoney(sOtAmt)}<small style="display:block;">(${fmtNum(sOtHrs, 1)} س)</small></td>
+                            <td style="color:#dc2626;white-space:nowrap;">${sShort > 0 ? `−${fmtMoney(sShort)}` : '—'}</td>
+                            <td style="color:#dc2626;white-space:nowrap;">${sAbsPen > 0 ? `−${fmtMoney(sAbsPen)}` : '—'}</td>
+                            <td style="white-space:nowrap;">${sIns > 0 ? `−${fmtMoney(sIns)}` : '—'}</td>
+                            <td style="color:#5b21b6;white-space:nowrap;">${sCust > 0 ? `−${fmtMoney(sCust)}` : '—'}</td>
+                            ${canEarlySettle ? `<td style="background:#dcfce7;color:#065f46;white-space:nowrap;">${fmtMoney(sEarly)}</td>` : ''}
+                            <td style="color:#15803d;white-space:nowrap;">${fmtMoney(sNet)}</td>
+                          </tr>
+                        `;
+                      })()}
+                    </tfoot>
                   </table>
                 </div>
               </div>
