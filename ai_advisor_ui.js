@@ -160,6 +160,126 @@ function startFloatingLiveCallDirectly() {
   startAiAdvisorSpeechRecognition();
 }
 
+const AI_FAB_POS_STORAGE_KEY = 'al_asimah_ai_fab_pos_v1';
+let _aiFabJustDraggedAt = 0;
+
+function loadSavedAiFabPos() {
+  try {
+    const raw = localStorage.getItem(AI_FAB_POS_STORAGE_KEY);
+    if (!raw) return null;
+    const p = JSON.parse(raw);
+    if (p && typeof p.left === 'number' && typeof p.top === 'number' && Number.isFinite(p.left) && Number.isFinite(p.top)) {
+      return p;
+    }
+  } catch (_) {}
+  return null;
+}
+
+function saveAiFabPos(left, top) {
+  try {
+    localStorage.setItem(AI_FAB_POS_STORAGE_KEY, JSON.stringify({ left: Math.round(left), top: Math.round(top) }));
+  } catch (_) {}
+}
+
+function applyAiFabPosition(host, isSmallMob) {
+  if (!host) return;
+  const saved = loadSavedAiFabPos();
+  if (saved) {
+    const vw = window.innerWidth || 1024;
+    const vh = window.innerHeight || 768;
+    const rect = host.getBoundingClientRect();
+    const w = Math.max(rect.width || 180, 120);
+    const h = Math.max(rect.height || 46, 40);
+    const clampedLeft = Math.max(8, Math.min(vw - w - 8, saved.left));
+    const clampedTop = Math.max(8, Math.min(vh - h - 8, saved.top));
+    host.style.left = clampedLeft + 'px';
+    host.style.top = clampedTop + 'px';
+    host.style.bottom = 'auto';
+    host.style.right = 'auto';
+  } else {
+    const isChatTabOpen = (typeof activeTab !== 'undefined' && activeTab === 'chat');
+    host.style.top = 'auto';
+    host.style.right = 'auto';
+    host.style.bottom = isChatTabOpen ? (isSmallMob ? '118px' : '126px') : (isSmallMob ? '10px' : '16px');
+    host.style.left = isSmallMob ? '10px' : '16px';
+  }
+}
+
+function bindAiFabDragHandlers(host) {
+  if (!host || host.dataset.dragBound === '1') return;
+  host.dataset.dragBound = '1';
+
+  let dragging = false;
+  let moved = false;
+  let startX = 0;
+  let startY = 0;
+  let origLeft = 0;
+  let origTop = 0;
+
+  const onStart = (ev) => {
+    const pt = ev.touches ? ev.touches[0] : ev;
+    if (!pt) return;
+    if (ev.button !== undefined && ev.button !== 0) return;
+    // Allow dragging from anywhere inside the floating pill bar (buttons or drag handle)
+    const rect = host.getBoundingClientRect();
+    dragging = true;
+    moved = false;
+    startX = pt.clientX;
+    startY = pt.clientY;
+    origLeft = rect.left;
+    origTop = rect.top;
+  };
+
+  const onMove = (ev) => {
+    if (!dragging) return;
+    const pt = ev.touches ? ev.touches[0] : ev;
+    if (!pt) return;
+    const dx = pt.clientX - startX;
+    const dy = pt.clientY - startY;
+    if (!moved && Math.hypot(dx, dy) < 6) return;
+    moved = true;
+    if (ev.cancelable) ev.preventDefault();
+    const vw = window.innerWidth || 1024;
+    const vh = window.innerHeight || 768;
+    const rect = host.getBoundingClientRect();
+    const w = Math.max(rect.width || 180, 100);
+    const h = Math.max(rect.height || 46, 36);
+    const nextLeft = Math.max(8, Math.min(vw - w - 8, origLeft + dx));
+    const nextTop = Math.max(8, Math.min(vh - h - 8, origTop + dy));
+    host.style.left = nextLeft + 'px';
+    host.style.top = nextTop + 'px';
+    host.style.bottom = 'auto';
+    host.style.right = 'auto';
+  };
+
+  const onEnd = () => {
+    if (!dragging) return;
+    dragging = false;
+    if (moved) {
+      _aiFabJustDraggedAt = Date.now();
+      const rect = host.getBoundingClientRect();
+      saveAiFabPos(rect.left, rect.top);
+    }
+  };
+
+  host.addEventListener('mousedown', onStart, { passive: true });
+  window.addEventListener('mousemove', onMove, { passive: false });
+  window.addEventListener('mouseup', onEnd, { passive: true });
+  host.addEventListener('touchstart', onStart, { passive: true });
+  window.addEventListener('touchmove', onMove, { passive: false });
+  window.addEventListener('touchend', onEnd, { passive: true });
+  // Cancel accidental button click right after a drag gesture
+  host.addEventListener('click', (ev) => {
+    if (Date.now() - _aiFabJustDraggedAt < 350) {
+      ev.preventDefault();
+      ev.stopPropagation();
+    }
+  }, true);
+  window.addEventListener('resize', () => {
+    try { applyAiFabPosition(host, window.innerWidth <= 640); } catch (_) {}
+  });
+}
+
 function renderFloatingAiAdvisorWidget() {
   try {
     let host = document.getElementById('al-asimah-floating-ai-widget');
@@ -171,19 +291,19 @@ function renderFloatingAiAdvisorWidget() {
     if (!host) {
       host = document.createElement('div');
       host.id = 'al-asimah-floating-ai-widget';
-      host.style.cssText = 'position:fixed;bottom:16px;left:16px;z-index:10050;direction:rtl;display:flex;flex-direction:column;align-items:flex-end;gap:8px;max-width:min(380px,calc(100vw - 24px));pointer-events:none;';
+      host.style.cssText = 'position:fixed;bottom:16px;left:16px;z-index:10050;direction:rtl;display:flex;flex-direction:column;align-items:flex-end;gap:8px;max-width:min(380px,calc(100vw - 24px));pointer-events:none;touch-action:none;user-select:none;';
       document.body.appendChild(host);
     }
+    bindAiFabDragHandlers(host);
     host.style.display = 'flex';
-    // v327: Lift floating AI button above Chat composer bar so it NEVER covers the green Send button!
-    const isChatTabOpen = (typeof activeTab !== 'undefined' && activeTab === 'chat');
-    host.style.bottom = isChatTabOpen ? '126px' : '16px';
 
     const modalOpen = isAiAdvisorModalCurrentlyOpen();
     if (modalOpen) {
       host.innerHTML = '';
       return;
     }
+
+    const isSmallMob = typeof window !== 'undefined' && window.innerWidth <= 640;
 
     if (_aiLiveCallActive) {
       const stTxt = _aiAdvisorLoading
@@ -215,7 +335,8 @@ function renderFloatingAiAdvisorWidget() {
 
       host.innerHTML = `
         ${toastHtml}
-        <div style="pointer-events:auto;display:flex;align-items:center;gap:6px;flex-wrap:wrap;background:linear-gradient(135deg,#065f46,#047857);color:#fff;padding:8px 12px;border-radius:999px;box-shadow:0 10px 28px rgba(4,120,87,0.42);border:2px solid #34d399;">
+        <div style="pointer-events:auto;cursor:grab;display:flex;align-items:center;gap:6px;flex-wrap:wrap;background:linear-gradient(135deg,#065f46,#047857);color:#fff;padding:8px 12px;border-radius:999px;box-shadow:0 10px 28px rgba(4,120,87,0.42);border:2px solid #34d399;">
+          <span title="اسحب لنقل الزر لأي مكان" style="cursor:grab;opacity:0.85;font-weight:900;font-size:0.9rem;padding:0 2px;">⠿</span>
           <span style="width:10px;height:10px;border-radius:50%;background:${_aiAdvisorListening ? '#ef4444' : '#4ade80'};display:inline-block;box-shadow:0 0 0 3px rgba(255,255,255,0.25);"></span>
           <span style="font-weight:900;font-size:0.8rem;white-space:nowrap;">${stTxt}</span>
           <button type="button" onclick="openGeminiAiAdvisorModal()" style="border:none;background:rgba(255,255,255,0.2);color:#fff;border-radius:999px;padding:4px 9px;font-weight:900;font-size:0.74rem;cursor:pointer;">💬 الشات</button>
@@ -223,15 +344,14 @@ function renderFloatingAiAdvisorWidget() {
           <button type="button" onclick="stopAiAdvisorAudioAndMic(true)" style="border:none;background:#dc2626;color:#fff;border-radius:999px;padding:4px 9px;font-weight:900;font-size:0.74rem;cursor:pointer;">🔴 إنهاء</button>
         </div>
       `;
+      applyAiFabPosition(host, isSmallMob);
       return;
     }
 
-    const isSmallMob = typeof window !== 'undefined' && window.innerWidth <= 640;
-    host.style.bottom = isSmallMob ? '10px' : '16px';
-    host.style.left = isSmallMob ? '10px' : '16px';
     host.innerHTML = isSmallMob ? `
-      <div style="pointer-events:auto;display:flex;align-items:center;gap:5px;opacity:0.93;">
-        <button type="button" onclick="openGeminiAiAdvisorModal()" title="افتح المستشار الذكي" style="display:flex;align-items:center;gap:4px;border:1.5px solid rgba(255,255,255,0.45);background:linear-gradient(135deg,#6d28d9,#7c3aed);color:#fff;padding:7px 11px;border-radius:999px;font-weight:900;font-size:0.74rem;cursor:pointer;box-shadow:0 6px 16px rgba(109,40,217,0.38);">
+      <div style="pointer-events:auto;display:flex;align-items:center;gap:4px;opacity:0.95;cursor:grab;">
+        <span title="اسحب لنقل الزر لأي مكان" style="display:flex;align-items:center;justify-content:center;background:rgba(15,23,42,0.75);color:#fff;width:24px;height:32px;border-radius:999px;font-size:0.85rem;cursor:grab;border:1px solid rgba(255,255,255,0.35);">⠿</span>
+        <button type="button" onclick="openGeminiAiAdvisorModal()" title="افتح المستشار الذكي (أو اسحب لنقل الزر)" style="display:flex;align-items:center;gap:4px;border:1.5px solid rgba(255,255,255,0.45);background:linear-gradient(135deg,#6d28d9,#7c3aed);color:#fff;padding:7px 11px;border-radius:999px;font-weight:900;font-size:0.74rem;cursor:pointer;box-shadow:0 6px 16px rgba(109,40,217,0.38);">
           <span style="font-size:0.95rem;">🤖</span>
           <span>المستشار</span>
         </button>
@@ -240,17 +360,19 @@ function renderFloatingAiAdvisorWidget() {
         </button>
       </div>
     ` : `
-      <div style="pointer-events:auto;display:flex;align-items:center;gap:6px;">
-        <button type="button" onclick="openGeminiAiAdvisorModal()" title="افتح المستشار الذكي (يقرأ الشاشة المفتوحة الآن)" style="display:flex;align-items:center;gap:7px;border:2px solid rgba(255,255,255,0.45);background:linear-gradient(135deg,#6d28d9,#7c3aed);color:#fff;padding:10px 15px;border-radius:999px;font-weight:900;font-size:0.84rem;cursor:pointer;box-shadow:0 8px 24px rgba(109,40,217,0.42);">
-          <span style="font-size:1.1rem;">🤖</span>
+      <div style="pointer-events:auto;display:flex;align-items:center;gap:5px;cursor:grab;">
+        <span title="اسحب بالماوس لنقل الزر لأي مكان على الشاشة" style="display:flex;align-items:center;justify-content:center;background:rgba(15,23,42,0.78);color:#fff;width:26px;height:38px;border-radius:999px;font-size:0.95rem;cursor:grab;border:1.5px solid rgba(255,255,255,0.35);box-shadow:0 4px 12px rgba(0,0,0,0.25);">⠿</span>
+        <button type="button" onclick="openGeminiAiAdvisorModal()" title="افتح المستشار الذكي (أو اسحب لنقل الزر)" style="display:flex;align-items:center;gap:7px;border:2px solid rgba(255,255,255,0.45);background:linear-gradient(135deg,#6d28d9,#7c3aed);color:#fff;padding:9px 14px;border-radius:999px;font-weight:900;font-size:0.83rem;cursor:pointer;box-shadow:0 8px 24px rgba(109,40,217,0.42);">
+          <span style="font-size:1.05rem;">🤖</span>
           <span>المستشار الذكي</span>
         </button>
-        <button type="button" onclick="startFloatingLiveCallDirectly()" title="ابدأ مكالمة صوتية لايف مباشرة فوق هذه الشاشة" style="display:flex;align-items:center;gap:5px;border:2px solid rgba(255,255,255,0.5);background:linear-gradient(135deg,#16a34a,#047857);color:#fff;padding:10px 12px;border-radius:999px;font-weight:900;font-size:0.82rem;cursor:pointer;box-shadow:0 8px 24px rgba(22,163,74,0.38);">
+        <button type="button" onclick="startFloatingLiveCallDirectly()" title="ابدأ مكالمة صوتية لايف مباشرة فوق هذه الشاشة" style="display:flex;align-items:center;gap:5px;border:2px solid rgba(255,255,255,0.5);background:linear-gradient(135deg,#16a34a,#047857);color:#fff;padding:9px 12px;border-radius:999px;font-weight:900;font-size:0.81rem;cursor:pointer;box-shadow:0 8px 24px rgba(22,163,74,0.38);">
           <span>📞</span>
           <span>لايف</span>
         </button>
       </div>
     `;
+    applyAiFabPosition(host, isSmallMob);
   } catch (_) {}
 }
 
