@@ -2665,7 +2665,7 @@ function normalizeState(s) {
   if (!s.factoryInfo.address || s.factoryInfo.address.includes('\uFFFD')) s.factoryInfo.address = def.factoryInfo.address;
   if (!s.factoryInfo.currency || s.factoryInfo.currency.includes('\uFFFD')) s.factoryInfo.currency = def.factoryInfo.currency;
 
-  // v327: Self-heal any corrupted WhatsApp group room names (prevents old offline caches from bringing back \uFFFD!)
+  // v327+v331: Self-heal any corrupted WhatsApp group room names AND icons (prevents old offline caches from bringing back \uFFFD!)
   if (s.whatsappBridge && Array.isArray(s.whatsappBridge.groupRooms)) {
     const cleanWaRoomNamesById = {
       'wag_2011124448591633886614_kl4q': 'مخازن',
@@ -2685,6 +2685,15 @@ function normalizeState(s) {
       'wag_120363040367811942gus_w1po': 'التجهيز',
       'wag_120363038503022888gus_va12': 'العاصمه جروب'
     };
+    const cleanWaRoomIconsById = {
+      'wag_2011124448591633886614_kl4q': '📦',
+      'wag_2011124448591633887834_z0v6': '📋',
+      'wag_120363024685364886gus_1c9u': '🏭',
+      'wag_120363320022447552gus_4y0s': '🔔',
+      'wag_2010077585551608973704_7196': '🏢',
+      'wag_120363405850953054gus_81d2': '💰',
+      'wag_2012711766621635415301_e4o3': '💼'
+    };
     const availList = Array.isArray(s.whatsappBridge.availableGroups) ? s.whatsappBridge.availableGroups : [];
     for (const rm of s.whatsappBridge.groupRooms) {
       if (!rm) continue;
@@ -2695,6 +2704,9 @@ function normalizeState(s) {
           const av = availList.find(g => g && g.jid === rm.groupJid && g.subject && !String(g.subject).includes('\uFFFD'));
           if (av) rm.name = av.subject;
         }
+      }
+      if (!rm.icon || String(rm.icon).includes('\uFFFD')) {
+        rm.icon = cleanWaRoomIconsById[rm.id] || '🏭';
       }
     }
   }
@@ -4348,7 +4360,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 330;
+const CLIENT_APP_VERSION = 331;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -7751,8 +7763,15 @@ function render() {
   }
 
   const newChatMessagesBox = document.getElementById('chat-messages-scroll');
-  if (newChatMessagesBox && savedChatMessagesScroll !== null) {
-    newChatMessagesBox.scrollTop = savedChatMessagesScroll;
+  if (newChatMessagesBox) {
+    if (savedChatMessagesScroll !== null) {
+      newChatMessagesBox.scrollTop = savedChatMessagesScroll;
+    } else {
+      newChatMessagesBox.scrollTop = newChatMessagesBox.scrollHeight;
+    }
+  }
+  if (typeof renderFloatingAiAdvisorWidget === 'function') {
+    try { renderFloatingAiAdvisorWidget(); } catch (_) {}
   }
   const newChatChannelsBox = document.getElementById('chat-channels-scroll');
   if (newChatChannelsBox && savedChatChannelsScroll !== null) {

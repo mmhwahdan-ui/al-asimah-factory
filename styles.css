@@ -1192,16 +1192,16 @@ body.is-printing-mode #print-area {
 /* Professional Chat & Tasks Workspace */
 .chat-layout {
   display: grid;
-  grid-template-columns: 280px 1fr;
-  gap: 14px;
-  height: calc(100vh - 118px);
-  min-height: 440px;
-  max-height: calc(100vh - 90px);
+  grid-template-columns: 270px 1fr;
+  gap: 12px;
+  height: calc(100vh - 148px);
+  min-height: 400px;
+  max-height: calc(100vh - 134px);
   margin-top: 2px;
 }
 body.top-area-lifted .chat-layout {
-  height: calc(100vh - 50px);
-  max-height: calc(100vh - 44px);
+  height: calc(100vh - 54px);
+  max-height: calc(100vh - 46px);
 }
 
 .chat-channels-panel {
@@ -3396,30 +3396,34 @@ textarea.form-control {
   transition: all 0.16s ease;
   white-space: nowrap;
 }
-/* v327: Keep desktop topbar buttons sleek on ONE row so topbar never clips Chat header below */
+/* v327+v331: Keep desktop topbar buttons sleek on ONE row fitting 1366px without clipping Tools button */
 @media (min-width: 900px) {
   .topbar {
-    padding: max(5px, calc(env(titlebar-area-height, 0px) + 3px)) 10px 5px 10px;
-    gap: 5px;
+    padding: max(4px, calc(env(titlebar-area-height, 0px) + 2px)) 8px 4px 8px;
+    gap: 4px;
   }
   .topbar-header-row {
     flex-wrap: nowrap;
-    gap: 6px;
+    gap: 5px;
   }
   .topbar-left {
-    min-width: 150px;
-    flex: 0 1 220px;
+    min-width: 125px;
+    flex: 0 1 180px;
+    gap: 6px;
+  }
+  .topbar-factory-name {
+    font-size: 0.84rem;
   }
   .topbar-toggle-controls {
-    gap: 4px;
+    gap: 3px;
     flex-wrap: nowrap;
     overflow-x: auto;
     scrollbar-width: none;
   }
   .topbar-toggle-controls::-webkit-scrollbar { display: none; }
   .topbar-toggle-controls > button {
-    padding: 4px 7px !important;
-    font-size: 0.72rem !important;
+    padding: 3px 6px !important;
+    font-size: 0.68rem !important;
     white-space: nowrap;
     flex-shrink: 0;
   }

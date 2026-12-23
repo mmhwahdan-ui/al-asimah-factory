@@ -183,10 +183,13 @@ function saveAiFabPos(left, top) {
 
 function applyAiFabPosition(host, isSmallMob) {
   if (!host) return;
+  const isChatTabOpen = (typeof activeTab !== 'undefined' && activeTab === 'chat');
   const saved = loadSavedAiFabPos();
-  if (saved) {
-    const vw = window.innerWidth || 1024;
-    const vh = window.innerHeight || 768;
+  const vw = window.innerWidth || 1024;
+  const vh = window.innerHeight || 768;
+  // v331: On Chat tab, never allow default or bottom-left saved position to cover the green "إرسال" send button!
+  const savedCoversChatSend = Boolean(saved && isChatTabOpen && saved.left < 270 && saved.top > (vh - 135));
+  if (saved && !savedCoversChatSend) {
     const rect = host.getBoundingClientRect();
     const w = Math.max(rect.width || 180, 120);
     const h = Math.max(rect.height || 46, 40);
@@ -197,10 +200,9 @@ function applyAiFabPosition(host, isSmallMob) {
     host.style.bottom = 'auto';
     host.style.right = 'auto';
   } else {
-    const isChatTabOpen = (typeof activeTab !== 'undefined' && activeTab === 'chat');
     host.style.top = 'auto';
     host.style.right = 'auto';
-    host.style.bottom = isChatTabOpen ? (isSmallMob ? '118px' : '126px') : (isSmallMob ? '10px' : '16px');
+    host.style.bottom = isChatTabOpen ? (isSmallMob ? '138px' : '152px') : (isSmallMob ? '10px' : '16px');
     host.style.left = isSmallMob ? '10px' : '16px';
   }
 }
