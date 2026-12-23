@@ -4333,7 +4333,277 @@ async function syncWithFactoryLanRelayTick() {
   if (needsCloudUpload && navigator.onLine !== false) {
     await flushFactoryLanCarrierToCloud(false);
   }
+
+  // 5) Bidirectional System Files OTA Auto-Update (Cloud <-> Mobile <-> Offline Factory PC <-> All Devices!)
+  try {
+    await runBidirectionalOtaSyncTick(lanStatus);
+  } catch (_) {}
+
   return Boolean(lanStatus);
+}
+
+// ============================================================================
+// BIDIRECTIONAL AUTOMATIC SYSTEM FILES OTA ENGINE (v330)
+// - Mobile catches 4G outside -> stashes ONLY changed system files in IndexedDB
+// - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
+// - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
+// ============================================================================
+const CLIENT_APP_VERSION = 330;
+const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
+const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
+const OTA_IDB_STORE = 'ota_kv';
+let _otaLastCloudCheckMs = 0;
+let _otaSyncInFlight = false;
+let _otaPromptedVersion = 0;
+
+function openOtaStashDb() {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') return reject(new Error('No IndexedDB'));
+    const req = indexedDB.open(OTA_IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      try {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(OTA_IDB_STORE)) {
+          db.createObjectStore(OTA_IDB_STORE);
+        }
+      } catch (_) {}
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error('IDB open failed'));
+  });
+}
+
+async function readOtaStashKey(key) {
+  try {
+    const db = await openOtaStashDb();
+    return await new Promise((resolve) => {
+      const tx = db.transaction(OTA_IDB_STORE, 'readonly');
+      const req = tx.objectStore(OTA_IDB_STORE).get(key);
+      req.onsuccess = () => { try { db.close(); } catch (_) {} resolve(req.result || null); };
+      req.onerror = () => { try { db.close(); } catch (_) {} resolve(null); };
+    });
+  } catch (_) {
+    return null;
+  }
+}
+
+async function writeOtaStashKey(key, value) {
+  try {
+    const db = await openOtaStashDb();
+    return await new Promise((resolve) => {
+      const tx = db.transaction(OTA_IDB_STORE, 'readwrite');
+      tx.objectStore(OTA_IDB_STORE).put(value, key);
+      tx.oncomplete = () => { try { db.close(); } catch (_) {} resolve(true); };
+      tx.onerror = () => { try { db.close(); } catch (_) {} resolve(false); };
+    });
+  } catch (_) {
+    return false;
+  }
+}
+
+function showOtaUpdateAvailableBanner(newVersion) {
+  const verNum = Number(newVersion || 0);
+  if (!verNum || verNum <= CLIENT_APP_VERSION || _otaPromptedVersion >= verNum) return;
+  _otaPromptedVersion = verNum;
+
+  // Trigger Service Worker to fetch new assets silently right away
+  try {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistrations().then((regs) => {
+        regs.forEach((r) => { try { r.update(); } catch (_) {} });
+      }).catch(() => {});
+    }
+  } catch (_) {}
+
+  // If safe & not already auto-reloaded for this version in this session, show clear 1-tap instant update bar
+  try {
+    let bar = document.getElementById('al-asimah-ota-update-bar');
+    if (!bar && document.body) {
+      bar = document.createElement('div');
+      bar.id = 'al-asimah-ota-update-bar';
+      bar.style.cssText = 'position:fixed;bottom:14px;right:14px;left:14px;max-width:520px;margin:0 auto;z-index:20080;background:linear-gradient(135deg,#065f46,#0f766e);color:#fff;border:2px solid #34d399;border-radius:14px;padding:11px 14px;box-shadow:0 12px 28px rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:space-between;gap:10px;direction:rtl;font-family:Tahoma,Arial,sans-serif;';
+      document.body.appendChild(bar);
+    }
+    if (bar) {
+      bar.innerHTML = `
+        <div style="font-size:0.86rem;font-weight:800;line-height:1.45;">
+          ✨ وصل تحديث جديد للسيستم (الإصدار v${verNum}) تلقائياً!
+        </div>
+        <button id="al-asimah-ota-apply-btn" type="button" style="background:#f59e0b;color:#111827;border:none;border-radius:10px;padding:7px 14px;font-weight:900;font-size:0.82rem;cursor:pointer;white-space:nowrap;">
+          🔄 تحديث الآن
+        </button>
+      `;
+      const btn = document.getElementById('al-asimah-ota-apply-btn');
+      if (btn) {
+        btn.onclick = async () => {
+          btn.disabled = true;
+          btn.textContent = 'جاري التحديث...';
+          try {
+            if ('serviceWorker' in navigator) {
+              const regs = await navigator.serviceWorker.getRegistrations();
+              await Promise.all(regs.map(r => r.update().catch(() => {})));
+            }
+          } catch (_) {}
+          window.location.replace(window.location.pathname + '?v=' + verNum + '&r=' + Date.now());
+        };
+      }
+    }
+  } catch (_) {}
+}
+
+async function checkAndStashCloudOtaFromInternet(forceCheck = false) {
+  if (navigator.onLine === false) return false;
+  const now = Date.now();
+  if (!forceCheck && (now - _otaLastCloudCheckMs) < 5 * 60 * 1000) return false;
+  _otaLastCloudCheckMs = now;
+
+  try {
+    const res = await fetchWithTimeout(`${CLOUD_OTA_BASE_URL}version_manifest.json?t=${now}`, { cache: 'no-store' }, 7000);
+    if (!res.ok) return false;
+    const remoteManifest = await res.json();
+    const remoteVer = Number(remoteManifest?.version || 0);
+    if (!remoteVer || !Array.isArray(remoteManifest?.files) || remoteManifest.files.length === 0) return false;
+
+    // On direct web (GitHub Pages) or LAN devices, notify if a newer system version is published on Cloud
+    if (remoteVer > CLIENT_APP_VERSION) {
+      showOtaUpdateAvailableBanner(remoteVer);
+    }
+
+    // Only mobiles on Factory LAN origin need to stash OTA packages in IndexedDB to carry to offline Factory PC
+    if (!isPrivateLanHttpOrigin() || isPcLocalhostOrigin()) return true;
+
+    const pcManifest = await readOtaStashKey('pc_manifest');
+    const prevStash = await readOtaStashKey('latest_cloud_ota');
+    const knownPcVer = Number(pcManifest?.version || 0);
+    const stashedVer = Number(prevStash?.manifest?.version || 0);
+
+    // Need to stash if cloud is newer than what PC has AND newer than what we already stashed
+    if (remoteVer <= knownPcVer && remoteVer <= CLIENT_APP_VERSION) return true;
+    if (stashedVer >= remoteVer && prevStash?.complete) return true;
+
+    const pcHashMap = new Map((Array.isArray(pcManifest?.files) ? pcManifest.files : []).map(f => [f.path, f.sha256]));
+    const prevStashFiles = (prevStash && prevStash.files && typeof prevStash.files === 'object') ? prevStash.files : {};
+    const prevStashHashes = new Map((Array.isArray(prevStash?.manifest?.files) ? prevStash.manifest.files : []).map(f => [f.path, f.sha256]));
+    const collectedFiles = {};
+
+    for (const f of remoteManifest.files) {
+      if (!f || !f.path) continue;
+      // Skip downloading files that are already identical on the Factory PC
+      if (pcHashMap.size > 0 && pcHashMap.get(f.path) === f.sha256) continue;
+      // Reuse from previous stash if hash matches
+      if (prevStashHashes.get(f.path) === f.sha256 && typeof prevStashFiles[f.path] === 'string' && prevStashFiles[f.path].length > 0) {
+        collectedFiles[f.path] = prevStashFiles[f.path];
+        continue;
+      }
+      const fRes = await fetchWithTimeout(`${CLOUD_OTA_BASE_URL}${f.path}?v=${remoteVer}&t=${now}`, { cache: 'no-store' }, 20000);
+      if (!fRes.ok) return false;
+      const txt = await fRes.text();
+      if (!txt) return false;
+      collectedFiles[f.path] = txt;
+    }
+
+    await writeOtaStashKey('latest_cloud_ota', {
+      manifest: remoteManifest,
+      files: collectedFiles,
+      complete: true,
+      stashedAt: new Date().toISOString()
+    });
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function runBidirectionalOtaSyncTick(lanStatus) {
+  if (_otaSyncInFlight) return;
+  _otaSyncInFlight = true;
+  try {
+    const isPc = isPcLocalhostOrigin();
+
+    // 1) If connected to Factory PC over local Wi-Fi:
+    if (lanStatus && isPrivateLanHttpOrigin()) {
+      const pcOtaVer = Number(lanStatus.otaVersion || 0);
+
+      // 1A) Fetch exact PC OTA manifest (small JSON) & remember it in IndexedDB for smart diff downloads
+      let pcManifest = null;
+      try {
+        const mRes = await fetchWithTimeout('/api/lan-ota-manifest', { cache: 'no-store' }, 3000);
+        if (mRes.ok) {
+          pcManifest = await mRes.json();
+          if (pcManifest && pcManifest.ok) {
+            await writeOtaStashKey('pc_manifest', pcManifest);
+          }
+        }
+      } catch (_) {}
+
+      const effectivePcVer = Math.max(pcOtaVer, Number(pcManifest?.version || 0));
+
+      // 1B) If this mobile carries a NEWER stashed OTA update from 4G/Cloud -> push it directly to the offline Factory PC!
+      if (!isPc) {
+        const stash = await readOtaStashKey('latest_cloud_ota');
+        const stashVer = Number(stash?.manifest?.version || 0);
+        if (stash && stash.complete && stashVer > effectivePcVer && stash.files) {
+          const pcHashMap = new Map((Array.isArray(pcManifest?.files) ? pcManifest.files : []).map(f => [f.path, f.sha256]));
+          const diffFiles = {};
+          let missingAny = false;
+          for (const entry of (stash.manifest.files || [])) {
+            if (!entry || !entry.path) continue;
+            if (pcHashMap.get(entry.path) === entry.sha256) continue;
+            if (typeof stash.files[entry.path] === 'string' && stash.files[entry.path].length > 0) {
+              diffFiles[entry.path] = stash.files[entry.path];
+            } else {
+              missingAny = true;
+              break;
+            }
+          }
+          if (!missingAny && Object.keys(diffFiles).length > 0) {
+            const carrierName = currentUser ? currentUser.name : 'موبايل المصنع';
+            const pushRes = await fetchWithTimeout('/api/lan-ota-push', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'X-Carrier-Name': encodeURIComponent(carrierName) },
+              body: JSON.stringify({
+                manifest: stash.manifest,
+                files: diffFiles,
+                carrierName
+              })
+            }, 25000);
+            if (pushRes.ok) {
+              const pushData = await pushRes.json();
+              if (pushData && pushData.ok && !pushData.skipped) {
+                showLiveBannerAlert({
+                  id: `ota_pc_updated_${stashVer}_${Date.now()}`,
+                  userName: 'التحديث التلقائي للسيستم',
+                  roleTitle: 'نقل تحديث عبر واي فاي المصنع',
+                  action: `🚀✅ تم نقل تحديث السيستم (الإصدار v${stashVer}) تلقائياً من موبايلك إلى كمبيوتر المصنع (${(pushData.updatedFiles || []).length} ملف)!`,
+                  targetTab: activeTab || 'dashboard'
+                });
+                if (stashVer > CLIENT_APP_VERSION) {
+                  showOtaUpdateAvailableBanner(stashVer);
+                }
+                return;
+              }
+            }
+          }
+        }
+      }
+
+      // 1C) If the Factory PC ALREADY has a newer version than this browser/phone -> prompt instant upgrade!
+      if (effectivePcVer > CLIENT_APP_VERSION) {
+        showOtaUpdateAvailableBanner(effectivePcVer);
+      }
+    }
+
+    // 2) Whenever device has internet (4G / Home Wi-Fi / Office Wi-Fi), check Cloud manifest & stash any newer update!
+    await checkAndStashCloudOtaFromInternet(false);
+  } finally {
+    _otaSyncInFlight = false;
+  }
+}
+
+// Also run silent cloud version check on direct GitHub Pages sessions (once + every 10 minutes)
+if (typeof window !== 'undefined') {
+  setTimeout(() => { checkAndStashCloudOtaFromInternet(true).catch(() => {}); }, 15000);
+  setInterval(() => { checkAndStashCloudOtaFromInternet(false).catch(() => {}); }, 10 * 60 * 1000);
 }
 
 function copyFactoryLanMobileUrl(urlStr) {

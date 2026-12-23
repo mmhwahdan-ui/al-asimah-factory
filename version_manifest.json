@@ -1,0 +1,143 @@
+{
+  "version": 330,
+  "tag": "v330",
+  "generatedAt": "2026-12-23T13:56:14.535Z",
+  "cloudBaseUrl": "https://mmhwahdan-ui.github.io/al-asimah-factory/",
+  "files": [
+    {
+      "path": "index.html",
+      "size": 7809,
+      "sha256": "159dd78f9fe32bafc3b322430b6eb563d0b499ab027c6b9e090f02d9a1726aaa"
+    },
+    {
+      "path": "sw.js",
+      "size": 27203,
+      "sha256": "a592eaa6d83c97ec128fb8c1bc572c2ff50ea51b1a859d1a6d1146560e49d53a"
+    },
+    {
+      "path": "styles.css",
+      "size": 89772,
+      "sha256": "ad01bcf9fdf5646c0bf7a8fb16a7b36e35041b890675c21f431fd90e9da29d61"
+    },
+    {
+      "path": "app.js",
+      "size": 3011293,
+      "sha256": "5ea4bbc14880d15000c1ef350f27b665999ef7e1e4a9a77abf2020fa9ee0c024"
+    },
+    {
+      "path": "treasury_settlements.js",
+      "size": 391781,
+      "sha256": "4d1b2cb6432e2a24f8408ddf7261769e37b99494e3197ae4e63798540f7153d4"
+    },
+    {
+      "path": "ai_advisor_ui.js",
+      "size": 90098,
+      "sha256": "acf429988cd83f9c777fc8862443b03cacd7b0cb811e1f8464f3c9895f960eab"
+    },
+    {
+      "path": "print.html",
+      "size": 155837,
+      "sha256": "a45def150d287032ad00b78df665e3701d921185d247491a3fe10410b975fdb3"
+    },
+    {
+      "path": "portal.html",
+      "size": 9789,
+      "sha256": "c6f5de92baccbfe9c5a85a02783b268bc1cd58b8db19fc84d2d8a8d712162cef"
+    },
+    {
+      "path": "manifest.webmanifest",
+      "size": 1418,
+      "sha256": "da487fce669ae138cafa162c5841c86b2acd5dbd5188b440b217ce0aad437718"
+    },
+    {
+      "path": "ui_customizer.js",
+      "size": 62615,
+      "sha256": "fa7ab5d1013e4c20d45f30092c6d0631f54813b7deb569182645db09c1724501"
+    },
+    {
+      "path": "bank_customs_ledger.js",
+      "size": 72487,
+      "sha256": "ea1082757ef2ed0c34b09186fb3a8368b766875e1b2391ec1222dd69971a1aa8"
+    },
+    {
+      "path": "pallet_deposit_vault.js",
+      "size": 127363,
+      "sha256": "783c7e66f36bf636f88607ed8d90ffa65865597bfac5a85f993f343ab0ca02ca"
+    },
+    {
+      "path": "fx_currency_vault.js",
+      "size": 56217,
+      "sha256": "b6635b22e8ee74015c71072206c2791be844e013e3bf46a50c5e385ab2fa84f9"
+    },
+    {
+      "path": "scrap_analytics.js",
+      "size": 36401,
+      "sha256": "410b8718274a10f4fb4561273fa51efb7ec1e050f9f752560d4fcff4c130946e"
+    },
+    {
+      "path": "table_auto_totals.js",
+      "size": 17945,
+      "sha256": "d167b30cbecbc4ec1b7eeb08e1a02ce23a9a94205aae9e94180e062286e70eac"
+    },
+    {
+      "path": "user_guide.js",
+      "size": 130374,
+      "sha256": "685630461d67c28e0fb8bbd69a6dd5f7dd458c875cd3bfa60c2cb66a1926cfa5"
+    },
+    {
+      "path": "cloud_shield.js",
+      "size": 36134,
+      "sha256": "44941c0994a8c4d49d98c268420ea805faebe8350581924a36063f4337dc8b47"
+    },
+    {
+      "path": "quotations.js",
+      "size": 90361,
+      "sha256": "91d7c30ac7e8145fcf0ffcbfc004256b9cb60fe26bb35c44323939cf0d921858"
+    },
+    {
+      "path": "master_backup_pdf.js",
+      "size": 96923,
+      "sha256": "fbf12d5d36ff812bc9cbca1ecf0d746ba24239a6cd35329481b640364474be18"
+    },
+    {
+      "path": "executive_suite.js",
+      "size": 148982,
+      "sha256": "18bf4ca26e009ac1b5c3064aecdd386561c35ca1c7fe0739d69fc997e8e84255"
+    },
+    {
+      "path": "cash_handover_custody.js",
+      "size": 50884,
+      "sha256": "de0ad6b6626568d295053be9c0ed3ce07f4857ea03cdcc0554e3c4a33a17c717"
+    },
+    {
+      "path": "monthly_audit_radar.js",
+      "size": 64099,
+      "sha256": "c5c80f252912ff1bf92cd6146439c0f164b43c8b8a40eae649840c1f35a0f113"
+    },
+    {
+      "path": "view_persistence.js",
+      "size": 16040,
+      "sha256": "d4768822f47a165aa05888b4d11dc11050f3b6e24d8f65b8f36808206ea8c756"
+    },
+    {
+      "path": "interactive_excel_export.js",
+      "size": 125924,
+      "sha256": "925f841629b2262e669286e5f32470d972f137eda5e37afb7dde8edb08f42179"
+    },
+    {
+      "path": "client_portal_admin.js",
+      "size": 239706,
+      "sha256": "7d76d825eaecd9867c7b47b40b8eb60699d23375a9b6b6fdb65036d639950e12"
+    },
+    {
+      "path": "factory_push_pwa.js",
+      "size": 26486,
+      "sha256": "26a5095d25c54df33f185b0f895674ff61b28f16f0d959b0f28c4a135c6e279a"
+    },
+    {
+      "path": "whatsapp_chat_bridge.js",
+      "size": 80220,
+      "sha256": "2131292a55ba4d47989e28afc69ae5d2bf79c966ee64c4bd11febfd9fbbe2b82"
+    }
+  ]
+}

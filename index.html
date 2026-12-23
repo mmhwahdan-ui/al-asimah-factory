@@ -46,7 +46,7 @@
     <div style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;font-family:Tahoma,Arial,sans-serif;background:#f8fafc;color:#0f172a;direction:rtl;">
       <div style="font-size:2rem;">🏭</div>
       <strong style="font-size:1.05rem;color:#b45309;">جاري فتح نظام مصنع العاصمة...</strong>
-      <small id="boot-ver-hint" style="font-size:0.75rem;color:#64748b;">الإصدار v329 — جاري تحميل ملفات النظام...</small>
+      <small id="boot-ver-hint" style="font-size:0.75rem;color:#64748b;">الإصدار v330 — جاري تحميل ملفات النظام...</small>
     </div>
   </div>
   <div id="mobile-landscape-portal" style="display:none;"></div>
@@ -72,7 +72,7 @@
   <script src="./client_portal_admin.js?v=291"></script>
   <script src="./factory_push_pwa.js?v=262"></script>
   <script src="./whatsapp_chat_bridge.js?v=291"></script>
-  <script src="./app.js?v=329" onerror="try{window.__bootErrors.push('فشل تحميل app.js — تحقق من اتصال الإنترنت أو سرعة الواي فاي');}catch(_){}"></script>
+  <script src="./app.js?v=330" onerror="try{window.__bootErrors.push('فشل تحميل app.js — تحقق من اتصال الإنترنت أو سرعة الواي فاي');}catch(_){}"></script>
   <script src="./ai_advisor_ui.js?v=328"></script>
   <script>
     if ('serviceWorker' in navigator) {
@@ -82,7 +82,7 @@
         }
       });
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=329').then(reg => {
+        navigator.serviceWorker.register('./sw.js?v=330').then(reg => {
           reg.update();
         }).catch(() => {});
       });
@@ -101,9 +101,21 @@
         box.innerHTML = errHtml + '<p style="font-size:0.85rem;color:#64748b;margin:0 0 10px;">الإنترنت بطيء جداً — اضغط لإعادة المحاولة وفتح النظام:</p><button id="boot-recover-btn" style="background:#0f766e;color:#fff;border:none;border-radius:10px;padding:10px 22px;font-size:0.95rem;font-weight:bold;cursor:pointer;">🔄 إعادة المحاولة وفتح النظام</button>';
         appEl.firstElementChild ? appEl.firstElementChild.appendChild(box) : appEl.appendChild(box);
         var btn = document.getElementById('boot-recover-btn');
-        if (btn) btn.onclick = function() {
-          btn.disabled = true; btn.textContent = 'جاري إعادة التحميل...';
-          window.location.replace(window.location.pathname + '?r=' + Date.now());
+        if (btn) btn.onclick = async function() {
+          btn.disabled = true; btn.textContent = 'جاري تحديث الواجهة وإعادة الفتح...';
+          try {
+            if (errs.length > 0) {
+              if ('serviceWorker' in navigator) {
+                var regs = await navigator.serviceWorker.getRegistrations();
+                await Promise.all(regs.map(function(r) { return r.unregister().catch(function(){}); }));
+              }
+              if ('caches' in window) {
+                var cKeys = await caches.keys();
+                await Promise.all(cKeys.filter(function(k) { return k.indexOf('al-asimah-factory-v') === 0; }).map(function(k) { return caches.delete(k).catch(function(){}); }));
+              }
+            }
+          } catch (_) {}
+          window.location.replace(window.location.pathname + '?v=330&r=' + Date.now());
         };
       }
     }, 48000);
