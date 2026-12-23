@@ -4360,7 +4360,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 334;
+const CLIENT_APP_VERSION = 335;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -43760,8 +43760,10 @@ function computeAdminCustodyAndTimesheetMetrics(monthFilter = '', settlementScop
     wSum.netPayableFromTimesheetOnly = +Math.max(0, wSum.totalDailyWages + wSum.totalOvertimeAmount + wSum.totalBonus - extraPen - wSum.totalManualDeductions - wSum.paidFromAdminCustody).toFixed(2);
     // 1b. Early-Settlement Net Payable (تصفية عامل): excludes base wages of paid_leave & Fridays, keeps overtime ONLY if worked!
     wSum.earlySettlementNetPayable = +Math.max(0, wSum.earlySettlementDailyWages + wSum.earlySettlementOvertimeAmount + wSum.totalBonus - extraPen - wSum.totalManualDeductions - wSum.paidFromAdminCustody).toFixed(2);
-    // 2. Monthly Salary basis (uses proratedMonthlyBaseSalary for mid-month hires so pre-hire days are NEVER paid!)
-    if (wSum.totalSalary > 0) {
+    // 2. Monthly Salary basis (uses proratedMonthlyBaseSalary for mid-month hires; departed/inactive workers get ONLY their actual worked earnings!)
+    if (!wSum.active) {
+      wSum.netMonthlySalaryPayable = wSum.netPayableFromTimesheetOnly;
+    } else if (wSum.totalSalary > 0) {
       wSum.netMonthlySalaryPayable = +Math.max(0, wSum.proratedMonthlyBaseSalary + wSum.totalOvertimeAmount + wSum.totalBonus - wSum.totalDeductions - wSum.insuranceAmount - wSum.paidFromAdminCustody).toFixed(2);
     } else {
       wSum.netMonthlySalaryPayable = wSum.netPayableFromTimesheetOnly;
@@ -44782,13 +44784,13 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                     <tr style="background:#e2e8f0;color:#0f172a;font-weight:900;">
                       <th rowspan="2" style="border:1px solid #334155;padding:2px;width:2%;background:#cbd5e1;color:#0f172a;">م</th>
                       <th rowspan="2" style="border:1px solid #334155;padding:2px;width:3.8%;background:#e2e8f0;color:#0f172a;">الكود</th>
-                      <th rowspan="2" style="border:1px solid #334155;padding:2px;width:13.2%;background:#f1f5f9;color:#0f172a;">الاسم (العمالة النشطة)</th>
-                      ${TIMESHEET_DEPARTMENTS.map(d => `<th colspan="2" style="border:1px solid #334155;border-right:2px solid ${d.borderClr};padding:2px;width:10.4%;background:${d.hdrBg};color:${d.hdrText};font-size:0.72rem;font-weight:900;">${d.label}</th>`).join('')}
+                      <th rowspan="2" style="border:1px solid #334155;padding:2px;width:12%;background:#f1f5f9;color:#0f172a;">الاسم (العمالة النشطة)</th>
+                      ${TIMESHEET_DEPARTMENTS.map(d => `<th colspan="2" style="border:1px solid #334155;border-right:2px solid ${d.borderClr};padding:2px;width:10.1%;background:${d.hdrBg};color:${d.hdrText};font-size:0.72rem;font-weight:900;">${d.label}</th>`).join('')}
                       <th rowspan="2" style="border:1px solid #334155;border-right:2px solid #4f46e5;padding:2px;width:6.2%;background:#c7d2fe;color:#312e81;">الحالة</th>
-                      <th rowspan="2" style="border:1px solid #334155;border-right:2px solid #e11d48;padding:2px;width:3.4%;background:#fecdd3;color:#881337;">جزاء</th>
-                      <th rowspan="2" style="border:1px solid #334155;border-right:2px solid #ca8a04;padding:2px;width:3.8%;background:#fef08a;color:#713f12;">سلفة</th>
-                      <th rowspan="2" style="border:1px solid #334155;border-right:2px solid #059669;padding:2px;width:9.6%;background:#a7f3d0;color:#064e3b;">الساعات والمستحق</th>
-                      <th rowspan="2" style="border:1px solid #334155;border-right:2px solid #475569;padding:2px;width:6%;background:#e2e8f0;color:#0f172a;">ملاحظات</th>
+                      <th rowspan="2" style="border:1px solid #334155;border-right:2px solid #e11d48;padding:2px;width:3.2%;background:#fecdd3;color:#881337;">جزاء</th>
+                      <th rowspan="2" style="border:1px solid #334155;border-right:2px solid #ca8a04;padding:2px;width:3.6%;background:#fef08a;color:#713f12;">سلفة</th>
+                      <th rowspan="2" style="border:1px solid #334155;border-right:2px solid #059669;padding:2px;width:10.8%;background:#a7f3d0;color:#064e3b;">الساعات والمستحق</th>
+                      <th rowspan="2" style="border:1px solid #334155;border-right:2px solid #475569;padding:2px;width:7.9%;background:#e2e8f0;color:#0f172a;">ملاحظات</th>
                     </tr>
                     <tr style="color:#0f172a;font-weight:900;font-size:0.7rem;">
                       ${TIMESHEET_DEPARTMENTS.map(d => `<th style="border:1px solid #334155;border-right:2px solid ${d.borderClr};padding:1px;background:${d.subBg};color:${d.hdrText};">من</th><th style="border:1px solid #334155;padding:1px;background:${d.subBg};color:${d.hdrText};">إلى</th>`).join('')}
@@ -44864,11 +44866,11 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                           <td style="border:1px solid #94a3b8;border-right:2px solid #ca8a04;padding:1px;background:#fefce8;">
                             <input id="ts-b-${w.id}-ded" type="number" step="1" min="0" value="${dedVal > 0 ? dedVal : ''}" placeholder="0" ${disAttr} oninput="recalcBatchWorkerRowLive('${w.id}')" style="width:100%;padding:0 1px;font-weight:900;text-align:center;font-size:0.72rem;height:21px;color:#dc2626;border:1px solid #fde047;border-radius:3px;background:#ffffff;" />
                           </td>
-                          <td id="ts-b-${w.id}-summary" style="border:1px solid #94a3b8;border-right:2px solid #059669;padding:1px 2px;font-weight:900;font-size:0.69rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:#ecfdf5;">
+                          <td id="ts-b-${w.id}-summary" style="border:1px solid #94a3b8;border-right:2px solid #059669;padding:2px 3px;font-weight:900;font-size:0.68rem;line-height:1.25;white-space:normal;background:#ecfdf5;">
                             ${existingTs ? formatBatchRowCalcBadgeHtml(existingTs) : '<span style="color:#64748b;">—</span>'}
                           </td>
                           <td style="border:1px solid #94a3b8;border-right:2px solid #475569;padding:1px;background:#f8fafc;">
-                            <input id="ts-b-${w.id}-notes" type="text" value="${notesVal}" placeholder="..." ${disAttr} style="width:100%;padding:0 3px;font-weight:700;font-size:0.7rem;height:21px;border:1px solid #cbd5e1;border-radius:3px;background:#ffffff;color:#0f172a;" />
+                            <input id="ts-b-${w.id}-notes" type="text" value="${notesVal}" title="${notesVal}" placeholder="..." ${disAttr} oninput="this.title=this.value" style="width:100%;padding:0 3px;font-weight:700;font-size:0.68rem;height:22px;border:1px solid #cbd5e1;border-radius:3px;background:#ffffff;color:#0f172a;" />
                           </td>
                         </tr>
                       `;
@@ -46902,9 +46904,12 @@ function formatBatchRowCalcBadgeHtml(calcOrTs) {
   }
 
   return `
-    <span style="color:#0f172a;"><strong>${fmtNum(hrs, 1)}س</strong></span>
-    ${otHrs > 0 ? `<span style="color:#0284c7;"> (+${fmtNum(otHrs, 1)}س=${fmtNum(otAmt, 0)}ج)</span>` : shHrs > 0 ? `<span style="color:#dc2626;"> (−${fmtNum(shHrs, 1)}س)</span>` : ''}
-    <span style="color:${net >= 0 ? '#15803d' : '#dc2626'};"> | ${fmtNum(net, 0)}ج</span>
+    <div style="white-space:nowrap;color:#0f172a;">
+      <strong>${fmtNum(hrs, 1)}س</strong>${otHrs > 0 ? ` <span style="color:#0284c7;">(+${fmtNum(otAmt, 0)}ج)</span>` : shHrs > 0 ? ` <span style="color:#dc2626;">(−${fmtNum(shHrs, 1)}س)</span>` : ''}
+    </div>
+    <div style="white-space:nowrap;color:${net >= 0 ? '#15803d' : '#dc2626'};font-size:0.67rem;">
+      صافي: ${fmtNum(net, 0)} ج
+    </div>
   `;
 }
 
