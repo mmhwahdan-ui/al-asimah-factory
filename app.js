@@ -1851,13 +1851,12 @@ function getChatChannelFriendlyLabel(msg, user = currentUser) {
 }
 
 function renderFlashingUnreadChatsBannerHtml(unreadList) {
-  const list = Array.isArray(unreadList) ? unreadList : getMyUnreadChatMessagesList();
+  let list = Array.isArray(unreadList) ? unreadList : getMyUnreadChatMessagesList();
   if (list.length === 0) return '';
   if (activeTab === 'chat') {
     markChatChannelReadByUser(activeChatChannel);
-    const remaining = list.filter(m => getChatMsgTargetChannelForUser(m, currentUser) !== activeChatChannel);
-    if (remaining.length === 0) return '';
-    return renderFlashingUnreadChatsBannerHtml(remaining);
+    list = list.filter(m => getChatMsgTargetChannelForUser(m, currentUser) !== activeChatChannel);
+    if (list.length === 0) return '';
   }
   const latest = list[0];
   const targetCh = getChatMsgTargetChannelForUser(latest, currentUser);
@@ -4569,8 +4568,8 @@ async function loadData() {
 
   if (!hasValidCache) {
     setBootSplashStatus(isPrivateLanHttpOrigin()
-      ? 'الإصدار v325 — جاري سحب البيانات من كمبيوتر المصنع...'
-      : 'الإصدار v325 — تم تحميل البرنامج، جاري سحب أحدث بيانات المصنع من السحابة...');
+      ? 'الإصدار v326 — جاري سحب البيانات من كمبيوتر المصنع...'
+      : 'الإصدار v326 — تم تحميل البرنامج، جاري سحب أحدث بيانات المصنع من السحابة...');
   }
 
   // v324 Instant LAN-First Boot: On Factory Wi-Fi (http://192.168.x.x:8095), if localStorage is still empty,
@@ -50288,6 +50287,7 @@ loadData().catch(err => {
     window.__bootErrors = window.__bootErrors || [];
     window.__bootErrors.push('loadData: ' + (err && err.message ? err.message : String(err || 'unknown')));
     if (!state || !Array.isArray(state.users)) state = normalizeState(null);
+    activeTab = 'dashboard';
     render();
   } catch (e2) {
     try {
