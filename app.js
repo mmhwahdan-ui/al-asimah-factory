@@ -2665,6 +2665,40 @@ function normalizeState(s) {
   if (!s.factoryInfo.address || s.factoryInfo.address.includes('\uFFFD')) s.factoryInfo.address = def.factoryInfo.address;
   if (!s.factoryInfo.currency || s.factoryInfo.currency.includes('\uFFFD')) s.factoryInfo.currency = def.factoryInfo.currency;
 
+  // v327: Self-heal any corrupted WhatsApp group room names (prevents old offline caches from bringing back \uFFFD!)
+  if (s.whatsappBridge && Array.isArray(s.whatsappBridge.groupRooms)) {
+    const cleanWaRoomNamesById = {
+      'wag_2011124448591633886614_kl4q': 'مخازن',
+      'wag_2011124448591633887834_z0v6': 'تيم شيت المصنع',
+      'wag_120363024685364886gus_1c9u': 'عمليات التشغيل',
+      'wag_120363320022447552gus_4y0s': 'مبيعات هوالك',
+      'wag_2010077585551608973704_7196': 'اداره المصنع',
+      'wag_120363405850953054gus_81d2': 'الخزنه مصري',
+      'wag_120363414110943536gus_8xe9': 'اعطال و صيانه',
+      'wag_120363166175785990gus_9god': 'الجوده',
+      'wag_120363179718776899gus_ahic': 'البرايه',
+      'wag_120363406087822133gus_bb7h': 'البنوك',
+      'wag_120363426967005579gus_bybr': 'الخزنه عمله',
+      'wag_120363422945051566gus_cgtl': 'الخزنه شيكات',
+      'wag_2012711766621635415301_e4o3': 'تسويات عهد المصنع',
+      'wag_2011124448591633886441_083x': 'مبيعات',
+      'wag_120363040367811942gus_w1po': 'التجهيز',
+      'wag_120363038503022888gus_va12': 'العاصمه جروب'
+    };
+    const availList = Array.isArray(s.whatsappBridge.availableGroups) ? s.whatsappBridge.availableGroups : [];
+    for (const rm of s.whatsappBridge.groupRooms) {
+      if (!rm) continue;
+      if (!rm.name || String(rm.name).includes('\uFFFD')) {
+        if (cleanWaRoomNamesById[rm.id]) {
+          rm.name = cleanWaRoomNamesById[rm.id];
+        } else {
+          const av = availList.find(g => g && g.jid === rm.groupJid && g.subject && !String(g.subject).includes('\uFFFD'));
+          if (av) rm.name = av.subject;
+        }
+      }
+    }
+  }
+
   s.catalog = s.catalog && typeof s.catalog === 'object' ? s.catalog : {};
   s.catalog.woodTypes = Array.isArray(s.catalog.woodTypes) ? s.catalog.woodTypes : [];
   s.catalog.thicknesses = Array.isArray(s.catalog.thicknesses) ? s.catalog.thicknesses : [];
@@ -4568,8 +4602,8 @@ async function loadData() {
 
   if (!hasValidCache) {
     setBootSplashStatus(isPrivateLanHttpOrigin()
-      ? 'الإصدار v326 — جاري سحب البيانات من كمبيوتر المصنع...'
-      : 'الإصدار v326 — تم تحميل البرنامج، جاري سحب أحدث بيانات المصنع من السحابة...');
+      ? 'الإصدار v327 — جاري سحب البيانات من كمبيوتر المصنع...'
+      : 'الإصدار v327 — تم تحميل البرنامج، جاري سحب أحدث بيانات المصنع من السحابة...');
   }
 
   // v324 Instant LAN-First Boot: On Factory Wi-Fi (http://192.168.x.x:8095), if localStorage is still empty,

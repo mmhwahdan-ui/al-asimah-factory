@@ -1193,9 +1193,15 @@ body.is-printing-mode #print-area {
 .chat-layout {
   display: grid;
   grid-template-columns: 280px 1fr;
-  gap: 16px;
-  height: calc(100vh - 140px);
-  min-height: 540px;
+  gap: 14px;
+  height: calc(100vh - 118px);
+  min-height: 440px;
+  max-height: calc(100vh - 90px);
+  margin-top: 2px;
+}
+body.top-area-lifted .chat-layout {
+  height: calc(100vh - 50px);
+  max-height: calc(100vh - 44px);
 }
 
 .chat-channels-panel {
@@ -3378,17 +3384,45 @@ textarea.form-control {
 .modal-top-collapse-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 5px 10px;
-  border-radius: 9px;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 8px;
   border: 1.5px solid #0f766e;
   background: rgba(15, 118, 110, 0.1);
   color: #0f766e;
   font-weight: 900;
-  font-size: 0.77rem;
+  font-size: 0.74rem;
   cursor: pointer;
   transition: all 0.16s ease;
   white-space: nowrap;
+}
+/* v327: Keep desktop topbar buttons sleek on ONE row so topbar never clips Chat header below */
+@media (min-width: 900px) {
+  .topbar {
+    padding: max(5px, calc(env(titlebar-area-height, 0px) + 3px)) 10px 5px 10px;
+    gap: 5px;
+  }
+  .topbar-header-row {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  .topbar-left {
+    min-width: 150px;
+    flex: 0 1 220px;
+  }
+  .topbar-toggle-controls {
+    gap: 4px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .topbar-toggle-controls::-webkit-scrollbar { display: none; }
+  .topbar-toggle-controls > button {
+    padding: 4px 7px !important;
+    font-size: 0.72rem !important;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
 }
 .top-lift-btn:hover,
 .modal-top-collapse-btn:hover {

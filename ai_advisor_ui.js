@@ -175,6 +175,9 @@ function renderFloatingAiAdvisorWidget() {
       document.body.appendChild(host);
     }
     host.style.display = 'flex';
+    // v327: Lift floating AI button above Chat composer bar so it NEVER covers the green Send button!
+    const isChatTabOpen = (typeof activeTab !== 'undefined' && activeTab === 'chat');
+    host.style.bottom = isChatTabOpen ? '126px' : '16px';
 
     const modalOpen = isAiAdvisorModalCurrentlyOpen();
     if (modalOpen) {
