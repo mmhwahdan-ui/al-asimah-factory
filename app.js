@@ -4014,6 +4014,23 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 8000) {
   }
 }
 
+// v324: Full-body timeout (covers BOTH headers AND downloading the 2.5MB JSON body so slow/stalled Wi-Fi NEVER hangs boot!)
+async function fetchJsonWithTotalTimeout(url, options = {}, totalTimeoutMs = 9000) {
+  if (typeof AbortController === 'undefined') {
+    const res = await fetch(url, options);
+    return { status: res.status, ok: res.ok, data: res.ok ? await res.json() : null };
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), totalTimeoutMs);
+  try {
+    const res = await fetch(url, { ...options, signal: ctrl.signal });
+    const data = res.ok ? await res.json() : null;
+    return { status: res.status, ok: res.ok, data };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function probeFactoryLanStatus() {
   if (!isPrivateLanHttpOrigin()) return null;
   try {
@@ -4407,35 +4424,31 @@ async function fetchRemoteState() {
       const dataUrl = (lanSt && !isPcLocalhostOrigin())
         ? `/api/data?carrier=1&carrierName=${encodeURIComponent(currentUser?.name || 'موبايل المصنع')}`
         : '/api/data';
-      const res = await fetchWithTimeout(dataUrl, { cache: 'no-store' }, 4000);
-      if (res.ok) {
-        const parsedLocal = await res.json();
-        if (parsedLocal && Array.isArray(parsedLocal.users) && parsedLocal.users.length > 0) {
-          localData = parsedLocal;
-          if (lanSt) {
-            const metaPatch = { lastSeenLanVersion: Number(lanSt.lanVersion || 0) };
-            if (!isPcLocalhostOrigin() && lanSt.hasUnsyncedCloudChanges) {
-              metaPatch.pendingCarrierCloudUpload = true;
-              metaPatch.pendingCarrierLanVersion = Number(lanSt.lanVersion || 0);
-              metaPatch.pendingCarrierChangesCount = Math.max(1, Number(lanSt.unsyncedChangesCount || 1));
-              metaPatch.lastPickedUpFromPcAt = new Date().toISOString();
-            }
-            saveLanCarrierMeta(metaPatch);
+      const localRes = await fetchJsonWithTotalTimeout(dataUrl, { cache: 'no-store' }, 4500);
+      if (localRes.ok && localRes.data && Array.isArray(localRes.data.users) && localRes.data.users.length > 0) {
+        localData = localRes.data;
+        if (lanSt) {
+          const metaPatch = { lastSeenLanVersion: Number(lanSt.lanVersion || 0) };
+          if (!isPcLocalhostOrigin() && lanSt.hasUnsyncedCloudChanges) {
+            metaPatch.pendingCarrierCloudUpload = true;
+            metaPatch.pendingCarrierLanVersion = Number(lanSt.lanVersion || 0);
+            metaPatch.pendingCarrierChangesCount = Math.max(1, Number(lanSt.unsyncedChangesCount || 1));
+            metaPatch.lastPickedUpFromPcAt = new Date().toISOString();
           }
+          saveLanCarrierMeta(metaPatch);
         }
       }
     } catch (_) {}
   }
 
   try {
-    const fbRes = await fetchWithTimeout(FIREBASE_CLOUD_URL, { cache: 'no-store' }, isLocalHost ? 6500 : 12000);
+    const fbRes = await fetchJsonWithTotalTimeout(FIREBASE_CLOUD_URL, { cache: 'no-store' }, isLocalHost ? 6500 : 12000);
     if (fbRes.status === 401 || fbRes.status === 403) {
       reportCloudPermissionDeniedAlert(fbRes.status, 'read');
-    } else if (fbRes.ok) {
+    } else if (fbRes.ok && fbRes.data && fbRes.data.users) {
       clearCloudPermissionDeniedAlert();
       _factoryLanRuntime.cloudReachable = true;
-      const parsed = await fbRes.json();
-      if (parsed && parsed.users) fbData = parsed;
+      fbData = fbRes.data;
     }
   } catch (_) {
     _factoryLanRuntime.cloudReachable = false;
@@ -4543,6 +4556,26 @@ async function loadData() {
       try { restoreSavedModalAndScrollAfterBoot(currentUser); } catch (_) {}
     }
     try { setInitialCloudSyncPillVisible(true); } catch (_) {}
+  }
+
+  // v324 Instant LAN-First Boot: On Factory Wi-Fi (http://192.168.x.x:8095), if localStorage is still empty,
+  // load directly from the Factory PC in <200ms and render IMMEDIATELY without blocking on slow internet/Firebase!
+  if (!hasValidCache && isPrivateLanHttpOrigin()) {
+    try {
+      const fastLan = await fetchJsonWithTotalTimeout('/api/data', { cache: 'no-store' }, 3500);
+      if (fastLan.ok && fastLan.data && Array.isArray(fastLan.data.users) && fastLan.data.users.length > 0) {
+        state = normalizeState(fastLan.data);
+        hasValidCache = true;
+        applyRolePermissionGuardsToUsers(state.users);
+        if (savedUserIdEarly) {
+          currentUser = state.users.find(u => u.id === savedUserIdEarly) || null;
+        }
+        try { safePersistStateToLocalStorage(state); } catch (_) {}
+        try { updateUndoBaselineSnapshot(state); } catch (_) {}
+        render();
+        try { setInitialCloudSyncPillVisible(true); } catch (_) {}
+      }
+    } catch (_) {}
   }
 
   let didCloudMerge = false;
