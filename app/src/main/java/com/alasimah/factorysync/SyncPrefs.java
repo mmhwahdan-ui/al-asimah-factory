@@ -19,7 +19,10 @@ public final class SyncPrefs {
     public static final String PREF_NAME = "al_asimah_factory_sync_prefs";
     public static final String FIREBASE_URL = "https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean.json";
     public static final String FIREBASE_STAMP_URL = "https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean/syncStamp.json";
+    public static final String FIREBASE_LAST_LOG_ID_URL = "https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean/auditLogs/0/id.json";
+    public static final String CLOUD_OTA_BASE_URL = "https://mmhwahdan-ui.github.io/al-asimah-factory/";
     public static final int DEFAULT_PORT = 8095;
+    public static final int LOCAL_BRIDGE_PORT = 18095;
     private static final String STATE_FILE_NAME = "carried_state.json";
 
     private SyncPrefs() {}
@@ -127,6 +130,48 @@ public final class SyncPrefs {
 
     public static void setLanCurrentlyConnected(Context ctx, boolean connected) {
         prefs(ctx).edit().putBoolean("lan_connected", connected).apply();
+    }
+
+    public static boolean isCloudCurrentlyReachable(Context ctx) {
+        return prefs(ctx).getBoolean("cloud_reachable", false);
+    }
+
+    public static void setCloudCurrentlyReachable(Context ctx, boolean reachable) {
+        prefs(ctx).edit().putBoolean("cloud_reachable", reachable).apply();
+    }
+
+    public static boolean hasPendingPcPush(Context ctx) {
+        return prefs(ctx).getBoolean("pending_pc_push", false);
+    }
+
+    public static void setPendingPcPush(Context ctx, boolean pending) {
+        prefs(ctx).edit().putBoolean("pending_pc_push", pending).apply();
+    }
+
+    public static int getLocalStateVersion(Context ctx) {
+        return prefs(ctx).getInt("local_state_version", 0);
+    }
+
+    public static synchronized int bumpLocalStateVersion(Context ctx) {
+        int next = getLocalStateVersion(ctx) + 1;
+        prefs(ctx).edit().putInt("local_state_version", next).apply();
+        return next;
+    }
+
+    public static long getLastOtaCheckMs(Context ctx) {
+        return prefs(ctx).getLong("last_ota_check_ms", 0L);
+    }
+
+    public static void setLastOtaCheckMs(Context ctx, long ms) {
+        prefs(ctx).edit().putLong("last_ota_check_ms", ms).apply();
+    }
+
+    public static String getLastSeenAuditLogId(Context ctx) {
+        return prefs(ctx).getString("last_seen_audit_log_id", "");
+    }
+
+    public static void setLastSeenAuditLogId(Context ctx, String id) {
+        prefs(ctx).edit().putString("last_seen_audit_log_id", id == null ? "" : id).apply();
     }
 
     public static String getLastPickupTime(Context ctx) {

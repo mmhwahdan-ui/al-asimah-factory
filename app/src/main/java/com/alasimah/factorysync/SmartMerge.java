@@ -26,7 +26,7 @@ public final class SmartMerge {
 
     private static final String[] LIST_KEYS = new String[]{
             "users", "pallets", "rawMaterials", "logContainers", "logItems", "scrapItems", "spareParts",
-            "productionOrders", "approvalRequests", "warehouseMovements", "salesReturns", "partners",
+            "productionOrders", "approvalRequests", "warehouseMovements", "salesReturns", "clientCompensations", "partners",
             "palletMovements", "financialTransactions", "checksUnderCollection", "clientCashHandovers",
             "adminCustodyTransactions", "adminCustodySettlements", "accountsManagerExpenses",
             "accountsTreasuryTransactions", "accountsTreasurySettlements", "accountsTreasuryPendingAdvances",

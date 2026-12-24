@@ -42,6 +42,7 @@ public class FactorySyncService extends Service {
     public static final String ACTION_SYNC_NOW = "com.alasimah.factorysync.SYNC_NOW";
     public static final String ACTION_DISCOVER_NOW = "com.alasimah.factorysync.DISCOVER_NOW";
     public static final String BROADCAST_STATUS_UPDATED = "com.alasimah.factorysync.STATUS_UPDATED";
+    public static final String BROADCAST_OTA_UPDATED = "com.alasimah.factorysync.OTA_UPDATED";
 
     private static final String CHANNEL_SERVICE = "al_asimah_sync_service";
     private static final String CHANNEL_ALERTS = "al_asimah_sync_alerts";
@@ -49,6 +50,14 @@ public class FactorySyncService extends Service {
     private static final int NOTIF_ALERT_ID = 1002;
 
     private static volatile boolean isRunningFlag = false;
+    private static volatile LocalWebBridgeServer localBridgeServer = null;
+
+    public static synchronized void ensureLocalBridgeRunning(Context ctx) {
+        if (localBridgeServer == null || !localBridgeServer.isRunning()) {
+            localBridgeServer = new LocalWebBridgeServer(ctx.getApplicationContext(), SyncPrefs.LOCAL_BRIDGE_PORT);
+            localBridgeServer.start();
+        }
+    }
 
     private ScheduledExecutorService scheduler;
     private final AtomicBoolean cycleRunning = new AtomicBoolean(false);
@@ -99,6 +108,7 @@ public class FactorySyncService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        ensureLocalBridgeRunning(this);
         createNotificationChannels();
         startForegroundSafe(buildServiceNotification(SyncPrefs.getLastStatusText(this)));
         isRunningFlag = true;
@@ -244,6 +254,15 @@ public class FactorySyncService extends Service {
         } catch (Exception ignored) {}
     }
 
+    private void notifyOtaUpdated(int newVersion) {
+        try {
+            Intent b = new Intent(BROADCAST_OTA_UPDATED);
+            b.setPackage(getPackageName());
+            b.putExtra("version", newVersion);
+            sendBroadcast(b);
+        } catch (Exception ignored) {}
+    }
+
     private void notifyUi() {
         try {
             Intent b = new Intent(BROADCAST_STATUS_UPDATED);
@@ -314,26 +333,52 @@ public class FactorySyncService extends Service {
         int pcUnsyncedCount = Math.max(1, lanStatus.optInt("unsyncedChangesCount", 1));
         String carrierName = SyncPrefs.getCarrierName(this);
 
-        // 1) If phone uploaded to Cloud while outside on 4G, deliver ACK + fresh HQ cloud updates to Factory PC!
+        // 1) If phone has local WebView edits OR uploaded to Cloud while outside on 4G, push & smart-merge to Factory PC!
         int pendingAckVer = SyncPrefs.getPendingAckToPcVersion(this);
+        boolean pendingPcPush = SyncPrefs.hasPendingPcPush(this);
         JSONObject localCarried = SyncPrefs.readCarriedState(this);
-        if (pendingAckVer > 0 && localCarried != null) {
-            JSONObject ackRes = postLanCloudAck(pcUrl, pendingAckVer, carrierName, localCarried);
-            if (ackRes != null && ackRes.optBoolean("ok", false)) {
-                SyncPrefs.setPendingAckToPcVersion(this, 0);
-                JSONObject returnedState = ackRes.optJSONObject("state");
-                if (returnedState != null) {
-                    SyncPrefs.writeCarriedState(this, SmartMerge.mergeState(localCarried, returnedState));
+        if ((pendingAckVer > 0 || pendingPcPush) && localCarried != null) {
+            boolean delivered = false;
+            if (pendingAckVer > 0) {
+                JSONObject ackRes = postLanCloudAck(pcUrl, pendingAckVer, carrierName, localCarried);
+                if (ackRes != null && ackRes.optBoolean("ok", false)) {
+                    delivered = true;
+                    SyncPrefs.setPendingAckToPcVersion(this, 0);
+                    SyncPrefs.setPendingPcPush(this, false);
+                    JSONObject returnedState = ackRes.optJSONObject("state");
+                    if (returnedState != null) {
+                        SyncPrefs.writeCarriedState(this, SmartMerge.mergeState(localCarried, returnedState));
+                        SyncPrefs.bumpLocalStateVersion(this);
+                    }
+                    JSONObject newSt = ackRes.optJSONObject("status");
+                    if (newSt != null) {
+                        pcLanVer = newSt.optInt("lanVersion", pcLanVer);
+                        pcHasUnsynced = newSt.optBoolean("hasUnsyncedCloudChanges", false);
+                        pcUnsyncedCount = Math.max(1, newSt.optInt("unsyncedChangesCount", 1));
+                    }
+                    SyncPrefs.appendLog(this, "💻✅ تم تسليم تحديثات السحابة والموبايل لكمبيوتر المصنع.");
                 }
-                JSONObject newSt = ackRes.optJSONObject("status");
-                if (newSt != null) {
-                    pcLanVer = newSt.optInt("lanVersion", pcLanVer);
-                    pcHasUnsynced = newSt.optBoolean("hasUnsyncedCloudChanges", false);
-                    pcUnsyncedCount = Math.max(1, newSt.optInt("unsyncedChangesCount", 1));
-                }
-                SyncPrefs.appendLog(this, "💻✅ تم تسليم تحديثات السحابة وتأكيد الرفع لكمبيوتر المصنع.");
+            }
+            if (!delivered && pendingPcPush) {
+                try {
+                    String postRes = httpRequest(pcUrl + "/api/data", "POST", localCarried.toString(), 10000);
+                    if (postRes != null && !postRes.isEmpty()) {
+                        SyncPrefs.setPendingPcPush(this, false);
+                        SyncPrefs.appendLog(this, "💻✅ تم إرسال حركات موبايلك فوراً إلى كمبيوتر المصنع.");
+                    }
+                } catch (Exception ignored) {}
             }
         }
+
+        // 1.5) Bidirectional System Files OTA over Factory Wi-Fi (0 bytes internet! Includes lan_sync_server.js self-update!)
+        try {
+            String otaMsg = OtaWebStore.syncOtaWithFactoryPc(this, pcUrl);
+            if (otaMsg != null && !otaMsg.isEmpty()) {
+                SyncPrefs.appendLog(this, otaMsg);
+                postEventNotification("تحديث تلقائي للسيستم", otaMsg);
+                notifyOtaUpdated(OtaWebStore.getLocalOtaVersion(this));
+            }
+        } catch (Exception ignored) {}
 
         // 2) Pull latest factory PC data over local Wi-Fi if PC has unsynced edits or newer version!
         int lastSeenVer = SyncPrefs.getLastSeenLanVersion(this);
@@ -349,6 +394,7 @@ public class FactorySyncService extends Service {
                     if (users != null && users.length() > 0) {
                         JSONObject merged = localCarried != null ? SmartMerge.mergeState(localCarried, pcData) : pcData;
                         SyncPrefs.writeCarriedState(this, merged);
+                        SyncPrefs.bumpLocalStateVersion(this);
                         SyncPrefs.setLastSeenLanVersion(this, pcLanVer);
                         SyncPrefs.setLastPickupTimeNow(this);
 
@@ -407,6 +453,8 @@ public class FactorySyncService extends Service {
                     int ackVer = SyncPrefs.getPendingLanVersion(this);
 
                     SyncPrefs.writeCarriedState(this, merged);
+                    SyncPrefs.bumpLocalStateVersion(this);
+                    SyncPrefs.setCloudCurrentlyReachable(this, true);
                     SyncPrefs.setLastCloudStampV(this, stampNow);
                     SyncPrefs.setLastCloudPullMs(this, stampNow);
                     SyncPrefs.setLastCloudUploadTimeNow(this);
@@ -431,31 +479,49 @@ public class FactorySyncService extends Service {
             return;
         }
 
-        // Not carrying pending factory uploads: silently check tiny 25-byte syncStamp every 3 minutes
-        // so phone always brings fresh HQ cloud updates back to the factory PC!
-        if (!manual && (nowMs - SyncPrefs.getLastCloudPullMs(this) < 180_000L)) {
+        // Not carrying pending factory uploads: silently check tiny 19-byte syncStamp + 28-byte auditLogs/0/id
+        // every 45s (or immediately on manual sync) so phone stays live with HQ while using ~0.05 MB/hour!
+        if (!manual && (nowMs - SyncPrefs.getLastCloudPullMs(this) < 45_000L)) {
             return;
         }
         try {
             String stampRaw = httpRequest(SyncPrefs.FIREBASE_STAMP_URL, "GET", null, 5000);
-            if (stampRaw == null || stampRaw.isEmpty()) return;
+            if (stampRaw == null || stampRaw.isEmpty()) {
+                SyncPrefs.setCloudCurrentlyReachable(this, false);
+                return;
+            }
+            SyncPrefs.setCloudCurrentlyReachable(this, true);
             JSONObject stObj = new JSONObject(stampRaw);
             long remoteV = stObj.optLong("v", 0L);
-            if (remoteV > 0 && remoteV != SyncPrefs.getLastCloudStampV(this)) {
-                String cloudRaw = httpRequest(SyncPrefs.FIREBASE_URL, "GET", null, 12000);
+            String remoteLogId = "";
+            try {
+                String lr = httpRequest(SyncPrefs.FIREBASE_LAST_LOG_ID_URL, "GET", null, 4000);
+                if (lr != null) remoteLogId = lr.replace("\"", "").trim();
+            } catch (Exception ignored) {}
+
+            boolean stampChanged = remoteV > 0 && remoteV != SyncPrefs.getLastCloudStampV(this);
+            boolean logChanged = !remoteLogId.isEmpty() && !remoteLogId.equals(SyncPrefs.getLastSeenAuditLogId(this));
+            boolean emptyLocal = SyncPrefs.readCarriedState(this) == null;
+
+            if (stampChanged || logChanged || emptyLocal) {
+                String cloudRaw = httpRequest(SyncPrefs.FIREBASE_URL, "GET", null, 15000);
                 if (cloudRaw != null && cloudRaw.length() > 20) {
                     JSONObject liveCloud = new JSONObject(cloudRaw);
                     JSONObject local = SyncPrefs.readCarriedState(this);
                     JSONObject merged = local != null ? SmartMerge.mergeState(local, liveCloud) : liveCloud;
                     if (SyncPrefs.writeCarriedState(this, merged)) {
-                        SyncPrefs.setLastCloudStampV(this, remoteV);
+                        SyncPrefs.bumpLocalStateVersion(this);
+                        if (remoteV > 0) SyncPrefs.setLastCloudStampV(this, remoteV);
+                        if (!remoteLogId.isEmpty()) SyncPrefs.setLastSeenAuditLogId(this, remoteLogId);
                         SyncPrefs.setLastCloudPullMs(this, nowMs);
                         SyncPrefs.setPendingAckToPcVersion(this, Math.max(1, SyncPrefs.getLastSeenLanVersion(this)));
-                        SyncPrefs.appendLog(this, "☁️⬇️ تم سحب تحديثات جديدة من الشركة (ستُنقل لكمبيوتر المصنع عند العودة).");
+                        SyncPrefs.setPendingPcPush(this, true);
+                        SyncPrefs.appendLog(this, "☁️⬇️ تم سحب تحديثات جديدة من السحابة.");
                         if (pcCurrentlyReachable && !pcUrl.isEmpty()) {
                             JSONObject ackRes = postLanCloudAck(pcUrl, SyncPrefs.getLastSeenLanVersion(this), SyncPrefs.getCarrierName(this), merged);
                             if (ackRes != null && ackRes.optBoolean("ok", false)) {
                                 SyncPrefs.setPendingAckToPcVersion(this, 0);
+                                SyncPrefs.setPendingPcPush(this, false);
                                 SyncPrefs.appendLog(this, "💻✅ تم تحديث كمبيوتر المصنع ببيانات الشركة الجديدة.");
                             }
                         }
@@ -464,7 +530,27 @@ public class FactorySyncService extends Service {
             } else {
                 SyncPrefs.setLastCloudPullMs(this, nowMs);
             }
-        } catch (Exception ignored) {}
+
+            // Periodically check Cloud OTA updates (every 15 min or manual sync) so the app & carried Factory PC bundle stay on latest v343+!
+            if (manual || (nowMs - SyncPrefs.getLastOtaCheckMs(this) >= 900_000L)) {
+                SyncPrefs.setLastOtaCheckMs(this, nowMs);
+                int newOtaVer = OtaWebStore.syncOtaFromCloud(this);
+                if (newOtaVer > 0) {
+                    String msg = "🚀✅ تم تحميل تحديث النظام v" + newOtaVer + " تلقائياً على موبايلك (وسينتقل لكمبيوتر المصنع فور عودتك)!";
+                    SyncPrefs.appendLog(this, msg);
+                    postEventNotification("تحديث جديد للنظام v" + newOtaVer, msg);
+                    notifyOtaUpdated(newOtaVer);
+                    if (pcCurrentlyReachable && !pcUrl.isEmpty()) {
+                        String pushedMsg = OtaWebStore.syncOtaWithFactoryPc(this, pcUrl);
+                        if (pushedMsg != null && !pushedMsg.isEmpty()) {
+                            SyncPrefs.appendLog(this, pushedMsg);
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            SyncPrefs.setCloudCurrentlyReachable(this, false);
+        }
     }
 
     private JSONObject postLanCloudAck(String pcUrl, int ackedVer, String carrierName, JSONObject mergedState) {

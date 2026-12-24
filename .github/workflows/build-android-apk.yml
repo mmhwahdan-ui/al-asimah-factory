@@ -16,6 +16,19 @@ jobs:
       - name: Checkout android-sync-app
         uses: actions/checkout@v4
 
+      - name: Checkout latest web bundle (main) into APK assets/web
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: web_src
+
+      - name: Bundle latest web app into app/src/main/assets/web
+        run: |
+          mkdir -p app/src/main/assets/web
+          cp -r web_src/* app/src/main/assets/web/
+          rm -rf app/src/main/assets/web/.git
+          ls -la app/src/main/assets/web/ | head -n 40
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -41,20 +54,23 @@ jobs:
 
       - name: Rename APK
         run: |
+          cp app/build/outputs/apk/release/app-release.apk AlAsimah-Factory-Unified.apk
           cp app/build/outputs/apk/release/app-release.apk AlAsimah-Factory-Sync.apk
-          ls -lh AlAsimah-Factory-Sync.apk
+          ls -lh AlAsimah-Factory-Unified.apk AlAsimah-Factory-Sync.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AlAsimah-Factory-Sync-APK
-          path: AlAsimah-Factory-Sync.apk
+          name: AlAsimah-Factory-Unified-APK
+          path: AlAsimah-Factory-Unified.apk
 
       - name: Publish Direct Download Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: android-sync-v1
-          name: "مزامنة مصنع العاصمة - Android Sync APK v1.0"
-          body: "تطبيق أندرويد خلفي (24/7) لمزامنة كمبيوتر المصنع عبر الواي فاي المحلي ثم الرفع التلقائي للسحابة."
-          files: AlAsimah-Factory-Sync.apk
+          tag_name: android-unified-v2
+          name: "مصنع العاصمة - التطبيق الموحد الشامل APK v2.0"
+          body: "أيقونة واحدة شاملة لمصنع العاصمة (أوفلاين 100% + اكتشاف تلقائي لأي IP لكمبيوتر المصنع + مزامنة السحابة + نقل التحديثات التلقائي OTA في الاتجاهين)."
+          files: |
+            AlAsimah-Factory-Unified.apk
+            AlAsimah-Factory-Sync.apk
           make_latest: true
