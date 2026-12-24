@@ -2709,6 +2709,26 @@ function normalizeState(s) {
         rm.icon = cleanWaRoomIconsById[rm.id] || '🏭';
       }
     }
+    // Also self-heal corrupted channelLabel in chatMessages and availableGroups
+    const cleanByJid = {};
+    for (const rm of s.whatsappBridge.groupRooms) {
+      if (rm && rm.groupJid && rm.name && !String(rm.name).includes('\uFFFD')) cleanByJid[rm.groupJid] = rm.name;
+    }
+    for (const g of availList) {
+      if (g && g.jid && (!g.subject || String(g.subject).includes('\uFFFD')) && cleanByJid[g.jid]) {
+        g.subject = cleanByJid[g.jid];
+      }
+    }
+    if (Array.isArray(s.chatMessages)) {
+      for (const cm of s.chatMessages) {
+        if (!cm) continue;
+        if (cm.channelLabel && String(cm.channelLabel).includes('\uFFFD')) {
+          if (cleanWaRoomNamesById[cm.channel]) cm.channelLabel = cleanWaRoomNamesById[cm.channel];
+          else if (cm.waGroupJid && cleanByJid[cm.waGroupJid]) cm.channelLabel = cleanByJid[cm.waGroupJid];
+          else cm.channelLabel = String(cm.channelLabel).replace(/\uFFFD+/g, '');
+        }
+      }
+    }
   }
 
   s.catalog = s.catalog && typeof s.catalog === 'object' ? s.catalog : {};
@@ -4360,7 +4380,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 339;
+const CLIENT_APP_VERSION = 340;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -13913,7 +13933,7 @@ function handleOrderModalClientSearch(val) {
     opt.hidden = Boolean(opt.value) && !matchedSet.has(opt.value);
   });
 
-  const chosen = exactMatch || matchedClients[0] || null;
+  const chosen = exactMatch || (matchedClients.length === 1 ? matchedClients[0] : null);
   if (chosen) {
     const prevVal = sel.value;
     sel.value = chosen.id;
@@ -13926,7 +13946,11 @@ function handleOrderModalClientSearch(val) {
       }
     }
     if (statusEl) {
-      statusEl.innerHTML = `<span class="badge badge-success">✅ تم اختيار العميل: [${chosen.code || 'CL'}] ${chosen.name} (${matchedClients.length} مطابق)</span>`;
+      statusEl.innerHTML = `<span class="badge badge-success">✅ تم اختيار العميل: [${chosen.code || 'CL'}] ${chosen.name}</span>`;
+    }
+  } else if (matchedClients.length > 1) {
+    if (statusEl) {
+      statusEl.innerHTML = `<span class="badge" style="background:#0284c7;color:#fff;">🔍 وجدنا (${matchedClients.length}) عميل مطابق — اختر العميل المطلوب من القائمة بالأسفل</span>`;
     }
   } else if (statusEl) {
     statusEl.innerHTML = `<span class="badge badge-danger">⚠️ لا يوجد عميل مطابق للكود/الاسم "${q}"</span>`;
@@ -16546,7 +16570,7 @@ function openNewClientOrderPrepModal(preselectedClientId = '', isOldOrderMode = 
   const modalRoot = document.getElementById('modal-root');
   const nextNo = getNextUniqueOrderNumber();
   const clients = (state.partners || []).filter(pt => pt.type !== 'supplier');
-  const defaultClient = clients.find(c => c.id === preselectedClientId) || clients[0] || null;
+  const defaultClient = preselectedClientId ? (clients.find(c => c.id === preselectedClientId) || null) : null;
   const isExec = isFullAdmin(currentUser);
   const canEditFin = canEditFinancialAndClientRecords(currentUser);
   const canCodeClient = canCodeNewClients(currentUser);
@@ -16617,6 +16641,7 @@ function openNewClientOrderPrepModal(preselectedClientId = '', isOldOrderMode = 
                 <div id="ord-client-search-status"></div>
               </div>
               <select id="ord-client" class="form-control" required style="font-weight:800;border-color:var(--primary);" onchange="onDraftOrderClientSelectionChange(this.value)">
+                <option value="" ${!defaultClient ? 'selected' : ''}>— اختر اسم العميل أولاً (إجباري — بدون عميل افتراضي) —</option>
                 ${clients.length === 0 ? `<option value="cl-new-inline">عميل جديد (سيتم تسجيله تلقائياً بكود CL-101)</option>` : ''}
                 ${clients.map(c => `<option value="${c.id}" ${c.id === (defaultClient?.id || '') ? 'selected' : ''}>[${c.code || 'CL'}] ${c.name} ${c.phone ? '— ' + c.phone : ''}</option>`).join('')}
               </select>
@@ -16841,6 +16866,16 @@ function onDraftOpeningBalanceEdit() {
 
 function onDraftOrderClientSelectionChange(clientId) {
   const clientObj = (state.partners || []).find(c => c.id === clientId);
+  if (!clientObj) {
+    const openDebitEl = document.getElementById('ord-client-open-debit');
+    const openCreditEl = document.getElementById('ord-client-open-credit');
+    const vDebtEl = document.getElementById('ord-old-veneer-debt');
+    if (openDebitEl) { openDebitEl.value = 0; openDebitEl.dataset.boundClientId = ''; openDebitEl.dataset.userEdited = '0'; }
+    if (openCreditEl) { openCreditEl.value = 0; openCreditEl.dataset.boundClientId = ''; openCreditEl.dataset.userEdited = '0'; }
+    if (vDebtEl) { vDebtEl.value = 0; vDebtEl.dataset.boundClientId = ''; }
+    if (typeof recalcDraftOrderTotals === 'function') recalcDraftOrderTotals();
+    return;
+  }
   if (clientObj) {
     const m = computeClientMetrics(clientObj);
     const livePrevBal = computeClientLivePreviousBalance(clientObj);
@@ -17396,6 +17431,13 @@ function collectDraftOrderObjectForStatement() {
 }
 
 function previewDraftOrderStatementPdf() {
+  const selectedClientId = (document.getElementById('ord-client')?.value || '').trim();
+  const existingClientObj = (state.partners || []).find(c => c.id === selectedClientId);
+  if (!selectedClientId || (selectedClientId !== 'cl-new-inline' && !existingClientObj)) {
+    alert('⛔ لا يمكن معاينة البيان — يرجى تحديد اسم العميل أولاً!');
+    document.getElementById('ord-client')?.focus();
+    return;
+  }
   const draftOrd = collectDraftOrderObjectForStatement();
   if (draftOrd.bankAccountsText) {
     state.factoryInfo = state.factoryInfo || {};
@@ -17414,10 +17456,17 @@ function submitNewClientOrderPrep(e, andPrintPdf = false, explicitExitMode = '')
   const createdByExec = isFullAdmin(currentUser);
   const now = getMonotonicIso();
 
-  // v239 3-LAYER PROTECTION: Never overwrite a client's opening balance unless the Partner EXPLICITLY edited
-  // the opening-balance input for THIS exact clientId! Also force-resync if UI fields were bound to a different client.
-  const selectedClientId = document.getElementById('ord-client')?.value || '';
+  // v239 3-LAYER PROTECTION + v340 MANDATORY CLIENT SELECTION GUARD:
+  // Reject order creation immediately if user did NOT explicitly select a client!
+  const selectedClientId = (document.getElementById('ord-client')?.value || '').trim();
   const existingClientObj = (state.partners || []).find(c => c.id === selectedClientId);
+  const inlineNewClientName = (document.getElementById('ord-new-client-name')?.value || '').trim();
+  if (!selectedClientId || (selectedClientId !== 'cl-new-inline' && !existingClientObj) || (selectedClientId === 'cl-new-inline' && !inlineNewClientName)) {
+    alert('⛔ لا يمكن إتمام العملية — يرجى تحديد اسم العميل أولاً قبل حفظ أمر التجهيز!');
+    const selEl = document.getElementById('ord-client');
+    if (selEl) { selEl.style.borderColor = '#dc2626'; selEl.focus(); }
+    return;
+  }
   const openDebitEl = document.getElementById('ord-client-open-debit');
   const openCreditEl = document.getElementById('ord-client-open-credit');
   const vDebtBoundEl = document.getElementById('ord-old-veneer-debt');
@@ -22232,7 +22281,7 @@ function openPalletDepositAccountModal(preselectedClientId = '', defaultOpType =
   const modalRoot = document.getElementById('modal-root');
   if (!modalRoot) return;
   const clients = (state.partners || []).filter(p => p.type !== 'supplier');
-  const defaultClient = clients.find(c => c.id === preselectedClientId) || clients[0] || null;
+  const defaultClient = preselectedClientId ? (clients.find(c => c.id === preselectedClientId) || null) : null;
   const m = defaultClient ? computeClientMetrics(defaultClient) : null;
   const defaultUnitPrice = getWoodenPalletUnitPrice(defaultClient) || 500;
   const defaultCount = m && m.netPalletsAtClient > 0 ? m.netPalletsAtClient : 5;
@@ -22256,10 +22305,11 @@ function openPalletDepositAccountModal(preselectedClientId = '', defaultOpType =
             <div class="form-group" style="grid-column: 1 / -1;">
               <label style="color:#6d28d9;font-weight:800;">🤝 العميل</label>
               <div style="display:flex;gap:6px;align-items:center;margin-bottom:5px;">
-                <input id="pdep-client-search" type="text" class="form-control" style="flex:1;padding:5px 9px;font-weight:800;border-color:#7c3aed;" placeholder="🔍 ابحث باسم العميل أو الكود أو الموبايل..." oninput="filterClientSelectDropdownLive('pdep-client', this.value, { statusId: 'pdep-client-search-badge', autoSelectFirst: true, triggerChange: true })" autocomplete="off" />
+                <input id="pdep-client-search" type="text" class="form-control" style="flex:1;padding:5px 9px;font-weight:800;border-color:#7c3aed;" placeholder="🔍 ابحث باسم العميل أو الكود أو الموبايل..." oninput="filterClientSelectDropdownLive('pdep-client', this.value, { statusId: 'pdep-client-search-badge', keepSpecialValues: [''], autoSelectFirst: false, triggerChange: false })" autocomplete="off" />
                 <span id="pdep-client-search-badge" style="font-size:0.74rem;font-weight:800;"></span>
               </div>
               <select id="pdep-client" class="form-control" required style="font-weight:800;border-color:#7c3aed;" onchange="onPalletDepositClientChange(this.value)">
+                <option value="" ${!defaultClient ? 'selected' : ''}>— اختر اسم العميل أولاً (إجباري — بدون عميل افتراضي) —</option>
                 ${clients.map(c => {
                   const cm = computeClientMetrics(c);
                   return `<option value="${c.id}" ${c.id === (defaultClient?.id || '') ? 'selected' : ''}>[${c.code || 'CL'}] ${c.name} — طرفه: ${cm.netPalletsAtClient} بالتة (${fmtMoney(cm.netPalletsValue)}) | مسدد تأمين: ${fmtMoney(cm.netPalletDepositPaid)}</option>`;
@@ -22349,7 +22399,12 @@ function openPalletDepositAccountModal(preselectedClientId = '', defaultOpType =
 function onPalletDepositClientChange(clientId) {
   const pt = (state.partners || []).find(c => c.id === clientId);
   const banner = document.getElementById('pdep-client-status-banner');
-  if (!pt) return;
+  if (!pt) {
+    if (banner) {
+      banner.innerHTML = `<span style="color:#b45309;font-weight:800;">⚠️ يرجى اختيار اسم العميل أولاً لعرض رصيد البالتات والتأمين الخاص به.</span>`;
+    }
+    return;
+  }
   const m = computeClientMetrics(pt);
   if (banner) {
     banner.innerHTML = `
@@ -22395,9 +22450,13 @@ function recalcPalletDepositModalLive(trigger = '') {
 
 function submitPalletDepositAccountModal(e) {
   if (e) e.preventDefault();
-  const clientId = document.getElementById('pdep-client')?.value || '';
+  const clientId = (document.getElementById('pdep-client')?.value || '').trim();
   const pt = (state.partners || []).find(c => c.id === clientId);
-  if (!pt) return;
+  if (!pt) {
+    alert('⛔ لا يمكن إتمام العملية — يرجى تحديد اسم العميل أولاً!');
+    document.getElementById('pdep-client')?.focus();
+    return;
+  }
 
   const opDate = document.getElementById('pdep-date')?.value || todayStr();
   const opType = document.getElementById('pdep-type')?.value || 'pallet_deposit_payment';
@@ -22582,7 +22641,7 @@ function openNewCheckUnderCollectionModal(preselectedClientId = '') {
   const modalRoot = document.getElementById('modal-root');
   if (!modalRoot) return;
   const clients = (state.partners || []).filter(p => p.type !== 'supplier');
-  const defaultClient = clients.find(c => c.id === preselectedClientId) || clients[0] || null;
+  const defaultClient = preselectedClientId ? (clients.find(c => c.id === preselectedClientId) || null) : null;
   const nextChkNum = `CHK-${1001 + (state.checksUnderCollection?.length || 0)}`;
 
   modalRoot.innerHTML = `
@@ -22603,10 +22662,11 @@ function openNewCheckUnderCollectionModal(preselectedClientId = '') {
             <div class="form-group" style="grid-column: 1 / -1;">
               <label style="color:var(--primary);font-weight:800;">🤝 العميل صاحب الشيك</label>
               <div style="display:flex;gap:6px;align-items:center;margin-bottom:5px;">
-                <input id="chk-client-search" type="text" class="form-control" style="flex:1;padding:5px 9px;font-weight:800;border-color:var(--primary);" placeholder="🔍 ابحث باسم العميل أو الكود أو الموبايل..." oninput="filterClientSelectDropdownLive('chk-client', this.value, { statusId: 'chk-client-search-badge', autoSelectFirst: true })" autocomplete="off" />
+                <input id="chk-client-search" type="text" class="form-control" style="flex:1;padding:5px 9px;font-weight:800;border-color:var(--primary);" placeholder="🔍 ابحث باسم العميل أو الكود أو الموبايل..." oninput="filterClientSelectDropdownLive('chk-client', this.value, { statusId: 'chk-client-search-badge', keepSpecialValues: [''], autoSelectFirst: false })" autocomplete="off" />
                 <span id="chk-client-search-badge" style="font-size:0.74rem;font-weight:800;"></span>
               </div>
               <select id="chk-client" class="form-control" required style="font-weight:800;border-color:var(--primary);">
+                <option value="" ${!defaultClient ? 'selected' : ''}>— اختر اسم العميل أولاً (إجباري — بدون عميل افتراضي) —</option>
                 ${clients.length === 0 ? `<option value="">يرجى إضافة عميل أولاً</option>` : ''}
                 ${clients.map(c => {
                   const cm = computeClientMetrics(c);
@@ -22669,7 +22729,8 @@ function submitNewCheckUnderCollection(e) {
   const clientId = document.getElementById('chk-client')?.value || '';
   const pt = (state.partners || []).find(p => p.id === clientId);
   if (!pt) {
-    alert('يرجى اختيار العميل أولاً!');
+    alert('⛔ لا يمكن إتمام العملية — يرجى تحديد اسم العميل أولاً!');
+    document.getElementById('chk-client')?.focus();
     return;
   }
 

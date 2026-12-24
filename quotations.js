@@ -440,10 +440,10 @@ function renderPriceQuotationFormHtml(preselectedClientId = '') {
     ? (state?.priceQuotations || []).find(q => q && q.id === _pqEditingId)
     : null;
   const clients = (state?.partners || []).filter(pt => pt && pt.type !== 'supplier');
-  const isNewClientMode = existing ? !existing.clientId : (clients.length === 0);
+  const isNewClientMode = existing ? !existing.clientId : false;
   const selectedClientId = existing
     ? (existing.clientId || '__new__')
-    : (preselectedClientId || clients[0]?.id || '__new__');
+    : (preselectedClientId && clients.some(c => c.id === preselectedClientId) ? preselectedClientId : '');
   const selClientObj = clients.find(c => c.id === selectedClientId) || null;
 
   const quoteNo = existing?.quoteNumber || getNextPriceQuotationNumber();
@@ -509,10 +509,11 @@ function renderPriceQuotationFormHtml(preselectedClientId = '') {
               </button>
             </div>
             <div style="display:flex;gap:6px;align-items:center;margin-bottom:5px;flex-wrap:wrap;">
-              <input id="pq-client-search" type="text" class="form-control" style="flex:1;min-width:210px;padding:6px 10px;font-weight:800;border-color:#0284c7;" placeholder="🔍 ابحث باسم العميل أو الكود أو الموبايل أو الاسم البديل..." oninput="if(typeof filterClientSelectDropdownLive==='function'){filterClientSelectDropdownLive('pq-client-select', this.value, { statusId: 'pq-client-search-badge', keepSpecialValues: ['__new__'], autoSelectFirst: true, triggerChange: true });}" autocomplete="off" />
+              <input id="pq-client-search" type="text" class="form-control" style="flex:1;min-width:210px;padding:6px 10px;font-weight:800;border-color:#0284c7;" placeholder="🔍 ابحث باسم العميل أو الكود أو الموبايل أو الاسم البديل..." oninput="if(typeof filterClientSelectDropdownLive==='function'){filterClientSelectDropdownLive('pq-client-select', this.value, { statusId: 'pq-client-search-badge', keepSpecialValues: ['', '__new__'], autoSelectFirst: false, triggerChange: false });}" autocomplete="off" />
               <span id="pq-client-search-badge" style="font-size:0.74rem;font-weight:800;"></span>
             </div>
-            <select id="pq-client-select" class="form-control" style="font-weight:900;border-color:#0284c7;" onchange="onQuotationClientSelectionChanged(this.value)">
+            <select id="pq-client-select" class="form-control" required style="font-weight:900;border-color:#0284c7;" onchange="onQuotationClientSelectionChanged(this.value)">
+              <option value="" ${!selectedClientId ? 'selected' : ''}>— اختر اسم العميل أولاً (إجباري — بدون عميل افتراضي) —</option>
               <option value="__new__" ${isNewClientMode ? 'selected' : ''}>🟡 عميل محتمل (بدون تكويد الآن — يتكوّد تلقائياً عند الموافقة والتحويل لطلبية)</option>
               ${clients.map(c => `<option value="${c.id}" ${selectedClientId === c.id ? 'selected' : ''}>[${c.code || 'CL'}] ${c.name}${c.phone ? ` — ${c.phone}` : ''}</option>`).join('')}
             </select>
@@ -1008,13 +1009,13 @@ function renderQuotationDraftItemsTable() {
 }
 
 function readQuotationFormPayload() {
-  const selVal = document.getElementById('pq-client-select')?.value || '__new__';
-  const clientObj = selVal !== '__new__' ? (state?.partners || []).find(p => p && p.id === selVal) : null;
+  const selVal = (document.getElementById('pq-client-select')?.value || '').trim();
+  const clientObj = (selVal && selVal !== '__new__') ? (state?.partners || []).find(p => p && p.id === selVal) : null;
   const quoteNumber = (document.getElementById('pq-number')?.value || '').trim() || getNextPriceQuotationNumber();
   const quoteDate = document.getElementById('pq-date')?.value || todayStr();
   const validDays = Math.max(1, parseInt(document.getElementById('pq-valid-days')?.value || '7', 10) || 7);
   const validUntil = computeQuotationExpiryDate(quoteDate, validDays);
-  const clientName = clientObj ? clientObj.name : (document.getElementById('pq-client-name')?.value || '').trim();
+  const clientName = clientObj ? clientObj.name : (selVal === '__new__' ? (document.getElementById('pq-client-name')?.value || '').trim() : '');
   const clientCode = clientObj ? (clientObj.code || '') : '';
   const clientPhone = (document.getElementById('pq-client-phone')?.value || '').trim();
   const discountType = document.getElementById('pq-discount-type')?.value || 'amount';
@@ -1095,7 +1096,8 @@ function submitPriceQuotationForm(e, postAction = 'save') {
   }
   const payload = readQuotationFormPayload();
   if (!payload.clientName) {
-    alert('⚠️ يرجى اختيار العميل أو كتابة اسم العميل الجديد.');
+    alert('⛔ لا يمكن إتمام العملية — يرجى تحديد اسم العميل أولاً (أو اختيار عميل محتمل وكتابة اسمه)!');
+    document.getElementById('pq-client-select')?.focus();
     return;
   }
   if (!payload.items || payload.items.length === 0) {
