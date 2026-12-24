@@ -1771,11 +1771,21 @@ function autoSyncClientPaymentToTreasuryAndPartnerCustody(finTx, clientObj, orde
   state.adminCustodyTransactions = Array.isArray(state.adminCustodyTransactions) ? state.adminCustodyTransactions : [];
 
   // Duplicate guard across Treasury, Partner Custody, and Admin Custody:
-  // Primary: exact linkedFinancialTxId match. Legacy fallback: only against unlinked rows with same client+date+amount+order.
-  const matchesDupTx = (t) => t && (
-    (finTx.id && t.linkedFinancialTxId === finTx.id) ||
-    (!t.linkedFinancialTxId && Boolean(clientObj.id) && t.linkedClientId === clientObj.id && t.date === dateStr && Number(t.amount) === amt && (!orderObj || t.linkedOrderId === orderObj.id))
-  );
+  // Primary: exact linkedFinancialTxId match.
+  // Secondary: same client+amount+date (or within ±3 days with client name in description, e.g. settled via partner transfer!)
+  const clientNameClean = String(clientObj.name || '').trim();
+  const txDayMs = dateStr ? new Date(`${dateStr}T12:00:00Z`).getTime() : 0;
+  const matchesDupTx = (t) => {
+    if (!t) return false;
+    if (finTx.id && t.linkedFinancialTxId === finTx.id) return true;
+    if (!t.linkedFinancialTxId && Boolean(clientObj.id) && t.linkedClientId === clientObj.id && t.date === dateStr && Number(t.amount) === amt && (!orderObj || t.linkedOrderId === orderObj.id)) return true;
+    // v338: Prevent duplicating a client payment already settled/recorded via Partner->Treasury transfer for same client & exact amount within ±3 days
+    if (clientNameClean.length >= 4 && Number(t.amount) === amt && String(t.description || t.notes || '').includes(clientNameClean)) {
+      const tMs = t.date ? new Date(`${String(t.date).slice(0, 10)}T12:00:00Z`).getTime() : 0;
+      if (txDayMs && tMs && Math.abs(txDayMs - tMs) <= 3 * 86400000) return true;
+    }
+    return false;
+  };
   const alreadyLinked = state.accountsTreasuryTransactions.some(matchesDupTx)
     || state.partnerCustodyTransactions.some(matchesDupTx)
     || state.adminCustodyTransactions.some(matchesDupTx);
@@ -1885,6 +1895,7 @@ function removeLinkedAutoSyncTransactionsForFinTx(finTxId) {
   state.deletedIds = Array.isArray(state.deletedIds) ? state.deletedIds : [];
   let touchedTreas = false;
   let skippedLocked = false;
+  let removedCount = 0;
   const touchedPartners = new Set();
 
   if (Array.isArray(state.accountsTreasuryTransactions)) {
@@ -1896,6 +1907,7 @@ function removeLinkedAutoSyncTransactionsForFinTx(finTxId) {
         return true;
       }
       state.deletedIds.push(t.id);
+      removedCount++;
       return false;
     });
     if (state.accountsTreasuryTransactions.length !== beforeLen) touchedTreas = true;
@@ -1908,6 +1920,7 @@ function removeLinkedAutoSyncTransactionsForFinTx(finTxId) {
         return true;
       }
       state.deletedIds.push(t.id);
+      removedCount++;
       if (t.partnerKey) touchedPartners.add(t.partnerKey);
       return false;
     });
@@ -1920,6 +1933,7 @@ function removeLinkedAutoSyncTransactionsForFinTx(finTxId) {
         return true;
       }
       state.deletedIds.push(t.id);
+      removedCount++;
       return false;
     });
   }
@@ -1929,7 +1943,9 @@ function removeLinkedAutoSyncTransactionsForFinTx(finTxId) {
   for (const pk of touchedPartners) {
     if (typeof recalculatePartnerCustodySettlementChain === 'function') recalculatePartnerCustodySettlementChain(pk);
   }
-  return !skippedLocked;
+  // v338 CRITICAL FIX: Only allow edit-time re-sync when an actual unlocked auto-linked row existed and was replaced!
+  // If removedCount === 0 (e.g. legacy/manual/partner-settled payment), NEVER inject a brand-new duplicate row into Treasury!
+  return !skippedLocked && removedCount > 0;
 }
 
 // ============================================================================
