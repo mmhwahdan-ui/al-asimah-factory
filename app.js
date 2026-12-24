@@ -4032,8 +4032,18 @@ function isPrivateLanHttpOrigin() {
   }
 }
 
+function isAndroidUnifiedBridgeOrigin() {
+  try {
+    const h = String(location.hostname || '').toLowerCase();
+    return location.protocol === 'http:' && (h === '127.0.0.1' || h === 'localhost') && String(location.port) === '18095';
+  } catch (_) {
+    return false;
+  }
+}
+
 function isPcLocalhostOrigin() {
   try {
+    if (isAndroidUnifiedBridgeOrigin()) return false;
     const h = String(location.hostname || '').toLowerCase();
     return location.protocol === 'http:' && (h === 'localhost' || h === '127.0.0.1');
   } catch (_) {
@@ -4380,7 +4390,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 342;
+const CLIENT_APP_VERSION = 343;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -4502,7 +4512,8 @@ async function checkAndStashCloudOtaFromInternet(forceCheck = false) {
     }
 
     // Only mobiles on Factory LAN origin need to stash OTA packages in IndexedDB to carry to offline Factory PC
-    if (!isPrivateLanHttpOrigin() || isPcLocalhostOrigin()) return true;
+    // (Android Unified APK handles OTA natively via OtaWebStore.java!)
+    if (!isPrivateLanHttpOrigin() || isPcLocalhostOrigin() || isAndroidUnifiedBridgeOrigin()) return true;
 
     const pcManifest = await readOtaStashKey('pc_manifest');
     const prevStash = await readOtaStashKey('latest_cloud_ota');
