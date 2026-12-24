@@ -25,12 +25,16 @@ const META_FILE = path.join(__dirname, 'lan_sync_meta.json');
 const FIREBASE_URL = process.env.FIREBASE_URL || 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean.json';
 const FIREBASE_NODE_BASE = FIREBASE_URL.replace(/\.json(\?.*)?$/i, '');
 const FIREBASE_SYNC_STAMP_URL = `${FIREBASE_NODE_BASE}/syncStamp.json`;
+const FIREBASE_LAST_LOG_ID_URL = `${FIREBASE_NODE_BASE}/auditLogs/0/id.json`;
 const CLOUD_OTA_BASE_URL = process.env.CLOUD_OTA_BASE_URL || 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_MANIFEST_FILE = path.join(WEB_DIR, 'version_manifest.json');
 const OTA_ALLOWED_EXTS = new Set(['.html', '.js', '.css', '.json', '.webmanifest', '.svg']);
 
 let _lastFirebaseEtag = '';
 let _lastRemoteHash = '';
+let _lastSeenCloudStampV = 0;
+let _lastSeenAuditLogId = '';
+let _lastFullCloudSyncAt = 0;
 let _directCloudSyncInFlight = false;
 let _directCloudOtaInFlight = false;
 
@@ -501,13 +505,46 @@ async function tryOpportunisticDirectCloudSync() {
   if (_directCloudSyncInFlight) return false;
   _directCloudSyncInFlight = true;
   try {
+    // v342 BANDWIDTH SAVER (99.99% savings!):
+    // NEVER poll the 3.08 MB root JSON via X-Firebase-ETag because WhatsApp bridgeHeartbeatAt changes the root ETag every 30s!
+    // Check ONLY tiny 19-byte syncStamp.json + 28-byte auditLogs/0/id.json first!
+    let remoteStampV = 0;
+    let remoteLastLogId = '';
+    if (!syncMeta.hasUnsyncedCloudChanges) {
+      const [stRes, logRes] = await Promise.all([
+        httpsJsonRequest(FIREBASE_SYNC_STAMP_URL, 'GET', null, {}, 5000).catch(() => null),
+        httpsJsonRequest(FIREBASE_LAST_LOG_ID_URL, 'GET', null, {}, 5000).catch(() => null)
+      ]);
+      if (!stRes || stRes.status !== 200) {
+        if (syncMeta.pcDirectCloudOnline) {
+          syncMeta.pcDirectCloudOnline = false;
+          writeMeta(syncMeta);
+        }
+        return false;
+      }
+      syncMeta.pcDirectCloudOnline = true;
+      try { remoteStampV = Number(JSON.parse(stRes.body || '{}')?.v || 0); } catch (_) {}
+      if (logRes && logRes.status === 200) {
+        try { remoteLastLogId = String(JSON.parse(logRes.body || '""') || ''); } catch (_) {}
+      }
+      const stampUnchanged = remoteStampV > 0 && remoteStampV === _lastSeenCloudStampV;
+      const logUnchanged = !remoteLastLogId || remoteLastLogId === _lastSeenAuditLogId;
+      if (stampUnchanged && logUnchanged && (Date.now() - _lastFullCloudSyncAt) < 3600000) {
+        // Nothing real changed in Firebase -> 47 bytes used instead of 3.08 MB!
+        return true;
+      }
+    }
+
     const reqHeaders = { 'X-Firebase-ETag': 'true' };
     if (_lastFirebaseEtag && !syncMeta.hasUnsyncedCloudChanges) {
       reqHeaders['If-None-Match'] = _lastFirebaseEtag;
     }
-    const res = await httpsJsonRequest(FIREBASE_URL, 'GET', null, reqHeaders, 7000);
+    const res = await httpsJsonRequest(FIREBASE_URL, 'GET', null, reqHeaders, 12000);
     if (res.status === 304) {
       syncMeta.pcDirectCloudOnline = true;
+      if (remoteStampV > 0) _lastSeenCloudStampV = remoteStampV;
+      if (remoteLastLogId) _lastSeenAuditLogId = remoteLastLogId;
+      _lastFullCloudSyncAt = Date.now();
       writeMeta(syncMeta);
       return true;
     }
@@ -520,6 +557,11 @@ async function tryOpportunisticDirectCloudSync() {
     if (res.headers.etag) _lastFirebaseEtag = String(res.headers.etag);
     const fbData = JSON.parse(res.body || 'null');
     if (!fbData || !Array.isArray(fbData.users) || fbData.users.length === 0) return false;
+    _lastFullCloudSyncAt = Date.now();
+    const fbStampV = Number(fbData?.syncStamp?.v || remoteStampV || 0);
+    if (fbStampV > 0) _lastSeenCloudStampV = fbStampV;
+    const fbTopLogId = Array.isArray(fbData.auditLogs) && fbData.auditLogs[0]?.id ? String(fbData.auditLogs[0].id) : remoteLastLogId;
+    if (fbTopLogId) _lastSeenAuditLogId = fbTopLogId;
 
     const current = readDataFile();
     const curHash = computeStableContentHash(current);
@@ -535,7 +577,9 @@ async function tryOpportunisticDirectCloudSync() {
     if (syncMeta.hasUnsyncedCloudChanges || mergedHash !== fbHash) {
       const putRes = await httpsJsonRequest(FIREBASE_URL, 'PUT', merged, {}, 12000);
       if (putRes.status >= 200 && putRes.status < 300) {
-        await httpsJsonRequest(FIREBASE_SYNC_STAMP_URL, 'PUT', { v: Date.now() }, {}, 5000).catch(() => {});
+        const newStamp = Date.now();
+        await httpsJsonRequest(FIREBASE_SYNC_STAMP_URL, 'PUT', { v: newStamp }, {}, 5000).catch(() => {});
+        _lastSeenCloudStampV = newStamp;
         syncMeta.hasUnsyncedCloudChanges = false;
         syncMeta.unsyncedChangesCount = 0;
         syncMeta.lastCloudSyncAt = new Date().toISOString();
@@ -1112,7 +1156,7 @@ server.listen(PORT, '0.0.0.0', () => {
   setTimeout(() => { tryOpportunisticDirectCloudSync().catch(() => {}); }, 1200);
   // Check opportunistically every 25 seconds (uses ETag so 0 bytes when idle; uploads immediately when internet returns!)
   setInterval(() => { tryOpportunisticDirectCloudSync().catch(() => {}); }, 25000);
-  // Automatic System Files OTA update when Factory PC has internet (startup +12s, then every 10 minutes)
-  setTimeout(() => { tryDirectCloudOtaUpdate().catch(() => {}); }, 12000);
-  setInterval(() => { tryDirectCloudOtaUpdate().catch(() => {}); }, 10 * 60 * 1000);
+  // Automatic System Files OTA update when Factory PC has internet (startup +15s, then every 30 minutes)
+  setTimeout(() => { tryDirectCloudOtaUpdate().catch(() => {}); }, 15000);
+  setInterval(() => { tryDirectCloudOtaUpdate().catch(() => {}); }, 30 * 60 * 1000);
 });

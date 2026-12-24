@@ -4380,7 +4380,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 341;
+const CLIENT_APP_VERSION = 342;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -5177,7 +5177,8 @@ async function runLiveCloudPollTick(forceFull = false) {
     return;
   }
   // Prevent double-firing from main interval + Web Worker within 4s
-  if (!forceFull && (nowMs - _lastPollAttemptAt) < 4000) {
+  const minIntervalMs = document.hidden ? 30000 : 5000;
+  if (!forceFull && (nowMs - _lastPollAttemptAt) < minIntervalMs) {
     return;
   }
   _lastPollAttemptAt = nowMs;
@@ -5208,7 +5209,7 @@ async function runLiveCloudPollTick(forceFull = false) {
           }
           const stampUnchanged = remoteStampV > 0 && remoteStampV === _lastSeenCloudStamp;
           const logUnchanged = !remoteLastLogId || remoteLastLogId === _lastSeenAuditLogId;
-          if (stampUnchanged && logUnchanged && (document.hidden || (nowMs - _lastFullCloudFetchAt) < 900000)) {
+          if (stampUnchanged && logUnchanged && (document.hidden || (nowMs - _lastFullCloudFetchAt) < 3600000)) {
             // Nothing changed in Firebase -> 0 MB downloaded!
             if (window._hasDeferredPollRender && isSafeToAutoRenderFromPoll()) {
               window._hasDeferredPollRender = false;
@@ -42232,7 +42233,7 @@ function clearManualCibRateOverride() {
 
 // Start live CIB exchange rate polling (on startup + every 3 minutes)
 setTimeout(() => fetchLiveCibExchangeRates(false), 1200);
-setInterval(() => fetchLiveCibExchangeRates(false), 180000);
+setInterval(() => fetchLiveCibExchangeRates(false), 1800000);
 
 // ============================================================================
 // v102: ADMIN MANAGER CUSTODY, SCRAP SALES, WORKER TIMESHEET & ACCOUNTS MANAGER
