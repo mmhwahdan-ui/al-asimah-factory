@@ -4380,7 +4380,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 340;
+const CLIENT_APP_VERSION = 341;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -4606,7 +4606,7 @@ async function runBidirectionalOtaSyncTick(lanStatus) {
                   id: `ota_pc_updated_${stashVer}_${Date.now()}`,
                   userName: 'التحديث التلقائي للسيستم',
                   roleTitle: 'نقل تحديث عبر واي فاي المصنع',
-                  action: `🚀✅ تم نقل تحديث السيستم (الإصدار v${stashVer}) تلقائياً من موبايلك إلى كمبيوتر المصنع (${(pushData.updatedFiles || []).length} ملف)!`,
+                  action: `🚀✅ تم نقل تحديث السيستم (الإصدار v${stashVer}) تلقائياً من موبايلك إلى كمبيوتر المصنع (${(pushData.updatedFiles || []).length} ملف${pushData.serverSelfUpdated ? ' — شامل تحديث السيرفر نفسه وإعادة تشغيله تلقائياً' : ''})!`,
                   targetTab: activeTab || 'dashboard'
                 });
                 if (stashVer > CLIENT_APP_VERSION) {
