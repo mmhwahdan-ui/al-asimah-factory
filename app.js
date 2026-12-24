@@ -2805,12 +2805,13 @@ function normalizeState(s) {
       }
     }
   }
-  // v231 Guard: Keep premature duplicate treasury entry attx-mxli3naf-vrc1 (ORD-2026-131 Mostafa Khalaf 50k cash with driver CHND-2026-001) permanently purged
+  // v231+v344 Guard: Keep premature/duplicate treasury entries (attx-mxli3naf-vrc1, attx-my1a5rbb-qg8i) permanently purged
   if (Array.isArray(s.accountsTreasuryTransactions)) {
+    const purgedAtIds = new Set(['attx-mxli3naf-vrc1', 'attx-my1a5rbb-qg8i']);
     const beforeLen = s.accountsTreasuryTransactions.length;
-    s.accountsTreasuryTransactions = s.accountsTreasuryTransactions.filter(t => t && t.id !== 'attx-mxli3naf-vrc1');
+    s.accountsTreasuryTransactions = s.accountsTreasuryTransactions.filter(t => t && !purgedAtIds.has(t.id));
     if (s.accountsTreasuryTransactions.length !== beforeLen) {
-      s.deletedIds = Array.from(new Set([...(Array.isArray(s.deletedIds) ? s.deletedIds : []), 'attx-mxli3naf-vrc1']));
+      s.deletedIds = Array.from(new Set([...(Array.isArray(s.deletedIds) ? s.deletedIds : []), ...purgedAtIds]));
     }
   }
   if (s.users.length === 0) s.users = def.users;
@@ -4390,7 +4391,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 343;
+const CLIENT_APP_VERSION = 344;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
