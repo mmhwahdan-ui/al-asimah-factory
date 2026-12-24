@@ -29,7 +29,19 @@ function getFactoryNotificationPermission() {
   return Notification.permission || 'default';
 }
 
+function isInsideAndroidUnifiedApp() {
+  try {
+    if (typeof window === 'undefined') return false;
+    if (window.AndroidUnifiedApp) return true;
+    const h = String(window.location?.hostname || '').toLowerCase();
+    return window.location?.protocol === 'http:' && (h === '127.0.0.1' || h === 'localhost') && String(window.location?.port) === '18095';
+  } catch (_) {
+    return false;
+  }
+}
+
 function isFactoryPwaInstalledNow() {
+  if (isInsideAndroidUnifiedApp()) return true;
   if (typeof isRunningStandaloneApp === 'function' && isRunningStandaloneApp()) return true;
   try {
     if (window.matchMedia && (
@@ -52,6 +64,8 @@ function skipFactoryPwaGateTemporarily() {
 }
 
 function shouldShowFactoryPwaOnboardingGate() {
+  // Never show browser PWA install gate inside the installed Android Unified App (APK)!
+  if (isInsideAndroidUnifiedApp()) return false;
   // Only show on real web origins (skip file:// or print preview)
   if (typeof window === 'undefined' || !window.location || !window.location.protocol.startsWith('http')) return false;
   if (isFactoryPwaTempSkipped()) return false;
