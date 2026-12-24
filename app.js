@@ -4392,7 +4392,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 345;
+const CLIENT_APP_VERSION = 346;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -4674,6 +4674,8 @@ function copyFactoryLanMobileUrl(urlStr) {
 }
 
 function renderFactoryLanRelayBannerHtml() {
+  // Inside the Android Unified App (APK), native background sync + the compact corner pill handle everything cleanly!
+  if (isAndroidUnifiedBridgeOrigin() || (typeof window !== 'undefined' && Boolean(window.AndroidUnifiedApp))) return '';
   if (!isFactoryLanRelayActive()) return '';
   const meta = getLanCarrierMeta();
   const st = _factoryLanRuntime.serverStatus;
