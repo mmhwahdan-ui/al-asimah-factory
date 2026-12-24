@@ -2761,7 +2761,7 @@ function normalizeState(s) {
 
   const arrayKeys = [
     'users', 'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
-    'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
+    'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns', 'clientCompensations',
     'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection', 'clientCashHandovers',
     'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'accountsTreasuryPendingAdvances', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'companyBankDirectTransactions', 'fxVaultTransactions', 'customsAgencies', 'customsClearanceInvoices', 'priceQuotations', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
     'auditLogs', 'chatMessages', 'deletedIds', 'undoHistory'
@@ -2808,7 +2808,7 @@ function normalizeState(s) {
   }
 
   // Keep newest records first (index 0) so new orders, movements, and notifications always appear at the top
-  const descTimeKeys = ['productionOrders', 'warehouseMovements', 'salesReturns', 'financialTransactions', 'checksUnderCollection', 'palletMovements', 'clientCashHandovers', 'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'workerTimesheetEntries', 'auditLogs'];
+  const descTimeKeys = ['productionOrders', 'warehouseMovements', 'salesReturns', 'clientCompensations', 'financialTransactions', 'checksUnderCollection', 'palletMovements', 'clientCashHandovers', 'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'workerTimesheetEntries', 'auditLogs'];
   for (const tk of descTimeKeys) {
     s[tk].sort((a, b) => {
       const tA = new Date(a?.updatedAt || a?.timestamp || a?.createdAt || a?.date || a?.issueDate || 0).getTime() || 0;
@@ -3634,7 +3634,7 @@ function smartMergeClientState(current, incoming) {
     // Still filter incoming against minResetTs in case an old client tainted it
     const listKeys = [
       'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
-      'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
+      'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns', 'clientCompensations',
       'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection', 'clientCashHandovers',
       'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'accountsTreasuryPendingAdvances', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'companyBankDirectTransactions', 'fxVaultTransactions', 'customsAgencies', 'customsClearanceInvoices', 'priceQuotations', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
       'auditLogs', 'chatMessages', 'undoHistory'
@@ -3655,7 +3655,7 @@ function smartMergeClientState(current, incoming) {
 
   const listKeys = [
     'users', 'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
-    'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
+    'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns', 'clientCompensations',
     'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection', 'clientCashHandovers',
     'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses', 'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'accountsTreasuryPendingAdvances', 'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive', 'customExpenseCategories', 'companyBankAccounts', 'companyBankDirectTransactions', 'fxVaultTransactions', 'customsAgencies', 'customsClearanceInvoices', 'priceQuotations', 'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
     'auditLogs', 'chatMessages', 'undoHistory'
@@ -3977,7 +3977,7 @@ function getDefaultInitialState() {
       { id: 'u-8', code: 'USR-08', name: 'الاطلاع الكامل', roleKey: 'reserve_user', roleTitle: 'الاطلاع الكامل (اطلاع وطباعة واتساب + إصدار وتكويد واعتماد حسابات أوامر التجهيز)', pin: '8888', avatarColor: '#64748b', active: true, permInitializedV76: true, permissions: { dashboard: true, warehouses: true, warehouseIssueReceive: false, production: true, approvals: true, approveFinancial: true, approveExecutive: false, approveWarehouse: false, salesAccounting: true, clientsSuppliers: true, editFinancialRecords: false, reports: true, settingsUsers: false } }
     ],
     pallets: [], rawMaterials: [], logContainers: [], logItems: [], scrapItems: [], spareParts: [], productionOrders: [],
-    approvalRequests: [], warehouseMovements: [], salesReturns: [], partners: [], palletMovements: [], financialTransactions: [], checksUnderCollection: [], clientCashHandovers: [],
+    approvalRequests: [], warehouseMovements: [], salesReturns: [], clientCompensations: [], partners: [], palletMovements: [], financialTransactions: [], checksUnderCollection: [], clientCashHandovers: [],
     adminCustodyTransactions: [], adminCustodySettlements: [], accountsManagerExpenses: [], accountsTreasuryTransactions: [], accountsTreasurySettlements: [], accountsTreasuryPendingAdvances: [], partnerCustodyTransactions: [], partnerCustodySettlements: [], deletedSettlementsArchive: [], customExpenseCategories: [], companyBankAccounts: [], companyBankDirectTransactions: [], fxVaultTransactions: [], customsAgencies: [], customsClearanceInvoices: [], priceQuotations: [], workerRoster: [], managementStaffRoster: [], workerTimesheetEntries: [],
     treasuryBalances: { cashVault: 0, bankAccount: 0, checksUnderCollection: 0 },
     auditLogs: [], chatMessages: [], deletedIds: []
@@ -4360,7 +4360,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 338;
+const CLIENT_APP_VERSION = 339;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -8151,6 +8151,10 @@ function getMyDelayedApprovalsList() {
     }
   }
 
+  if (typeof appendClientCompensationsToDelayedApprovals === 'function') {
+    appendClientCompensationsToDelayedApprovals(list);
+  }
+
   return list;
 }
 
@@ -8633,6 +8637,16 @@ function openClientActionsWindowModal(clientId) {
               <div class="hub-option-info">
                 <div class="hub-option-title">إنشاء أمر تجهيز طلبية جديدة</div>
                 <div class="hub-option-sub">إصدار بيان طلبية جديدة لهذا العميل</div>
+              </div>
+            </button>
+          ` : ''}
+
+          ${typeof canCreateClientCompensation === 'function' && canCreateClientCompensation(currentUser) ? `
+            <button type="button" class="hub-option-card" onclick="closeModal(); openClientCompensationModal('${pt.id}');">
+              <div class="hub-option-icon" style="background:linear-gradient(135deg,#7c3aed,#5b21b6);">🤝</div>
+              <div class="hub-option-info">
+                <div class="hub-option-title">تعويض عميل (مالي / منتج تام)</div>
+                <div class="hub-option-sub">${isFullAdmin(currentUser) ? 'صرف منتج تام من المخزن (0 ج.م) أو تعويض مالي يُخصم من مصدره — اعتماد فوري' : 'صرف منتج تام (0 ج.م) أو مالي من مصدره — يتطلب موافقة أحد الشركاء أولاً'}</div>
               </div>
             </button>
           ` : ''}
@@ -14365,6 +14379,7 @@ function renderApprovals() {
   const waitingAccountantOrders = releaseOrders.filter(o => (o.stage || o.status) === 'pending_accountant_release');
 
   return `
+    ${typeof renderClientCompensationsApprovalsSection === 'function' ? renderClientCompensationsApprovalsSection() : ''}
     ${renderSalesReturnsSection()}
 
     ${pendingPrepOrders.length > 0 && isWarehouseOrAdmin ? `
@@ -15777,7 +15792,7 @@ async function executeFactoryDataReset(mode = 'full') {
     const oldDeletedSet = new Set(state?.deletedIds || []);
     const purgeKeys = [
       'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
-      'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
+      'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns', 'clientCompensations',
       'partners', 'palletMovements', 'financialTransactions', 'auditLogs', 'chatMessages'
     ];
     for (const pk of purgeKeys) {
@@ -21595,6 +21610,7 @@ function openClientFullHistoryModal(clientId, activeSection = 'all') {
         <div data-modal-top-collapsible="1" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;align-items:center;">
           ${canIssueOrders ? `<button class="btn btn-sm btn-primary" onclick="closeModal(); openNewClientOrderPrepModal('${pt.id}');">📋 إنشاء طلبية جديدة لهذا العميل</button>` : ''}
           ${canEditFin ? `<button class="btn btn-sm btn-success" onclick="openClientPaymentModal('${pt.id}')">💵 تسجيل تحصيل دفعة مالية</button>` : ''}
+          ${typeof canCreateClientCompensation === 'function' && canCreateClientCompensation(currentUser) ? `<button class="btn btn-sm" style="background:linear-gradient(135deg,#7c3aed,#5b21b6);color:#fff;font-weight:900;" onclick="closeModal(); openClientCompensationModal('${pt.id}');">🤝 تعويض عميل (مالي / منتج تام)</button>` : ''}
           <button class="btn btn-sm" style="background:linear-gradient(135deg,#0f766e,#115e59);color:#fff;font-weight:900;" onclick="openClientActionsWindowModal('${pt.id}')">
             ⚡ شباك جميع إجراءات وتعديلات العميل ▾
           </button>
@@ -21845,6 +21861,9 @@ function openClientFullHistoryModal(clientId, activeSection = 'all') {
               </div>
             `}
           </div>
+
+          <!-- 2.75 Client Compensations (Product / Financial) -->
+          ${typeof renderClientCompensationsInClientHistory === 'function' ? renderClientCompensationsInClientHistory(pt.id) : ''}
 
           <!-- 3. Independent Wooden Pallets Account & Movements -->
           <div>

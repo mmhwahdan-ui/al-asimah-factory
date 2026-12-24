@@ -1,18 +1,18 @@
 {
-  "version": 338,
-  "tag": "v338",
-  "generatedAt": "2026-12-24T08:18:46.378Z",
+  "version": 339,
+  "tag": "v339",
+  "generatedAt": "2026-12-24T10:17:22.594Z",
   "cloudBaseUrl": "https://mmhwahdan-ui.github.io/al-asimah-factory/",
   "files": [
     {
       "path": "index.html",
-      "size": 7809,
-      "sha256": "01ff1274fdd6a3f91012ee7642ccfbe4d6addc9d11c71a6f0d1e484cd90591ed"
+      "size": 7867,
+      "sha256": "d8f95b07155109b50e3d6c0a3c742bb1282da2bc5dc56a79bdb0c591c2b95724"
     },
     {
       "path": "sw.js",
-      "size": 27203,
-      "sha256": "68971749e0664f794c1c6913bcafa697edb5f9d71e99abdb9bf9d9d037356213"
+      "size": 27277,
+      "sha256": "3f0c2353760403feeca3929f2359b19fb047f12f71b7314adcb6f491b45f6afe"
     },
     {
       "path": "styles.css",
@@ -21,8 +21,8 @@
     },
     {
       "path": "app.js",
-      "size": 3061315,
-      "sha256": "52746911c1e43b7d259fc948263924e354993887d42d7205353f725bea65734a"
+      "size": 3063163,
+      "sha256": "178e9dc8f07e64ca236469e355a96dc731dda7bfec8321b3222787c8b805bdbd"
     },
     {
       "path": "treasury_settlements.js",
@@ -138,6 +138,11 @@
       "path": "whatsapp_chat_bridge.js",
       "size": 80220,
       "sha256": "2131292a55ba4d47989e28afc69ae5d2bf79c966ee64c4bd11febfd9fbbe2b82"
+    },
+    {
+      "path": "client_compensations.js",
+      "size": 69553,
+      "sha256": "9696b20e917619dd3dc9a73888f49ecdde22900e2b0f55d4f6c46eea7db3620b"
     }
   ]
 }
