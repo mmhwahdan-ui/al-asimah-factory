@@ -3578,4 +3578,57 @@ body.top-area-lifted .content-container [data-screen-top-collapsible="1"] {
   flex-wrap: wrap;
 }
 
+/* ============================================================================
+   v348 GLOBAL MOBILE CARD-STACKING & FLOATING-PILL CLEARANCE GUARD
+   Fixes narrow vertical word-by-word text squeezing in ALL cards/banners
+   on mobile screens (<= 768px) and prevents bottom floating pills from
+   covering the bottom card!
+   ============================================================================ */
+@media screen and (max-width: 768px) {
+  .main-content,
+  .content-body,
+  #app {
+    padding-bottom: 84px !important;
+  }
+
+  /* Any card or alert banner flex header row: stack text full-width on top, buttons neatly underneath! */
+  .card > div[style*="display:flex"],
+  .card .card-header,
+  .flash-approval-banner > div[style*="display:flex"] {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 8px !important;
+  }
+
+  /* Ensure inner text blocks inside cards NEVER squeeze to a 40px sliver beside action buttons */
+  .card > div[style*="display:flex"] > div,
+  .flash-approval-banner > div[style*="display:flex"] > div {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    flex: none !important;
+    white-space: normal !important;
+    word-break: normal !important;
+    overflow-wrap: break-word !important;
+  }
+
+  /* Keep action button groups neatly wrapped in a horizontal row below the text */
+  .card > div[style*="display:flex"] > div:has(button),
+  .flash-approval-banner > div[style*="display:flex"] > div:has(button) {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    gap: 6px !important;
+  }
+
+  .flash-approval-banner span,
+  .card div[style*="font-weight:900"],
+  .card small {
+    overflow-wrap: break-word !important;
+    word-break: normal !important;
+  }
+}
+
+
 

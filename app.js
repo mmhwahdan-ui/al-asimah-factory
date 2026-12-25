@@ -4392,7 +4392,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 347;
+const CLIENT_APP_VERSION = 348;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -8203,15 +8203,15 @@ function renderFlashingDelayedApprovalsBannerHtml(delayedList) {
   // On Quick Access Simple Home, show a sleek 1-line compact bar so the Quick Access Hub stays immediately visible on mobile!
   if (activeTab === 'quick_home') {
     return `
-      <div class="card flash-approval-banner" style="padding:9px 12px;margin-bottom:10px;border-radius:12px;">
+      <div class="card flash-approval-banner" style="padding:10px 12px;margin-bottom:10px;border-radius:12px;">
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
-          <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;flex:1;min-width:0;">
-            <span class="badge flash-approval-badge" style="font-size:0.8rem;padding:4px 10px;border-radius:999px;">
+          <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;flex:1 1 260px;min-width:220px;">
+            <span class="badge flash-approval-badge" style="font-size:0.8rem;padding:4px 10px;border-radius:999px;white-space:nowrap;">
               🚨 موافقات متأخرة (${list.length})
             </span>
-            <span style="font-weight:900;font-size:0.84rem;color:var(--danger);">${first.title}</span>
+            <span style="font-weight:900;font-size:0.85rem;color:var(--danger);line-height:1.45;">${first.title}</span>
           </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;flex:0 0 auto;">
             <button type="button" class="btn btn-sm flash-approval-btn" style="background:#16a34a;color:#fff;padding:5px 11px;" onclick="${first.onClickJs}">
               ${first.actionLabel}
             </button>

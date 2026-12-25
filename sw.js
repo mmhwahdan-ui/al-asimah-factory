@@ -1,4 +1,4 @@
-const CACHE_NAME = 'al-asimah-factory-v347';
+const CACHE_NAME = 'al-asimah-factory-v348';
 const META_CACHE_NAME = 'al-asimah-sw-meta-v1';
 const FIREBASE_DEFAULT_URL = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean.json';
 const FIREBASE_SYNC_STAMP_URL = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean/syncStamp.json';
@@ -7,9 +7,9 @@ const CRITICAL_ASSETS = [
   './',
   './index.html',
   './version_manifest.json',
-  './styles.css?v=334',
+  './styles.css?v=348',
   './client_compensations.js?v=339',
-  './app.js?v=347',
+  './app.js?v=348',
   './pallet_deposit_vault.js?v=317'
 ];
 
@@ -18,7 +18,7 @@ const ASSETS = [
   './index.html',
   './version_manifest.json',
   './print.html?v=323',
-  './styles.css?v=334',
+  './styles.css?v=348',
   './ui_customizer.js?v=252',
   './treasury_settlements.js?v=338',
   './bank_customs_ledger.js?v=252',
@@ -39,7 +39,7 @@ const ASSETS = [
   './factory_push_pwa.js?v=345',
   './whatsapp_chat_bridge.js?v=291',
   './client_compensations.js?v=339',
-  './app.js?v=347',
+  './app.js?v=348',
   './ai_advisor_ui.js?v=332',
   './manifest.webmanifest',
   './icons/logo.svg',
@@ -64,7 +64,7 @@ self.addEventListener('activate', (event) => {
     (async () => {
       // Only delete old caches if the new cache actually succeeded in storing index.html & app.js (prevents bricking offline mode!)
       const newCache = await caches.open(CACHE_NAME);
-      const hasNewApp = Boolean(await newCache.match('./app.js?v=347', { ignoreSearch: true }));
+      const hasNewApp = Boolean(await newCache.match('./app.js?v=348', { ignoreSearch: true }));
       if (hasNewApp) {
         const keys = await caches.keys();
         const oldKeys = keys.filter((k) => k !== CACHE_NAME && k !== META_CACHE_NAME && !k.startsWith('al-asimah-client-portal-'));
