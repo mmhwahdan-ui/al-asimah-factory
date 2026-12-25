@@ -15,10 +15,12 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const dgram = require('dgram');
 const vm = require('vm');
 const { spawn } = require('child_process');
 
 const PORT = Number(process.env.LAN_SYNC_PORT || process.env.PORT || 8095);
+const UDP_DISCOVERY_PORT = Number(process.env.LAN_UDP_DISCOVERY_PORT || 41895);
 const WEB_DIR = path.join(__dirname, 'public');
 const DATA_FILE = path.join(__dirname, 'lan_data.json');
 const META_FILE = path.join(__dirname, 'lan_sync_meta.json');
@@ -1159,4 +1161,70 @@ server.listen(PORT, '0.0.0.0', () => {
   // Automatic System Files OTA update when Factory PC has internet (startup +15s, then every 30 minutes)
   setTimeout(() => { tryDirectCloudOtaUpdate().catch(() => {}); }, 15000);
   setInterval(() => { tryDirectCloudOtaUpdate().catch(() => {}); }, 30 * 60 * 1000);
+
+  // v347 INSTANT ZERO-TOUCH UDP DISCOVERY BEACON (port 41895):
+  // Any mobile entering Factory Wi-Fi discovers this PC IP in < 1 second without scanning 254 IPs!
+  startUdpDiscoveryBeacon();
 });
+
+function buildUdpBeaconPayload() {
+  const allIps = getAllLanIps();
+  const primaryIp = allIps[0] || '127.0.0.1';
+  const otaVer = Number(getLocalOtaManifestInfo().version || syncMeta.otaVersion || 0);
+  return Buffer.from(JSON.stringify({
+    mode: 'factory_lan_relay',
+    port: PORT,
+    lanIp: primaryIp,
+    allLanIps: allIps,
+    lanUrl: `http://${primaryIp}:${PORT}`,
+    lanVersion: Number(syncMeta.lanVersion || 0),
+    otaVersion: otaVer
+  }), 'utf8');
+}
+
+function getSubnetBroadcastAddresses() {
+  const bcasts = new Set(['255.255.255.255']);
+  try {
+    const nets = os.networkInterfaces();
+    for (const name of Object.keys(nets)) {
+      for (const net of nets[name] || []) {
+        if (net && net.family === 'IPv4' && !net.internal && net.address && !net.address.startsWith('169.254.')) {
+          const parts = net.address.split('.');
+          if (parts.length === 4) {
+            bcasts.add(`${parts[0]}.${parts[1]}.${parts[2]}.255`);
+          }
+        }
+      }
+    }
+  } catch (_) {}
+  return Array.from(bcasts);
+}
+
+function startUdpDiscoveryBeacon() {
+  try {
+    const udp = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+    udp.on('error', () => {});
+    udp.on('message', (msg, rinfo) => {
+      try {
+        const text = msg.toString('utf8').trim();
+        if (text.includes('AL_ASIMAH_DISCOVER')) {
+          const reply = buildUdpBeaconPayload();
+          udp.send(reply, 0, reply.length, rinfo.port, rinfo.address, () => {});
+        }
+      } catch (_) {}
+    });
+    udp.bind(UDP_DISCOVERY_PORT, '0.0.0.0', () => {
+      try { udp.setBroadcast(true); } catch (_) {}
+      const sendBroadcast = () => {
+        try {
+          const payload = buildUdpBeaconPayload();
+          for (const addr of getSubnetBroadcastAddresses()) {
+            udp.send(payload, 0, payload.length, UDP_DISCOVERY_PORT, addr, () => {});
+          }
+        } catch (_) {}
+      };
+      sendBroadcast();
+      setInterval(sendBroadcast, 2500);
+    });
+  } catch (_) {}
+}
