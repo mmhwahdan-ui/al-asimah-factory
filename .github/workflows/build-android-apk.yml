@@ -67,9 +67,9 @@ jobs:
       - name: Publish Direct Download Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: android-unified-v2.1
-          name: "مصنع العاصمة - التطبيق الموحد اللحظي APK v2.1"
-          body: "أيقونة واحدة شاملة باكتشاف لحظي بالبث المباشر (UDP < 1s) ومزامنة بيانات وتحديثات أوتوماتيك كل 5 ثوانٍ مع كمبيوتر المصنع والسحابة بدون أي تدخل."
+          tag_name: android-unified-v2.1.1
+          name: "مصنع العاصمة - التطبيق الموحد باللوجو الرسمي APK v2.1.1"
+          body: "التطبيق الموحد باللوجو الرسمي لشركة مصنع العاصمة (CSI) + اكتشاف لحظي بالبث المباشر UDP + مزامنة أوتوماتيك كل 5 ثوانٍ مع كمبيوتر المصنع والسحابة."
           files: |
             AlAsimah-Factory-Unified.apk
             AlAsimah-Factory-Sync.apk
