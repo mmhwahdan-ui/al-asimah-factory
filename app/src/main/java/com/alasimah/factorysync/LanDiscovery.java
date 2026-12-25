@@ -4,10 +4,13 @@ import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
+import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -22,10 +25,13 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Automatically finds the factory PC running lan_sync_server.js (port 8095)
- * on the current Wi-Fi router subnet in ~1.5 seconds even if DHCP changes the PC IP!
+ * Instant Zero-Touch Factory PC Discovery:
+ * 1) Primary (~50-400ms): UDP Broadcast ping on port 41895 -> PC replies immediately with exact IP:8095!
+ * 2) Fallback (~1.5-4s): 36-thread parallel subnet HTTP probe on port 8095 if router blocks UDP broadcast.
  */
 public final class LanDiscovery {
+
+    public static final int UDP_DISCOVERY_PORT = 41895;
 
     private LanDiscovery() {}
 
@@ -80,18 +86,85 @@ public final class LanDiscovery {
         return null;
     }
 
+    /**
+     * Ultra-fast UDP discovery (< 1 second): sends "AL_ASIMAH_DISCOVER" broadcast on port 41895
+     * and waits for the Factory PC's instant JSON reply with its live LAN IP!
+     */
+    public static String discoverViaUdpBroadcast(int defaultPort, int timeoutMs) {
+        String prefix = getPhoneWifiPrefix();
+        if (prefix.isEmpty()) return "";
+        DatagramSocket sock = null;
+        try {
+            sock = new DatagramSocket();
+            sock.setBroadcast(true);
+            sock.setSoTimeout(timeoutMs);
+
+            byte[] ping = "AL_ASIMAH_DISCOVER".getBytes(StandardCharsets.UTF_8);
+            String[] targets = new String[]{prefix + "255", "255.255.255.255"};
+            for (String t : targets) {
+                try {
+                    InetAddress addr = InetAddress.getByName(t);
+                    DatagramPacket pkt = new DatagramPacket(ping, ping.length, addr, UDP_DISCOVERY_PORT);
+                    sock.send(pkt);
+                } catch (Exception ignored) {}
+            }
+
+            byte[] recvBuf = new byte[2048];
+            long deadline = System.currentTimeMillis() + timeoutMs;
+            while (System.currentTimeMillis() < deadline) {
+                int rem = (int) Math.max(100, deadline - System.currentTimeMillis());
+                sock.setSoTimeout(rem);
+                DatagramPacket resp = new DatagramPacket(recvBuf, recvBuf.length);
+                try {
+                    sock.receive(resp);
+                } catch (SocketTimeoutException te) {
+                    break;
+                }
+                String payload = new String(resp.getData(), 0, resp.getLength(), StandardCharsets.UTF_8).trim();
+                if (!payload.startsWith("{")) continue;
+                try {
+                    JSONObject obj = new JSONObject(payload);
+                    if ("factory_lan_relay".equals(obj.optString("mode", ""))) {
+                        int port = obj.optInt("port", defaultPort);
+                        String senderIp = resp.getAddress() != null ? resp.getAddress().getHostAddress() : "";
+                        String declaredIp = obj.optString("lanIp", "");
+                        String ipToUse = (senderIp != null && !senderIp.isEmpty() && !senderIp.startsWith("127."))
+                                ? senderIp : declaredIp;
+                        if (ipToUse != null && !ipToUse.isEmpty() && !ipToUse.startsWith("127.")) {
+                            String candidate = "http://" + ipToUse + ":" + port;
+                            if (probeUrl(candidate, 1200) != null) {
+                                return candidate;
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {}
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (sock != null) {
+                try { sock.close(); } catch (Exception ignored) {}
+            }
+        }
+        return "";
+    }
+
     public static String discoverFactoryPcOnWifi(int port) {
+        // 1) Try ultra-fast UDP broadcast first (~50-400ms!)
+        String udpFound = discoverViaUdpBroadcast(port, 1100);
+        if (!udpFound.isEmpty()) return udpFound;
+
+        // 2) Fallback: fast parallel HTTP scan across current Wi-Fi subnet
         String prefix = getPhoneWifiPrefix();
         if (prefix.isEmpty()) return "";
 
-        ExecutorService pool = Executors.newFixedThreadPool(36);
+        ExecutorService pool = Executors.newFixedThreadPool(40);
         AtomicReference<String> found = new AtomicReference<>("");
         List<Callable<Void>> tasks = new ArrayList<>();
         for (int i = 1; i <= 254; i++) {
             final String candidate = "http://" + prefix + i + ":" + port;
             tasks.add(() -> {
                 if (!found.get().isEmpty()) return null;
-                JSONObject st = probeUrl(candidate, 550);
+                JSONObject st = probeUrl(candidate, 500);
                 if (st != null) {
                     found.compareAndSet("", candidate);
                 }
@@ -99,7 +172,7 @@ public final class LanDiscovery {
             });
         }
         try {
-            List<Future<Void>> futures = pool.invokeAll(tasks, 6, TimeUnit.SECONDS);
+            List<Future<Void>> futures = pool.invokeAll(tasks, 5, TimeUnit.SECONDS);
             for (Future<Void> f : futures) {
                 if (!f.isDone()) f.cancel(true);
             }

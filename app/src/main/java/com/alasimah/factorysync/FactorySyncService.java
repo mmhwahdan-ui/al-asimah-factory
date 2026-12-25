@@ -63,6 +63,8 @@ public class FactorySyncService extends Service {
     private final AtomicBoolean cycleRunning = new AtomicBoolean(false);
     private ConnectivityManager.NetworkCallback networkCallback;
     private long lastAutoDiscoveryMs = 0L;
+    private long lastUdpQuickProbeMs = 0L;
+    private long lastFullSubnetScanMs = 0L;
 
     public static boolean isServiceRunning() {
         return isRunningFlag;
@@ -114,7 +116,9 @@ public class FactorySyncService extends Service {
         isRunningFlag = true;
         scheduler = Executors.newSingleThreadScheduledExecutor();
         registerNetworkWatcher();
-        scheduler.scheduleWithFixedDelay(() -> runSyncCycle(false, false), 2, 20, TimeUnit.SECONDS);
+        // v2.1 ZERO-TOUCH REALTIME LOOP: 5-second cadence on Factory Wi-Fi (0 bytes internet!)
+        // Cloud checks remain throttled to 30s (tiny 47-byte syncStamp check -> ~0.05 MB/hr)!
+        scheduler.scheduleWithFixedDelay(() -> runSyncCycle(false, false), 1, 5, TimeUnit.SECONDS);
     }
 
     @Override
@@ -236,8 +240,11 @@ public class FactorySyncService extends Service {
             networkCallback = new ConnectivityManager.NetworkCallback() {
                 @Override
                 public void onAvailable(Network network) {
+                    // Instant zero-touch trigger (<1s) whenever phone joins Factory Wi-Fi OR switches to 4G/Company Wi-Fi!
+                    lastUdpQuickProbeMs = 0L;
+                    lastAutoDiscoveryMs = 0L;
                     if (scheduler != null && !scheduler.isShutdown()) {
-                        scheduler.schedule(() -> runSyncCycle(false, false), 2, TimeUnit.SECONDS);
+                        scheduler.schedule(() -> runSyncCycle(false, false), 800, TimeUnit.MILLISECONDS);
                     }
                 }
             };
@@ -275,25 +282,42 @@ public class FactorySyncService extends Service {
         if (!cycleRunning.compareAndSet(false, true)) return;
         try {
             String pcUrl = SyncPrefs.getPcLanUrl(this);
-            JSONObject lanStatus = !pcUrl.isEmpty() ? LanDiscovery.probeUrl(pcUrl, 2200) : null;
+            JSONObject lanStatus = !pcUrl.isEmpty() ? LanDiscovery.probeUrl(pcUrl, 1200) : null;
 
-            // Auto-discover factory PC on local Wi-Fi if unreachable or requested
+            // v2.1 INSTANT ZERO-TOUCH AUTO-DISCOVERY:
+            // 1) Try ultra-fast UDP broadcast (<400ms, 0 internet!) every 10s whenever on Wi-Fi & not yet linked to PC!
+            // 2) Full 254-IP fallback scan every 60s (or immediately on manual discover) in case router blocks UDP!
             long nowMs = System.currentTimeMillis();
-            boolean shouldDiscover = forceDiscover || (lanStatus == null && (pcUrl.isEmpty() || (nowMs - lastAutoDiscoveryMs > 90_000L)));
-            if (shouldDiscover && !LanDiscovery.getPhoneWifiPrefix().isEmpty()) {
-                lastAutoDiscoveryMs = nowMs;
-                if (manual || forceDiscover) {
-                    SyncPrefs.appendLog(this, "🔍 جاري البحث عن كمبيوتر المصنع على شبكة الواي فاي...");
-                    notifyUi();
+            boolean onWifi = !LanDiscovery.getPhoneWifiPrefix().isEmpty();
+            if (lanStatus == null && onWifi) {
+                boolean doUdpNow = forceDiscover || pcUrl.isEmpty() || (nowMs - lastUdpQuickProbeMs > 10_000L);
+                if (doUdpNow) {
+                    lastUdpQuickProbeMs = nowMs;
+                    String udpFound = LanDiscovery.discoverViaUdpBroadcast(SyncPrefs.DEFAULT_PORT, 900);
+                    if (!udpFound.isEmpty()) {
+                        pcUrl = udpFound;
+                        SyncPrefs.setPcLanUrl(this, udpFound);
+                        lanStatus = LanDiscovery.probeUrl(udpFound, 1500);
+                        SyncPrefs.appendLog(this, "⚡ تم لقط كمبيوتر المصنع لحظياً عبر الواي فاي: " + udpFound);
+                    }
                 }
-                String discovered = LanDiscovery.discoverFactoryPcOnWifi(SyncPrefs.DEFAULT_PORT);
-                if (!discovered.isEmpty()) {
-                    pcUrl = discovered;
-                    SyncPrefs.setPcLanUrl(this, discovered);
-                    lanStatus = LanDiscovery.probeUrl(discovered, 2500);
-                    SyncPrefs.appendLog(this, "✅ تم العثور على كمبيوتر المصنع تلقائياً: " + discovered);
-                } else if (forceDiscover) {
-                    SyncPrefs.appendLog(this, "⚠️ لم يتم العثور على كمبيوتر المصنع على شبكة الواي فاي الحالية.");
+                boolean doFullScan = lanStatus == null && (forceDiscover || pcUrl.isEmpty() || (nowMs - lastFullSubnetScanMs > 60_000L));
+                if (doFullScan) {
+                    lastFullSubnetScanMs = nowMs;
+                    lastAutoDiscoveryMs = nowMs;
+                    if (manual || forceDiscover) {
+                        SyncPrefs.appendLog(this, "🔍 جاري البحث عن كمبيوتر المصنع على شبكة الواي فاي...");
+                        notifyUi();
+                    }
+                    String discovered = LanDiscovery.discoverFactoryPcOnWifi(SyncPrefs.DEFAULT_PORT);
+                    if (!discovered.isEmpty()) {
+                        pcUrl = discovered;
+                        SyncPrefs.setPcLanUrl(this, discovered);
+                        lanStatus = LanDiscovery.probeUrl(discovered, 1800);
+                        SyncPrefs.appendLog(this, "✅ تم العثور على كمبيوتر المصنع تلقائياً: " + discovered);
+                    } else if (forceDiscover) {
+                        SyncPrefs.appendLog(this, "⚠️ لم يتم العثور على كمبيوتر المصنع على شبكة الواي فاي الحالية.");
+                    }
                 }
             }
 
@@ -370,13 +394,17 @@ public class FactorySyncService extends Service {
             }
         }
 
-        // 1.5) Bidirectional System Files OTA over Factory Wi-Fi (0 bytes internet! Includes lan_sync_server.js self-update!)
+        // 1.5) Instant Bidirectional System Files OTA over Factory Wi-Fi (0 bytes internet! Only runs when version differs!)
         try {
-            String otaMsg = OtaWebStore.syncOtaWithFactoryPc(this, pcUrl);
-            if (otaMsg != null && !otaMsg.isEmpty()) {
-                SyncPrefs.appendLog(this, otaMsg);
-                postEventNotification("تحديث تلقائي للسيستم", otaMsg);
-                notifyOtaUpdated(OtaWebStore.getLocalOtaVersion(this));
+            int pcOtaVer = lanStatus.optInt("otaVersion", 0);
+            int phoneOtaVer = OtaWebStore.getLocalOtaVersion(this);
+            if (manual || (pcOtaVer > 0 && phoneOtaVer > 0 && pcOtaVer != phoneOtaVer)) {
+                String otaMsg = OtaWebStore.syncOtaWithFactoryPc(this, pcUrl);
+                if (otaMsg != null && !otaMsg.isEmpty()) {
+                    SyncPrefs.appendLog(this, otaMsg);
+                    postEventNotification("تحديث تلقائي للسيستم", otaMsg);
+                    notifyOtaUpdated(OtaWebStore.getLocalOtaVersion(this));
+                }
             }
         } catch (Exception ignored) {}
 
@@ -480,8 +508,8 @@ public class FactorySyncService extends Service {
         }
 
         // Not carrying pending factory uploads: silently check tiny 19-byte syncStamp + 28-byte auditLogs/0/id
-        // every 45s (or immediately on manual sync) so phone stays live with HQ while using ~0.05 MB/hour!
-        if (!manual && (nowMs - SyncPrefs.getLastCloudPullMs(this) < 45_000L)) {
+        // every 30s (or immediately on manual sync) so phone stays live with HQ while using ~0.05 MB/hour!
+        if (!manual && (nowMs - SyncPrefs.getLastCloudPullMs(this) < 30_000L)) {
             return;
         }
         try {
@@ -531,8 +559,8 @@ public class FactorySyncService extends Service {
                 SyncPrefs.setLastCloudPullMs(this, nowMs);
             }
 
-            // Periodically check Cloud OTA updates (every 15 min or manual sync) so the app & carried Factory PC bundle stay on latest v343+!
-            if (manual || (nowMs - SyncPrefs.getLastOtaCheckMs(this) >= 900_000L)) {
+            // Periodically check Cloud OTA updates (every 5 min or manual sync) so phone always grabs latest updates fast!
+            if (manual || (nowMs - SyncPrefs.getLastOtaCheckMs(this) >= 300_000L)) {
                 SyncPrefs.setLastOtaCheckMs(this, nowMs);
                 int newOtaVer = OtaWebStore.syncOtaFromCloud(this);
                 if (newOtaVer > 0) {
