@@ -643,7 +643,7 @@ function formatAiReplyHtml(text) {
         const bg = rIdx % 2 === 0 ? '#ffffff' : '#f8fafc';
         return `<tr style="background:${bg};">${headers.map((_, cIdx) => `<td style="padding:5px 8px;border:1px solid #cbd5e1;font-size:0.8rem;font-weight:700;color:#0f172a;vertical-align:top;">${formatAiInlineMarkdown(cells[cIdx] || '')}</td>`).join('')}</tr>`;
       }).join('');
-      out.push(`<div style="overflow-x:auto;margin:8px 0;border-radius:10px;border:1.5px solid #0d9488;"><table style="width:100%;border-collapse:collapse;direction:rtl;"><thead><tr>${thHtml}</tr></thead><tbody>${trHtml}</tbody></table></div>`);
+      out.push(`<div style="overflow-x:auto;margin:8px 0;border-radius:10px;border:1.5px solid #0d9488;"><table data-no-auto-total="1" style="width:100%;border-collapse:collapse;direction:rtl;"><thead><tr>${thHtml}</tr></thead><tbody>${trHtml}</tbody></table></div>`);
       continue;
     }
 
