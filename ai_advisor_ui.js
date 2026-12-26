@@ -547,10 +547,70 @@ function escapeAiHtml(s) {
     .replace(/"/g, '&quot;');
 }
 
-function formatAiReplyHtml(text) {
-  return escapeAiHtml(text)
+function formatAiInlineMarkdown(raw) {
+  return escapeAiHtml(raw)
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-    .replace(/\n/g, '<br/>');
+    .replace(/`([^`]+)`/g, '<code style="background:rgba(15,23,42,0.08);padding:1px 5px;border-radius:5px;font-size:0.82em;font-weight:800;">$1</code>');
+}
+
+function formatAiReplyHtml(text) {
+  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
+  const out = [];
+  let i = 0;
+
+  const isTableSep = (ln) => /^\s*\|?(\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$/.test(ln);
+  const splitRow = (ln) => {
+    let s = ln.trim();
+    if (s.startsWith('|')) s = s.slice(1);
+    if (s.endsWith('|')) s = s.slice(0, -1);
+    return s.split('|').map(c => c.trim());
+  };
+
+  while (i < lines.length) {
+    const ln = lines[i];
+
+    // Markdown table block -> responsive RTL HTML table
+    if (ln.includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+      const headers = splitRow(ln);
+      i += 2;
+      const bodyRows = [];
+      while (i < lines.length && lines[i].includes('|') && lines[i].trim() !== '') {
+        bodyRows.push(splitRow(lines[i]));
+        i++;
+      }
+      const thHtml = headers.map(h => `<th style="padding:6px 8px;background:#0f766e;color:#fff;font-weight:900;font-size:0.78rem;text-align:right;border:1px solid #0d9488;white-space:nowrap;">${formatAiInlineMarkdown(h)}</th>`).join('');
+      const trHtml = bodyRows.map((cells, rIdx) => {
+        const bg = rIdx % 2 === 0 ? '#ffffff' : '#f8fafc';
+        return `<tr style="background:${bg};">${headers.map((_, cIdx) => `<td style="padding:5px 8px;border:1px solid #cbd5e1;font-size:0.8rem;font-weight:700;color:#0f172a;vertical-align:top;">${formatAiInlineMarkdown(cells[cIdx] || '')}</td>`).join('')}</tr>`;
+      }).join('');
+      out.push(`<div style="overflow-x:auto;margin:8px 0;border-radius:10px;border:1.5px solid #0d9488;"><table style="width:100%;border-collapse:collapse;direction:rtl;"><thead><tr>${thHtml}</tr></thead><tbody>${trHtml}</tbody></table></div>`);
+      continue;
+    }
+
+    // Markdown heading (###, ##, #)
+    const hMatch = ln.match(/^\s*#{1,4}\s+(.+)$/);
+    if (hMatch) {
+      out.push(`<div style="font-weight:900;color:#5b21b6;font-size:0.92rem;margin:8px 0 4px;padding-bottom:3px;border-bottom:1.5px dashed rgba(124,58,237,0.3);">${formatAiInlineMarkdown(hMatch[1])}</div>`);
+      i++;
+      continue;
+    }
+
+    // Bullet item (- or * or •)
+    const bMatch = ln.match(/^\s*[-*•]\s+(.+)$/);
+    if (bMatch) {
+      out.push(`<div style="padding-right:10px;margin:2px 0;">• ${formatAiInlineMarkdown(bMatch[1])}</div>`);
+      i++;
+      continue;
+    }
+
+    if (ln.trim() === '') {
+      out.push('<div style="height:5px;"></div>');
+    } else {
+      out.push(`<div>${formatAiInlineMarkdown(ln)}</div>`);
+    }
+    i++;
+  }
+  return out.join('');
 }
 
 async function refreshAiBridgeUrlFromFirebase() {
