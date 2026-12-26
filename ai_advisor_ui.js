@@ -27,12 +27,68 @@ let _aiPendingImage = null;
 
 function formatAiModelDisplayLabel(modelId) {
   const m = String(modelId || 'gemini-2.5-flash').trim();
+  if (m === 'gemini-2.5-pro') return 'Gemini 2.5 Pro';
   if (m === 'gemini-2.5-flash') return 'Gemini 2.5 Flash';
   if (m === 'gemini-2.5-flash-lite') return 'Gemini 2.5 Flash-Lite';
   if (m === 'gemini-3.5-flash') return 'Gemini 3.5 Flash';
   if (m === 'gemini-3.5-flash-lite') return 'Gemini 3.5 Flash-Lite';
   if (m === 'gemini-2.0-flash') return 'Gemini 2.0 Flash';
   return m || 'Gemini AI';
+}
+
+const AI_TOOL_AR_LABELS = {
+  get_monthly_operating_cost: 'التكلفة التشغيلية الشهرية',
+  get_custody_or_treasury_ledger: 'كشف العهدة/الخزينة',
+  get_production_and_efficiency: 'تحليل الإنتاج والكفاءة',
+  get_client_statement: 'كشف حساب العميل',
+  get_finished_stock: 'رصيد المخزن التام',
+  get_banks_and_fx_balances: 'البنوك والعملة',
+  get_workforce_and_timesheet: 'العمالة والتايم شيت',
+  get_orders_and_dispatches: 'الطلبيات والتحميل',
+  get_logs_and_containers: 'الجذوع والحاويات',
+  get_day_activity_report: 'تقرير اليوم',
+  run_audit_radar: 'رادار المراجعة',
+  run_safe_readonly_query: 'استعلام برمجي معزول',
+  propose_accounting_correction: 'مسودة تصحيح'
+};
+
+async function approveAndApplyAiCorrectionDraft(msgIdx, draftId) {
+  if (typeof isFullAdmin !== 'function' || !isFullAdmin(currentUser)) {
+    alert('⛔ تنفيذ التصحيحات المحاسبية مخصص للشركاء (عبد المنعم / وهدان) فقط.');
+    return;
+  }
+  const msgObj = _aiAdvisorHistory[msgIdx];
+  const draft = msgObj?.correctionDraft;
+  if (!draft || draft.applied) return;
+  if (!confirm(`⚠️ تأكيد اعتماد وتنفيذ التصحيح المحاسبي التالي:\n\n${draft.title}\n${draft.reason}\n\nهل تريد التنفيذ الآن وتسجيله في سجل المراجعة؟`)) {
+    return;
+  }
+  const statusEl = document.getElementById(`ai-cor-status-${msgIdx}`);
+  const btnEl = document.getElementById(`ai-cor-btn-${msgIdx}`);
+  if (btnEl) { btnEl.disabled = true; btnEl.textContent = '⏳ جاري التنفيذ والحفظ...'; }
+  if (statusEl) { statusEl.style.display = 'block'; statusEl.style.color = '#0369a1'; statusEl.textContent = '⏳ جاري تطبيق التصحيح المعتمد ورفعه للسحابة...'; }
+  try {
+    let base = getAiAdvisorBridgeBaseUrl();
+    if (!base) base = await refreshAiBridgeUrlFromFirebase();
+    if (!base) throw new Error('السيرفر السحابي غير متصل حالياً.');
+    const res = await fetch(`${base}/api/ai/apply-correction`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: currentUser?.id || '', draftId })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error || 'تعذر تنفيذ التصحيح');
+    draft.applied = true;
+    draft.appliedSummary = data.summary || 'تم التنفيذ بنجاح';
+    if (statusEl) {
+      statusEl.style.color = '#047857';
+      statusEl.textContent = `✅ تم التنفيذ والحفظ بنجاح: ${draft.appliedSummary} — اعمل تحديث سريع للصفحة لرؤية الرقم الجديد فوراً.`;
+    }
+    if (btnEl) btnEl.textContent = '✅ تم الاعتماد والتنفيذ';
+  } catch (err) {
+    if (btnEl) { btnEl.disabled = false; btnEl.textContent = '✅ اعتمد ونفّذ التصحيح الآن (للشركاء فقط)'; }
+    if (statusEl) { statusEl.style.color = '#dc2626'; statusEl.textContent = `❌ ${err.message}`; }
+  }
 }
 
 function compressImageFileForAiAdvisor(file) {
@@ -1072,18 +1128,38 @@ function openAiAdvisorConfigModal() {
 
           <div class="form-grid">
             <div class="form-group">
-              <label style="font-weight:800;">🧠 نموذج الذكاء الاصطناعي (الباقة المجانية)</label>
-              <select id="ai-cfg-model" class="form-control" style="font-weight:800;">
-                <option value="gemini-2.5-flash" ${(st.model || 'gemini-2.5-flash') === 'gemini-2.5-flash' ? 'selected' : ''}>Gemini 2.5 Flash (الأذكى للحسابات والصور والعامية — مجاني ⭐)</option>
-                <option value="gemini-2.5-flash-lite" ${st.model === 'gemini-2.5-flash-lite' ? 'selected' : ''}>Gemini 2.5 Flash-Lite (أسرع وحصة يومية أكبر — مجاني)</option>
-                <option value="gemini-3.5-flash" ${st.model === 'gemini-3.5-flash' ? 'selected' : ''}>Gemini 3.5 Flash (تحليل متقدم)</option>
-                <option value="gemini-3.5-flash-lite" ${st.model === 'gemini-3.5-flash-lite' ? 'selected' : ''}>Gemini 3.5 Flash-Lite (خفيف وسريع)</option>
-                <option value="gemini-2.0-flash" ${st.model === 'gemini-2.0-flash' ? 'selected' : ''}>Gemini 2.0 Flash (احتياطي مجاني)</option>
+              <label style="font-weight:900;color:#5b21b6;">⚡ وضع التشغيل (مجاني أم هجين ذكي)</label>
+              <select id="ai-cfg-routing-mode" class="form-control" style="font-weight:800;">
+                <option value="free" ${(st.routingMode || 'free') === 'free' ? 'selected' : ''}>🆓 الوضع المجاني (0 جنيه — الأدوات الـ 11 على Flash)</option>
+                <option value="hybrid" ${st.routingMode === 'hybrid' ? 'selected' : ''}>⚡ الوضع الهجين الذكي (Flash للعادي + 2.5 Pro للتحليلي للشركاء فقط)</option>
               </select>
             </div>
             <div class="form-group">
-              <label style="font-weight:800;">🛡️ السقف اليومي للطلبات (لحماية الباقة المجانية)</label>
-              <input id="ai-cfg-limit" type="number" min="10" max="2000" class="form-control" value="${st.dailyLimit || 150}" required style="font-weight:900;" />
+              <label style="font-weight:800;">🛡️ سقف أسئلة Pro اليومي (للشركاء فقط)</label>
+              <input id="ai-cfg-pro-limit" type="number" min="1" max="200" class="form-control" value="${st.dailyProLimit || 15}" required style="font-weight:900;" />
+            </div>
+          </div>
+
+          <div style="background:#f0fdf4;border:1.5px solid #16a34a;border-radius:10px;padding:9px 12px;margin:8px 0;font-size:0.8rem;line-height:1.65;">
+            <strong style="color:#166534;">📊 عدّاد الاستهلاك والتكلفة التقديرية (مقيد: Pro للشركاء عبد المنعم ووهدان فقط):</strong><br/>
+            • <strong>اليوم:</strong> Flash (${Number(st.usageStatsToday?.flashCalls || 0)}) • Pro (${Number(st.usageStatsToday?.proCalls || 0)}/${st.dailyProLimit || 15}) — التكلفة التقديرية: <strong>${Number(st.usageStatsToday?.estimatedEgp || 0).toFixed(2)} ج.م</strong> (\$${Number(st.usageStatsToday?.estimatedUsd || 0).toFixed(4)})<br/>
+            • <strong>هذا الشهر:</strong> Flash (${Number(st.usageStatsThisMonth?.flashCalls || 0)}) • Pro (${Number(st.usageStatsThisMonth?.proCalls || 0)}) — الإجمالي التقديري: <strong>${Number(st.usageStatsThisMonth?.estimatedEgp || 0).toFixed(2)} ج.م</strong> (\$${Number(st.usageStatsThisMonth?.estimatedUsd || 0).toFixed(4)})
+          </div>
+
+          <div class="form-grid">
+            <div class="form-group">
+              <label style="font-weight:800;">🧠 موديل المسار السريع (Flash)</label>
+              <select id="ai-cfg-model" class="form-control" style="font-weight:800;">
+                <option value="gemini-2.5-flash" ${(st.model || 'gemini-2.5-flash') === 'gemini-2.5-flash' ? 'selected' : ''}>Gemini 2.5 Flash (الأذكى والأسرع ⭐)</option>
+                <option value="gemini-2.5-flash-lite" ${st.model === 'gemini-2.5-flash-lite' ? 'selected' : ''}>Gemini 2.5 Flash-Lite (أخف وأوفر)</option>
+                <option value="gemini-3.5-flash" ${st.model === 'gemini-3.5-flash' ? 'selected' : ''}>Gemini 3.5 Flash</option>
+                <option value="gemini-3.5-flash-lite" ${st.model === 'gemini-3.5-flash-lite' ? 'selected' : ''}>Gemini 3.5 Flash-Lite</option>
+                <option value="gemini-2.0-flash" ${st.model === 'gemini-2.0-flash' ? 'selected' : ''}>Gemini 2.0 Flash</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label style="font-weight:800;">🛡️ السقف اليومي الإجمالي للطلبات</label>
+              <input id="ai-cfg-limit" type="number" min="10" max="2000" class="form-control" value="${st.dailyLimit || 200}" required style="font-weight:900;" />
             </div>
           </div>
 
@@ -1152,6 +1228,8 @@ async function submitAiAdvisorConfigForm(e) {
     }
   }
   const model = document.getElementById('ai-cfg-model')?.value || 'gemini-2.5-flash';
+  const routingMode = document.getElementById('ai-cfg-routing-mode')?.value || 'free';
+  const dailyProLimit = Number(document.getElementById('ai-cfg-pro-limit')?.value || 15);
   const dailyLimit = Number(document.getElementById('ai-cfg-limit')?.value || 200);
   const ownerWhatsappPhone = (document.getElementById('ai-cfg-owner-phone')?.value || '').trim();
   const allowedUserIds = Array.from(document.querySelectorAll('.ai-cfg-user-chk'))
@@ -1181,6 +1259,8 @@ async function submitAiAdvisorConfigForm(e) {
         userId: currentUser?.id || '',
         apiKey,
         model,
+        routingMode,
+        dailyProLimit,
         dailyLimit,
         allowedUserIds,
         ownerWhatsappPhone,
@@ -1510,15 +1590,56 @@ function renderAiAdvisorMessagesHtml() {
       </div>
     ` : '';
 
+    const cd = (!isUser && isPartnerAdmin) ? m.correctionDraft : null;
+    const correctionCardHtml = cd ? `
+      <div style="margin-top:12px;background:#fffbeb;border:2px solid #d97706;border-radius:12px;padding:12px;">
+        <div style="font-weight:900;color:#92400e;font-size:0.88rem;margin-bottom:6px;">
+          🛠️ مسودة تصحيح محاسبي مقترحة (لا تُنفّذ إلا باعتمادك)
+        </div>
+        <div style="font-size:0.82rem;font-weight:800;color:#0f172a;line-height:1.6;margin-bottom:8px;">
+          • <strong>العنوان:</strong> ${escapeAiHtml(cd.title || '')}<br/>
+          • <strong>التفاصيل والأثر:</strong> ${escapeAiHtml(cd.reason || '')}<br/>
+          ${cd.amountEgp > 0 ? `• <strong>المبلغ:</strong> ${Number(cd.amountEgp).toLocaleString('en-US', { maximumFractionDigits: 2 })} ج.م (${cd.direction === 'out' ? 'منصرف' : 'وارد'}) — بتاريخ ${escapeAiHtml(cd.date || '')}<br/>` : ''}
+          ${cd.description ? `• <strong>البيان:</strong> ${escapeAiHtml(cd.description)}` : ''}
+        </div>
+        <button id="ai-cor-btn-${idx}" type="button" class="btn btn-sm" ${cd.applied ? 'disabled' : ''} style="background:linear-gradient(135deg,#059669,#047857);color:#fff;font-weight:900;border-radius:9px;" onclick="approveAndApplyAiCorrectionDraft(${idx}, '${escapeAiHtml(cd.draftId || '')}')">
+          ${cd.applied ? '✅ تم الاعتماد والتنفيذ' : '✅ اعتمد ونفّذ التصحيح الآن (للشركاء فقط)'}
+        </button>
+        <div id="ai-cor-status-${idx}" style="display:${cd.applied ? 'block' : 'none'};margin-top:7px;font-weight:900;font-size:0.8rem;color:#047857;">
+          ${cd.applied ? `✅ تم التنفيذ بنجاح: ${escapeAiHtml(cd.appliedSummary || '')}` : ''}
+        </div>
+      </div>
+    ` : '';
+
+    const toolsArr = !isUser && Array.isArray(m.toolsUsed) ? m.toolsUsed : [];
+    const toolsBadgeHtml = toolsArr.length > 0 ? `
+      <span style="display:inline-block;margin-right:6px;padding:1px 7px;border-radius:999px;background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0;font-size:0.68rem;font-weight:900;">
+        🧮 حُسب برمجياً: ${escapeAiHtml(toolsArr.map(t => AI_TOOL_AR_LABELS[t] || t).slice(0, 3).join(' + '))}
+      </span>
+    ` : '';
+
+    const tu = (!isUser && isPartnerAdmin && m.turnUsage) ? m.turnUsage : null;
+    const costBadgeHtml = tu ? `
+      <span style="display:inline-block;margin-right:5px;padding:1px 7px;border-radius:999px;background:${tu.routingMode === 'hybrid' ? '#fef3c7' : '#e0f2fe'};color:${tu.routingMode === 'hybrid' ? '#92400e' : '#0369a1'};font-size:0.68rem;font-weight:900;">
+        ${tu.routingMode === 'hybrid'
+          ? `💰 التكلفة: ${Number(tu.costEgp || 0).toFixed(2)} ج.م`
+          : '🆓 0 ج.م'}
+      </span>
+    ` : '';
+
+    const isProMsg = !isUser && String(m.usedModel || '').includes('pro');
+
     return `
       <div style="display:flex;justify-content:${isUser ? 'flex-start' : 'flex-end'};margin-bottom:10px;">
         <div style="max-width:92%;padding:10px 14px;border-radius:14px;${isUser
           ? 'background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff;border-bottom-right-radius:4px;'
-          : 'background:var(--bg-card);color:var(--text-main);border:1.5px solid var(--border-color);border-bottom-left-radius:4px;box-shadow:0 2px 8px rgba(15,23,42,0.06);'}">
-          <div style="font-size:0.72rem;font-weight:800;opacity:0.82;margin-bottom:4px;">
-            ${isUser
+          : `background:var(--bg-card);color:var(--text-main);border:1.5px solid ${isProMsg ? '#7c3aed' : 'var(--border-color)'};border-bottom-left-radius:4px;box-shadow:0 2px 8px rgba(15,23,42,0.06);`}">
+          <div style="font-size:0.72rem;font-weight:800;opacity:0.92;margin-bottom:5px;display:flex;flex-wrap:wrap;align-items:center;gap:4px;">
+            <span>${isUser
               ? `👤 ${escapeAiHtml(currentUser?.name || 'أنت')}${m.imageThumb ? ' • 📷 مرفق صورة' : ''}`
-              : `🤖 المستشار الذكي ${m.engine === 'gemini' ? `(${escapeAiHtml(formatAiModelDisplayLabel(m.usedModel || _aiAdvisorStatus?.model))}${m.analyzedImage ? ' • 📷 قرأ الصورة' : ''})` : '(محلي)'}`}
+              : `${isProMsg ? '👑' : '🤖'} المستشار الذكي ${m.engine === 'gemini' ? `(${escapeAiHtml(formatAiModelDisplayLabel(m.usedModel || _aiAdvisorStatus?.model))}${m.analyzedImage ? ' • 📷 قرأ الصورة' : ''})` : '(محلي)'}`}</span>
+            ${toolsBadgeHtml}
+            ${costBadgeHtml}
           </div>
           ${(isUser && m.imageThumb) ? `
             <div style="margin-bottom:6px;">
@@ -1530,6 +1651,7 @@ function renderAiAdvisorMessagesHtml() {
           </div>
           ${actionsHtml}
           ${savedMemHtml}
+          ${correctionCardHtml}
           ${quoteCardHtml}
           ${quickCorrectHtml}
         </div>
@@ -1553,11 +1675,13 @@ function refreshAiAdvisorBody() {
   const badge = document.getElementById('ai-advisor-status-badge');
   if (badge && _aiAdvisorStatus) {
     if (_aiAdvisorStatus.configured) {
-      badge.style.background = '#dcfce7';
-      badge.style.color = '#166534';
-      const mdlLbl = formatAiModelDisplayLabel(_aiAdvisorStatus.model);
+      const isHybrid = _aiAdvisorStatus.routingMode === 'hybrid';
+      badge.style.background = isHybrid ? '#ede9fe' : '#dcfce7';
+      badge.style.color = isHybrid ? '#5b21b6' : '#166534';
+      const mdlLbl = isHybrid ? '⚡ هجين ذكي (Pro للشركاء)' : `${formatAiModelDisplayLabel(_aiAdvisorStatus.model)} مجاني`;
+      const toolsTag = _aiAdvisorStatus.supportsFunctionCalling ? ' • 🧮 أدوات دقيقة' : '';
       const visTag = _aiAdvisorStatus.supportsVision ? ' • 📷 صور' : '';
-      badge.textContent = `🟢 ${mdlLbl} مجاني${visTag} (متبقي ${_aiAdvisorStatus.remainingToday}/${_aiAdvisorStatus.dailyLimit} اليوم)`;
+      badge.textContent = `🟢 ${mdlLbl}${toolsTag}${visTag} (متبقي ${_aiAdvisorStatus.remainingToday}/${_aiAdvisorStatus.dailyLimit})`;
     } else if (_aiAdvisorStatus.offlineBridge) {
       badge.style.background = '#fef3c7';
       badge.style.color = '#92400e';
@@ -1802,10 +1926,14 @@ async function sendAiAdvisorMessage(overrideText = '', mode = 'chat') {
           role: 'assistant',
           engine: 'gemini',
           usedModel: data.usedModel || data.status?.model || 'gemini-2.5-flash',
+          routedTier: data.routedTier || 'flash',
+          toolsUsed: Array.isArray(data.toolsUsed) ? data.toolsUsed : [],
+          turnUsage: data.turnUsage || null,
           analyzedImage: Boolean(data.analyzedImage),
           text: data.reply || '',
           actions: data.actions || [],
           quotationDraft: data.quotationDraft || null,
+          correctionDraft: data.correctionDraft || null,
           savedMemoryRule: data.savedMemoryRule || null
         });
         if (data.spokenSummary || data.reply) {
