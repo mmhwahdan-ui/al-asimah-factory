@@ -4392,7 +4392,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 348;
+const CLIENT_APP_VERSION = 350;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -4483,9 +4483,15 @@ function showOtaUpdateAvailableBanner(newVersion) {
           btn.disabled = true;
           btn.textContent = 'جاري التحديث...';
           try {
-            if ('serviceWorker' in navigator) {
-              const regs = await navigator.serviceWorker.getRegistrations();
-              await Promise.all(regs.map(r => r.update().catch(() => {})));
+            if (navigator.onLine !== false) {
+              if ('caches' in window) {
+                const cKeys = await caches.keys();
+                await Promise.all(cKeys.filter(k => k.indexOf('al-asimah-factory-v') === 0).map(k => caches.delete(k).catch(() => {})));
+              }
+              if ('serviceWorker' in navigator) {
+                const regs = await navigator.serviceWorker.getRegistrations();
+                await Promise.all(regs.map(r => r.unregister().catch(() => {})));
+              }
             }
           } catch (_) {}
           window.location.replace(window.location.pathname + '?v=' + verNum + '&r=' + Date.now());
