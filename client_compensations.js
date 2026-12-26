@@ -96,6 +96,22 @@ function getClientCompStatusBadgeHtml(comp) {
   return `<span class="badge">${st}</span>`;
 }
 
+function isFinancialOrTaxCompType(compType) {
+  return compType === 'financial' || compType === 'withholding_tax_1pct';
+}
+
+function getClientLiveDebtForCompModal(pt) {
+  if (!pt) return { veneerNetDebt: 0, totalDebtWithPallets: 0 };
+  if (typeof computeClientMetrics === 'function') {
+    const m = computeClientMetrics(pt);
+    const veneerNetDebt = +Number(m?.veneerNetDebt ?? m?.netDebt ?? 0).toFixed(2);
+    const unpaidPalletDeposit = +Number(m?.unpaidPalletDeposit || 0).toFixed(2);
+    return { veneerNetDebt, totalDebtWithPallets: +(veneerNetDebt + unpaidPalletDeposit).toFixed(2) };
+  }
+  const bal = +Number(pt.balance || 0).toFixed(2);
+  return { veneerNetDebt: bal, totalDebtWithPallets: bal };
+}
+
 function getClientCompSummaryLine(comp) {
   if (!comp) return '';
   if (comp.compensationType === 'product') {
@@ -105,7 +121,8 @@ function getClientCompSummaryLine(comp) {
   }
   const fMeta = getClientCompFundingMeta(comp.fundingSource);
   const bankSuffix = comp.fundingSource === 'company_bank' && comp.bankName ? ` (${comp.bankName})` : '';
-  return `💵 مالي: ${fmtMoney(comp.amount || 0)} — المصدر: ${comp.fundingSourceLabel || fMeta.label}${bankSuffix}`;
+  const prefix = comp.compensationType === 'withholding_tax_1pct' ? '🧾 ضريبة خصم وإضافة 1%' : '💵 تعويض مالي';
+  return `${prefix}: ${fmtMoney(comp.amount || 0)} — المصدر: ${comp.fundingSourceLabel || fMeta.label}${bankSuffix}`;
 }
 
 /* ============================================================================
@@ -126,6 +143,8 @@ function openClientCompensationModal(clientId) {
   const grades = (state.catalog?.grades || []).filter(Boolean);
   const banks = typeof getCompanyBankAccountsList === 'function' ? getCompanyBankAccountsList() : [];
   const nextCode = getNextClientCompCode();
+  const debtInfo = getClientLiveDebtForCompModal(pt);
+  const hasDebt = debtInfo.veneerNetDebt > 0.01;
 
   const thkOpts = thicknesses.map(t => {
     const dirLabel = t.direction === 'sada' ? 'سدا' : 'قص';
@@ -136,9 +155,16 @@ function openClientCompensationModal(clientId) {
     `<option value="${g.id}" data-code="${g.code || ''}" data-name="${g.name || g.code || ''}">${g.code || ''} ${g.name && g.name !== g.code ? '— ' + g.name : ''}</option>`
   ).join('');
 
-  const fundingOpts = CLIENT_COMP_FUNDING_SOURCES.map(s =>
-    `<option value="${s.key}">${s.label}</option>`
-  ).join('');
+  const fundingOpts = hasDebt
+    ? [
+        `<option value="client_debt_deduction" selected>📉 خصم مباشر من مديونية العميل (تلقائي — بدون خروج كاش)</option>`,
+        ...CLIENT_COMP_FUNDING_SOURCES.filter(s => s.key !== 'client_debt_deduction').map(s => `<option value="${s.key}">${s.label}</option>`)
+      ].join('')
+    : [
+        `<option value="" selected>-- العميل ليس عليه مديونية: اختر الحساب الذي سيُخصم منه المبلغ --</option>`,
+        ...CLIENT_COMP_FUNDING_SOURCES.filter(s => s.key !== 'client_debt_deduction').map(s => `<option value="${s.key}">${s.label}</option>`),
+        `<option value="client_debt_deduction">💳 إضافة كرصيد دائن للعميل للطلبيات القادمة (بدون خروج كاش)</option>`
+      ].join('');
 
   const bankOpts = banks.length > 0
     ? banks.map(b => `<option value="${b.id}">🏛️ ${b.bankName}${b.accountNumber ? ' — ' + b.accountNumber : ''} (${b.currency || 'EGP'})</option>`).join('')
@@ -148,42 +174,58 @@ function openClientCompensationModal(clientId) {
   if (!root) return;
   root.innerHTML = `
     <div class="modal-overlay" onclick="if(event.target===this) closeModal()">
-      <div class="modal-box" style="max-width:740px;">
+      <div class="modal-box" style="max-width:780px;">
         <div class="modal-header" style="background:linear-gradient(135deg,#7c3aed,#5b21b6);color:#fff;border-radius:12px 12px 0 0;padding:14px 18px;">
           <div>
-            <div class="modal-title" style="color:#fff;">🤝 تسجيل تعويض للعميل: [${pt.code || 'CL'}] ${pt.name}</div>
-            <small style="color:#ede9fe;font-weight:700;">رقم السند: ${nextCode} — ${isPartner ? '👑 صلاحية شريك (يُعتمد تلقائياً فور الحفظ)' : '📝 صلاحية محاسب (يتطلب موافقة أحد الشركاء قبل التنفيذ أو الظهور للمخزن)'}</small>
+            <div class="modal-title" style="color:#fff;">🤝 تعويض أو تسوية حساب عميل: [${pt.code || 'CL'}] ${pt.name}</div>
+            <small style="color:#ede9fe;font-weight:700;">رقم السند: ${nextCode} — ${isPartner ? '👑 صلاحية شريك (يُعتمد تلقائياً فور الحفظ + إشعار لجروب المبيعات)' : '📝 صلاحية محاسب (يتطلب موافقة أحد الشركاء قبل التنفيذ أو الظهور للمخزن وجروب المبيعات)'}</small>
           </div>
           <button type="button" class="btn btn-sm" style="background:rgba(255,255,255,0.2);color:#fff;border:none;" onclick="closeModal()">✕</button>
         </div>
 
         <form onsubmit="submitClientCompensationForm(event, '${pt.id}')" style="padding:16px 18px;">
+          <input type="hidden" id="ccomp-client-live-debt" value="${debtInfo.veneerNetDebt}" />
+
+          <!-- Live Client Debt Status Banner -->
+          <div style="background:${hasDebt ? '#eff6ff' : '#fefce8'};border:2px solid ${hasDebt ? '#2563eb' : '#d97706'};color:${hasDebt ? '#1e3a8a' : '#854d0e'};border-radius:10px;padding:10px 14px;margin-bottom:12px;font-size:0.85rem;font-weight:800;line-height:1.55;">
+            ${hasDebt
+              ? `💰 <strong>مديونية القشرة الحالية على العميل: ${fmtMoney(debtInfo.veneerNetDebt)}</strong> — عند اختيار «تسوية ضريبة 1%» أو «تعويض مالي» سيتم تلقائياً <strong>خصم المبلغ من مديونية العميل</strong> لتظبيط الحساب (مع إشعار تلقائي لجروب المبيعات).`
+              : `✅ <strong>العميل ليس عليه مديونية قشرة حالياً</strong> (${debtInfo.veneerNetDebt < 0 ? 'رصيد دائن لصالحه: ' + fmtMoney(Math.abs(debtInfo.veneerNetDebt)) : 'الرصيد: 0 ج.م'}) — في حالة التسوية أو التعويض المالي سيطلب منك النظام تحديد الحساب اللي هيتخصم منه المبلغ (خزينة / بنك / عهدة) أو ترحيله كرصيد دائن للعميل.`}
+          </div>
+
           ${!isPartner ? `
             <div style="background:#fffbeb;border:2px solid #f59e0b;color:#92400e;border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:0.84rem;font-weight:800;">
-              ⏳ تنبيه هام: بما أن التسجيل يتم بواسطة المحاسب، سيُحفظ التعويض بحالة <strong>«بانتظار موافقة أحد الشركاء»</strong> ولن يُخصم أي رصيد ولن يظهر إذن الصرف للمدير الإداري أو أمين المخزن إلا بعد موافقة أحد الشريكين.
+              ⏳ تنبيه هام: بما أن التسجيل يتم بواسطة المحاسب، سيُحفظ الإجراء بحالة <strong>«بانتظار موافقة أحد الشركاء»</strong> ولن يُخصم أي رصيد ولن يظهر إذن الصرف للمخزن أو جروب المبيعات إلا بعد موافقة أحد الشريكين.
             </div>
           ` : `
             <div style="background:#ecfdf5;border:1.5px solid #10b981;color:#065f46;border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:0.84rem;font-weight:800;">
-              👑 اعتماد فوري: بصفتك شريكاً، سيتم اعتماد التعويض تلقائياً فور الحفظ (التعويض المالي يُخصم فوراً من مصدره، وتعويض المنتج التام يظهر فوراً كإذن صرف للمدير الإداري وأمين المخزن).
+              👑 اعتماد فوري: بصفتك شريكاً، سيتم الاعتماد والتنفيذ تلقائياً فور الحفظ مع إرسال إشعار فوري لجروب واتساب المبيعات.
             </div>
           `}
 
-          <!-- Type Switcher -->
+          <!-- Type Switcher (3 Clear Modes) -->
           <div style="margin-bottom:14px;">
-            <label style="font-weight:900;display:block;margin-bottom:6px;">نوع التعويض:</label>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-              <label id="ccomp-tab-product" style="cursor:pointer;display:flex;align-items:center;gap:8px;padding:12px;border-radius:10px;border:2px solid #7c3aed;background:rgba(124,58,237,0.08);font-weight:900;">
-                <input type="radio" name="ccomp-type" value="product" checked onchange="toggleClientCompModalFields()" />
+            <label style="font-weight:900;display:block;margin-bottom:6px;">نوع الإجراء:</label>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;">
+              <label id="ccomp-tab-tax1" style="cursor:pointer;display:flex;align-items:center;gap:8px;padding:11px;border-radius:10px;border:2px solid var(--border);background:var(--bg-elevated);font-weight:900;">
+                <input type="radio" name="ccomp-type" value="withholding_tax_1pct" ${hasDebt ? 'checked' : ''} onchange="toggleClientCompModalFields()" />
                 <div>
-                  <div>📦 تعويض بمنتج تام (قشرة)</div>
-                  <small style="color:var(--text-muted);font-weight:700;">يُخصم من المخزن فقط — لا يدخل في الحسابات (0 ج.م)</small>
+                  <div>🧾 تسوية ضريبة 1% (خصم وإضافة)</div>
+                  <small style="color:var(--text-muted);font-weight:700;">خصم قيمة الـ 1% من مديونية العميل لفاتورة ضريبية</small>
                 </div>
               </label>
-              <label id="ccomp-tab-financial" style="cursor:pointer;display:flex;align-items:center;gap:8px;padding:12px;border-radius:10px;border:2px solid var(--border);background:var(--bg-elevated);font-weight:900;">
+              <label id="ccomp-tab-financial" style="cursor:pointer;display:flex;align-items:center;gap:8px;padding:11px;border-radius:10px;border:2px solid var(--border);background:var(--bg-elevated);font-weight:900;">
                 <input type="radio" name="ccomp-type" value="financial" onchange="toggleClientCompModalFields()" />
                 <div>
                   <div>💵 تعويض بمبلغ مالي</div>
-                  <small style="color:var(--text-muted);font-weight:700;">يُخصم من مصدره (خزينة / بنك / عهدة / مديونية)</small>
+                  <small style="color:var(--text-muted);font-weight:700;">${hasDebt ? 'يُخصم من المديونية تلقائياً أو من مصدر نقدي' : 'يُخصم من الخزينة / البنك / العهدة'}</small>
+                </div>
+              </label>
+              <label id="ccomp-tab-product" style="cursor:pointer;display:flex;align-items:center;gap:8px;padding:11px;border-radius:10px;border:2px solid #7c3aed;background:rgba(124,58,237,0.08);font-weight:900;">
+                <input type="radio" name="ccomp-type" value="product" ${!hasDebt ? 'checked' : ''} onchange="toggleClientCompModalFields()" />
+                <div>
+                  <div>📦 تعويض بمنتج تام (قشرة)</div>
+                  <small style="color:var(--text-muted);font-weight:700;">يُخصم من المخزن فقط — 0 ج.م بالحسابات</small>
                 </div>
               </label>
             </div>
@@ -191,12 +233,12 @@ function openClientCompensationModal(clientId) {
 
           <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:12px;">
             <div class="form-group">
-              <label>تاريخ التعويض</label>
+              <label>التاريخ</label>
               <input id="ccomp-date" type="date" class="form-control" value="${todayStr()}" required />
             </div>
             <div class="form-group">
-              <label>سبب التعويض / البيان التفصيلي *</label>
-              <input id="ccomp-reason" type="text" class="form-control" placeholder="مثال: تعويض عن فرز/كسر بطلبية سابقة رقم ..." required />
+              <label>السبب / البيان التفصيلي *</label>
+              <input id="ccomp-reason" type="text" class="form-control" value="${hasDebt ? 'تسوية خصم ضريبة 1% (خصم وإضافة) فاتورة ضريبية' : ''}" placeholder="مثال: تسوية 1% فاتورة رقم ... أو تعويض فرز/كسر" required />
             </div>
           </div>
 
@@ -237,16 +279,26 @@ function openClientCompensationModal(clientId) {
             </div>
           </div>
 
-          <!-- FINANCIAL COMPENSATION FIELDS -->
+          <!-- FINANCIAL / 1% TAX SETTLEMENT FIELDS -->
           <div id="ccomp-financial-box" style="display:none;background:rgba(16,185,129,0.06);border:1.5px solid rgba(16,185,129,0.35);border-radius:12px;padding:14px;margin-bottom:14px;">
-            <div style="font-weight:900;color:#065f46;margin-bottom:10px;">💵 بيانات التعويض المالي ومصدر الصرف:</div>
+            <div id="ccomp-financial-box-title" style="font-weight:900;color:#065f46;margin-bottom:10px;">💵 بيانات التسوية / التعويض المالي ومصدر الخصم:</div>
+
+            <!-- Optional 1% Tax Quick Calculator -->
+            <div id="ccomp-tax1-calc-wrap" style="display:none;background:#eff6ff;border:1.5px dashed #2563eb;border-radius:10px;padding:10px 12px;margin-bottom:10px;">
+              <div style="font-size:0.8rem;font-weight:900;color:#1d4ed8;margin-bottom:6px;">🧮 حاسبة سريعة للـ 1% (اختياري — اكتب قيمة الفاتورة قبل الضريبة ليحسب الـ 1% تلقائياً):</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <input id="ccomp-tax1-base" type="number" min="0" step="0.01" class="form-control" style="max-width:240px;font-weight:800;" placeholder="صافي قيمة الفاتورة الضريبية..." oninput="autoCalcWithholding1Pct()" />
+                <span style="font-size:0.8rem;font-weight:800;color:#334155;">× 1% = يُعبّئ خانة المبلغ بالأسفل تلقائياً (أو اكتب المبلغ يدوياً مباشرة)</span>
+              </div>
+            </div>
+
             <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;">
               <div class="form-group">
-                <label>مبلغ التعويض (ج.م) *</label>
-                <input id="ccomp-amount" type="number" min="1" step="0.01" class="form-control" placeholder="مثال: 2500" />
+                <label id="ccomp-amount-lbl">المبلغ (ج.م) *</label>
+                <input id="ccomp-amount" type="number" min="0.01" step="0.01" class="form-control" placeholder="مثال: 2500" oninput="toggleClientCompFundingSourceHint()" />
               </div>
               <div class="form-group">
-                <label>مصدر خصم المبلغ *</label>
+                <label>مصدر خصم / تسوية المبلغ *</label>
                 <select id="ccomp-funding-source" class="form-control" onchange="toggleClientCompFundingSourceHint()">
                   ${fundingOpts}
                 </select>
@@ -258,10 +310,11 @@ function openClientCompensationModal(clientId) {
                 </select>
               </div>
               <div class="form-group" id="ccomp-ref-wrap">
-                <label>رقم مرجع / إيصال (اختياري)</label>
-                <input id="ccomp-ref-no" type="text" class="form-control" placeholder="رقم إيصال أو تحويل" />
+                <label>رقم الفاتورة الضريبية / المرجع (اختياري)</label>
+                <input id="ccomp-ref-no" type="text" class="form-control" placeholder="رقم الفاتورة أو الإيصال" />
               </div>
             </div>
+            <div id="ccomp-debt-impact-preview" style="display:none;margin-top:8px;font-size:0.84rem;font-weight:900;padding:8px 12px;border-radius:8px;background:#ecfdf5;border:1.5px solid #059669;color:#065f46;"></div>
             <div id="ccomp-funding-hint" style="margin-top:8px;font-size:0.82rem;font-weight:800;padding:8px 12px;border-radius:8px;background:var(--bg-surface);border:1px dashed #10b981;color:#065f46;"></div>
           </div>
 
@@ -286,15 +339,51 @@ function openClientCompensationModal(clientId) {
   refreshClientCompStockHint();
 }
 
+function autoCalcWithholding1Pct() {
+  const baseVal = Math.max(0, Number(document.getElementById('ccomp-tax1-base')?.value || 0));
+  const amtEl = document.getElementById('ccomp-amount');
+  if (amtEl && baseVal > 0) {
+    amtEl.value = +(baseVal * 0.01).toFixed(2);
+    toggleClientCompFundingSourceHint();
+  }
+}
+
 function toggleClientCompModalFields() {
   const checked = document.querySelector('input[name="ccomp-type"]:checked');
   const mode = checked ? checked.value : 'product';
+  const isFinLike = isFinancialOrTaxCompType(mode);
   const prodBox = document.getElementById('ccomp-product-box');
   const finBox = document.getElementById('ccomp-financial-box');
+  const taxCalcWrap = document.getElementById('ccomp-tax1-calc-wrap');
+  const finTitle = document.getElementById('ccomp-financial-box-title');
+  const amtLbl = document.getElementById('ccomp-amount-lbl');
+  const reasonEl = document.getElementById('ccomp-reason');
   const tabProd = document.getElementById('ccomp-tab-product');
   const tabFin = document.getElementById('ccomp-tab-financial');
+  const tabTax = document.getElementById('ccomp-tab-tax1');
   if (prodBox) prodBox.style.display = mode === 'product' ? 'block' : 'none';
-  if (finBox) finBox.style.display = mode === 'financial' ? 'block' : 'none';
+  if (finBox) finBox.style.display = isFinLike ? 'block' : 'none';
+  if (taxCalcWrap) taxCalcWrap.style.display = mode === 'withholding_tax_1pct' ? 'block' : 'none';
+  if (finTitle) {
+    finTitle.textContent = mode === 'withholding_tax_1pct'
+      ? '🧾 بيانات تسوية ضريبة الخصم والإضافة (1%) وطريقة الخصم:'
+      : '💵 بيانات التعويض المالي ومصدر الصرف:';
+  }
+  if (amtLbl) {
+    amtLbl.textContent = mode === 'withholding_tax_1pct' ? 'قيمة ضريبة الـ 1% المخصومة (ج.م) *' : 'مبلغ التعويض (ج.م) *';
+  }
+  if (reasonEl) {
+    const curVal = String(reasonEl.value || '').trim();
+    if (mode === 'withholding_tax_1pct' && (!curVal || curVal === 'تعويض عميل')) {
+      reasonEl.value = 'تسوية خصم ضريبة 1% (خصم وإضافة) فاتورة ضريبية';
+    } else if (mode !== 'withholding_tax_1pct' && curVal === 'تسوية خصم ضريبة 1% (خصم وإضافة) فاتورة ضريبية') {
+      reasonEl.value = '';
+    }
+  }
+  if (tabTax) {
+    tabTax.style.borderColor = mode === 'withholding_tax_1pct' ? '#2563eb' : 'var(--border)';
+    tabTax.style.background = mode === 'withholding_tax_1pct' ? 'rgba(37,99,235,0.08)' : 'var(--bg-elevated)';
+  }
   if (tabProd) {
     tabProd.style.borderColor = mode === 'product' ? '#7c3aed' : 'var(--border)';
     tabProd.style.background = mode === 'product' ? 'rgba(124,58,237,0.08)' : 'var(--bg-elevated)';
@@ -303,15 +392,37 @@ function toggleClientCompModalFields() {
     tabFin.style.borderColor = mode === 'financial' ? '#10b981' : 'var(--border)';
     tabFin.style.background = mode === 'financial' ? 'rgba(16,185,129,0.08)' : 'var(--bg-elevated)';
   }
+  toggleClientCompFundingSourceHint();
 }
 
 function toggleClientCompFundingSourceHint() {
-  const srcKey = document.getElementById('ccomp-funding-source')?.value || 'accounts_treasury';
-  const meta = getClientCompFundingMeta(srcKey);
+  const srcKey = document.getElementById('ccomp-funding-source')?.value || '';
+  const liveDebt = Number(document.getElementById('ccomp-client-live-debt')?.value || 0);
+  const amount = Math.max(0, Number(document.getElementById('ccomp-amount')?.value || 0));
   const hintEl = document.getElementById('ccomp-funding-hint');
   const bankWrap = document.getElementById('ccomp-bank-wrap');
-  if (hintEl) hintEl.textContent = `ℹ️ ${meta.hint}`;
+  const impactEl = document.getElementById('ccomp-debt-impact-preview');
   if (bankWrap) bankWrap.style.display = srcKey === 'company_bank' ? 'block' : 'none';
+  if (!srcKey) {
+    if (hintEl) hintEl.textContent = '⚠️ العميل ليس عليه مديونية — يرجى اختيار الحساب الذي سيُصرف منه المبلغ (خزينة / بنك / عهدة) أو اختيار إضافته كرصيد دائن للعميل.';
+    if (impactEl) impactEl.style.display = 'none';
+    return;
+  }
+  const meta = getClientCompFundingMeta(srcKey);
+  if (hintEl) hintEl.textContent = `ℹ️ ${meta.hint}`;
+  if (impactEl) {
+    if (srcKey === 'client_debt_deduction' && amount > 0) {
+      const afterDebt = +(liveDebt - amount).toFixed(2);
+      impactEl.style.display = 'block';
+      impactEl.innerHTML =
+        `📉 أثر الخصم على حساب العميل: المديونية قبل = <strong>${fmtMoney(liveDebt)}</strong> − الخصم (<strong>${fmtMoney(amount)}</strong>) = ` +
+        (afterDebt < 0
+          ? `<strong style="color:#0369a1;">رصيد دائن لصالح العميل ${fmtMoney(Math.abs(afterDebt))}</strong>`
+          : `<strong style="color:#065f46;">المديونية بعد التسوية ${fmtMoney(afterDebt)}</strong>`);
+    } else {
+      impactEl.style.display = 'none';
+    }
+  }
 }
 
 function refreshClientCompStockHint() {
@@ -336,13 +447,17 @@ function refreshClientCompStockHint() {
    2. SUBMIT CREATION & FINANCIAL EXECUTION ENGINE
    ============================================================================ */
 function executeFinancialClientCompensation(comp, actorName = '') {
-  if (!comp || comp.compensationType !== 'financial' || comp.fundingExecuted) return false;
+  if (!comp || !isFinancialOrTaxCompType(comp.compensationType) || comp.fundingExecuted) return false;
   const now = typeof getMonotonicIso === 'function' ? getMonotonicIso() : new Date().toISOString();
   const amount = +Math.max(0, Number(comp.amount || 0)).toFixed(2);
   if (amount <= 0) return false;
   const date = comp.date || todayStr();
   const byName = actorName || currentUser?.name || 'النظام';
-  const desc = `🤝 تعويض مالي للعميل (${comp.clientName}) [${comp.code}] — ${comp.reason}${comp.notes ? ' — ' + comp.notes : ''}`;
+  const isTax1 = comp.compensationType === 'withholding_tax_1pct';
+  const refSuffix = comp.referenceNo ? ` — فاتورة/مرجع: ${comp.referenceNo}` : '';
+  const desc = isTax1
+    ? `🧾 تسوية ضريبة خصم وإضافة 1% للعميل (${comp.clientName}) [${comp.code}]${refSuffix} — ${comp.reason}${comp.notes ? ' — ' + comp.notes : ''}`
+    : `🤝 تعويض مالي للعميل (${comp.clientName}) [${comp.code}]${refSuffix} — ${comp.reason}${comp.notes ? ' — ' + comp.notes : ''}`;
   const src = comp.fundingSource || 'accounts_treasury';
 
   if (src === 'accounts_treasury') {
@@ -464,15 +579,16 @@ function executeFinancialClientCompensation(comp, actorName = '') {
       voucherNo: comp.code,
       date,
       type: 'client_credit',
-      typeLabel: '🤝 تعويض عميل (خصم من المديونية)',
-      sourceTag: 'client_compensation',
+      typeLabel: isTax1 ? '🧾 تسوية ضريبة خصم وإضافة (1%)' : '🤝 تعويض عميل (خصم من المديونية)',
+      sourceTag: isTax1 ? 'withholding_tax_1pct' : 'client_compensation',
       partnerId: comp.clientId,
       partnerName: comp.clientName,
+      referenceNo: comp.referenceNo || '',
       description: desc,
       totalAmount: amount,
       paidAmount: amount,
       remainingAmount: 0,
-      paymentMethod: 'تعويض مالي (خصم من المديونية)',
+      paymentMethod: isTax1 ? 'ضريبة خصم وإضافة 1% (خصم من المديونية)' : 'تعويض مالي (خصم من المديونية)',
       linkedClientCompId: comp.id,
       createdBy: byName,
       approvedBy: comp.partnerApprovedBy || byName,
@@ -573,10 +689,15 @@ function submitClientCompensationForm(e, clientId) {
     rec.amount = 0; // Product compensation NEVER enters financial accounts!
   } else {
     const amount = +Math.max(0, Number(document.getElementById('ccomp-amount')?.value || 0)).toFixed(2);
-    const fundingSource = document.getElementById('ccomp-funding-source')?.value || 'accounts_treasury';
+    const fundingSource = (document.getElementById('ccomp-funding-source')?.value || '').trim();
     const refNo = (document.getElementById('ccomp-ref-no')?.value || '').trim();
     if (amount <= 0) {
-      alert('⚠️ يرجى إدخال مبلغ تعويض صحيح أكبر من صفر.');
+      alert('⚠️ يرجى إدخال مبلغ صحيح أكبر من صفر.');
+      return;
+    }
+    if (!fundingSource) {
+      alert('⚠️ العميل ليس عليه مديونية — يرجى تحديد الحساب الذي سيُخصم منه المبلغ (خزينة / بنك / عهدة) أو اختيار ترحيله كرصيد دائن للعميل.');
+      document.getElementById('ccomp-funding-source')?.focus();
       return;
     }
     const fMeta = getClientCompFundingMeta(fundingSource);
@@ -599,7 +720,7 @@ function submitClientCompensationForm(e, clientId) {
   state.clientCompensations = Array.isArray(state.clientCompensations) ? state.clientCompensations : [];
   state.clientCompensations.unshift(rec);
 
-  if (isPartner && compType === 'financial') {
+  if (isPartner && isFinancialOrTaxCompType(compType)) {
     executeFinancialClientCompensation(rec, currentUser?.name || 'الشريك');
   }
 
@@ -650,7 +771,7 @@ function approveClientCompensationByPartner(compId) {
   comp.partnerApprovedAt = now;
   comp.updatedAt = now;
 
-  if (comp.compensationType === 'financial') {
+  if (isFinancialOrTaxCompType(comp.compensationType)) {
     executeFinancialClientCompensation(comp, currentUser?.name || 'الشريك');
   } else {
     comp.status = 'ready_for_dispatch';
