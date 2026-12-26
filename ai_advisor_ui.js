@@ -23,6 +23,135 @@ let _aiAudioUnlocked = false;
 let _aiIsSpeakingNow = false;
 let _aiCapturedScreenCtx = null;
 let _aiFloatingToastDismissed = false;
+let _aiPendingImage = null;
+
+function formatAiModelDisplayLabel(modelId) {
+  const m = String(modelId || 'gemini-2.5-flash').trim();
+  if (m === 'gemini-2.5-flash') return 'Gemini 2.5 Flash';
+  if (m === 'gemini-2.5-flash-lite') return 'Gemini 2.5 Flash-Lite';
+  if (m === 'gemini-3.5-flash') return 'Gemini 3.5 Flash';
+  if (m === 'gemini-3.5-flash-lite') return 'Gemini 3.5 Flash-Lite';
+  if (m === 'gemini-2.0-flash') return 'Gemini 2.0 Flash';
+  return m || 'Gemini AI';
+}
+
+function compressImageFileForAiAdvisor(file) {
+  return new Promise((resolve, reject) => {
+    if (!file || !String(file.type || '').startsWith('image/')) {
+      return reject(new Error('يرجى اختيار ملف صورة (JPG / PNG / WebP).'));
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('تعذر قراءة ملف الصورة.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('ملف الصورة غير صالح أو تالف.'));
+      img.onload = () => {
+        try {
+          const maxDim = 1280;
+          let w = img.naturalWidth || img.width || 800;
+          let h = img.naturalHeight || img.height || 600;
+          if (w > maxDim || h > maxDim) {
+            const ratio = Math.min(maxDim / w, maxDim / h);
+            w = Math.max(1, Math.round(w * ratio));
+            h = Math.max(1, Math.round(h * ratio));
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+          const commaIdx = dataUrl.indexOf(',');
+          const base64 = commaIdx !== -1 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+          const sizeKb = Math.max(1, Math.round((base64.length * 3) / 4 / 1024));
+          resolve({
+            dataUrl,
+            base64,
+            mimeType: 'image/jpeg',
+            fileName: String(file.name || 'screenshot.jpg').slice(0, 60),
+            sizeKb,
+            width: w,
+            height: h
+          });
+        } catch (err) {
+          reject(new Error('تعذر ضغط الصورة قبل الإرسال.'));
+        }
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function renderAiAdvisorPendingImagePreview() {
+  const host = document.getElementById('ai-advisor-image-preview');
+  if (!host) return;
+  if (!_aiPendingImage) {
+    host.style.display = 'none';
+    host.innerHTML = '';
+    return;
+  }
+  host.style.display = 'flex';
+  host.innerHTML = `
+    <img src="${_aiPendingImage.dataUrl}" alt="معاينة الصورة" style="width:52px;height:52px;object-fit:cover;border-radius:8px;border:1.5px solid #7c3aed;flex-shrink:0;" />
+    <div style="flex:1;min-width:0;">
+      <div style="font-weight:900;font-size:0.8rem;color:#5b21b6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+        📷 ${escapeAiHtml(_aiPendingImage.fileName)} (${_aiPendingImage.sizeKb} KB)
+      </div>
+      <div style="font-size:0.73rem;color:var(--text-muted);font-weight:700;">
+        اكتب سؤالك عن الصورة أو اضغط «إرسال» مباشرة ليقرأها Gemini ويطابقها مع المصنع
+      </div>
+    </div>
+    <button type="button" class="btn btn-sm btn-outline" style="color:#dc2626;border-color:#fca5a5;font-weight:900;flex-shrink:0;" onclick="clearAiAdvisorPendingImage()">✕ إزالة</button>
+  `;
+}
+
+function clearAiAdvisorPendingImage() {
+  _aiPendingImage = null;
+  const inp = document.getElementById('ai-advisor-image-input');
+  if (inp) inp.value = '';
+  renderAiAdvisorPendingImagePreview();
+}
+
+function triggerAiAdvisorImagePicker() {
+  const inp = document.getElementById('ai-advisor-image-input');
+  if (inp) inp.click();
+}
+
+async function handleAiAdvisorImageInputChange(ev) {
+  const file = ev?.target?.files?.[0];
+  if (!file) return;
+  try {
+    _aiPendingImage = await compressImageFileForAiAdvisor(file);
+    renderAiAdvisorPendingImagePreview();
+    setTimeout(() => document.getElementById('ai-advisor-text-input')?.focus(), 40);
+  } catch (err) {
+    alert(`⚠️ ${err.message || 'تعذر قراءة الصورة'}`);
+  }
+}
+
+async function handleAiAdvisorPasteEvent(ev) {
+  try {
+    const items = ev?.clipboardData?.items;
+    if (!items || !items.length) return;
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (it && it.kind === 'file' && String(it.type || '').startsWith('image/')) {
+        const file = it.getAsFile();
+        if (file) {
+          ev.preventDefault();
+          _aiPendingImage = await compressImageFileForAiAdvisor(file);
+          renderAiAdvisorPendingImagePreview();
+          return;
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('AI paste image error:', err);
+  }
+}
 
 const _AI_SILENT_WAV_DATA_URI = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
 
@@ -883,11 +1012,13 @@ function openAiAdvisorConfigModal() {
 
           <div class="form-grid">
             <div class="form-group">
-              <label style="font-weight:800;">🧠 نموذج الذكاء الاصطناعي</label>
+              <label style="font-weight:800;">🧠 نموذج الذكاء الاصطناعي (الباقة المجانية)</label>
               <select id="ai-cfg-model" class="form-control" style="font-weight:800;">
-                <option value="gemini-3.5-flash-lite" ${(st.model || 'gemini-3.5-flash-lite') === 'gemini-3.5-flash-lite' ? 'selected' : ''}>Gemini 3.5 Flash-Lite (الأحدث والأسرع — مجاني)</option>
-                <option value="gemini-3.5-flash" ${st.model === 'gemini-3.5-flash' ? 'selected' : ''}>Gemini 3.5 Flash (تحليل أعمق)</option>
-                <option value="gemini-3-flash" ${st.model === 'gemini-3-flash' ? 'selected' : ''}>Gemini 3 Flash</option>
+                <option value="gemini-2.5-flash" ${(st.model || 'gemini-2.5-flash') === 'gemini-2.5-flash' ? 'selected' : ''}>Gemini 2.5 Flash (الأذكى للحسابات والصور والعامية — مجاني ⭐)</option>
+                <option value="gemini-2.5-flash-lite" ${st.model === 'gemini-2.5-flash-lite' ? 'selected' : ''}>Gemini 2.5 Flash-Lite (أسرع وحصة يومية أكبر — مجاني)</option>
+                <option value="gemini-3.5-flash" ${st.model === 'gemini-3.5-flash' ? 'selected' : ''}>Gemini 3.5 Flash (تحليل متقدم)</option>
+                <option value="gemini-3.5-flash-lite" ${st.model === 'gemini-3.5-flash-lite' ? 'selected' : ''}>Gemini 3.5 Flash-Lite (خفيف وسريع)</option>
+                <option value="gemini-2.0-flash" ${st.model === 'gemini-2.0-flash' ? 'selected' : ''}>Gemini 2.0 Flash (احتياطي مجاني)</option>
               </select>
             </div>
             <div class="form-group">
@@ -960,7 +1091,7 @@ async function submitAiAdvisorConfigForm(e) {
       return;
     }
   }
-  const model = document.getElementById('ai-cfg-model')?.value || 'gemini-3.5-flash-lite';
+  const model = document.getElementById('ai-cfg-model')?.value || 'gemini-2.5-flash';
   const dailyLimit = Number(document.getElementById('ai-cfg-limit')?.value || 200);
   const ownerWhatsappPhone = (document.getElementById('ai-cfg-owner-phone')?.value || '').trim();
   const allowedUserIds = Array.from(document.querySelectorAll('.ai-cfg-user-chk'))
@@ -1220,13 +1351,14 @@ function getAiAdvisorQuickChips() {
   }
 
   const chips = [
+    { label: '📷 تحليل صورة فاتورة / تحويل', action: 'pick_image' },
     { label: '🧭 فين أبعت سعر تخانة أو جودة لعميل؟', text: 'عايز أبعت سعر تخانة معينة أو جودة معينة لعميل، أعملها منين؟' },
     { label: '📄 جهّزلي عرض سعر لعميل (مثال)', text: 'اعمل لي عرض سعر لمصنع الفنيه 500 وش 1.5 قص ABC+ و 500 وش 1.3 قص C بخصم 2.5% عشان أبعتهولي على الواتساب' },
     { label: '🔍 راجع حساب عميل معين', text: 'راجع حساب العميل محمد نفاد بالتفصيل وهل فيه أي ملاحظة أو فرق؟' },
     { label: '📊 موقف المبيعات والمديونيات والطبالي', text: 'اديني ملخص سريع لموقف المبيعات والمديونيات ومين أكتر عملاء عليهم مبالغ أو طبالي؟' }
   ];
   if (isAdmin) {
-    chips.unshift({ label: '🛡️ فحص أخطاء وتلاعب المخزن والحسابات', mode: 'audit_radar', text: 'افحص المخزن والحسابات واكشف أي أخطاء أو خصومات عالية أو تعديلات مشبوهة' });
+    chips.unshift({ label: '🛡️ فحص أخطاء وتلاعب المخزن والحسابات', mode: 'audit_radar', text: 'افحص المخزن والحسابات واكشف أي أخطاء أو فواتير مكررة أو خصومات عالية أو تعديلات مشبوهة' });
   }
   return chips;
 }
@@ -1244,7 +1376,7 @@ function renderAiAdvisorMessagesHtml() {
           كلمني بالعامية المصرية (صوت أو كتابة) وأنا أساعدك فوراً:<br/>
           • <strong>أوصّلك لأي شاشة في النظام</strong> حتى لو نسيت اسمها.<br/>
           ${showPrices
-            ? '• <strong>أراجع حساب أي عميل</strong> وأكشف أي أخطاء أو فروق في الفواتير والطبالي.<br/>• <strong>أجهّزلك عرض سعر</strong> وأبعتهولك على واتسابك الأول للمراجعة أو للعميل مباشرة.'
+            ? '• <strong>أراجع حساب أي عميل</strong> وأكشف أي أخطاء أو فواتير مكررة أو فروق في الطبالي.<br/>• <strong>أقرأ صور الفواتير والتحويلات</strong> (ارفق صورة 📷 أو الصقها بـ Ctrl+V) وأطابقها مع حسابات المصنع.<br/>• <strong>أجهّزلك عرض سعر</strong> وأبعتهولك على واتسابك الأول للمراجعة أو للعميل مباشرة.'
             : '• <strong>أراجع أرصدة المخزن والطلبيات والجذوع</strong> (الكميات فقط طبقاً لصلاحياتك).'}
         </div>
       </div>
@@ -1324,8 +1456,15 @@ function renderAiAdvisorMessagesHtml() {
           ? 'background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff;border-bottom-right-radius:4px;'
           : 'background:var(--bg-card);color:var(--text-main);border:1.5px solid var(--border-color);border-bottom-left-radius:4px;box-shadow:0 2px 8px rgba(15,23,42,0.06);'}">
           <div style="font-size:0.72rem;font-weight:800;opacity:0.82;margin-bottom:4px;">
-            ${isUser ? `👤 ${escapeAiHtml(currentUser?.name || 'أنت')}` : `🤖 المستشار الذكي ${m.engine === 'gemini' ? '(Gemini AI)' : '(محلي)'}`}
+            ${isUser
+              ? `👤 ${escapeAiHtml(currentUser?.name || 'أنت')}${m.imageThumb ? ' • 📷 مرفق صورة' : ''}`
+              : `🤖 المستشار الذكي ${m.engine === 'gemini' ? `(${escapeAiHtml(formatAiModelDisplayLabel(m.usedModel || _aiAdvisorStatus?.model))}${m.analyzedImage ? ' • 📷 قرأ الصورة' : ''})` : '(محلي)'}`}
           </div>
+          ${(isUser && m.imageThumb) ? `
+            <div style="margin-bottom:6px;">
+              <img src="${m.imageThumb}" alt="صورة مرفقة" style="max-width:220px;max-height:170px;border-radius:10px;border:2px solid rgba(255,255,255,0.65);display:block;" />
+            </div>
+          ` : ''}
           <div style="font-size:0.88rem;line-height:1.65;font-weight:${isUser ? '700' : '600'};">
             ${isUser ? escapeAiHtml(m.text) : formatAiReplyHtml(m.text)}
           </div>
@@ -1356,7 +1495,9 @@ function refreshAiAdvisorBody() {
     if (_aiAdvisorStatus.configured) {
       badge.style.background = '#dcfce7';
       badge.style.color = '#166534';
-      badge.textContent = `🟢 Gemini AI متصل (متبقي ${_aiAdvisorStatus.remainingToday}/${_aiAdvisorStatus.dailyLimit} مجاناً اليوم)`;
+      const mdlLbl = formatAiModelDisplayLabel(_aiAdvisorStatus.model);
+      const visTag = _aiAdvisorStatus.supportsVision ? ' • 📷 صور' : '';
+      badge.textContent = `🟢 ${mdlLbl} مجاني${visTag} (متبقي ${_aiAdvisorStatus.remainingToday}/${_aiAdvisorStatus.dailyLimit} اليوم)`;
     } else if (_aiAdvisorStatus.offlineBridge) {
       badge.style.background = '#fef3c7';
       badge.style.color = '#92400e';
@@ -1376,7 +1517,22 @@ function refreshAiAdvisorBody() {
 function buildLiveErpSnapshotForAi() {
   try {
     const showPrices = typeof canSeeFinancialPrices === 'function' && canSeeFinancialPrices();
-    if (!showPrices) return null;
+    if (!showPrices) {
+      const pallets = Array.isArray(state?.pallets) ? state.pallets : [];
+      const inStock = pallets.filter(p => p && p.status === 'in_stock');
+      const totalStockSheets = inStock.reduce((s, p) => s + Number(p.sheetsCount || 0), 0);
+      const orders = Array.isArray(state?.productionOrders) ? state.productionOrders : [];
+      const readyForDispatchCount = orders.filter(o => o && (o.stage === 'ready_for_car_dispatch' || o.status === 'ready_for_car_dispatch')).length;
+      const logsRemainingCount = (Array.isArray(state?.logItems) ? state.logItems : []).filter(l => l && l.status === 'in_stock').length;
+      return {
+        warehouseOnlySafe: {
+          computedAt: new Date().toISOString(),
+          totalStockSheets,
+          readyForDispatchCount,
+          logsRemainingCount
+        }
+      };
+    }
     const snap = { computedAt: new Date().toISOString() };
 
     if (typeof computePartnerCustodyMetrics === 'function') {
@@ -1468,6 +1624,35 @@ function buildLiveErpSnapshotForAi() {
       snap.assetsTotalOutEgp = Number(fl?.assetTotalOut || 0);
     }
 
+    if (typeof computeAdminCustodyAndTimesheetMetrics === 'function') {
+      try {
+        const adm = computeAdminCustodyAndTimesheetMetrics('', 'unsettled');
+        if (adm) {
+          snap.adminManagerCustody = {
+            liveBalanceEgp: Number(adm.netBalance ?? adm.closingBalance ?? adm.liveBalance ?? 0),
+            openInflowsEgp: Number(adm.totalIn || 0),
+            openOutflowsEgp: Number(adm.totalOut || 0)
+          };
+        }
+      } catch (_) {}
+    }
+
+    if (Array.isArray(state?.clientCompensations)) {
+      const comps = state.clientCompensations.filter(Boolean);
+      const approved = comps.filter(c => c.status === 'approved');
+      const pending = comps.filter(c => c.status === 'pending_partner_approval');
+      snap.clientCompensations = {
+        totalCount: comps.length,
+        approvedCount: approved.length,
+        pendingPartnerApprovalCount: pending.length,
+        approvedFinancialEgp: +approved.filter(c => c.kind === 'financial').reduce((s, c) => s + Number(c.amountEgp || 0), 0).toFixed(2),
+        approvedProductSheets: approved.filter(c => c.kind === 'product').reduce((s, c) => s + Number(c.totalSheets || 0), 0)
+      };
+    }
+
+    const ordersList = Array.isArray(state?.productionOrders) ? state.productionOrders : [];
+    snap.readyForCarDispatchCount = ordersList.filter(o => o && (o.stage === 'ready_for_car_dispatch' || o.status === 'ready_for_car_dispatch')).length;
+
     return snap;
   } catch (err) {
     console.warn('buildLiveErpSnapshotForAi error:', err);
@@ -1484,11 +1669,17 @@ async function sendAiAdvisorMessage(overrideText = '', mode = 'chat') {
   }
   const inp = document.getElementById('ai-advisor-text-input');
   const msgText = String(overrideText || inp?.value || '').trim();
-  if (!msgText && mode !== 'audit_radar') return;
+  const attachedImg = _aiPendingImage ? { ..._aiPendingImage } : null;
+  if (!msgText && !attachedImg && mode !== 'audit_radar') return;
   if (inp && !overrideText) inp.value = '';
+  if (attachedImg) clearAiAdvisorPendingImage();
 
-  const userDisplayText = msgText || '🛡️ فحص أخطاء وتلاعب المخزن والحسابات الآن';
-  _aiAdvisorHistory.push({ role: 'user', text: userDisplayText });
+  const userDisplayText = msgText || (attachedImg ? `📷 تحليل الصورة المرفقة (${attachedImg.fileName})` : '🛡️ فحص أخطاء وتلاعب المخزن والحسابات الآن');
+  _aiAdvisorHistory.push({
+    role: 'user',
+    text: userDisplayText,
+    imageThumb: attachedImg ? attachedImg.dataUrl : ''
+  });
   _aiAdvisorLoading = true;
   _aiFloatingToastDismissed = false;
   refreshAiAdvisorBody();
@@ -1501,6 +1692,15 @@ async function sendAiAdvisorMessage(overrideText = '', mode = 'chat') {
       if (fresh) base = fresh;
     }
     if (base) {
+      if (attachedImg && _aiAdvisorStatus && _aiAdvisorStatus.supportsVision !== true) {
+        _aiAdvisorHistory.push({
+          role: 'assistant',
+          engine: 'local',
+          text: '⚠️ تم تفعيل Gemini 2.5 Flash للنصوص والحسابات بالفعل، لكن ميزة قراءة الصور تحتاج تحديث حزمة السيرفر السحابي (al_asimah_vps_v349.tar.gz) أولاً — بمجرد رفعها سأقرأ صور الفواتير والتحويلات تلقائياً!',
+          actions: []
+        });
+        return;
+      }
       const doChatCall = async (targetBase) => {
         const res = await fetch(`${targetBase}/api/ai/chat`, {
           method: 'POST',
@@ -1511,6 +1711,11 @@ async function sendAiAdvisorMessage(overrideText = '', mode = 'chat') {
             mode,
             activeScreen: _aiCapturedScreenCtx,
             liveErpSnapshot: buildLiveErpSnapshotForAi(),
+            image: attachedImg ? {
+              base64: attachedImg.base64,
+              mimeType: attachedImg.mimeType,
+              fileName: attachedImg.fileName
+            } : null,
             history: _aiAdvisorHistory.slice(-7, -1).map(h => ({ role: h.role, text: h.text }))
           })
         });
@@ -1536,6 +1741,8 @@ async function sendAiAdvisorMessage(overrideText = '', mode = 'chat') {
         _aiAdvisorHistory.push({
           role: 'assistant',
           engine: 'gemini',
+          usedModel: data.usedModel || data.status?.model || 'gemini-2.5-flash',
+          analyzedImage: Boolean(data.analyzedImage),
           text: data.reply || '',
           actions: data.actions || [],
           quotationDraft: data.quotationDraft || null,
@@ -1740,22 +1947,29 @@ async function openGeminiAiAdvisorModal() {
         </div>
 
         <div style="display:flex;gap:6px;flex-wrap:wrap;padding:8px 0;flex-shrink:0;">
-          ${chips.map((c, idx) => `
-            <button type="button" class="btn btn-sm btn-outline" style="font-size:0.75rem;font-weight:800;border-color:${c.mode === 'audit_radar' ? '#dc2626' : '#7c3aed'};color:${c.mode === 'audit_radar' ? '#b91c1c' : '#5b21b6'};padding:4px 9px;" onclick="sendAiAdvisorMessage('${escapeAiHtml(c.text).replace(/'/g, "\\'")}', '${c.mode || 'chat'}')">
+          ${chips.map((c) => `
+            <button type="button" class="btn btn-sm btn-outline" style="font-size:0.75rem;font-weight:800;border-color:${c.mode === 'audit_radar' ? '#dc2626' : (c.action === 'pick_image' ? '#0f766e' : '#7c3aed')};color:${c.mode === 'audit_radar' ? '#b91c1c' : (c.action === 'pick_image' ? '#0f766e' : '#5b21b6')};padding:4px 9px;" onclick="${c.action === 'pick_image' ? 'triggerAiAdvisorImagePicker()' : `sendAiAdvisorMessage('${escapeAiHtml(c.text).replace(/'/g, "\\'")}', '${c.mode || 'chat'}')`}">
               ${escapeAiHtml(c.label)}
             </button>
           `).join('')}
         </div>
 
-        <div id="ai-advisor-messages-box" style="flex:1;min-height:280px;max-height:52vh;overflow-y:auto;background:var(--bg-elevated);border:1.5px solid var(--border-color);border-radius:12px;padding:12px;margin-bottom:10px;">
+        <div id="ai-advisor-messages-box" style="flex:1;min-height:280px;max-height:52vh;overflow-y:auto;background:var(--bg-elevated);border:1.5px solid var(--border-color);border-radius:12px;padding:12px;margin-bottom:8px;">
           ${renderAiAdvisorMessagesHtml()}
         </div>
 
-        <form onsubmit="event.preventDefault(); sendAiAdvisorMessage();" style="display:flex;gap:8px;align-items:center;flex-shrink:0;">
+        <div id="ai-advisor-image-preview" style="display:none;align-items:center;gap:10px;padding:7px 10px;margin-bottom:8px;border-radius:10px;background:rgba(124,58,237,0.08);border:1.5px solid #7c3aed;flex-shrink:0;"></div>
+
+        <input id="ai-advisor-image-input" type="file" accept="image/*" style="display:none;" onchange="handleAiAdvisorImageInputChange(event)" />
+
+        <form onsubmit="event.preventDefault(); sendAiAdvisorMessage();" style="display:flex;gap:6px;align-items:center;flex-shrink:0;flex-wrap:wrap;">
           <button id="ai-advisor-mic-btn" type="button" class="btn" style="background:#dc2626;color:#fff;font-weight:900;white-space:nowrap;" onclick="toggleAiAdvisorVoiceInput()">
             🎙️ تكلم
           </button>
-          <input id="ai-advisor-text-input" type="text" class="form-control" placeholder="اسأل بالعامية... مثال: راجع حساب محمد نفاد، أو: فين أبعت سعر تخانة 1.5؟" style="flex:1;font-weight:700;" autocomplete="off" />
+          <button id="ai-advisor-img-btn" type="button" class="btn" style="background:#0f766e;color:#fff;font-weight:900;white-space:nowrap;" onclick="triggerAiAdvisorImagePicker()" title="أرفق صورة فاتورة أو تحويل أو لقطة شاشة ليقرأها المستشار (أو الصق بـ Ctrl+V)">
+            📷 صورة
+          </button>
+          <input id="ai-advisor-text-input" type="text" class="form-control" onpaste="handleAiAdvisorPasteEvent(event)" placeholder="اسأل بالعامية أو الصق صورة (Ctrl+V)... مثال: راجع حساب الجيزة" style="flex:1;min-width:170px;font-weight:700;" autocomplete="off" />
           <button type="submit" class="btn btn-primary" style="font-weight:900;white-space:nowrap;">
             إرسال ➤
           </button>
