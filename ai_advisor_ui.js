@@ -610,6 +610,7 @@ function escapeAiHtml(s) {
 function formatAiInlineMarkdown(raw) {
   return escapeAiHtml(raw)
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*])\*([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>')
     .replace(/`([^`]+)`/g, '<code style="background:rgba(15,23,42,0.08);padding:1px 5px;border-radius:5px;font-size:0.82em;font-weight:800;">$1</code>');
 }
 
@@ -628,6 +629,13 @@ function formatAiReplyHtml(text) {
 
   while (i < lines.length) {
     const ln = lines[i];
+
+    // Markdown horizontal rule (--- or ***)
+    if (/^\s*([-*_])\1{2,}\s*$/.test(ln)) {
+      out.push('<hr style="border:none;border-top:1.5px dashed #cbd5e1;margin:8px 0;" />');
+      i++;
+      continue;
+    }
 
     // Markdown table block -> responsive RTL HTML table
     if (ln.includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1])) {
@@ -671,6 +679,141 @@ function formatAiReplyHtml(text) {
     i++;
   }
   return out.join('');
+}
+
+function buildAiMessageOfficialReportPayload(msgIdx) {
+  const m = _aiAdvisorHistory[msgIdx];
+  if (!m || m.role === 'user') return null;
+  let questionText = '';
+  for (let k = msgIdx - 1; k >= 0; k--) {
+    if (_aiAdvisorHistory[k]?.role === 'user') {
+      questionText = String(_aiAdvisorHistory[k].text || '').trim();
+      break;
+    }
+  }
+  const now = new Date();
+  const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const logoSrc = typeof getFactoryLogoSrc === 'function' ? getFactoryLogoSrc() : '';
+  const factoryName = (typeof state !== 'undefined' && state?.factoryInfo?.name) ? state.factoryInfo.name : 'مصنع العاصمة للصناعات المتخصصة';
+  const shortQ = questionText ? questionText.slice(0, 72) : 'تقرير المستشار الذكي';
+  const docTitle = `تقرير المستشار الذكي - ${shortQ} - ${dateStr}`;
+  const toolsArr = Array.isArray(m.toolsUsed) ? m.toolsUsed : [];
+  const toolsText = toolsArr.length > 0
+    ? toolsArr.map(t => AI_TOOL_AR_LABELS[t] || t).join(' + ')
+    : 'تحليل مباشر من سجلات النظام';
+
+  const docHtml = `
+    <div class="pdf-report-wrap" style="border:2px solid #0f172a;border-radius:10px;padding:14px 18px;background:#ffffff;color:#0f172a;direction:rtl;font-family:Tahoma,Arial,'Segoe UI',sans-serif;line-height:1.65;">
+      <div class="pdf-report-header" style="display:flex;justify-content:space-between;align-items:center;gap:14px;border-bottom:2.5px solid #0f766e;padding-bottom:10px;margin-bottom:12px;">
+        <div style="display:flex;align-items:center;gap:12px;">
+          ${logoSrc ? `<img src="${logoSrc}" alt="شعار المصنع" style="width:58px;height:58px;object-fit:contain;border-radius:8px;border:1px solid #cbd5e1;background:#fff;padding:2px;" />` : ''}
+          <div>
+            <div style="font-size:17px;font-weight:900;color:#0f172a;">${escapeAiHtml(factoryName)}</div>
+            <div style="font-size:13px;font-weight:800;color:#0f766e;margin-top:2px;">تقرير تحليلي معتمد — المستشار الذكي</div>
+          </div>
+        </div>
+        <div style="text-align:left;font-size:11.5px;font-weight:700;color:#334155;line-height:1.55;">
+          <div><strong>التاريخ:</strong> ${dateStr} — ${timeStr}</div>
+          <div><strong>المستخدم:</strong> ${escapeAiHtml(currentUser?.name || '-')}</div>
+          <div><strong>المصدر:</strong> ${escapeAiHtml(toolsText)}</div>
+        </div>
+      </div>
+
+      ${questionText ? `
+        <div style="background:#f0fdfa;border:1.5px solid #0d9488;border-radius:8px;padding:8px 12px;margin-bottom:12px;font-size:12.5px;font-weight:800;color:#115e59;">
+          الطلب / الاستفسار: ${escapeAiHtml(questionText)}
+        </div>
+      ` : ''}
+
+      <div style="font-size:12.5px;font-weight:600;color:#0f172a;line-height:1.7;">
+        ${formatAiReplyHtml(m.text)}
+      </div>
+
+      <div class="pdf-report-footer" style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;padding-top:8px;border-top:1.5px dashed #64748b;font-size:10.5px;font-weight:700;color:#475569;">
+        <span>نظام مصنع العاصمة للصناعات المتخصصة — جميع الأرقام مستخرجة برمجياً من قاعدة البيانات الحية</span>
+        <span>${dateStr} ${timeStr}</span>
+      </div>
+    </div>
+  `;
+
+  return { docHtml, docTitle, dateStr };
+}
+
+function openAiMessageAsOfficialPrintDoc(msgIdx) {
+  const payload = buildAiMessageOfficialReportPayload(msgIdx);
+  if (!payload) return;
+  if (typeof openUniversalPrintDocument === 'function') {
+    openUniversalPrintDocument(payload.docHtml, payload.docTitle, false);
+  } else {
+    alert('⚠️ تعذر فتح معاينة الطباعة حالياً.');
+  }
+}
+
+function sendAiMessageReportViaWhatsApp(msgIdx, defaultMode = 'image') {
+  const payload = buildAiMessageOfficialReportPayload(msgIdx);
+  if (!payload) return;
+  if (typeof sendReportViaWhatsApp === 'function') {
+    sendReportViaWhatsApp(() => openAiMessageAsOfficialPrintDoc(msgIdx), '', '', defaultMode);
+  } else {
+    openAiMessageAsOfficialPrintDoc(msgIdx);
+  }
+}
+
+async function downloadAiMessageReportFile(msgIdx, format = 'png', btnEl = null) {
+  const payload = buildAiMessageOfficialReportPayload(msgIdx);
+  if (!payload) return;
+  const oldText = btnEl ? btnEl.textContent : '';
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = format === 'pdf' ? '⏳ جاري تجهيز PDF...' : '⏳ جاري تجهيز الصورة...';
+  }
+  const tmpHost = document.createElement('div');
+  tmpHost.id = '__ai_report_offscreen_host__';
+  tmpHost.setAttribute('dir', 'rtl');
+  tmpHost.style.cssText = 'position:fixed;left:-99999px;top:0;width:860px;background:#ffffff;color:#0f172a;padding:0;margin:0;z-index:-9999;';
+  tmpHost.innerHTML = payload.docHtml;
+  document.body.appendChild(tmpHost);
+
+  try {
+    await new Promise(r => requestAnimationFrame(() => setTimeout(r, 60)));
+    const safePdfName = (typeof buildCleanAsciiPdfFileName === 'function')
+      ? buildCleanAsciiPdfFileName(payload.docTitle)
+      : `Al-Asimah-AI-Report-${payload.dateStr}.pdf`;
+
+    if (format === 'pdf') {
+      if (typeof buildCenteredJsPdfFromElement !== 'function') {
+        throw new Error('أداة إنشاء PDF غير جاهزة بعد — جرّب معاينة / طباعة.');
+      }
+      const pdfObj = await buildCenteredJsPdfFromElement(tmpHost, false, safePdfName);
+      if (!pdfObj) throw new Error('تعذر توليد ملف PDF للتقرير.');
+      pdfObj.save(safePdfName);
+    } else {
+      if (typeof captureReportElementToCenteredCanvas !== 'function') {
+        throw new Error('أداة تصوير التقرير غير جاهزة بعد — جرّب معاينة / طباعة.');
+      }
+      const canvas = await captureReportElementToCenteredCanvas(tmpHost, false, { skipSmartPageSplits: true });
+      if (!canvas || !canvas.width || !canvas.height) throw new Error('تعذر تصوير التقرير كصورة PNG.');
+      const safePngName = safePdfName.replace(/\.pdf$/i, '.png');
+      const dataUrl = canvas.toDataURL('image/png');
+      const link = document.createElement('a');
+      link.href = dataUrl;
+      link.download = safePngName;
+      document.body.appendChild(link);
+      link.click();
+      setTimeout(() => link.remove(), 250);
+    }
+    if (btnEl) {
+      btnEl.textContent = format === 'pdf' ? '✅ تم حفظ PDF' : '✅ تم حفظ الصورة';
+      setTimeout(() => { if (btnEl) btnEl.textContent = oldText; }, 2200);
+    }
+  } catch (err) {
+    alert(`⚠️ ${err?.message || 'تعذر حفظ التقرير'}`);
+    if (btnEl) btnEl.textContent = oldText;
+  } finally {
+    try { tmpHost.remove(); } catch (_) {}
+    if (btnEl) btnEl.disabled = false;
+  }
 }
 
 async function refreshAiBridgeUrlFromFirebase() {
@@ -1546,6 +1689,23 @@ function renderAiAdvisorMessagesHtml() {
       </div>
     ` : '';
 
+    const exportReportBarHtml = (!isUser && String(m.text || '').trim().length > 15) ? `
+      <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px;padding-top:8px;border-top:1px dashed rgba(15,23,42,0.14);">
+        <button type="button" onclick="sendAiMessageReportViaWhatsApp(${idx}, 'image')" style="border:none;background:linear-gradient(135deg,#25D366,#15803d);color:#fff;font-size:0.74rem;font-weight:900;padding:5px 10px;border-radius:8px;cursor:pointer;font-family:'Cairo',sans-serif;">
+          📲 إرسال واتساب (صورة / PDF)
+        </button>
+        <button type="button" onclick="downloadAiMessageReportFile(${idx}, 'png', this)" style="border:none;background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-size:0.74rem;font-weight:900;padding:5px 10px;border-radius:8px;cursor:pointer;font-family:'Cairo',sans-serif;">
+          🖼️ حفظ صورة PNG
+        </button>
+        <button type="button" onclick="downloadAiMessageReportFile(${idx}, 'pdf', this)" style="border:none;background:linear-gradient(135deg,#7c3aed,#6d28d9);color:#fff;font-size:0.74rem;font-weight:900;padding:5px 10px;border-radius:8px;cursor:pointer;font-family:'Cairo',sans-serif;">
+          📄 حفظ ملف PDF
+        </button>
+        <button type="button" onclick="openAiMessageAsOfficialPrintDoc(${idx})" style="border:1px solid #cbd5e1;background:#f8fafc;color:#1e293b;font-size:0.74rem;font-weight:900;padding:4px 9px;border-radius:8px;cursor:pointer;font-family:'Cairo',sans-serif;">
+          🖨️ معاينة / طباعة
+        </button>
+      </div>
+    ` : '';
+
     const quickCorrectHtml = (!isUser && isPartnerAdmin) ? `
       <div style="margin-top:8px;padding-top:6px;border-top:1px solid rgba(15,23,42,0.07);">
         <button type="button" onclick="toggleAiInlineCorrectBox(${idx})" style="border:none;background:transparent;color:#059669;font-size:0.74rem;font-weight:900;cursor:pointer;padding:0;">
@@ -1657,6 +1817,7 @@ function renderAiAdvisorMessagesHtml() {
           ${savedMemHtml}
           ${correctionCardHtml}
           ${quoteCardHtml}
+          ${exportReportBarHtml}
           ${quickCorrectHtml}
         </div>
       </div>
