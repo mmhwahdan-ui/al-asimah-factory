@@ -27,7 +27,11 @@ let _aiPendingImage = null;
 
 function formatAiModelDisplayLabel(modelId) {
   const m = String(modelId || 'gemini-2.5-flash').trim();
+  if (m === 'gemini-3.1-pro-preview') return 'Gemini 3.1 Pro';
+  if (m === 'gemini-3-pro-preview') return 'Gemini 3 Pro';
   if (m === 'gemini-2.5-pro') return 'Gemini 2.5 Pro';
+  if (m === 'gemini-3.8-flash') return 'Gemini 3.8 Flash';
+  if (m === 'gemini-3.6-flash') return 'Gemini 3.6 Flash';
   if (m === 'gemini-2.5-flash') return 'Gemini 2.5 Flash';
   if (m === 'gemini-2.5-flash-lite') return 'Gemini 2.5 Flash-Lite';
   if (m === 'gemini-3.5-flash') return 'Gemini 3.5 Flash';
