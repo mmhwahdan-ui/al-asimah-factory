@@ -4392,7 +4392,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 360;
+const CLIENT_APP_VERSION = 361;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -34943,16 +34943,16 @@ function renderLogContainersAndSerialsSection() {
             ${activeShipments.map(renderShipmentCardHtml).join('')}
             ${completedShipments.length > 0 ? `
               <div onclick="window._showArchivedCompletedShipments = !Boolean(${isArchiveExpanded}); render();"
-                   style="cursor:pointer;padding:14px 16px;border-radius:12px;border:2px dashed #94a3b8;background:linear-gradient(135deg,rgba(100,116,139,0.08),rgba(148,163,184,0.12));display:flex;flex-direction:column;justify-content:center;gap:6px;transition:all 0.15s;">
+                   style="cursor:pointer;padding:14px 16px;border-radius:12px;border:2.5px solid #f59e0b;background:linear-gradient(135deg,#0f172a,#1e293b);color:#ffffff;display:flex;flex-direction:column;justify-content:center;gap:8px;box-shadow:0 4px 14px rgba(15,23,42,0.22);transition:all 0.15s;">
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                  <span style="font-weight:900;font-size:0.96rem;color:#334155;">🗄️ الرسائل القديمة المنتهية (${completedShipments.length} رسالة)</span>
-                  <span class="badge" style="background:#475569;color:#fff;font-weight:900;">${isArchiveExpanded ? '▲ إغلاق الأرشيف' : '▼ فتح الأرشيف'}</span>
+                  <span style="font-weight:900;font-size:1rem;color:#fbbf24;">📂 الرسائل القديمة المنتهية (${completedShipments.length} رسالة)</span>
+                  <span class="badge" style="background:#f59e0b;color:#0f172a;font-weight:900;padding:4px 10px;">${isArchiveExpanded ? '▲ إغلاق الأرشيف' : '▼ اضغط للفتح'}</span>
                 </div>
-                <div style="font-size:0.8rem;font-weight:800;color:#475569;">
-                  إجمالي المنتهي 100%: <strong>${completedContainersSum} حاوية</strong> — <strong>${fmtNum(completedVolSum, 3)} م³</strong>
+                <div style="font-size:0.84rem;font-weight:800;color:#e2e8f0;">
+                  إجمالي المنتهي 100%: <strong style="color:#34d399;">${completedContainersSum} حاوية</strong> — <strong style="color:#38bdf8;">${fmtNum(completedVolSum, 3)} م³</strong>
                 </div>
-                <div style="font-size:0.74rem;font-weight:700;color:var(--text-muted);">
-                  اضغط هنا لعرض كروت الرسائل المنتهية وفتح تفاصيل أي رسالة وحاوياتها وسيريالاتها
+                <div style="font-size:0.76rem;font-weight:700;color:#cbd5e1;">
+                  اضغط على هذا الكارت لعرض كروت الرسائل المنتهية وفتح تفاصيل أي رسالة وحاوياتها وسيريالاتها
                 </div>
               </div>
             ` : ''}
@@ -41336,15 +41336,20 @@ let draftActiveBatchStartDate = '';
 
 function openActiveShipmentBatchSelectorModal() {
   const containers = state?.logContainers || [];
+  const activeContainers = containers.filter(c => !getContainerMetrics(c).isCompleted);
+  const finishedContainers = containers.filter(c => getContainerMetrics(c).isCompleted);
+  const activeContainerIdSet = new Set(activeContainers.map(c => c.id));
   const groups = getShipmentGroupsFromContainers();
+  const activeGroups = groups.filter(g => (g.containerIds || []).some(cid => activeContainerIdSet.has(cid)));
   const cur = state?.factoryInfo?.activeShipmentBatch;
-  if (cur && cur.active && Array.isArray(cur.containerIds) && cur.containerIds.length > 0) {
-    draftActiveBatchContainerIds = [...cur.containerIds];
+  if (cur && cur.active && Array.isArray(cur.containerIds) && cur.containerIds.some(cid => activeContainerIdSet.has(cid))) {
+    draftActiveBatchContainerIds = cur.containerIds.filter(cid => activeContainerIdSet.has(cid));
     draftActiveBatchLabel = cur.label || '';
     draftActiveBatchStartDate = cur.startedDate || todayStr();
   } else {
-    draftActiveBatchContainerIds = containers.map(c => c.id);
-    draftActiveBatchLabel = groups[0]?.label || 'رسالة الحاويات قيد التشغيل';
+    const firstActiveGrp = activeGroups[0] || null;
+    draftActiveBatchContainerIds = firstActiveGrp ? firstActiveGrp.containerIds.filter(cid => activeContainerIdSet.has(cid)) : activeContainers.map(c => c.id);
+    draftActiveBatchLabel = firstActiveGrp ? `${firstActiveGrp.supplierName} (${firstActiveGrp.containerIds.length} حاوية)` : 'رسالة الحاويات قيد التشغيل';
     draftActiveBatchStartDate = todayStr();
   }
 
@@ -41368,14 +41373,11 @@ function openActiveShipmentBatchSelectorModal() {
 
         <form onsubmit="submitActiveShipmentBatchModal(event)">
           <div style="margin-bottom:12px;">
-            <label style="font-weight:800;font-size:0.84rem;color:var(--primary);display:block;margin-bottom:6px;">⚡ اختيار سريع لرسالة كاملة:</label>
+            <label style="font-weight:800;font-size:0.84rem;color:var(--primary);display:block;margin-bottom:6px;">⚡ اختيار سريع لرسالة نشطة (الرسائل المنتهية 100% مخفية تلقائياً):</label>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
-              <button type="button" class="btn btn-sm btn-outline" style="font-weight:800;" onclick="selectDraftActiveBatchGroup('all', 'جميع الحاويات المسجلة')">
-                🚢 كل الحاويات (${containers.length})
-              </button>
-              ${groups.map(g => `
+              ${activeGroups.map(g => `
                 <button type="button" class="btn btn-sm btn-primary" style="font-weight:800;" onclick="selectDraftActiveBatchGroup('${g.key.replace(/'/g, "\\'")}', '${g.supplierName.replace(/'/g, "\\'")} (${g.containerIds.length} حاوية)')">
-                  📦 ${g.supplierName.slice(0, 30)} (${g.containerIds.length} حاوية — ${g.arrivalDate || '-'})
+                  📦 ${g.supplierName.slice(0, 32)} (${g.containerIds.length} حاوية — ${g.arrivalDate || '-'})
                 </button>
               `).join('')}
             </div>
@@ -41384,7 +41386,7 @@ function openActiveShipmentBatchSelectorModal() {
           <div class="form-grid" style="margin-bottom:12px;">
             <div class="form-group">
               <label style="font-weight:800;color:#5b21b6;">🏷️ اسم / بيان الرسالة قيد التشغيل</label>
-              <input id="ab-label-input" class="form-control" value="${draftActiveBatchLabel}" required style="font-weight:800;border-color:#7c3aed;" placeholder="مثال: رسالة بلجيكا فاتورة 5559 (13 حاوية)" />
+              <input id="ab-label-input" class="form-control" value="${draftActiveBatchLabel}" required style="font-weight:800;border-color:#7c3aed;" placeholder="مثال: رسالة بلجيكا (5 حاوية)" />
             </div>
             <div class="form-group">
               <label style="font-weight:800;">📅 تاريخ بداية تشغيل الرسالة</label>
@@ -41393,21 +41395,27 @@ function openActiveShipmentBatchSelectorModal() {
           </div>
 
           <div style="margin-bottom:14px;">
-            <label style="font-weight:800;font-size:0.84rem;display:block;margin-bottom:6px;">🚢 الحاويات المشمولة في هذه الرسالة:</label>
-            <div id="ab-containers-checkboxes" style="display:flex;flex-wrap:wrap;gap:6px;max-height:160px;overflow-y:auto;padding:10px;background:var(--bg-elevated);border-radius:10px;border:1px solid var(--border-color);">
-              ${containers.map(c => {
+            <label style="font-weight:800;font-size:0.84rem;display:block;margin-bottom:6px;">🚢 الحاويات النشطة المتبقية بالمخزن (${activeContainers.length} حاوية):</label>
+            <div id="ab-containers-checkboxes" style="display:flex;flex-wrap:wrap;gap:6px;max-height:200px;overflow-y:auto;padding:10px;background:var(--bg-elevated);border-radius:10px;border:1px solid var(--border-color);">
+              ${activeContainers.length === 0 ? `<div style="color:var(--text-muted);font-weight:800;font-size:0.82rem;">لا توجد حاويات نشطة متبقية حالياً.</div>` : activeContainers.map(c => {
                 const cm = getContainerMetrics(c);
                 const isChk = draftActiveBatchContainerIds.includes(c.id);
-                const isFin = cm.isCompleted;
                 return `
-                  <label style="display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:8px;border:1.5px solid ${isFin ? '#dc2626' : (isChk ? '#7c3aed' : 'var(--border-color)')};background:${isFin ? 'rgba(220,38,38,0.12)' : (isChk ? 'rgba(124,58,237,0.1)' : 'var(--bg-card)')};cursor:pointer;font-size:0.78rem;font-weight:800;">
+                  <label style="display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:8px;border:1.5px solid ${isChk ? '#7c3aed' : 'var(--border-color)'};background:${isChk ? 'rgba(124,58,237,0.1)' : 'var(--bg-card)'};cursor:pointer;font-size:0.78rem;font-weight:800;">
                     <input type="checkbox" value="${c.id}" ${isChk ? 'checked' : ''} onchange="toggleDraftActiveBatchCont('${c.id}', this.checked)" />
-                    ${isFin ? '<span class="container-red-light-dot" style="width:10px;height:10px;" title="انتهى تشغيل جميع جذوع الحاوية بالكامل"></span>' : ''}
-                    <span style="${isFin ? 'color:#dc2626;' : ''}">${c.containerNumber} (${cm.totalLogsCount} جذع = ${fmtNum(cm.totalVolumeM3, 3)} م³${isFin ? ' 🔴 خَلَصت' : ''})</span>
+                    <span>${c.containerNumber} (متبقي ${cm.remainingLogsCount}/${cm.totalLogsCount} جذع = ${fmtNum(cm.remainingVolumeM3, 3)} م³)</span>
                   </label>
                 `;
               }).join('')}
             </div>
+            ${finishedContainers.length > 0 ? `
+              <details style="margin-top:8px;font-size:0.76rem;color:var(--text-muted);font-weight:700;">
+                <summary style="cursor:pointer;font-weight:800;color:#475569;">📂 تم إخفاء ${finishedContainers.length} حاوية منتهية التشغيل 100% (اضغط للمعاينة فقط)</summary>
+                <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:6px;">
+                  ${finishedContainers.map(c => `<span style="padding:3px 8px;border-radius:6px;background:rgba(220,38,38,0.08);color:#b91c1c;border:1px solid rgba(220,38,38,0.25);">${c.containerNumber} (انتهت 100%)</span>`).join('')}
+                </div>
+              </details>
+            ` : ''}
           </div>
 
           <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;">

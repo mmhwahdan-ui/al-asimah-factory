@@ -74,7 +74,7 @@
   <script src="./whatsapp_chat_bridge.js?v=291"></script>
   <script src="./client_compensations.js?v=356"></script>
   <script src="./windows_workspace.js?v=360"></script>
-  <script src="./app.js?v=360" onerror="try{window.__bootErrors.push('فشل تحميل app.js — تحقق من اتصال الإنترنت أو سرعة الواي فاي');}catch(_){}"></script>
+  <script src="./app.js?v=361" onerror="try{window.__bootErrors.push('فشل تحميل app.js — تحقق من اتصال الإنترنت أو سرعة الواي فاي');}catch(_){}"></script>
   <script src="./ai_advisor_ui.js?v=359"></script>
   <script>
     if ('serviceWorker' in navigator) {
@@ -84,7 +84,7 @@
         }
       });
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=360').then(reg => {
+        navigator.serviceWorker.register('./sw.js?v=361').then(reg => {
           reg.update();
         }).catch(() => {});
       });
