@@ -1209,11 +1209,23 @@ function refreshWindowsWorkspaceChromeAndLayout() {
     `).join('');
   }
 
-  // 5) Update Live Mini Badge
+  // 5) Update Live Mini Badge + Pending Sync Pill
   const miniEl = document.getElementById('win-mini-kpi-badge');
   if (miniEl) {
     miniEl.textContent = kpiData.miniBadgeText;
     miniEl.onclick = () => openWorkspaceWindow(kpiData.miniBadgeKind);
+  }
+  const pendBtn = document.getElementById('win-pending-sync-pill');
+  if (pendBtn) {
+    const pCnt = typeof getPendingOfflineQueue === 'function' ? getPendingOfflineQueue().length : 0;
+    const lanUnc = Number((typeof _factoryLanRuntime !== 'undefined' && _factoryLanRuntime?.serverStatus?.unsyncedChangesCount) || 0);
+    const totalPend = Math.max(pCnt, lanUnc);
+    if (totalPend > 0) {
+      pendBtn.style.display = 'inline-flex';
+      pendBtn.textContent = `☁️ معلّق (${totalPend})`;
+    } else {
+      pendBtn.style.display = 'none';
+    }
   }
 
   // 6) Refresh Desktop Home HTML when visible
@@ -1279,6 +1291,9 @@ function mountOrRefreshWindowsWorkspaceShell(forceReset = false) {
 
         <!-- Live Mini KPI Badge -->
         <button id="win-mini-kpi-badge" type="button" style="background:#065f46;color:#fff;border:none;border-radius:8px;padding:4px 9px;font-size:0.74rem;font-weight:900;cursor:pointer;flex-shrink:0;font-family:'Cairo',Tahoma,sans-serif;"></button>
+
+        <!-- Pending Offline / LAN Sync Operations Pill (Opens exact details list!) -->
+        <button id="win-pending-sync-pill" type="button" onclick="if(typeof openPendingSyncDetailsModal==='function') openPendingSyncDetailsModal();" title="عرض تفاصيل العمليات المنتظر نقلها أو رفعها للسحابة" style="display:none;align-items:center;gap:4px;background:#dc2626;color:#fff;border:1px solid #fca5a5;border-radius:8px;padding:4px 9px;font-size:0.74rem;font-weight:900;cursor:pointer;flex-shrink:0;font-family:'Cairo',Tahoma,sans-serif;"></button>
 
         <!-- Switch to Classic Mode Button -->
         <button type="button" onclick="setUserWorkspaceModePref('classic')" title="الانتقال فوراً إلى الوضع الكلاسيكي للبرنامج" style="background:#f59e0b;color:#0f172a;border:none;border-radius:8px;padding:4px 10px;font-size:0.75rem;font-weight:900;cursor:pointer;flex-shrink:0;font-family:'Cairo',Tahoma,sans-serif;">

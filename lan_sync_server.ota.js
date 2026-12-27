@@ -100,6 +100,7 @@ function getDefaultMeta() {
     lastCarrierAckAt: null,
     lastCarrierName: '',
     pcDirectCloudOnline: false,
+    recentUnsyncedLogs: [],
     otaVersion: 0,
     lastOtaUpdateAt: null,
     lastOtaSource: ''
@@ -635,6 +636,7 @@ function buildStatusPayload() {
     lastCarrierAckAt: syncMeta.lastCarrierAckAt,
     lastCarrierName: syncMeta.lastCarrierName || '',
     pcDirectCloudOnline: Boolean(syncMeta.pcDirectCloudOnline),
+    recentUnsyncedLogs: Array.isArray(syncMeta.recentUnsyncedLogs) ? syncMeta.recentUnsyncedLogs.slice(0, 40) : [],
     otaVersion: Number(getLocalOtaManifestInfo().version || syncMeta.otaVersion || 0),
     otaTag: `v${Number(getLocalOtaManifestInfo().version || syncMeta.otaVersion || 0)}`,
     lastOtaUpdateAt: syncMeta.lastOtaUpdateAt || null,
@@ -950,7 +952,8 @@ function sendJson(res, statusCode, payload, extraHeaders = {}) {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store, no-cache, must-revalidate',
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Headers': 'Content-Type, X-Cloud-Already-Synced, X-Carrier-Name',
+    'Access-Control-Allow-Private-Network': 'true',
+    'Access-Control-Allow-Headers': 'Content-Type, X-Cloud-Already-Synced, X-Carrier-Name, X-Action-Label',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
     ...extraHeaders
   });
@@ -964,7 +967,8 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
       'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Headers': 'Content-Type, X-Cloud-Already-Synced, X-Carrier-Name',
+      'Access-Control-Allow-Private-Network': 'true',
+      'Access-Control-Allow-Headers': 'Content-Type, X-Cloud-Already-Synced, X-Carrier-Name, X-Action-Label',
       'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS'
     });
     res.end();
@@ -1023,10 +1027,24 @@ const server = http.createServer(async (req, res) => {
         if (alreadyCloudSynced) {
           syncMeta.hasUnsyncedCloudChanges = false;
           syncMeta.unsyncedChangesCount = 0;
+          syncMeta.recentUnsyncedLogs = [];
           syncMeta.lastCloudSyncAt = new Date().toISOString();
         } else {
           syncMeta.hasUnsyncedCloudChanges = true;
           syncMeta.unsyncedChangesCount = Number(syncMeta.unsyncedChangesCount || 0) + 1;
+          try {
+            let hdrLbl = '';
+            if (req.headers['x-action-label']) {
+              try { hdrLbl = decodeURIComponent(String(req.headers['x-action-label'])).trim(); } catch (_) { hdrLbl = String(req.headers['x-action-label']).trim(); }
+            }
+            const topLog = Array.isArray(merged?.auditLogs) && merged.auditLogs[0] ? merged.auditLogs[0] : null;
+            const entryLabel = hdrLbl || (topLog?.action ? `${topLog.userName || 'المستخدم'}: ${topLog.action}` : 'تحديث بيانات على كمبيوتر المصنع');
+            const prevList = Array.isArray(syncMeta.recentUnsyncedLogs) ? syncMeta.recentUnsyncedLogs : [];
+            if (!prevList.some(x => x && x.label === entryLabel && x.at && (Date.now() - Date.parse(x.at) < 15000))) {
+              prevList.unshift({ at: new Date().toISOString(), label: String(entryLabel).slice(0, 180) });
+            }
+            syncMeta.recentUnsyncedLogs = prevList.slice(0, 40);
+          } catch (_) {}
           // Online-First Priority: if this PC has internet right now, push immediately to Firebase (<1s)!
           scheduleImmediateCloudSync(250);
         }
@@ -1069,6 +1087,7 @@ const server = http.createServer(async (req, res) => {
       if (ackedVersion === 0 || ackedVersion >= versionBeforeAckMerge) {
         syncMeta.hasUnsyncedCloudChanges = false;
         syncMeta.unsyncedChangesCount = 0;
+        syncMeta.recentUnsyncedLogs = [];
       }
       writeMeta(syncMeta);
       console.log(`[LAN-Sync] 📲☁️✅ تم تأكيد رفع البيانات للسحابة عبر (${carrierName}) وتحديث كمبيوتر المصنع.`);

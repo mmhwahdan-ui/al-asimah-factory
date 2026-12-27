@@ -4080,6 +4080,200 @@ function saveLanCarrierMeta(patch = {}) {
   return next;
 }
 
+const _localHostLanBridge = {
+  detected: false,
+  baseUrl: 'http://127.0.0.1:8095',
+  lastProbeAt: 0,
+  lastSyncAt: 0,
+  inFlight: false,
+  serverStatus: null
+};
+
+function canUseDesktopLocalhostBridge() {
+  if (typeof window === 'undefined' || isPrivateLanHttpOrigin() || isAndroidUnifiedBridgeOrigin()) return false;
+  if (typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '')) return false;
+  return true;
+}
+
+// v363 AUTO-BRIDGE: Even if the Factory PC user opened the GitHub Pages PWA (https://mmhwahdan-ui.github.io)
+// instead of http://localhost:8095, automatically sync BOTH ways with http://127.0.0.1:8095 so ALL offline
+// operations (like 26 trapped ops / timesheets) immediately enter lan_data.json for visiting mobiles!
+async function probeAndSyncCloudOriginWithLocalhostBridge(forcePush = false, actionLabel = '') {
+  if (!canUseDesktopLocalhostBridge()) return false;
+  if (_localHostLanBridge.inFlight) return false;
+  const now = Date.now();
+  if (!forcePush && !_localHostLanBridge.detected && (now - _localHostLanBridge.lastProbeAt) < 18000) return false;
+  if (!forcePush && _localHostLanBridge.detected && (now - _localHostLanBridge.lastSyncAt) < 9000) return false;
+
+  _localHostLanBridge.inFlight = true;
+  _localHostLanBridge.lastProbeAt = now;
+  try {
+    const stRes = await fetchWithTimeout(`${_localHostLanBridge.baseUrl}/api/lan-status`, { cache: 'no-store' }, 1100);
+    if (!stRes.ok) {
+      _localHostLanBridge.detected = false;
+      return false;
+    }
+    const stData = await stRes.json();
+    if (!stData || stData.mode !== 'factory_lan_relay') return false;
+    _localHostLanBridge.detected = true;
+    _localHostLanBridge.serverStatus = stData;
+
+    if (!state || !Array.isArray(state.users) || state.users.length === 0) return true;
+
+    const pendingCount = getPendingOfflineQueue().length;
+    const shouldPush = Boolean(forcePush || pendingCount > 0 || _localHostLanBridge.lastSyncAt === 0);
+    let syncedData = null;
+    if (shouldPush) {
+      const headers = { 'Content-Type': 'application/json' };
+      if (isOnline && pendingCount === 0) headers['X-Cloud-Already-Synced'] = '1';
+      if (actionLabel) headers['X-Action-Label'] = encodeURIComponent(String(actionLabel).slice(0, 140));
+      const syncRes = await fetchWithTimeout(`${_localHostLanBridge.baseUrl}/api/sync`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(state)
+      }, 4500);
+      if (syncRes.ok) {
+        syncedData = await syncRes.json();
+      }
+    } else {
+      const pullRes = await fetchWithTimeout(`${_localHostLanBridge.baseUrl}/api/data`, { cache: 'no-store' }, 3500);
+      if (pullRes.ok) syncedData = await pullRes.json();
+    }
+
+    _localHostLanBridge.lastSyncAt = Date.now();
+    if (syncedData && Array.isArray(syncedData.users) && syncedData.users.length > 0) {
+      const prevUi = canonicalUiSignature(state);
+      const merged = smartMergeClientState(state, syncedData);
+      const nextJson = JSON.stringify(merged);
+      if (JSON.stringify(state) !== nextJson) {
+        state = merged;
+        safePersistStateToLocalStorage(state, nextJson);
+        updateUndoBaselineSnapshot(state);
+        if (prevUi !== canonicalUiSignature(merged) && isSafeToAutoRenderFromPoll()) {
+          render();
+        }
+      }
+    }
+    try {
+      const st2 = await fetchWithTimeout(`${_localHostLanBridge.baseUrl}/api/lan-status`, { cache: 'no-store' }, 1100);
+      if (st2.ok) _localHostLanBridge.serverStatus = await st2.json();
+    } catch (_) {}
+    return true;
+  } catch (_) {
+    return false;
+  } finally {
+    _localHostLanBridge.inFlight = false;
+  }
+}
+
+function getDetailedPendingSyncItems() {
+  const items = [];
+  const seenKey = new Set();
+  const pushItem = (at, actor, label, source) => {
+    const cleanLbl = String(label || '').trim();
+    if (!cleanLbl) return;
+    const k = `${String(at || '').slice(0, 16)}|${cleanLbl.slice(0, 60)}`;
+    if (seenKey.has(k)) return;
+    seenKey.add(k);
+    items.push({ at: at || '', actor: actor || '', label: cleanLbl, source: source || '' });
+  };
+
+  for (const op of getPendingOfflineQueue().slice().reverse()) {
+    pushItem(op.timestamp, op.actorName || '', op.actionLabel || 'عملية محفوظة', 'هذا الجهاز');
+  }
+
+  const lanSt = _factoryLanRuntime.serverStatus || _localHostLanBridge.serverStatus;
+  if (lanSt && Array.isArray(lanSt.recentUnsyncedLogs)) {
+    for (const lg of lanSt.recentUnsyncedLogs) {
+      pushItem(lg.at, '', lg.label, 'سيرفر المصنع (8095)');
+    }
+  }
+
+  if (items.length === 0) {
+    const meta = getLanCarrierMeta();
+    const lastCloudMs = Date.parse(lanSt?.lastCloudSyncAt || meta?.lastCarrierCloudUploadAt || '') || 0;
+    const recentAudits = (Array.isArray(state?.auditLogs) ? state.auditLogs : []).slice(0, 25);
+    for (const a of recentAudits) {
+      if (!a || !a.action) continue;
+      const aMs = Date.parse(a.timestamp || '') || 0;
+      if (lastCloudMs > 0 && aMs > 0 && aMs <= lastCloudMs) continue;
+      pushItem(a.timestamp, a.userName || '', a.action, 'سجل العمليات الأخير');
+    }
+  }
+  return items;
+}
+
+function openPendingSyncDetailsModal() {
+  const items = getDetailedPendingSyncItems();
+  const pendingLocal = getPendingOfflineQueue().length;
+  const lanBridgeOk = Boolean(_localHostLanBridge.detected || isFactoryLanRelayActive());
+
+  const root = document.getElementById('modal-root');
+  if (!root) return;
+  root.innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this) closeModal()">
+      <div class="modal-box" style="max-width:740px;">
+        <div class="card-header" style="border-bottom:2px solid #0f766e;padding-bottom:10px;margin-bottom:12px;">
+          <div>
+            <div class="card-title" style="color:#0f766e;font-size:1.05rem;">📋 تفاصيل البيانات والعمليات المنتظر نقلها / رفعها (${items.length})</div>
+            <small style="color:var(--text-muted);font-weight:700;">
+              ${lanBridgeOk
+                ? '✅ مربوط بسيرفر واي فاي المصنع (8095) — أي موبايل يدخل واي فاي المصنع هيسحب العمليات دي تلقائياً'
+                : '📴 محفوظة بأمان على الجهاز — ستُرفع للسحابة أو تنتقل عبر واي فاي المصنع تلقائياً'}
+            </small>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕ إغلاق</button>
+        </div>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+          ${canUseDesktopLocalhostBridge() ? `
+            <button type="button" class="btn btn-sm" style="background:#0284c7;color:#fff;font-weight:900;" onclick="probeAndSyncCloudOriginWithLocalhostBridge(true, 'مزامنة يدوية من كمبيوتر المصنع').then(ok => { if(typeof showToast==='function') showToast(ok ? '✅ تم نقل البيانات فوراً إلى سيرفر المصنع (8095) — جاهزة للسحب على الموبايل الآن!' : '⚠️ لم يتم العثور على سيرفر المصنع المحلي (8095) شغّالاً على هذا الكمبيوتر.', ok ? 'success' : 'warning'); openPendingSyncDetailsModal(); })">
+              🏭🔄 نقل لسيرفر المصنع (8095) الآن
+            </button>
+          ` : ''}
+          ${isFactoryLanRelayActive() && !isPcLocalhostOrigin() ? `
+            <button type="button" class="btn btn-sm" style="background:#0284c7;color:#fff;font-weight:900;" onclick="pullLatestFromFactoryPcLan(true).then(() => openPendingSyncDetailsModal())">
+              🔄 سحب من كمبيوتر المصنع الآن
+            </button>
+          ` : ''}
+          <button type="button" class="btn btn-sm btn-success" style="font-weight:900;" onclick="closeModal(); if(isFactoryLanRelayActive()){ flushFactoryLanCarrierToCloud(true); } else { flushPendingOfflineQueueToCloud(); }">
+            ☁️ رفع للسحابة الآن (${Math.max(pendingLocal, items.length)})
+          </button>
+        </div>
+
+        ${items.length === 0 ? `
+          <div style="padding:20px;text-align:center;background:#f0fdf4;border:1.5px solid #16a34a;border-radius:10px;color:#166534;font-weight:800;">
+            ✅ لا توجد عمليات معلّقة حالياً — كل البيانات محدثة ومرفوعة!
+          </div>
+        ` : `
+          <div style="max-height:56vh;overflow-y:auto;border:1.5px solid var(--border-color);border-radius:10px;">
+            <table data-no-auto-total="1" style="width:100%;border-collapse:collapse;font-size:0.82rem;">
+              <thead>
+                <tr style="background:#0f766e;color:#fff;">
+                  <th style="padding:7px 8px;text-align:center;width:36px;">#</th>
+                  <th style="padding:7px 8px;text-align:right;white-space:nowrap;">التاريخ والوقت</th>
+                  <th style="padding:7px 8px;text-align:right;">المستخدم / المصدر</th>
+                  <th style="padding:7px 8px;text-align:right;">بيان العملية المطلوب نقلها</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${items.map((it, idx) => `
+                  <tr style="border-bottom:1px solid var(--border-color);background:${idx % 2 === 0 ? '#ffffff' : '#f8fafc'};">
+                    <td style="padding:6px 8px;text-align:center;font-weight:900;color:#64748b;">${idx + 1}</td>
+                    <td style="padding:6px 8px;white-space:nowrap;font-weight:800;color:#0369a1;font-size:0.76rem;">${it.at ? (typeof fmtTime === 'function' ? fmtTime(it.at, true) : it.at.slice(0, 16).replace('T', ' ')) : '—'}</td>
+                    <td style="padding:6px 8px;font-weight:800;color:#334155;white-space:nowrap;">${it.actor || it.source || '—'}</td>
+                    <td style="padding:6px 8px;font-weight:700;color:#0f172a;">${it.label}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        `}
+      </div>
+    </div>
+  `;
+}
+
 function isFactoryLanRelayActive() {
   if (!isPrivateLanHttpOrigin()) return false;
   if (_factoryLanRuntime.detected) return true;
@@ -4392,7 +4586,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 362;
+const CLIENT_APP_VERSION = 363;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -4723,6 +4917,9 @@ function renderFactoryLanRelayBannerHtml() {
           </div>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm btn-outline" style="font-weight:900;border-color:#0f766e;color:#0f766e;" onclick="openPendingSyncDetailsModal()">
+            📋 عرض تفاصيل العمليات
+          </button>
           <button type="button" class="btn btn-sm" style="background:#0284c7;color:#fff;font-weight:900;" onclick="copyFactoryLanMobileUrl('${lanUrl}')">
             📋 نسخ رابط الموبايل
           </button>
@@ -4763,6 +4960,9 @@ function renderFactoryLanRelayBannerHtml() {
         </div>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-sm btn-outline" style="font-weight:900;border-color:#0f766e;color:#0f766e;" onclick="openPendingSyncDetailsModal()">
+          📋 عرض البيانات (${Math.max(unsyncedCount, getDetailedPendingSyncItems().length)})
+        </button>
         ${lanReachable ? `
           <button type="button" class="btn btn-sm" style="background:#0284c7;color:#fff;font-weight:900;" onclick="pullLatestFromFactoryPcLan(true)">
             🔄 سحب من الكمبيوتر الآن
@@ -5054,6 +5254,9 @@ async function loadData() {
   }
   window._initialDataLoadCompleted = true;
   updateUndoBaselineSnapshot(state);
+  if (canUseDesktopLocalhostBridge()) {
+    setTimeout(() => { probeAndSyncCloudOriginWithLocalhostBridge(true).catch(() => {}); }, 800);
+  }
   if (!hasValidCache || (didCloudMerge && isSafeToAutoRenderFromPoll())) {
     render();
   } else {
@@ -5232,6 +5435,8 @@ async function runLiveCloudPollTick(forceFull = false) {
     // Factory Local Wi-Fi LAN Relay + Mobile Cloud Carrier tick (0 bytes internet over local Wi-Fi!)
     if (isPrivateLanHttpOrigin()) {
       await syncWithFactoryLanRelayTick();
+    } else if (canUseDesktopLocalhostBridge()) {
+      await probeAndSyncCloudOriginWithLocalhostBridge(false);
     }
 
     // Bandwidth Saver (99.5% savings): check tiny 25-byte sync stamp + 28-byte latest auditLog id FIRST before downloading root JSON!
@@ -6214,7 +6419,10 @@ async function saveState(logMessage = '', hiddenFromRoles = [], forceReplaceMode
           const payload = forceReplaceMode ? { ...state, _forceReplace: true } : state;
           const res = await fetchWithTimeout('/api/sync', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              ...(logMessage ? { 'X-Action-Label': encodeURIComponent(String(logMessage).slice(0, 140)) } : {})
+            },
             body: JSON.stringify(payload)
           }, 4500);
           if (res.ok) {
@@ -6229,6 +6437,12 @@ async function saveState(logMessage = '', hiddenFromRoles = [], forceReplaceMode
             }
             if (!inLanRelay) cloudSynced = true;
           }
+        } catch (_) {}
+      } else if (canUseDesktopLocalhostBridge()) {
+        // v363: Also mirror every save from GitHub Pages PWA on Factory PC directly into http://127.0.0.1:8095!
+        try {
+          const okBridge = await probeAndSyncCloudOriginWithLocalhostBridge(true, logMessage || '');
+          if (okBridge) lanSynced = true;
         } catch (_) {}
       }
 
@@ -6351,27 +6565,51 @@ function renderOfflineOutboxBannerHtml() {
   if (isFactoryLanRelayActive()) return '';
   const pendingOps = getPendingOfflineQueue();
   if (isOnline && pendingOps.length === 0) return '';
+  const bridgeActive = Boolean(_localHostLanBridge.detected);
+  const previewOps = pendingOps.slice(-5).reverse();
   return `
-    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;background:${isOnline ? 'rgba(16,185,129,0.12)' : 'rgba(245,158,11,0.14)'};border:2px solid ${isOnline ? '#10b981' : '#d97706'};padding:10px 14px;border-radius:12px;margin-bottom:14px;">
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-        <span style="font-size:1.35rem;">${isOnline ? '☁️🔄' : '📴💾'}</span>
-        <div>
-          <div style="font-weight:900;font-size:0.9rem;color:${isOnline ? '#047857' : '#b45309'};">
-            ${isOnline
-              ? `جاري رفع (${pendingOps.length}) عملية محفوظة تلقائياً إلى السحابة...`
-              : `وضع العمل بدون إنترنت (Offline Mode): النظام يعمل بالكامل ويحفظ كل أوامرك وإضافاتك على جهازك تلقائياً`}
+    <div style="background:${isOnline ? 'rgba(16,185,129,0.12)' : 'rgba(245,158,11,0.14)'};border:2px solid ${isOnline ? '#10b981' : '#d97706'};padding:10px 14px;border-radius:12px;margin-bottom:14px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <span style="font-size:1.35rem;">${isOnline ? '☁️🔄' : '📴💾'}</span>
+          <div>
+            <div style="font-weight:900;font-size:0.9rem;color:${isOnline ? '#047857' : '#b45309'};">
+              ${isOnline
+                ? `جاري رفع (${pendingOps.length}) عملية محفوظة تلقائياً إلى السحابة...`
+                : `وضع العمل بدون إنترنت: يوجد (${pendingOps.length}) عملية محفوظة على الجهاز`}
+              ${bridgeActive ? `<span style="display:inline-block;margin-right:6px;background:#0284c7;color:#fff;padding:1px 8px;border-radius:999px;font-size:0.74rem;">🏭✅ متزامنة مع سيرفر المصنع (8095) للسحب على الموبايل</span>` : ''}
+            </div>
+            <small style="color:var(--text-main);font-weight:700;">
+              ${pendingOps.length > 0
+                ? `يوجد حالياً (${pendingOps.length}) عملية مسجلة — اضغط «عرض التفاصيل» لمعرفة كل عملية بالاسم والوقت قبل الرفع.`
+                : `يمكنك إدخال الأرصدة وإصدار أوامر التجهيز والموافقات، وسيتم رفعها أوتوماتيكياً فور توفر الإنترنت.`}
+            </small>
           </div>
-          <small style="color:var(--text-main);font-weight:700;">
-            ${pendingOps.length > 0
-              ? `يوجد حالياً (${pendingOps.length}) عملية وأمر مسجل على الجهاز — سيتم رفعها وتسميعها في النظام عند جميع المستخدمين أوتوماتيكياً بمجرد توفر الإنترنت.`
-              : `يمكنك إدخال الأرصدة وإصدار أوامر التجهيز والموافقات، وسيتم رفعها أوتوماتيكياً فور توفر الإنترنت.`}
-          </small>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          ${pendingOps.length > 0 ? `
+            <button type="button" class="btn btn-sm btn-outline" style="font-weight:900;border-color:#0f766e;color:#0f766e;background:#fff;" onclick="openPendingSyncDetailsModal()">
+              📋 عرض تفاصيل الـ (${pendingOps.length}) عملية
+            </button>
+          ` : ''}
+          ${canUseDesktopLocalhostBridge() && pendingOps.length > 0 ? `
+            <button type="button" class="btn btn-sm" style="background:#0284c7;color:#fff;font-weight:900;" onclick="probeAndSyncCloudOriginWithLocalhostBridge(true, 'نقل العمليات لسيرفر المصنع').then(ok => { if(typeof showToast==='function') showToast(ok ? '✅ تم نقل الـ (${pendingOps.length}) عملية فوراً لسيرفر المصنع (8095) — الموبايل يقدر يسحبها الآن!' : '⚠️ تأكد إن سيرفر المصنع (8095) شغّال على الكمبيوتر.', ok ? 'success' : 'warning'); render(); })">
+              🏭🔄 نقل لسيرفر المصنع الآن
+            </button>
+          ` : ''}
+          ${pendingOps.length > 0 ? `
+            <button type="button" class="btn btn-sm btn-primary" style="font-weight:900;" onclick="flushPendingOfflineQueueToCloud()">
+              ☁️ محاولة الرفع الآن (${pendingOps.length})
+            </button>
+          ` : ''}
         </div>
       </div>
-      ${pendingOps.length > 0 ? `
-        <button type="button" class="btn btn-sm btn-primary" style="font-weight:900;" onclick="flushPendingOfflineQueueToCloud()">
-          ☁️ محاولة الرفع الآن (${pendingOps.length})
-        </button>
+      ${previewOps.length > 0 ? `
+        <div style="margin-top:8px;padding-top:7px;border-top:1px dashed rgba(15,23,42,0.18);font-size:0.78rem;color:#0f172a;line-height:1.55;">
+          <strong style="color:#0f766e;">آخر العمليات المنتظر نقلها:</strong>
+          ${previewOps.map(op => `<div style="margin-top:2px;">• <span style="color:#0369a1;font-weight:800;">${op.timestamp ? (typeof fmtTime === 'function' ? fmtTime(op.timestamp, true) : op.timestamp.slice(0, 16)) : ''}</span> — <strong>${op.actorName || ''}</strong>: ${op.actionLabel || ''}</div>`).join('')}
+          ${pendingOps.length > 5 ? `<div style="margin-top:3px;color:#0369a1;font-weight:900;cursor:pointer;text-decoration:underline;" onclick="openPendingSyncDetailsModal()">... وعرض باقي الـ (${pendingOps.length - 5}) عمليات بالكامل</div>` : ''}
+        </div>
       ` : ''}
     </div>
   `;
