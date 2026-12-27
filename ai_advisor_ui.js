@@ -42,6 +42,7 @@ function formatAiModelDisplayLabel(modelId) {
 
 const AI_TOOL_AR_LABELS = {
   get_monthly_operating_cost: 'التكلفة التشغيلية الشهرية',
+  get_sales_and_pricing_analytics: 'تحليل المبيعات ومتوسط الأسعار',
   get_custody_or_treasury_ledger: 'كشف العهدة/الخزينة',
   get_production_and_efficiency: 'تحليل الإنتاج والكفاءة',
   get_client_statement: 'كشف حساب العميل',
