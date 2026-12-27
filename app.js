@@ -4392,7 +4392,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 358;
+const CLIENT_APP_VERSION = 359;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -7837,11 +7837,11 @@ function render() {
         </header>
 
         <main class="content-container">
-          ${renderFactoryLanRelayBannerHtml()}
-          ${renderOfflineOutboxBannerHtml()}
-          ${renderFlashingUnreadChatsBannerHtml(myUnreadChats)}
-          ${renderFlashingDelayedApprovalsBannerHtml(myDelayedApprovals)}
-          ${typeof renderPendingAbsencesAdminPromptBannerHtml === 'function' ? renderPendingAbsencesAdminPromptBannerHtml() : ''}
+          ${!(typeof isEmbeddedWindowPaneMode === 'function' && isEmbeddedWindowPaneMode()) ? renderFactoryLanRelayBannerHtml() : ''}
+          ${!(typeof isEmbeddedWindowPaneMode === 'function' && isEmbeddedWindowPaneMode()) ? renderOfflineOutboxBannerHtml() : ''}
+          ${!(typeof isEmbeddedWindowPaneMode === 'function' && isEmbeddedWindowPaneMode()) ? renderFlashingUnreadChatsBannerHtml(myUnreadChats) : ''}
+          ${!(typeof isEmbeddedWindowPaneMode === 'function' && isEmbeddedWindowPaneMode()) ? renderFlashingDelayedApprovalsBannerHtml(myDelayedApprovals) : ''}
+          ${(!(typeof isEmbeddedWindowPaneMode === 'function' && isEmbeddedWindowPaneMode()) && typeof renderPendingAbsencesAdminPromptBannerHtml === 'function') ? renderPendingAbsencesAdminPromptBannerHtml() : ''}
           ${renderActiveTabContent()}
         </main>
       </div>

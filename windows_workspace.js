@@ -126,7 +126,7 @@ function getWindowsCatalogForCurrentUser() {
     items.push({ kind: 'daily_briefing', title: 'ملخص اليوم الشامل (دقيقة واحدة)', shortTitle: 'ملخص اليوم', icon: '⚡', accent: '#0284c7', category: 'smart' });
   }
   if (canShipCost) {
-    items.push({ kind: 'shipment_costing', title: 'تكلفة رسائل الجذوع وخشب الحريق', shortTitle: 'تكلفة الجذوع والحريق', icon: '🪵', accent: '#92400e', category: 'finance' });
+    items.push({ kind: 'shipment_costing', title: 'تكلفة رسائل الجذوع وخشب الحريق', shortTitle: 'تكلفة الجذوع والحريق', icon: '🌲', accent: '#92400e', category: 'finance' });
   }
   if (showPrices) {
     items.push({ kind: 'quotations', title: 'عروض الأسعار الرسمية (PDF/واتساب)', shortTitle: 'عروض الأسعار', icon: '📄', accent: '#0e7490', category: 'finance' });
@@ -196,7 +196,7 @@ function computeWindowsDesktopKpis() {
       },
       {
         kind: 'warehouses',
-        icon: '🪵',
+        icon: '🌲',
         title: 'مخزن الجذوع الخام',
         value: `${fmtN(logsInStock.length)} جذع`,
         sub: `إجمالي المتبقي للتشغيل: ${fmtN(logsM3, 2)} م³`,
@@ -680,7 +680,7 @@ function renderWindowsDesktopHomeHtml() {
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:7px;align-items:center;">
           <button type="button" onclick="toggleWindowsSplitCompareMode()" style="background:linear-gradient(135deg,#7c3aed,#5b21b6);color:#fff;border:none;padding:8px 13px;border-radius:10px;font-weight:900;font-size:0.8rem;cursor:pointer;font-family:'Cairo',sans-serif;">
-            🪟 مقارنة شباكين (جنب بعض)
+            ◫ مقارنة شباكين (جنب بعض)
           </button>
           <button type="button" onclick="openGlobalSmartSearchModal()" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;border:none;padding:8px 13px;border-radius:10px;font-weight:900;font-size:0.8rem;cursor:pointer;font-family:'Cairo',sans-serif;">
             🔍 بحث شامل
@@ -717,7 +717,7 @@ function renderWindowsDesktopHomeHtml() {
 
       <!-- Quick Launcher Grid for All System Windows -->
       <div style="font-size:0.86rem;font-weight:900;color:var(--text-main,#0f172a);margin-bottom:10px;">
-        🪟 شبابيك وأقسام النظام (كل شباك يفتح بملء الشاشة بالكامل مع إمكانية فتح أكتر من شباك معاً):
+        ◫ شبابيك وأقسام النظام (كل شباك يفتح بملء الشاشة بالكامل مع إمكانية فتح أكتر من شباك معاً):
       </div>
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(235px,1fr));gap:10px;">
         ${catalog.map(w => `
@@ -729,8 +729,8 @@ function renderWindowsDesktopHomeHtml() {
                 <div style="font-size:0.7rem;font-weight:700;color:var(--text-muted,#64748b);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">فتح بملء الشاشة ↗</div>
               </div>
             </button>
-            <button type="button" onclick="openWorkspaceWindow('${w.kind}', { forceNew: true, intoSide: 'left' })" title="فتح هذا الشباك في وضع المقارنة جنباً إلى جنب" style="border:1px solid #cbd5e1;background:#f8fafc;color:#475569;border-radius:8px;padding:4px 7px;cursor:pointer;font-size:0.72rem;font-weight:900;flex-shrink:0;" onmouseover="this.style.background='#ede9fe';this.style.color='#6d28d9';" onmouseout="this.style.background='#f8fafc';this.style.color='#475569';">
-              🪟
+            <button type="button" onclick="openWorkspaceWindow('${w.kind}', { forceNew: true, intoSide: 'left' })" title="فتح هذا الشباك في وضع المقارنة جنباً إلى جنب" style="border:1px solid #cbd5e1;background:#f8fafc;color:#475569;border-radius:8px;padding:4px 7px;cursor:pointer;font-size:0.78rem;font-weight:900;flex-shrink:0;" onmouseover="this.style.background='#ede9fe';this.style.color='#6d28d9';" onmouseout="this.style.background='#f8fafc';this.style.color='#475569';">
+              ◫
             </button>
           </div>
         `).join('')}
@@ -786,7 +786,7 @@ function refreshWindowsWorkspaceChromeAndLayout() {
     } else {
       splitBtn.style.background = 'rgba(255,255,255,0.12)';
       splitBtn.style.borderColor = 'rgba(255,255,255,0.28)';
-      splitBtn.textContent = '🪟 مقارنة شباكين';
+      splitBtn.textContent = '◫ مقارنة شباكين';
       splitBtn.title = 'تقسيم الشاشة لمقارنة شباكين جنباً إلى جنب';
     }
   }
@@ -808,7 +808,7 @@ function refreshWindowsWorkspaceChromeAndLayout() {
           <span>${w.icon}</span>
           <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${w.title}</span>
         </button>
-        <button type="button" onclick="openWorkspaceWindow('${w.kind}', { forceNew: true, intoSide: 'left' })" title="فتح نسخة مقارنة على الشمال" style="border:1px solid #cbd5e1;background:#f8fafc;color:#6d28d9;border-radius:6px;padding:4px 6px;cursor:pointer;font-size:0.7rem;font-weight:900;">🪟</button>
+        <button type="button" onclick="openWorkspaceWindow('${w.kind}', { forceNew: true, intoSide: 'left' })" title="فتح نسخة مقارنة على الشمال" style="border:1px solid #cbd5e1;background:#f8fafc;color:#6d28d9;border-radius:6px;padding:4px 7px;cursor:pointer;font-size:0.78rem;font-weight:900;">◫</button>
       </div>
     `).join('');
   }
@@ -878,7 +878,7 @@ function mountOrRefreshWindowsWorkspaceShell(forceReset = false) {
 
         <!-- Split-Screen 2-Windows Comparison Toggle -->
         <button id="win-split-toggle-btn" type="button" onclick="toggleWindowsSplitCompareMode()" style="background:rgba(255,255,255,0.12);color:#fff;border:1px solid rgba(255,255,255,0.28);border-radius:8px;padding:4px 9px;font-size:0.75rem;font-weight:900;cursor:pointer;flex-shrink:0;font-family:'Cairo',Tahoma,sans-serif;">
-          🪟 مقارنة شباكين
+          ◫ مقارنة شباكين
         </button>
 
         <!-- Live Mini KPI Badge -->

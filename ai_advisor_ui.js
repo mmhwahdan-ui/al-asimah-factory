@@ -475,6 +475,10 @@ function bindAiFabDragHandlers(host) {
 function renderFloatingAiAdvisorWidget() {
   try {
     let host = document.getElementById('al-asimah-floating-ai-widget');
+    if (typeof isEmbeddedWindowPaneMode === 'function' && isEmbeddedWindowPaneMode()) {
+      if (host) host.style.display = 'none';
+      return;
+    }
     const canShow = typeof currentUser !== 'undefined' && currentUser && canCurrentUserAccessAiAdvisor(currentUser);
     if (!canShow) {
       if (host) host.style.display = 'none';
