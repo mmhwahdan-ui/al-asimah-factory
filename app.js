@@ -4440,17 +4440,34 @@ async function pullLatestFromFactoryPcLan(manualTrigger = false) {
   }
 }
 
+function buildCompactCloudUploadPayload(st) {
+  if (!st || typeof st !== 'object') return st;
+  // Keep undoHistory tiny in cloud sync (1.2MB of undo snapshots was causing 9-12s mobile hotspot timeouts!)
+  // Full undoHistory stays safely on local device; cloud keeps latest 2 lightweight entries & 500 auditLogs.
+  return {
+    ...st,
+    undoHistory: Array.isArray(st.undoHistory) ? st.undoHistory.slice(0, 2) : [],
+    auditLogs: Array.isArray(st.auditLogs) ? st.auditLogs.slice(0, 500) : []
+  };
+}
+
 async function flushFactoryLanCarrierToCloud(manualTrigger = false) {
   if (_factoryLanRuntime.isFlushingCarrier || !state || !Array.isArray(state.users) || state.users.length === 0) return false;
   _factoryLanRuntime.isFlushingCarrier = true;
+  if (manualTrigger && typeof showToast === 'function') {
+    showToast('⏳ جاري الاتصال بالسحابة ورفع البيانات (قد يستغرق 10-20 ثانية على الهوت سبوت)...', 'info');
+  }
   try {
-    // 1) Fetch latest live Firebase Cloud state (timeout 10s)
-    const curFbRes = await fetchWithTimeout(FIREBASE_CLOUD_URL, { cache: 'no-store' }, 10000);
+    // 1) Fetch latest live Firebase Cloud state (45s timeout so slow 4G/Hotspot NEVER aborts mid-download!)
+    const curFbRes = await fetchWithTimeout(FIREBASE_CLOUD_URL, { cache: 'no-store' }, 45000);
     if (curFbRes.status === 401 || curFbRes.status === 403) {
       reportCloudPermissionDeniedAlert(curFbRes.status, 'lan_carrier_read');
       return false;
     }
-    if (!curFbRes.ok) return false;
+    if (!curFbRes.ok) {
+      if (manualTrigger && typeof showToast === 'function') showToast(`⚠️ تعذر قراءة السحابة (كود ${curFbRes.status}) — تأكد من وجود إنترنت فعلي.`, 'error');
+      return false;
+    }
     _factoryLanRuntime.cloudReachable = true;
     const curFb = await curFbRes.json();
 
@@ -4468,17 +4485,21 @@ async function flushFactoryLanCarrierToCloud(manualTrigger = false) {
 
     const stampNow = Date.now();
     mergedForCloud.syncStamp = { v: stampNow };
+    const putPayload = buildCompactCloudUploadPayload(mergedForCloud);
     const putRes = await fetchWithTimeout(FIREBASE_CLOUD_URL, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(mergedForCloud)
-    }, 14000);
+      body: JSON.stringify(putPayload)
+    }, 60000);
 
     if (putRes.status === 401 || putRes.status === 403) {
       reportCloudPermissionDeniedAlert(putRes.status, 'lan_carrier_write');
       return false;
     }
-    if (!putRes.ok) return false;
+    if (!putRes.ok) {
+      if (manualTrigger && typeof showToast === 'function') showToast(`⚠️ تعذر الرفع للسحابة (كود ${putRes.status}) — حاول مرة أخرى.`, 'error');
+      return false;
+    }
 
     clearCloudPermissionDeniedAlert();
     _lastSeenCloudStamp = stampNow;
@@ -4586,7 +4607,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 363;
+const CLIENT_APP_VERSION = 364;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -6230,11 +6251,15 @@ async function persistPendingOfflineStateForSw(stateToQueue) {
 }
 
 let _isFlushingOfflineQueue = false;
-async function flushPendingOfflineQueueToCloud() {
+async function flushPendingOfflineQueueToCloud(manualTrigger = false) {
   if (_isFlushingOfflineQueue || !state) return false;
   const pendingList = getPendingOfflineQueue();
   if (pendingList.length === 0) return true;
   _isFlushingOfflineQueue = true;
+  if (manualTrigger && typeof showToast === 'function') {
+    showToast(`⏳ جاري رفع (${pendingList.length}) عملية إلى السحابة — برجاء الانتظار ثواني...`, 'info');
+  }
+  let lastFailReason = '';
   try {
     let cloudSynced = false;
     let lanSynced = false;
@@ -6246,7 +6271,7 @@ async function flushPendingOfflineQueueToCloud() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(state)
-        }, 4500);
+        }, 12000);
         if (res.ok) {
           state = await res.json();
           safePersistStateToLocalStorage(state);
@@ -6254,25 +6279,34 @@ async function flushPendingOfflineQueueToCloud() {
           if (!inLanRelay) cloudSynced = true;
         }
       } catch (_) {}
+    } else if (canUseDesktopLocalhostBridge()) {
+      try {
+        const okBr = await probeAndSyncCloudOriginWithLocalhostBridge(true, `مزامنة (${pendingList.length}) عملية معلقة`);
+        if (okBr) lanSynced = true;
+      } catch (_) {}
     }
 
     try {
-      const curFbRes = await fetchWithTimeout(FIREBASE_CLOUD_URL, { cache: 'no-store' }, 9000);
+      // v364: 45s read + 60s write + compact payload (without 1.2MB undoHistory) so 4G/Hotspot uploads NEVER abort mid-way!
+      const curFbRes = await fetchWithTimeout(FIREBASE_CLOUD_URL, { cache: 'no-store' }, 45000);
       if (curFbRes.status === 401 || curFbRes.status === 403) {
         reportCloudPermissionDeniedAlert(curFbRes.status, 'flush_read');
+        lastFailReason = `صلاحية السحابة (${curFbRes.status})`;
       } else if (curFbRes.ok) {
         const curFb = await curFbRes.json();
         if (curFb && curFb.users) {
           state = smartMergeClientState(curFb, state);
           safePersistStateToLocalStorage(state);
         }
+        const compactPayload = buildCompactCloudUploadPayload(state);
         const fbRes = await fetchWithTimeout(FIREBASE_CLOUD_URL, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(state)
-        }, 12000);
+          body: JSON.stringify(compactPayload)
+        }, 60000);
         if (fbRes.status === 401 || fbRes.status === 403) {
           reportCloudPermissionDeniedAlert(fbRes.status, 'flush_write');
+          lastFailReason = `صلاحية الكتابة للسحابة (${fbRes.status})`;
         } else if (fbRes.ok) {
           clearCloudPermissionDeniedAlert();
           _factoryLanRuntime.cloudReachable = true;
@@ -6285,10 +6319,21 @@ async function flushPendingOfflineQueueToCloud() {
               lastCarrierCloudUploadAt: new Date().toISOString()
             });
           }
+        } else {
+          lastFailReason = `رفض السحابة (HTTP ${fbRes.status})`;
         }
+      } else {
+        lastFailReason = `تعذر قراءة السحابة (HTTP ${curFbRes.status})`;
       }
-    } catch (_) {
+    } catch (err) {
       _factoryLanRuntime.cloudReachable = false;
+      lastFailReason = err?.name === 'AbortError'
+        ? 'الإنترنت بطيء جداً (انتهت مهلة الرفع 60 ثانية)'
+        : (err?.message || 'انقطاع اتصال الإنترنت أثناء الرفع');
+    }
+
+    if (!cloudSynced && manualTrigger && typeof showToast === 'function') {
+      showToast(`⚠️ لم يكتمل الرفع للسحابة: ${lastFailReason || 'تأكد من استقرار الإنترنت'} ${lanSynced ? '(لكن تم الحفظ محلياً في سيرفر المصنع 8095 ✅)' : ''}`, 'error');
     }
 
     const synced = cloudSynced;
@@ -6448,9 +6493,9 @@ async function saveState(logMessage = '', hiddenFromRoles = [], forceReplaceMode
 
       if (navigator.onLine !== false && !cloudSynced) {
         try {
-          const maxAttempts = inLanRelay ? 1 : 3;
-          const fbReadTimeout = inLanRelay ? 5500 : 12000;
-          const fbWriteTimeout = inLanRelay ? 8000 : 15000;
+          const maxAttempts = inLanRelay ? 1 : 2;
+          const fbReadTimeout = inLanRelay ? 18000 : 35000;
+          const fbWriteTimeout = inLanRelay ? 25000 : 50000;
           for (let fbAttempt = 1; fbAttempt <= maxAttempts && !cloudSynced; fbAttempt++) {
             try {
               let canSafePutToCloud = Boolean(forceReplaceMode);
@@ -6487,7 +6532,7 @@ async function saveState(logMessage = '', hiddenFromRoles = [], forceReplaceMode
                 const fbRes = await fetchWithTimeout(FIREBASE_CLOUD_URL, {
                   method: 'PUT',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify(state)
+                  body: JSON.stringify(buildCompactCloudUploadPayload(state))
                 }, fbWriteTimeout);
                 if (fbRes.status === 401 || fbRes.status === 403) {
                   reportCloudPermissionDeniedAlert(fbRes.status, 'save_write');
@@ -6598,7 +6643,7 @@ function renderOfflineOutboxBannerHtml() {
             </button>
           ` : ''}
           ${pendingOps.length > 0 ? `
-            <button type="button" class="btn btn-sm btn-primary" style="font-weight:900;" onclick="flushPendingOfflineQueueToCloud()">
+            <button type="button" class="btn btn-sm btn-primary" style="font-weight:900;" onclick="flushPendingOfflineQueueToCloud(true)">
               ☁️ محاولة الرفع الآن (${pendingOps.length})
             </button>
           ` : ''}

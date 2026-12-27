@@ -542,7 +542,7 @@ async function tryOpportunisticDirectCloudSync() {
     if (_lastFirebaseEtag && !syncMeta.hasUnsyncedCloudChanges) {
       reqHeaders['If-None-Match'] = _lastFirebaseEtag;
     }
-    const res = await httpsJsonRequest(FIREBASE_URL, 'GET', null, reqHeaders, 12000);
+    const res = await httpsJsonRequest(FIREBASE_URL, 'GET', null, reqHeaders, 45000);
     if (res.status === 304) {
       syncMeta.pcDirectCloudOnline = true;
       if (remoteStampV > 0) _lastSeenCloudStampV = remoteStampV;
@@ -578,7 +578,12 @@ async function tryOpportunisticDirectCloudSync() {
     }
 
     if (syncMeta.hasUnsyncedCloudChanges || mergedHash !== fbHash) {
-      const putRes = await httpsJsonRequest(FIREBASE_URL, 'PUT', merged, {}, 12000);
+      const slimForCloud = {
+        ...merged,
+        undoHistory: Array.isArray(merged.undoHistory) ? merged.undoHistory.slice(0, 2) : [],
+        auditLogs: Array.isArray(merged.auditLogs) ? merged.auditLogs.slice(0, 500) : []
+      };
+      const putRes = await httpsJsonRequest(FIREBASE_URL, 'PUT', slimForCloud, {}, 60000);
       if (putRes.status >= 200 && putRes.status < 300) {
         const newStamp = Date.now();
         await httpsJsonRequest(FIREBASE_SYNC_STAMP_URL, 'PUT', { v: newStamp }, {}, 5000).catch(() => {});
