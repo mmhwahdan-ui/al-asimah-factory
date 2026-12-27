@@ -4392,7 +4392,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 359;
+const CLIENT_APP_VERSION = 360;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -8722,7 +8722,7 @@ function openClientActionsWindowModal(clientId) {
 
           ${canEditPalletDep ? `
             <button type="button" class="hub-option-card" onclick="closeModal(); openClientPalletMovementModal('${pt.id}');">
-              <div class="hub-option-icon" style="background:linear-gradient(135deg,#0f766e,#115e59);">🪵</div>
+              <div class="hub-option-icon" style="background:linear-gradient(135deg,#0f766e,#115e59);">🌲</div>
               <div class="hub-option-info">
                 <div class="hub-option-title">تسجيل تسليم / استلام بالتات</div>
                 <div class="hub-option-sub">تحديث حركة البالتات الخشبية المسلمة أو المرتجعة من العميل</div>
@@ -8891,7 +8891,7 @@ function openAccountingToolsWindowModal() {
             </button>
 
             <button type="button" class="hub-option-card" onclick="closeModal(); openSetDefaultPalletPriceModal();">
-              <div class="hub-option-icon" style="background:linear-gradient(135deg,#b45309,#92400e);">🪵</div>
+              <div class="hub-option-icon" style="background:linear-gradient(135deg,#b45309,#92400e);">🌲</div>
               <div class="hub-option-info">
                 <div class="hub-option-title">تحديد قيمة البالتة (${fmtMoney(defaultPalletPrice)})</div>
                 <div class="hub-option-sub">تعديل السعر الافتراضي لتأمين البالتة الخشبية الواحدة</div>
@@ -9845,7 +9845,7 @@ function getQuickAccessActionsCatalog(user = currentUser) {
     {
       id: 'add_production',
       gateway: 'add',
-      icon: '🪵',
+      icon: '🌲',
       color: '#047857',
       title: 'إضافة إنتاج قشرة للمخزن',
       sub: 'تسجيل دفعة / بالتة قشرة جديدة في المخزن التام',
@@ -9925,7 +9925,7 @@ function getQuickAccessActionsCatalog(user = currentUser) {
     {
       id: 'add_pallets',
       gateway: 'add',
-      icon: '🪵',
+      icon: '🌲',
       color: '#b45309',
       title: 'تسجيل حركة بالتات خشبية',
       sub: 'تسليم أو استلام مرتجع بالتات وتأمينها',
@@ -10109,7 +10109,7 @@ function getQuickAccessActionsCatalog(user = currentUser) {
     {
       id: 'rep_veneer_stock_pdf',
       gateway: 'reports',
-      icon: '🪵',
+      icon: '🌲',
       color: '#15803d',
       title: 'تقرير وطباعة أرصدة مخزن القشرة التامة PDF',
       sub: 'معاينة وطباعة أو إرسال رصيد المخزن عبر واتساب فوراً',
@@ -10214,7 +10214,7 @@ function buildQuickAccessClientSummaryHtml(clientId) {
       </div>
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
         <span style="font-weight:900;color:${debtColor};">💰 رصيد القشرة: ${debtLabel}</span>
-        <span style="font-weight:900;color:#b45309;">🪵 البالتات: ${fmtNum(netPallets, 0)} بالتة</span>
+        <span style="font-weight:900;color:#b45309;">🌲 البالتات: ${fmtNum(netPallets, 0)} بالتة</span>
       </div>
     </div>
   `;
@@ -11586,14 +11586,14 @@ function renderFinishedVeneerWarehouse() {
             </select>
           </div>
           <div class="mobile-matrix-landscape-toolbar-title">
-            🪵 المنتج التام والأسعار
+            🌲 المنتج التام والأسعار
           </div>
         </div>
       ` : ''}
 
       <div class="card-header mobile-landscape-hide" style="margin-bottom:10px;">
         <div>
-          <div class="card-title" style="font-size:1rem;">🪵 جدول مصفوفة مخزن القشرة الخشبية (التخانة [قص / سدا] × الجودة) — مقاس 250×125 سم</div>
+          <div class="card-title" style="font-size:1rem;">🌲 جدول مصفوفة مخزن القشرة الخشبية (التخانة [قص / سدا] × الجودة) — مقاس 250×125 سم</div>
           <small style="color:var(--text-muted);font-size:0.76rem;">
             اضغط على أي خلية لتسجيل (📥 إضافة كميات إنتاج / 🔄 مرتجع مبيعات / ♻️ خروج لإعادة التشغيل)
           </small>
@@ -13134,7 +13134,7 @@ function renderProductionLogTableSection() {
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
           ${canEditWarehouseAndCatalog(currentUser) ? `
             <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#d97706,#b45309);color:#fff;font-weight:900;" onclick="openAiLogToMultiPalletProductionModal()">
-              🪵⚙️ تشغيل جذع + إنتاج بالتات متعددة (جودة وتخانة) للمخزن
+              🌲⚙️ تشغيل جذع + إنتاج بالتات متعددة (جودة وتخانة) للمخزن
             </button>
             <button class="btn btn-sm btn-primary" style="font-weight:900;" onclick="openMultiProductionEntryModal()">
               📥 إضافة كميات إنتاج متعددة للمخازن
@@ -13855,7 +13855,7 @@ function updateClientsDirectoryFooterTotals() {
       <td><strong>${fmtMoney(totDebit)}</strong></td>
       <td style="color:var(--success);"><strong>${fmtMoney(totCredit)}</strong></td>
       <td style="color:${debtColor};"><strong>${debtLabel}</strong></td>
-      <td style="color:#b45309;"><strong>🪵 ${fmtNum(totPallets, 0)} بالتة (${fmtMoney(totPalletsVal)})</strong></td>
+      <td style="color:#b45309;"><strong>🌲 ${fmtNum(totPallets, 0)} بالتة (${fmtMoney(totPalletsVal)})</strong></td>
       <td>—</td>
     </tr>
   `;
@@ -14808,7 +14808,7 @@ function renderAccounting() {
       ${totalNetPalletsOut !== 0 ? `
       <div class="stat-card accent" style="border-right:4px solid #d97706;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-          <span class="stat-title" style="color:#b45309;font-weight:800;">🪵 إجمالي البالتات الخشبية طرف العملاء</span>
+          <span class="stat-title" style="color:#b45309;font-weight:800;">🌲 إجمالي البالتات الخشبية طرف العملاء</span>
           <div style="display:flex;gap:4px;flex-wrap:wrap;">
             ${typeof canViewPalletDepositVault === 'function' && canViewPalletDepositVault(currentUser) ? `
               <button type="button" class="btn btn-sm btn-primary" style="padding:2px 8px;font-size:0.68rem;background:#7c3aed;border-color:#7c3aed;" onclick="openAdminCustodyAndTimesheetWindowModal('pallet_deposit_vault')">
@@ -14925,7 +14925,7 @@ function renderAccounting() {
               <th>المسحوبات</th>
               <th>المدفوعات</th>
               <th>المديونية النهائية</th>
-              <th>🪵 البالتات طرف العميل</th>
+              <th>🌲 البالتات طرف العميل</th>
               <th>إجراءات العميل</th>
             </tr>
           </thead>
@@ -15004,7 +15004,7 @@ function renderAccounting() {
                       <span>مسلم: <strong>${m.palletsDelivered}</strong></span> |
                       <span>مستلم: <strong style="color:var(--success);">${m.palletsReceived}</strong></span><br/>
                       <span class="badge ${m.netPalletsAtClient > 0 ? 'badge-warning' : 'badge-success'}">
-                        🪵 طرفه: ${m.netPalletsAtClient} بالتة
+                        🌲 طرفه: ${m.netPalletsAtClient} بالتة
                       </span>
                       <div style="margin-top:3px;padding-top:2px;border-top:1px dashed var(--border-color);font-size:0.68rem;">
                         <div>قيمة البالتة: <strong>${fmtMoney(m.palletUnitPrice)}</strong> | القيمة: <strong style="color:#b45309;">${fmtMoney(m.netPalletsValue)}</strong></div>
@@ -15048,7 +15048,7 @@ function renderAccounting() {
                   <td><strong>${fmtMoney(totDebit)}</strong></td>
                   <td style="color:var(--success);"><strong>${fmtMoney(totCredit)}</strong></td>
                   <td style="color:${debtColor};"><strong>${debtLabel}</strong></td>
-                  <td style="color:#b45309;"><strong>🪵 ${fmtNum(totPallets, 0)} بالتة (${fmtMoney(totPalletsVal)})</strong></td>
+                  <td style="color:#b45309;"><strong>🌲 ${fmtNum(totPallets, 0)} بالتة (${fmtMoney(totPalletsVal)})</strong></td>
                   <td>—</td>
                 </tr>
               `;
@@ -15226,7 +15226,7 @@ function renderAccounting() {
 
       <div class="card">
         <div class="card-header">
-          <div class="card-title">🪵 سجل حركة البالتات المسلمة للعملاء والمستلمة منهم (العدد + قيمة البالتة + الإجمالي)</div>
+          <div class="card-title">🌲 سجل حركة البالتات المسلمة للعملاء والمستلمة منهم (العدد + قيمة البالتة + الإجمالي)</div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             ${canEditFin ? `<button class="btn btn-sm btn-outline" style="border-color:#d97706;color:#b45309;font-weight:800;" onclick="openSetDefaultPalletPriceModal()">💰 قيمة البالتة (${fmtNum(defaultPalletPrice, 0)} ج)</button>` : ''}
             <button class="btn btn-sm btn-outline" onclick="printAllPalletMovementsReportPdf()">🖨️ طباعة سجل البالتات PDF</button>
@@ -15349,7 +15349,7 @@ function renderReports() {
         </button>
 
         <button type="button" class="hub-option-card" onclick="openPrintShareWindowByKey('rep_veneer_qty')">
-          <div class="hub-option-icon" style="background:linear-gradient(135deg,#b45309,#d97706);">🪵</div>
+          <div class="hub-option-icon" style="background:linear-gradient(135deg,#b45309,#d97706);">🌲</div>
           <div class="hub-option-info">
             <div class="hub-option-title">جدول أرصدة كميات القشرة ▾</div>
             <div class="hub-option-sub">طباعة PDF أو إرسال واتساب (صورة / PDF)</div>
@@ -15390,7 +15390,7 @@ function renderReports() {
           </button>
 
           <button type="button" class="hub-option-card" onclick="openPrintShareWindowByKey('rep_all_pallets_mov')">
-            <div class="hub-option-icon" style="background:linear-gradient(135deg,#7c3aed,#6d28d9);">🪵</div>
+            <div class="hub-option-icon" style="background:linear-gradient(135deg,#7c3aed,#6d28d9);">🌲</div>
             <div class="hub-option-info">
               <div class="hub-option-title">سجل حركة البالتات مع العملاء ▾</div>
               <div class="hub-option-sub">طباعة PDF أو إرسال واتساب (صورة / PDF)</div>
@@ -15557,7 +15557,7 @@ function renderSettings() {
   return `
     <div class="tabs-bar">
       <button class="tab-btn ${activeSettingsSubTab === 'catalog' ? 'active' : ''}" onclick="activeSettingsSubTab='catalog'; render();">
-        🪵 إعدادات أنواع الخشب والتخانات والجودة
+        🌲 إعدادات أنواع الخشب والتخانات والجودة
       </button>
       <button class="tab-btn ${activeSettingsSubTab === 'users' ? 'active' : ''}" onclick="activeSettingsSubTab='users'; render();">
         👥 إدارة الـ 8 مستخدمين ومصفوفة الصلاحيات
@@ -16794,7 +16794,7 @@ function openNewClientOrderPrepModal(preselectedClientId = '', isOldOrderMode = 
           <div style="background:var(--bg-elevated);padding:14px;border-radius:12px;border:1px solid var(--border-color);margin-bottom:14px;">
             <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
               <div>
-                <strong style="color:var(--primary);font-size:0.92rem;">🪵 جدول بنود البيان (المسلسل | البيان | المقاس | الاتجاه | التخانة | الجودة | الكمية | السعر + ذاكرة آخر سعر للعميل | الإجمالي):</strong>
+                <strong style="color:var(--primary);font-size:0.92rem;">🌲 جدول بنود البيان (المسلسل | البيان | المقاس | الاتجاه | التخانة | الجودة | الكمية | السعر + ذاكرة آخر سعر للعميل | الإجمالي):</strong>
               </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
                 <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#7c3aed,#4f46e5);color:#fff;font-weight:900;" onclick="repeatLastOrderForSelectedClient()" title="نسخ الأصناف والتخانات والجودات والأسعار من آخر طلبية مسجلة لهذا العميل بضغطة واحدة">
@@ -19337,7 +19337,7 @@ function openAccountantReleaseModal(orderId) {
           </div>
           <div>
             <small style="color:var(--text-muted);">رصيد البالتات الحالي طرف العميل:</small><br/>
-            <strong>🪵 ${clientMetrics.netPalletsAtClient} بالتة</strong>
+            <strong>🌲 ${clientMetrics.netPalletsAtClient} بالتة</strong>
           </div>
         </div>
 
@@ -19719,7 +19719,7 @@ function openVehicleDispatchVoucherModal(orderId) {
                     <th>تم تحميله سابقاً</th>
                     <th>الباقي للعميل قبل السيارة</th>
                     <th style="background:rgba(22,163,74,0.12);color:#15803d;">🚚 الكمية المحمّلة على هذه السيارة الآن</th>
-                    <th style="background:rgba(15,118,110,0.12);color:#0f766e;">🪵 بالتات السطر (تلقائي قابل للتعديل)</th>
+                    <th style="background:rgba(15,118,110,0.12);color:#0f766e;">🌲 بالتات السطر (تلقائي قابل للتعديل)</th>
                     <th>يتبقى للعميل بعد السيارة</th>
                   </tr>
                 </thead>
@@ -19794,13 +19794,13 @@ function openVehicleDispatchVoucherModal(orderId) {
             </div>
             <div class="form-group">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:4px;">
-                <label style="margin:0;color:var(--accent);font-weight:800;">🪵 إجمالي البالتات المسلمة للعميل مع هذه السيارة</label>
+                <label style="margin:0;color:var(--accent);font-weight:800;">🌲 إجمالي البالتات المسلمة للعميل مع هذه السيارة</label>
                 <button type="button" class="btn btn-sm btn-outline" style="padding:1px 7px;font-size:0.7rem;border-color:#0f766e;color:#0f766e;font-weight:800;" onclick="recalcCarPartialLoadLive(true)" title="إعادة حساب البالتات تلقائياً لكل سطر (كل 500 ق = 2 بالتة | أقل من 1 مم: كل 600 ق = 2 بالتة)">🔄 افتراضي</button>
               </div>
               <input id="car-pallets-out" type="number" min="0" class="form-control" value="${defaultPallets}" oninput="updateCarPalletsValueLive()" required style="font-weight:800;border-color:var(--accent);" />
             </div>
             <div class="form-group">
-              <label style="color:var(--success);font-weight:800;">🪵 عدد البالتات الخشبية المستلمة/المرتجعة من العميل مع هذه السيارة</label>
+              <label style="color:var(--success);font-weight:800;">🌲 عدد البالتات الخشبية المستلمة/المرتجعة من العميل مع هذه السيارة</label>
               <input id="car-pallets-in" type="number" min="0" class="form-control" value="0" oninput="updateCarPalletsValueLive()" required />
             </div>
             ${canSeeFinancialPrices() ? `
@@ -20424,13 +20424,13 @@ function openEditLoadedVehicleDispatchModal(orderId, tripIndex = null) {
             </div>
             <div class="form-group">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;">
-                <label style="margin:0;color:var(--accent);font-weight:800;">🪵 عدد البالتات المسلمة للعميل مع هذه السيارة</label>
+                <label style="margin:0;color:var(--accent);font-weight:800;">🌲 عدد البالتات المسلمة للعميل مع هذه السيارة</label>
                 <button type="button" class="btn btn-sm btn-outline" style="padding:1px 7px;font-size:0.7rem;border-color:#0f766e;color:#0f766e;font-weight:800;" onclick="applyDefaultPalletsToEditLoadedCarModal()">🔄 حساب الافتراضي</button>
               </div>
               <input id="edit-car-pallets-out" type="number" min="0" class="form-control" value="${Number(targetCar.palletsDeliveredCount || 0)}" required style="font-weight:800;border-color:var(--accent);" />
             </div>
             <div class="form-group">
-              <label style="color:var(--success);font-weight:800;">🪵 عدد البالتات المستلمة/المرتجعة من العميل مع هذه السيارة</label>
+              <label style="color:var(--success);font-weight:800;">🌲 عدد البالتات المستلمة/المرتجعة من العميل مع هذه السيارة</label>
               <input id="edit-car-pallets-in" type="number" min="0" class="form-control" value="${Number(targetCar.palletsReceivedCount || 0)}" required />
             </div>
             <div class="form-group">
@@ -21561,11 +21561,11 @@ function openNewPartnerModal(returnToOrderModal = false) {
               <input id="pt-credit-limit" type="number" step="1000" min="0" class="form-control" value="500000" />
             </div>
             <div class="form-group">
-              <label style="color:var(--accent);font-weight:800;">🪵 بالتات خشبية مسلمة للعميل سابقاً (عدد)</label>
+              <label style="color:var(--accent);font-weight:800;">🌲 بالتات خشبية مسلمة للعميل سابقاً (عدد)</label>
               <input id="pt-open-plt-del" type="number" min="0" class="form-control" value="0" />
             </div>
             <div class="form-group">
-              <label style="color:var(--success);font-weight:800;">🪵 بالتات خشبية مستلمة من العميل سابقاً (عدد)</label>
+              <label style="color:var(--success);font-weight:800;">🌲 بالتات خشبية مستلمة من العميل سابقاً (عدد)</label>
               <input id="pt-open-plt-rec" type="number" min="0" class="form-control" value="0" />
             </div>
             <div class="form-group">
@@ -21734,7 +21734,7 @@ function openClientFullHistoryModal(clientId, activeSection = 'all') {
           ` : ''}
           ${m.palletsDelivered > 0 || m.palletsReceived > 0 || m.netPalletsAtClient !== 0 ? `
           <div style="background:var(--bg-elevated);padding:12px;border-radius:10px;border-right:4px solid #d97706;">
-            <small style="color:#b45309;font-weight:800;">🪵 رصيد البالتات الخشبية طرف العميل</small>
+            <small style="color:#b45309;font-weight:800;">🌲 رصيد البالتات الخشبية طرف العميل</small>
             <div style="font-weight:900;font-size:0.88rem;line-height:1.45;">
               مسلم له: ${m.palletsDelivered} | مستلم منه: ${m.palletsReceived}<br/>
               <span style="color:#d97706;">طُرفه: ${m.netPalletsAtClient} بالتة × ${fmtMoney(m.palletUnitPrice)} = ${fmtMoney(m.netPalletsValue)}</span>
@@ -22007,7 +22007,7 @@ function openClientFullHistoryModal(clientId, activeSection = 'all') {
               <h4 style="margin:0;color:#6d28d9;">3️⃣ حساب وسجل حركات البالتات الخشبية المستقل للعميل (منفصل عن حساب القشرة — يتحدث تلقائياً مع صرف البضاعة واسترجاع البالتات):</h4>
               ${canEditFin ? `
                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                  <button class="btn btn-sm btn-accent" style="font-weight:800;" onclick="openClientPalletMovementModal('${pt.id}')">🪵 تسجيل تسليم / استرجاع بالتات أو ضبط الرصيد</button>
+                  <button class="btn btn-sm btn-accent" style="font-weight:800;" onclick="openClientPalletMovementModal('${pt.id}')">🌲 تسجيل تسليم / استرجاع بالتات أو ضبط الرصيد</button>
                 </div>
               ` : ''}
             </div>
@@ -22065,7 +22065,7 @@ function openClientFullHistoryModal(clientId, activeSection = 'all') {
                     `;
                   }).join('')}
                   <tr style="background:rgba(124,58,237,0.08);font-weight:900;border-top:2px solid #7c3aed;">
-                    <td colspan="3" style="color:#6d28d9;">🪵 صافي رصيد البالتات الحالي طرف العميل (إجمالي المسلم - إجمالي المستلم)</td>
+                    <td colspan="3" style="color:#6d28d9;">🌲 صافي رصيد البالتات الحالي طرف العميل (إجمالي المسلم - إجمالي المستلم)</td>
                     <td><span class="badge badge-warning" style="font-size:0.86rem;">إجمالي مسلم: ${m.palletsDelivered}</span></td>
                     <td><span class="badge badge-success" style="font-size:0.86rem;">إجمالي مستلم: ${m.palletsReceived}</span></td>
                     <td><strong>الصافي: <span style="color:var(--primary);font-size:0.98rem;">${m.netPalletsAtClient} بالتة</span></strong></td>
@@ -22420,7 +22420,7 @@ function openPalletDepositAccountModal(preselectedClientId = '', defaultOpType =
             </div>
 
             <div class="form-group">
-              <label style="color:#b45309;font-weight:800;">🪵 عدد البالتات</label>
+              <label style="color:#b45309;font-weight:800;">🌲 عدد البالتات</label>
               <input id="pdep-count" type="number" min="1" class="form-control" value="${defaultCount}" oninput="recalcPalletDepositModalLive('count')" required style="font-weight:800;" />
             </div>
 
@@ -22496,7 +22496,7 @@ function onPalletDepositClientChange(clientId) {
   if (banner) {
     banner.innerHTML = `
       <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
-        <span>🪵 البالتات طرف العميل: <strong>${m.netPalletsAtClient} بالتة</strong> (إجمالي قيمتها: <strong>${fmtMoney(m.netPalletsValue)}</strong>)</span>
+        <span>🌲 البالتات طرف العميل: <strong>${m.netPalletsAtClient} بالتة</strong> (إجمالي قيمتها: <strong>${fmtMoney(m.netPalletsValue)}</strong>)</span>
         <span>🛡️ المسدد في حساب تأمين البالتات: <strong style="color:#6d28d9;">${fmtMoney(m.netPalletDepositPaid)}</strong></span>
         <span>${m.unpaidPalletDeposit > 0 ? `⚠️ غير مسدد: <strong style="color:var(--danger);">${fmtMoney(m.unpaidPalletDeposit)}</strong>` : `<strong style="color:var(--success);">✅ التأمين مغطى</strong>`}</span>
       </div>
@@ -23224,7 +23224,7 @@ function openClientPalletMovementModal(clientId) {
       <div class="modal-box" style="max-width:620px;">
         <div class="card-header">
           <div>
-            <div class="card-title">🪵 إدارة حساب وحركات البالتات الخشبية للعميل: [${pt.code || 'CL'}] ${pt.name}</div>
+            <div class="card-title">🌲 إدارة حساب وحركات البالتات الخشبية للعميل: [${pt.code || 'CL'}] ${pt.name}</div>
             <small style="color:var(--text-muted);">
               الرصيد الحالي طرف العميل: <strong style="color:var(--primary);">${currentFinalCount} بالتة</strong> (إجمالي المسلم: ${m.palletsDelivered} | إجمالي المستلم: ${m.palletsReceived})
             </small>
@@ -23262,7 +23262,7 @@ function openClientPalletMovementModal(clientId) {
             </div>
 
             <div id="pm-final-fields" style="grid-column: 1 / -1;display:none;">
-              <label style="color:var(--primary);font-weight:900;font-size:0.95rem;">🪵 صافي الرصيد النهائي المطلوب للبالتات طرف العميل</label>
+              <label style="color:var(--primary);font-weight:900;font-size:0.95rem;">🌲 صافي الرصيد النهائي المطلوب للبالتات طرف العميل</label>
               <input id="pm-final-count" type="number" min="0" step="1" class="form-control" value="${currentFinalCount}" oninput="updatePalletModalLiveCalc('${pt.id}')" style="font-weight:900;font-size:1.15rem;border:2px solid var(--primary);color:var(--primary);" />
             </div>
 
@@ -23401,7 +23401,7 @@ function submitClientPalletMovement(e, clientId) {
   pt.updatedAt = now;
 
   closeModal();
-  saveState(`🪵 تحديث حساب البالتات للعميل (${pt.code || ''} - ${pt.name}) — الرصيد الصافي الحالي: (${newNet} بالتة × ${fmtMoney(palletUnitPrice)} = ${fmtMoney(newNet * palletUnitPrice)})`);
+  saveState(`🌲 تحديث حساب البالتات للعميل (${pt.code || ''} - ${pt.name}) — الرصيد الصافي الحالي: (${newNet} بالتة × ${fmtMoney(palletUnitPrice)} = ${fmtMoney(newNet * palletUnitPrice)})`);
 }
 
 function openSetDefaultPalletPriceModal() {
@@ -23427,7 +23427,7 @@ function openSetDefaultPalletPriceModal() {
         </div>
         <form onsubmit="submitSetDefaultPalletPriceModal(event)">
           <div class="form-group" style="margin-bottom:12px;">
-            <label style="color:#b45309;font-weight:800;">🪵 قيمة البالتة الواحدة بالجنيه (ج.م)</label>
+            <label style="color:#b45309;font-weight:800;">🌲 قيمة البالتة الواحدة بالجنيه (ج.م)</label>
             <input id="sys-pallet-unit-price" type="number" step="0.5" min="0" class="form-control" value="${curPrice}" oninput="document.getElementById('sys-pallet-total-preview').textContent = fmtMoney(Number(this.value || 0) * ${totalNetPallets})" required autofocus style="font-weight:900;font-size:1.1rem;border-color:#d97706;" placeholder="مثال: 250" />
           </div>
           <div style="background:var(--bg-elevated);padding:12px 14px;border-radius:10px;margin-bottom:14px;">
@@ -24352,7 +24352,7 @@ function renderMatrixCellModalUI(selectedWoodId, defaultSheets = 400) {
         <div class="card-header">
           <div>
             <div class="card-title">
-              🪵 حركة كميات المخزن: تخانة (${ctx.thkMm} مم — <span style="color:${isSada ? '#0284c7' : '#d97706'};">${ctx.directionLabel}</span>) × جودة (${ctx.gradeName})
+              🌲 حركة كميات المخزن: تخانة (${ctx.thkMm} مم — <span style="color:${isSada ? '#0284c7' : '#d97706'};">${ctx.directionLabel}</span>) × جودة (${ctx.gradeName})
             </div>
             <small style="color:var(--text-muted);">
               المقاس المعتمد: 125 × 250 سم (مع دعم المقاسات والتخانات الخاصة للشركات) | الرصيد المتاح بالخلية: <strong>${fmtNum(ctx.currentSheets, 0)} قطعة (${fmtNum(ctx.currentM3, 4)} م³)</strong>
@@ -29770,7 +29770,7 @@ function printPalletsInventoryPdf() {
       </tbody>
     </table>
   `;
-  triggerOfficialReportPdf('🪵 تقرير سجل البالتات المتاحة بمخزن القشرة التامة', `إجمالي البالتات المتاحة: ${pallets.length} بالتة`, bodyHtml, true);
+  triggerOfficialReportPdf('🌲 تقرير سجل البالتات المتاحة بمخزن القشرة التامة', `إجمالي البالتات المتاحة: ${pallets.length} بالتة`, bodyHtml, true);
 }
 
 function printSalesReturnsReportPdf() {
@@ -29856,7 +29856,7 @@ function printRawMaterialsReportPdf() {
       </tbody>
     </table>
   `;
-  triggerOfficialReportPdf('🪵 تقرير جرد مخزن الخامات ومستلزمات الإنتاج', `إجمالي الأصناف ذات الرصيد: ${items.length}`, bodyHtml, false);
+  triggerOfficialReportPdf('🌲 تقرير جرد مخزن الخامات ومستلزمات الإنتاج', `إجمالي الأصناف ذات الرصيد: ${items.length}`, bodyHtml, false);
 }
 
 function printScrapReportPdf() {
@@ -30252,7 +30252,7 @@ function printAllPalletMovementsReportPdf() {
       </tbody>
     </table>
   `;
-  triggerOfficialReportPdf('🪵 تقرير سجل حركة وقيم البالتات الخشبية مع العملاء', `إجمالي الحركات: ${pms.length}`, bodyHtml, false);
+  triggerOfficialReportPdf('🌲 تقرير سجل حركة وقيم البالتات الخشبية مع العملاء', `إجمالي الحركات: ${pms.length}`, bodyHtml, false);
 }
 
 function printGeneralInventoryAndAuditReportPdf() {
@@ -31086,13 +31086,13 @@ function openEditPartnerModal(clientId) {
             </div>
           </div>
 
-          <div style="font-weight:900;color:#6d28d9;font-size:0.88rem;margin:12px 0 8px;">🪵 3) حساب البالتات والملاحظات:</div>
+          <div style="font-weight:900;color:#6d28d9;font-size:0.88rem;margin:12px 0 8px;">🌲 3) حساب البالتات والملاحظات:</div>
           <div class="form-grid">
             <div class="form-group" style="grid-column: 1 / -1;background:rgba(124,58,237,0.07);border:1.5px solid #7c3aed;border-radius:10px;padding:10px 12px;">
               <label style="color:#6d28d9;font-weight:900;">🔒 حساب البالتات المستقل للعميل (الرصيد النهائي لعدد البالتات طرف العميل):</label>
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px;">
                 <div>
-                  <small style="font-weight:800;display:block;margin-bottom:3px;">🪵 الرصيد النهائي للبالتات طرف العميل</small>
+                  <small style="font-weight:800;display:block;margin-bottom:3px;">🌲 الرصيد النهائي للبالتات طرف العميل</small>
                   <input id="ept-final-pallets" type="number" min="0" step="1" class="form-control" value="${currentFinalPallets}" style="font-weight:900;border-color:#7c3aed;color:#6d28d9;" />
                 </div>
                 <div>
@@ -33133,7 +33133,7 @@ function speakArabicAiResponse(plainText) {
     window.speechSynthesis.cancel();
     const clean = String(plainText)
       .replace(/<[^>]+>/g, ' ')
-      .replace(/[📊📦🪵💰🧮⏳✅🚚🔄📥📤♻️📋🤖🎤🔊]/g, '')
+      .replace(/[📊📦🌲💰🧮⏳✅🚚🔄📥📤♻️📋🤖🎤🔊]/g, '')
       .replace(/\s+/g, ' ')
       .trim();
     if (!clean) return;
@@ -33152,7 +33152,7 @@ function getRoleSpecificAiSuggestions() {
   if (!showPrices) {
     // Warehouse Keeper suggestions (100% quantities, orders, calculator sheets, voice operations — NO prices)
     return [
-      { label: '🪵⚙️ تشغيل جذع + إنتاج بالتات متعددة (جودة وتخانة)', cmd: 'تشغيل جذع 87314 وإنتاج 400 فرخ 1.5 قص C و 300 فرخ 1.2 قص ABC+' },
+      { label: '🌲⚙️ تشغيل جذع + إنتاج بالتات متعددة (جودة وتخانة)', cmd: 'تشغيل جذع 87314 وإنتاج 400 فرخ 1.5 قص C و 300 فرخ 1.2 قص ABC+' },
       { label: '📦 إجمالي رصيد المخزن الآن', cmd: 'كم إجمالي رصيد مخزن القشرة الآن؟' },
       { label: '⏳ الطلبيات المطلوبة مني بالمخزن', cmd: 'ما هي الطلبيات المعلقة المطلوب تجهيزها أو صرفها؟' },
       { label: '🧮 كم فرخ في المتر المكعب تخانة 1.5؟', cmd: 'كم عدد الأفرخ في المتر المكعب لتخانة 1.5 مم؟' },
@@ -33160,12 +33160,12 @@ function getRoleSpecificAiSuggestions() {
       { label: '📤 أمر: صرف مبيعات 200 قطعة 1.3 قص ABC+', cmd: 'خروج مبيعات 200 فرخ تخانة 1.3 قص جودة ABC+' },
       { label: '🔄 أمر: تسجيل مرتجع مبيعات 100 فرخ 1.5 قص', cmd: 'تسجيل مرتجع مبيعات 100 فرخ تخانة 1.5 قص جودة C' },
       { label: '🔍 جرد تخانة 1.5 مم', cmd: 'رصيد تخانة 1.5' },
-      { label: '🪵 رصيد البالتات لدى العملاء', cmd: 'رصيد البالتات عند العملاء' }
+      { label: '🌲 رصيد البالتات لدى العملاء', cmd: 'رصيد البالتات عند العملاء' }
     ];
   }
 
   return [
-    { label: '🪵⚙️ تشغيل جذع + إنتاج بالتات متعددة (جودة وتخانة)', cmd: 'تشغيل جذع 87314 وإنتاج 400 فرخ 1.5 قص C و 300 فرخ 1.2 قص ABC+ و 200 فرخ 1.5 سدا R' },
+    { label: '🌲⚙️ تشغيل جذع + إنتاج بالتات متعددة (جودة وتخانة)', cmd: 'تشغيل جذع 87314 وإنتاج 400 فرخ 1.5 قص C و 300 فرخ 1.2 قص ABC+ و 200 فرخ 1.5 سدا R' },
     { label: '📊 ملخص المخزن والمبيعات والمديونيات', cmd: 'اعطني ملخص شامل للمصنع والمخزن والمبيعات' },
     { label: '⏳ الطلبيات المعلقة للموافقة أو الصرف', cmd: 'ما هي الطلبيات المعلقة حالياً؟' },
     { label: '🧮 احسب تخانة 1.5 بسعر متر 22000', cmd: 'احسب عدد الأفرخ وسعر الفرخ لتخانة 1.5 بسعر متر 22000' },
@@ -33192,7 +33192,7 @@ function openSmartAiAssistantModal(initialCommand = '') {
         </div>
         <div style="font-size:0.86rem;line-height:1.6;">
           يمكنك التحدث معي <strong>بالصوت باللغة العربية 🎤</strong> أو بالكتابة لتنفيذ المهام فوراً:<br/>
-          • <strong>🪵⚙️ تشغيل الجذع وإنتاج بالتات متعددة الجودة والتخانة:</strong> قل مثلاً <em>"تشغيل جذع 87314 وإنتاج 400 فرخ 1.5 قص C و 300 فرخ 1.2 قص ABC+"</em> أو اضغط زر <strong>"🪵⚙️ تشغيل جذع وإنتاج بالتات متعددة للمخزن"</strong> بالأسفل لربط الجذع بتنزيل البالتات وحساب الاستخراج والهالك فوراً!<br/>
+          • <strong>🌲⚙️ تشغيل الجذع وإنتاج بالتات متعددة الجودة والتخانة:</strong> قل مثلاً <em>"تشغيل جذع 87314 وإنتاج 400 فرخ 1.5 قص C و 300 فرخ 1.2 قص ABC+"</em> أو اضغط زر <strong>"🌲⚙️ تشغيل جذع وإنتاج بالتات متعددة للمخزن"</strong> بالأسفل لربط الجذع بتنزيل البالتات وحساب الاستخراج والهالك فوراً!<br/>
           • <strong>استعلام لحظي:</strong> اسأل عن رصيد أي تخانة أو جودة (مثل: <em>"رصيد 1.5 قص"</em> أو <em>"إجمالي المخزن"</em>).<br/>
           • <strong>أوامر تشغيل سريعة بالصوت:</strong> قل مثلاً <em>"إضافة إنتاج 400 فرخ 1.5 قص جودة C"</em> أو <em>"صرف مبيعات 150 قطعة 1.3 قص"</em>.<br/>
           • <strong>حاسبة القشرة الفورية:</strong> قل <em>"كم فرخ في المتر المكعب تخانة 1.5${showPrices ? ' وسعر المتر 22000' : ''}؟"</em>.<br/>
@@ -33236,7 +33236,7 @@ function openSmartAiAssistantModal(initialCommand = '') {
         <div style="background:linear-gradient(135deg, rgba(217,119,6,0.12), rgba(124,58,237,0.10));border:2px solid #d97706;border-radius:12px;padding:10px 14px;margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
           <div style="flex:1;min-width:240px;">
             <div style="font-weight:900;color:#b45309;font-size:0.92rem;">
-              🪵⚙️ تشغيل الجذع وربطه بالنظام + إنتاج بالتات متعددة الجودة والتخانة ودخولها المخزن:
+              🌲⚙️ تشغيل الجذع وربطه بالنظام + إنتاج بالتات متعددة الجودة والتخانة ودخولها المخزن:
             </div>
             <small style="color:var(--text-main);font-weight:700;">
               اختر سيريال الجذع واضغط للتشغيل وتوزيع الإنتاج على عدة تخانات وجودات تدخل المخزن وجدول الإنتاج فوراً:
@@ -33250,7 +33250,7 @@ function openSmartAiAssistantModal(initialCommand = '') {
               `).join('')}
             </select>
             <button type="button" class="btn btn-sm" style="padding:7px 14px;background:linear-gradient(135deg,#d97706,#b45309);color:#fff;font-weight:900;font-size:0.82rem;box-shadow:0 3px 10px rgba(217,119,6,0.35);" onclick="openAiLogToMultiPalletProductionModal(document.getElementById('ai-quick-log-select')?.value || '')">
-              🪵📥 تشغيل الجذع + إنتاج بالتات متعددة للمخزن
+              🌲📥 تشغيل الجذع + إنتاج بالتات متعددة للمخزن
             </button>
           </div>
         </div>
@@ -33260,7 +33260,7 @@ function openSmartAiAssistantModal(initialCommand = '') {
           <div style="font-size:0.76rem;font-weight:800;color:var(--text-muted);margin-bottom:5px;">⚡ أوامر واستعلامات سريعة بضغطة واحدة (أو اضغط الميكروفون وتحدث):</div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button type="button" class="btn btn-sm" style="font-size:0.76rem;padding:5px 11px;background:linear-gradient(135deg,#d97706,#b45309);color:#fff;font-weight:900;box-shadow:0 3px 10px rgba(217,119,6,0.3);" onclick="openAiLogToMultiPalletProductionModal()">
-              🪵⚙️ تشغيل الجذع + إنتاج بالتات متعددة الجودة والتخانة للمخزن
+              🌲⚙️ تشغيل الجذع + إنتاج بالتات متعددة الجودة والتخانة للمخزن
             </button>
             <button type="button" class="btn btn-sm" style="font-size:0.75rem;padding:4px 10px;background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff;font-weight:800;" onclick="runSmartAiQuickChip('عرض حاويات وسيريالات الجذوع')">
               🚢 حاويات الجذوع (Packing List)
@@ -33527,7 +33527,7 @@ function processSmartAiCommand(rawText) {
             <p style="margin:4px 0;">السيريالات المطلوبة: <strong>${serialTokens.join(' ، ')}</strong></p>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
               <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#d97706,#b45309);color:#fff;font-weight:900;" onclick="openAiLogToMultiPalletProductionModal('${serialTokens[0]}')">
-                🪵📥 تسجيل إنتاج البالتات الناتجة من الجذع (${serialTokens[0]}) للمخزن
+                🌲📥 تسجيل إنتاج البالتات الناتجة من الجذع (${serialTokens[0]}) للمخزن
               </button>
               <button type="button" class="btn btn-sm btn-primary" onclick="closeSmartAiModal(); setTab('raw');">🌲 فتح شاشة حاويات وسيريالات الجذوع</button>
             </div>
@@ -33722,7 +33722,7 @@ function processSmartAiCommand(rawText) {
             <div style="font-weight:800;">${calc.sheetAreaM2} م² | ${calc.sheetVolumeM3} م³</div>
           </div>
           <div>
-            <small style="color:var(--text-muted);">🪵 حجم (${fmtNum(sheetsCount, 0)} فرخ):</small>
+            <small style="color:var(--text-muted);">🌲 حجم (${fmtNum(sheetsCount, 0)} فرخ):</small>
             <div style="font-weight:800;color:var(--primary);">${fmtNum(calc.totalVolumeM3, 4)} م³ (${fmtNum(calc.totalAreaM2, 2)} م²)</div>
           </div>
           ${showPrices && pricePerM3 > 0 ? `
@@ -33845,7 +33845,7 @@ function processSmartAiCommand(rawText) {
               </button>
             ` : ''}
             <button type="button" class="btn btn-sm btn-outline" onclick="closeSmartAiModal(); openClientPalletMovementModal('${matchedClient.id}');">
-              🪵 تسجيل تسليم / استلام بالتات
+              🌲 تسجيل تسليم / استلام بالتات
             </button>
           </div>
         </div>
@@ -33870,7 +33870,7 @@ function processSmartAiCommand(rawText) {
             🤝 ملخص العملاء والبالتات ${showPrices ? 'والمديونيات' : ''} (${clients.length} عميل):
           </div>
           <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:10px;background:var(--bg-elevated);padding:10px;border-radius:10px;">
-            <div>🪵 إجمالي البالتات طرف العملاء: <strong style="color:#d97706;">${totalPalletsAtClients} بالتة</strong></div>
+            <div>🌲 إجمالي البالتات طرف العملاء: <strong style="color:#d97706;">${totalPalletsAtClients} بالتة</strong></div>
             ${showPrices ? `<div>💰 إجمالي مديونيات العملاء (عليهم): <strong style="color:var(--danger);">${fmtMoney(totalReceivables)}</strong></div>` : ''}
           </div>
           <div class="table-responsive" style="max-height:210px;overflow-y:auto;">
@@ -33920,7 +33920,7 @@ function processSmartAiCommand(rawText) {
       responseHtml = `
         <div>
           <div style="font-weight:900;color:var(--primary);margin-bottom:8px;">
-            🪵 جرد تخانة (${queriedThkMm} مم ${filterDir ? (filterDir === 'sada' ? '— سدا' : '— قص') : '— قص وسدا'}) في المخزن الآن:
+            🌲 جرد تخانة (${queriedThkMm} مم ${filterDir ? (filterDir === 'sada' ? '— سدا' : '— قص') : '— قص وسدا'}) في المخزن الآن:
           </div>
           <div style="background:var(--bg-elevated);padding:10px;border-radius:10px;margin-bottom:10px;display:flex;gap:14px;flex-wrap:wrap;">
             <div>📦 إجمالي القطع: <strong style="color:var(--primary);font-size:1.05rem;">${fmtNum(totalSh, 0)} فرخ</strong></div>
@@ -33995,9 +33995,9 @@ function processSmartAiCommand(rawText) {
             </div>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            <button type="button" class="btn btn-sm btn-primary" onclick="closeSmartAiModal(); setTab('veneer');">🪵 فتح جدول مخزن القشرة</button>
+            <button type="button" class="btn btn-sm btn-primary" onclick="closeSmartAiModal(); setTab('veneer');">🌲 فتح جدول مخزن القشرة</button>
             <button type="button" class="btn btn-sm btn-outline" onclick="runSmartAiQuickChip('ما هي الطلبيات المعلقة حالياً؟')">⏳ عرض الطلبيات المعلقة</button>
-            <button type="button" class="btn btn-sm btn-outline" onclick="runSmartAiQuickChip('رصيد البالتات عند العملاء')">🪵 أرصدة العملاء والبالتات</button>
+            <button type="button" class="btn btn-sm btn-outline" onclick="runSmartAiQuickChip('رصيد البالتات عند العملاء')">🌲 أرصدة العملاء والبالتات</button>
           </div>
         </div>
       `;
@@ -34729,12 +34729,27 @@ function renderLogContainersAndSerialsSection() {
   const canEditEntryCost = canEditShipmentEntryCosts(currentUser);
 
   const shipments = getLogicalLogShipmentsList();
+  const activeShipments = shipments.filter(s => !s.isCompleted && Number(s.remainingLogsCount || 0) > 0);
+  const completedShipments = shipments.filter(s => s.isCompleted || Number(s.remainingLogsCount || 0) <= 0);
+  const preferredActiveShp = activeShipments.find(s => s.isStarted) || activeShipments[0] || shipments[0] || null;
   if (shipments.length > 0 && (!activeLogShipmentKey || !shipments.some(s => s.shipmentKey === activeLogShipmentKey))) {
-    activeLogShipmentKey = shipments[0].shipmentKey;
+    activeLogShipmentKey = preferredActiveShp ? preferredActiveShp.shipmentKey : shipments[0].shipmentKey;
   }
-  const selectedShipment = shipments.find(s => s.shipmentKey === activeLogShipmentKey) || shipments[0] || null;
+  const selectedShipment = shipments.find(s => s.shipmentKey === activeLogShipmentKey) || preferredActiveShp || shipments[0] || null;
   const containers = selectedShipment ? selectedShipment.containers : [];
   const shipmentLogs = selectedShipment ? selectedShipment.logs : [];
+  const runningBatchLabel = (() => {
+    const ab = state.factoryInfo?.activeShipmentBatch;
+    if (ab && ab.active && Array.isArray(ab.containerIds) && ab.containerIds.length > 0) {
+      const abHasRemaining = allLogs.some(l => l && l.status !== 'processed' && ab.containerIds.includes(l.containerId));
+      if (abHasRemaining && ab.label) return `قيد التشغيل: ${ab.label}`;
+    }
+    if (preferredActiveShp) {
+      const idxNum = shipments.indexOf(preferredActiveShp) + 1;
+      return `قيد التشغيل: رسالة #${idxNum} (${preferredActiveShp.containersCount} حاوية — ${preferredActiveShp.operationPct}%)`;
+    }
+    return 'تحديد الرسالة قيد التشغيل';
+  })();
 
   const totalContainers = allContainers.length;
   let completedContainersCount = 0;
@@ -34809,12 +34824,12 @@ function renderLogContainersAndSerialsSection() {
           ` : ''}
           ${canOperateLogs ? `
             <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#4f46e5,#7c3aed);color:#fff;font-weight:900;border:2px solid #c4b5fd;" onclick="openActiveShipmentBatchSelectorModal()">
-              📌 ${state.factoryInfo?.activeShipmentBatch?.active && state.factoryInfo?.activeShipmentBatch?.containerIds?.length ? 'قيد التشغيل: ' + (state.factoryInfo.activeShipmentBatch.label || '').slice(0, 22) : 'تحديد الرسالة قيد التشغيل'}
+              📌 ${runningBatchLabel}
             </button>
           ` : ''}
           ${(canOperateLogs || canEditWh) ? `
             <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#d97706,#b45309);color:#fff;font-weight:900;" onclick="openAiLogToMultiPalletProductionModal()">
-              🪵⚙️ تشغيل جذع + إنتاج بالتات متعددة للمخزن
+              🌲⚙️ تشغيل جذع + إنتاج بالتات متعددة للمخزن
             </button>
             <button type="button" class="btn btn-sm btn-primary" style="font-weight:900;" onclick="openImportLogContainerPdfModal()">
               📄 استيراد باكنج ليست / رسالة جديدة (PDF أو لصق سريع)
@@ -34853,9 +34868,71 @@ function renderLogContainersAndSerialsSection() {
       </div>
 
       <!-- STANDALONE SHIPMENTS (PACKING LISTS) CARDS SELECTOR -->
+      ${(() => {
+        const renderShipmentCardHtml = (shp) => {
+          const origIdx = shipments.indexOf(shp);
+          const isSelected = selectedShipment && shp.shipmentKey === selectedShipment.shipmentKey;
+          return `
+            <div onclick="selectActiveLogShipment('${shp.shipmentKey}')"
+                 style="cursor:pointer;padding:12px 14px;border-radius:12px;transition:all 0.15s;border:${isSelected ? '2.5px solid #0f766e' : '1.5px solid var(--border-color)'};background:${isSelected ? 'linear-gradient(135deg,rgba(15,118,110,0.12),rgba(2,132,199,0.08))' : 'var(--bg-card)'};box-shadow:${isSelected ? '0 4px 14px rgba(15,118,110,0.18)' : '0 1px 4px rgba(0,0,0,0.04)'};">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;">
+                <span class="badge" style="background:${isSelected ? '#0f766e' : '#334155'};color:#fff;font-weight:900;font-size:0.78rem;">
+                  ${isSelected ? `📂 معروضة الآن — رسالة #${origIdx + 1}` : `🚢 رسالة #${origIdx + 1}`} (${shp.containersCount} حاوية)
+                </span>
+                <span class="badge ${shp.isCompleted ? 'badge-danger' : shp.isStarted ? 'badge-info' : 'badge-warning'}" style="font-weight:800;">
+                  ${shp.isCompleted ? '🔴 انتهى التشغيل 100%' : shp.isStarted ? `⚙️ تشغيل ${shp.operationPct}%` : '⏳ لم يبدأ التشغيل'}
+                </span>
+              </div>
+              <div style="font-weight:900;font-size:0.94rem;color:var(--text-main);margin-bottom:6px;">
+                ${shp.supplierName}
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px 8px;font-size:0.78rem;line-height:1.45;">
+                <div>📅 <strong>دخول الرسالة:</strong> <span style="color:var(--primary);font-weight:900;">${shp.arrivalDate || '—'}</span></div>
+                <div>⚙️ <strong>التشغيل التلقائي:</strong> <span style="color:#5b21b6;font-weight:800;">${shp.firstLogProcessedDate ? `${shp.firstLogProcessedDate}` : 'لم يبدأ'}</span></div>
+                <div>🌲 <strong>الجذوع:</strong> <strong>${shp.totalLogsCount}</strong> (${fmtNum(shp.totalLogsM3, 3)} م³)</div>
+                <div>⏳ <strong>المتبقي:</strong> <strong style="color:${shp.remainingLogsCount === 0 ? '#dc2626' : '#15803d'};">${shp.remainingLogsCount}</strong> (${fmtNum(shp.remainingLogsM3, 3)} م³)</div>
+              </div>
+              ${shp.firstLogProcessedDate && shp.lastLogProcessedDate && shp.lastLogProcessedDate !== shp.firstLogProcessedDate ? `
+                <div style="font-size:0.74rem;color:#5b21b6;font-weight:800;margin-top:3px;">🔄 آخر تشغيل تلقائي: ${shp.lastLogProcessedDate}</div>
+              ` : ''}
+              ${shp.actualSoldScrapTon > 0 ? `
+                <div style="margin-top:5px;padding:4px 7px;background:rgba(220,38,38,0.08);border-radius:6px;font-size:0.74rem;color:#b91c1c;font-weight:900;display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+                  <span>♻️ هالك فعلي مباع: ${fmtNum(shp.actualSoldScrapTon, 3)} طن (${fmtNum(shp.actualSoldScrapKg, 0)} كجم)</span>
+                  <span>نسبة: ${fmtNum(shp.actualSoldScrapPct, 2)}%</span>
+                </div>
+              ` : ''}
+              ${showLogCosts ? `
+                <div style="margin-top:6px;padding-top:6px;border-top:1px dashed rgba(5,150,105,0.45);font-size:0.76rem;">
+                  ${shp.isEntryCostApprovedEgp ? `
+                    <div style="display:flex;justify-content:space-between;align-items:center;color:#047857;font-weight:900;">
+                      <span>✅ تكلفة الدخول المعتمدة (ج.م):</span>
+                      <span>${fmtMoney(shp.approvedTotalEntryCostEgp)}</span>
+                    </div>
+                    <div style="font-size:0.71rem;color:var(--text-muted);font-weight:700;margin-top:2px;">
+                      CIF: ${fmtMoney(shp.cifPurchaseEgp)} + تخليص: ${fmtMoney(shp.customsClearanceEgp)}${shp.otherExpensesEgp > 0 ? ` + أخرى: ${fmtMoney(shp.otherExpensesEgp)}` : ''} | <strong>${fmtMoney(shp.rawPurchaseCostPerM3Egp)}/م³</strong>
+                    </div>
+                  ` : `
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+                      <span style="color:#b45309;font-weight:800;">⏳ بانتظار اعتماد تكلفة الدخول (ج.م)</span>
+                      ${canEditEntryCost ? `
+                        <button type="button" class="btn btn-sm" style="padding:2px 8px;font-size:0.72rem;background:#059669;color:#fff;font-weight:900;" onclick="event.stopPropagation();openShipmentEntryCostEgpModal('${shp.shipmentKey}')">
+                          💰 إدخال التكلفة (ج.م)
+                        </button>
+                      ` : ''}
+                    </div>
+                  `}
+                </div>
+              ` : ''}
+            </div>
+          `;
+        };
+        const isArchiveExpanded = Boolean(window._showArchivedCompletedShipments) || Boolean(selectedShipment && completedShipments.some(s => s.shipmentKey === selectedShipment.shipmentKey));
+        const completedContainersSum = completedShipments.reduce((s, x) => s + Number(x.containersCount || 0), 0);
+        const completedVolSum = completedShipments.reduce((s, x) => s + Number(x.totalLogsM3 || 0), 0);
+        return `
       <div style="margin-bottom:14px;">
         <div style="font-weight:900;font-size:0.95rem;color:var(--primary);margin-bottom:8px;">
-          📦 رسائل الباكنج ليست المسجلة في مخزن الخامات (${shipments.length} رسالة — اضغط على الرسالة لعرض حاوياتها وسيريالاتها):
+          📦 الرسائل النشطة والمتبقية بالمخزن (${activeShipments.length} رسالة — اضغط على الرسالة لعرض حاوياتها وسيريالاتها):
         </div>
         ${shipments.length === 0 ? `
           <div style="padding:18px;text-align:center;background:var(--bg-card);border-radius:10px;border:1px dashed var(--border-color);color:var(--text-muted);">
@@ -34863,65 +34940,38 @@ function renderLogContainersAndSerialsSection() {
           </div>
         ` : `
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px;">
-            ${shipments.map((shp, sIdx) => {
-              const isSelected = selectedShipment && shp.shipmentKey === selectedShipment.shipmentKey;
-              return `
-                <div onclick="selectActiveLogShipment('${shp.shipmentKey}')"
-                     style="cursor:pointer;padding:12px 14px;border-radius:12px;transition:all 0.15s;border:${isSelected ? '2.5px solid #0f766e' : '1.5px solid var(--border-color)'};background:${isSelected ? 'linear-gradient(135deg,rgba(15,118,110,0.12),rgba(2,132,199,0.08))' : 'var(--bg-card)'};box-shadow:${isSelected ? '0 4px 14px rgba(15,118,110,0.18)' : '0 1px 4px rgba(0,0,0,0.04)'};">
-                  <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;">
-                    <span class="badge" style="background:${isSelected ? '#0f766e' : '#334155'};color:#fff;font-weight:900;font-size:0.78rem;">
-                      ${isSelected ? '✅ رسالة مفتوحة' : `🚢 رسالة #${sIdx + 1}`} (${shp.containersCount} حاوية)
-                    </span>
-                    <span class="badge ${shp.isCompleted ? 'badge-danger' : shp.isStarted ? 'badge-info' : 'badge-warning'}" style="font-weight:800;">
-                      ${shp.isCompleted ? '🔴 انتهى التشغيل 100%' : shp.isStarted ? `⚙️ تشغيل ${shp.operationPct}%` : '⏳ لم يبدأ التشغيل'}
-                    </span>
-                  </div>
-                  <div style="font-weight:900;font-size:0.94rem;color:var(--text-main);margin-bottom:6px;">
-                    ${shp.supplierName}
-                  </div>
-                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px 8px;font-size:0.78rem;line-height:1.45;">
-                    <div>📅 <strong>دخول الرسالة:</strong> <span style="color:var(--primary);font-weight:900;">${shp.arrivalDate || '—'}</span></div>
-                    <div>⚙️ <strong>التشغيل التلقائي:</strong> <span style="color:#5b21b6;font-weight:800;">${shp.firstLogProcessedDate ? `${shp.firstLogProcessedDate}` : 'لم يبدأ'}</span></div>
-                    <div>🪵 <strong>الجذوع:</strong> <strong>${shp.totalLogsCount}</strong> (${fmtNum(shp.totalLogsM3, 3)} م³)</div>
-                    <div>⏳ <strong>المتبقي:</strong> <strong style="color:${shp.remainingLogsCount === 0 ? '#dc2626' : '#15803d'};">${shp.remainingLogsCount}</strong> (${fmtNum(shp.remainingLogsM3, 3)} م³)</div>
-                  </div>
-                  ${shp.firstLogProcessedDate && shp.lastLogProcessedDate && shp.lastLogProcessedDate !== shp.firstLogProcessedDate ? `
-                    <div style="font-size:0.74rem;color:#5b21b6;font-weight:800;margin-top:3px;">🔄 آخر تشغيل تلقائي: ${shp.lastLogProcessedDate}</div>
-                  ` : ''}
-                  ${shp.actualSoldScrapTon > 0 ? `
-                    <div style="margin-top:5px;padding:4px 7px;background:rgba(220,38,38,0.08);border-radius:6px;font-size:0.74rem;color:#b91c1c;font-weight:900;display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;">
-                      <span>♻️ هالك فعلي مباع: ${fmtNum(shp.actualSoldScrapTon, 3)} طن (${fmtNum(shp.actualSoldScrapKg, 0)} كجم)</span>
-                      <span>نسبة: ${fmtNum(shp.actualSoldScrapPct, 2)}%</span>
-                    </div>
-                  ` : ''}
-                  ${showLogCosts ? `
-                    <div style="margin-top:6px;padding-top:6px;border-top:1px dashed rgba(5,150,105,0.45);font-size:0.76rem;">
-                      ${shp.isEntryCostApprovedEgp ? `
-                        <div style="display:flex;justify-content:space-between;align-items:center;color:#047857;font-weight:900;">
-                          <span>✅ تكلفة الدخول المعتمدة (ج.م):</span>
-                          <span>${fmtMoney(shp.approvedTotalEntryCostEgp)}</span>
-                        </div>
-                        <div style="font-size:0.71rem;color:var(--text-muted);font-weight:700;margin-top:2px;">
-                          CIF: ${fmtMoney(shp.cifPurchaseEgp)} + تخليص: ${fmtMoney(shp.customsClearanceEgp)}${shp.otherExpensesEgp > 0 ? ` + أخرى: ${fmtMoney(shp.otherExpensesEgp)}` : ''} | <strong>${fmtMoney(shp.rawPurchaseCostPerM3Egp)}/م³</strong>
-                        </div>
-                      ` : `
-                        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-                          <span style="color:#b45309;font-weight:800;">⏳ بانتظار اعتماد تكلفة الدخول (ج.م)</span>
-                          ${canEditEntryCost ? `
-                            <button type="button" class="btn btn-sm" style="padding:2px 8px;font-size:0.72rem;background:#059669;color:#fff;font-weight:900;" onclick="event.stopPropagation();openShipmentEntryCostEgpModal('${shp.shipmentKey}')">
-                              💰 إدخال التكلفة (ج.م)
-                            </button>
-                          ` : ''}
-                        </div>
-                      `}
-                    </div>
-                  ` : ''}
+            ${activeShipments.map(renderShipmentCardHtml).join('')}
+            ${completedShipments.length > 0 ? `
+              <div onclick="window._showArchivedCompletedShipments = !Boolean(${isArchiveExpanded}); render();"
+                   style="cursor:pointer;padding:14px 16px;border-radius:12px;border:2px dashed #94a3b8;background:linear-gradient(135deg,rgba(100,116,139,0.08),rgba(148,163,184,0.12));display:flex;flex-direction:column;justify-content:center;gap:6px;transition:all 0.15s;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                  <span style="font-weight:900;font-size:0.96rem;color:#334155;">🗄️ الرسائل القديمة المنتهية (${completedShipments.length} رسالة)</span>
+                  <span class="badge" style="background:#475569;color:#fff;font-weight:900;">${isArchiveExpanded ? '▲ إغلاق الأرشيف' : '▼ فتح الأرشيف'}</span>
                 </div>
-              `;
-            }).join('')}
+                <div style="font-size:0.8rem;font-weight:800;color:#475569;">
+                  إجمالي المنتهي 100%: <strong>${completedContainersSum} حاوية</strong> — <strong>${fmtNum(completedVolSum, 3)} م³</strong>
+                </div>
+                <div style="font-size:0.74rem;font-weight:700;color:var(--text-muted);">
+                  اضغط هنا لعرض كروت الرسائل المنتهية وفتح تفاصيل أي رسالة وحاوياتها وسيريالاتها
+                </div>
+              </div>
+            ` : ''}
           </div>
+          ${completedShipments.length > 0 && isArchiveExpanded ? `
+            <div style="margin-top:12px;padding:12px;border-radius:12px;border:1.5px solid #cbd5e1;background:rgba(15,23,42,0.03);">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:8px;">
+                <strong style="font-size:0.88rem;color:#334155;">🗄️ أرشيف الرسائل القديمة المنتهية (${completedShipments.length} رسالة — اضغط أي رسالة لعرض تفاصيلها وحاوياتها بالأسفل):</strong>
+                <button type="button" class="btn btn-sm btn-outline" onclick="window._showArchivedCompletedShipments=false; if(${selectedShipment && completedShipments.some(s => s.shipmentKey === selectedShipment.shipmentKey) ? 'true' : 'false'} && '${activeShipments[0]?.shipmentKey || ''}') { selectActiveLogShipment('${activeShipments[0]?.shipmentKey || ''}'); } else { render(); }">▲ طي الأرشيف</button>
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px;">
+                ${completedShipments.map(renderShipmentCardHtml).join('')}
+              </div>
+            </div>
+          ` : ''}
         `}
       </div>
+        `;
+      })()}
 
       ${canOperateLogs ? `
         <!-- Instant Serial Bar for CEO, Projects Manager, Admin Manager -->
@@ -35220,7 +35270,7 @@ function renderLogContainersAndSerialsSection() {
                             `}
                           </td>
                           <td>
-                            ${isProc ? `<small>📅 ${fmtDate(l.processedAt)}<br/>بواسطة: <strong>${l.processedBy || '-'}</strong>${l.producedSummary ? `<br/><span style="color:var(--success);font-weight:800;">🪵 ${l.producedSummary}</span>` : ''}</small>` : '-'}
+                            ${isProc ? `<small>📅 ${fmtDate(l.processedAt)}<br/>بواسطة: <strong>${l.processedBy || '-'}</strong>${l.producedSummary ? `<br/><span style="color:var(--success);font-weight:800;">🌲 ${l.producedSummary}</span>` : ''}</small>` : '-'}
                           </td>
                           ${(canOperateLogs || canEditWh || isFullAdmin(currentUser)) ? `
                             <td>
@@ -37381,7 +37431,7 @@ function openContainerYieldDensityModal(containerId) {
               <small style="color:var(--text-muted);">الفرق (${fmtNum(100 - cm.expectedYieldPct, 1)}%) يُقسم: <strong>50% هالك فعلي (${fmtNum((100 - cm.expectedYieldPct) * 0.5, 1)}%)</strong> + <strong>50% انكماش وكَلَف منعدم (${fmtNum((100 - cm.expectedYieldPct) * 0.5, 1)}%)</strong></small>
             </div>
             <div class="form-group" style="grid-column: 1 / -1;background:rgba(124,58,237,0.06);padding:10px 12px;border-radius:10px;border:1px solid rgba(124,58,237,0.3);">
-              <label style="font-weight:800;color:#5b21b6;">🪵 حجم القشرة التامة الفعلي المستخرج من التشغيل بالمتر المكعب (اختياري لمقارنة المتوقع بالفعلي):</label>
+              <label style="font-weight:800;color:#5b21b6;">🌲 حجم القشرة التامة الفعلي المستخرج من التشغيل بالمتر المكعب (اختياري لمقارنة المتوقع بالفعلي):</label>
               <input id="cy-actual-fin-m3" type="number" step="0.001" min="0" class="form-control" value="${c.actualFinishedM3 !== undefined && c.actualFinishedM3 !== null ? c.actualFinishedM3 : ''}" placeholder="اتركه فارغاً للحساب التلقائي حسب النسبة، أو أدخل الـ م³ الفعلي للمنتج التام..." oninput="recalcContainerYieldModalLive('${c.id}')" style="font-weight:800;" />
             </div>
           </div>
@@ -37934,7 +37984,7 @@ function openContainerShipmentYieldWindowModal(preselectContainerId = '') {
 
           <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;align-items:end;">
             <div class="form-group" style="margin:0;">
-              <label style="font-weight:800;color:var(--primary);font-size:0.8rem;">🪵 إجمالي الإنتاج التام الفعلي للرسالة (بالمتر المكعب م³)</label>
+              <label style="font-weight:800;color:var(--primary);font-size:0.8rem;">🌲 إجمالي الإنتاج التام الفعلي للرسالة (بالمتر المكعب م³)</label>
               <input id="sy-actual-prod-m3" type="number" step="0.001" min="0" class="form-control" value="${shipmentYieldCustomProductionM3}" placeholder="اكتب م³ القشرة المنتجة (مثال: 237.2)..." oninput="shipmentYieldCustomProductionM3=this.value; recalcShipmentYieldAnalyzerLive();" style="font-weight:900;border:2px solid var(--primary);font-size:0.95rem;" />
             </div>
 
@@ -38185,7 +38235,7 @@ function recalcShipmentYieldAnalyzerLive() {
       </div>
 
       <div style="background:rgba(22,163,74,0.08);padding:12px;border-radius:12px;border:2px solid #16a34a;">
-        <small style="color:#15803d;font-weight:900;">🪵 1. صافي إنتاج القشرة التامة</small>
+        <small style="color:#15803d;font-weight:900;">🌲 1. صافي إنتاج القشرة التامة</small>
         <div style="font-weight:900;font-size:1.2rem;color:#16a34a;margin-top:2px;">
           ${fmtNum(m.netYieldPct, 1)}% (${fmtNum(m.netVeneerM3, 3)} م³)
         </div>
@@ -38525,7 +38575,7 @@ function buildAiLogAndMultiPalletChatResponse(plan) {
   const responseHtml = `
     <div style="border-right:4px solid #d97706;padding-right:10px;">
       <div style="font-weight:900;color:#b45309;margin-bottom:6px;font-size:0.95rem;">
-        🪵⚙️ منظومة المساعد الذكي: تشغيل الجذع + إنتاج بالتات متعددة الجودة والتخانة ودخولها المخزن
+        🌲⚙️ منظومة المساعد الذكي: تشغيل الجذع + إنتاج بالتات متعددة الجودة والتخانة ودخولها المخزن
       </div>
 
       <!-- 1. Selected Log(s) Info -->
@@ -38876,7 +38926,7 @@ function executeLogAndMultiPalletProductionBatch({ logIds = [], palletRows = [],
   }
 
   saveState(
-    `🪵⚙️ تشغيل ${matchedLogs.length > 0 ? `الجذع سيريال (${processedSerials.join('، ')}) بتكعيب (${fmtNum(totalLogVolM3, 3)} م³)` : 'إنتاج مجمع'} وإدخال (${totalPalletsAdded} بالتة = ${fmtNum(totalSheetsAdded, 0)} قطعة = ${fmtNum(totalProdVolM3, 3)} م³) متعددة الجودة والتخانة للمخزن بواسطة ${currentUser?.name}`
+    `🌲⚙️ تشغيل ${matchedLogs.length > 0 ? `الجذع سيريال (${processedSerials.join('، ')}) بتكعيب (${fmtNum(totalLogVolM3, 3)} م³)` : 'إنتاج مجمع'} وإدخال (${totalPalletsAdded} بالتة = ${fmtNum(totalSheetsAdded, 0)} قطعة = ${fmtNum(totalProdVolM3, 3)} م³) متعددة الجودة والتخانة للمخزن بواسطة ${currentUser?.name}`
   );
 
   return {
@@ -38964,7 +39014,7 @@ function openAiLogToMultiPalletProductionModal(preselectedLogs = '', prefilledPa
             <div class="card-title" style="color:${isPureMultiProdMode ? 'var(--primary)' : '#b45309'};font-size:1.08rem;">
               ${isPureMultiProdMode
                 ? '📥 إضافة كميات إنتاج متعددة للمخازن (متعددة الجودة والتخانة والمقاسات في خطوة واحدة)'
-                : '🪵⚙️ المساعد الذكي: تشغيل الجذع وربطه بالنظام + إنتاج بالتات متعددة الجودة والتخانة ودخولها المخزن'}
+                : '🌲⚙️ المساعد الذكي: تشغيل الجذع وربطه بالنظام + إنتاج بالتات متعددة الجودة والتخانة ودخولها المخزن'}
             </div>
             <small style="color:var(--text-muted);">
               أدخل جميع كميات وبالتات الإنتاج بمختلف الجودات والتخانات (قص / سدا) دفعة واحدة لتدخل مخزن القشرة التامة وجدول الإنتاج اليومي والأسبوعي والشهري (مع إمكانية ربطها بتشغيل سيريال جذع اختيارياً)
@@ -39293,7 +39343,7 @@ function renderAiLogProdPalletsTable() {
           <th>📐 المقاس</th>
           <th>📏 التخانة والاتجاه (قص / سدا)</th>
           <th>⭐ درجة الجودة</th>
-          <th>🪵 عدد البالتات</th>
+          <th>🌲 عدد البالتات</th>
           <th>📦 عدد القطع (الأفرخ)</th>
           ${showPrices ? '<th>💰 سعر القطعة</th>' : ''}
           <th style="width:40px;">حذف</th>
@@ -39405,7 +39455,7 @@ function recalcAiLogMultiPalletSummary() {
       <strong style="color:#5b21b6;">${fmtNum(totalLogVolM3, 3)} م³ (${fmtNum(totalLogWeightTon, 3)} طن)</strong>
     </div>
     <div class="calc-preview-item">
-      <span>🪵 إجمالي البالتات والقطع الداخلة للمخزن</span>
+      <span>🌲 إجمالي البالتات والقطع الداخلة للمخزن</span>
       <strong style="color:var(--success);">${totalPalletsCnt} بالتة | ${fmtNum(totalSheetsCnt, 0)} قطعة (${activeRowsCount} صنف فعّال)</strong>
     </div>
     <div class="calc-preview-item">
@@ -39547,7 +39597,7 @@ function renderSmartFinancialAndPalletAlertsBannerHtml() {
             `).join('')}
             ${highPalletClients.map(({ partner: pt, metrics: m }) => `
               <span class="badge" style="background:#7c3aed;color:#fff;padding:5px 10px;font-size:0.76rem;cursor:pointer;" onclick="${showPrices ? `openClientFullHistoryModal('${pt.id}', 'pallets')` : `setTab('approvals')`}" title="تنبيه تراكم بالتات خشبية طرف العميل">
-                🪵 تراكم بالتات: ${pt.name} (${pt.code || 'CL'}) طرفه ${m.netPalletsAtClient} بالتة${showPrices ? ' (' + fmtMoney(m.netPalletsValue) + ')' : ''}
+                🌲 تراكم بالتات: ${pt.name} (${pt.code || 'CL'}) طرفه ${m.netPalletsAtClient} بالتة${showPrices ? ' (' + fmtMoney(m.netPalletsValue) + ')' : ''}
               </span>
             `).join('')}
           </div>
@@ -39705,7 +39755,7 @@ function computePartnersDailyActivityByUser(dateStr) {
     if (det) {
       pushStructured(mv.performedById, mv.performedBy || mv.createdBy, 'warehouse_keeper', {
         sortIso: mv.updatedAt || mv.createdAt || mvDate,
-        category: '🪵 إضافة إنتاج للمخزن',
+        category: '🌲 إضافة إنتاج للمخزن',
         color: '#16a34a',
         details: `إنتاج ${det.thkMm ?? det.thicknessMm ?? 1.5} مم ${det.direction === 'sada' ? 'سدا' : 'قص'} — جودة (${det.gradeCode || det.gradeName || '—'}) — مقاس ${det.widthCm}×${det.lengthCm} سم`,
         metric: `${fmtNum(det.sheetsCount || 0, 0)} قطعة (${fmtNum(det.volumeM3 || 0, 4)} م³)`
@@ -39854,7 +39904,7 @@ function computePartnersDailyActivityByUser(dateStr) {
     if (!pm || !matchesDailySummaryDate(pm.date || pm.createdAt, d)) continue;
     pushStructured(pm.createdById, pm.createdBy || pm.performedBy, 'warehouse_keeper', {
       sortIso: pm.updatedAt || pm.createdAt || pm.date,
-      category: '🪵 حركة بالتات',
+      category: '🌲 حركة بالتات',
       color: '#b45309',
       details: `${pm.partnerName || pm.clientName || 'عميل'} — ${pm.notes || 'تسليم / ارتجاع بالتات خشبية'}`,
       metric: `مسلم: ${pm.deliveredCount || 0} | مرتجع: ${pm.receivedCount || 0}`
@@ -40481,7 +40531,7 @@ function openDailyFactorySummaryWindowModal(selectedDate = '', subTab = '', user
           </div>
 
           <div style="background:var(--bg-elevated);padding:12px;border-radius:10px;border-right:4px solid var(--success);">
-            <small style="color:var(--text-muted);font-weight:800;">🪵 الإنتاج المضاف للمخزن</small>
+            <small style="color:var(--text-muted);font-weight:800;">🌲 الإنتاج المضاف للمخزن</small>
             <div style="font-weight:900;font-size:1.1rem;color:var(--success);">${fmtNum(s.producedSheets, 0)} قطعة</div>
             <small style="font-weight:700;">التكعيب: ${fmtNum(s.producedVolM3, 3)} م³ (${s.prodDetails.length} دفعة)</small>
           </div>
@@ -40493,7 +40543,7 @@ function openDailyFactorySummaryWindowModal(selectedDate = '', subTab = '', user
           </div>
 
           <div style="background:var(--bg-elevated);padding:12px;border-radius:10px;border-right:4px solid #d97706;">
-            <small style="color:var(--text-muted);font-weight:800;">🪵 حركة البالتات الخشبية</small>
+            <small style="color:var(--text-muted);font-weight:800;">🌲 حركة البالتات الخشبية</small>
             <div style="font-weight:900;font-size:1.02rem;color:#b45309;">مسلم: ${s.palletsDelivered} | مرتجع: ${s.palletsReceived}</div>
             <small style="font-weight:700;">صافي خارج اليوم: ${s.palletsDelivered - s.palletsReceived} بالتة</small>
           </div>
@@ -40993,7 +41043,7 @@ function renderGlobalQuickSearchResults() {
                     <span class="badge badge-info">${pt.code || 'CL'}</span>
                     <strong>${pt.name}</strong>
                     ${showPrices ? `<span style="font-size:0.78rem;color:${m.netDebt > 0 ? 'var(--danger)' : 'var(--success)'};font-weight:800;margin-right:6px;">(${m.netDebt > 0 ? 'عليه ' + fmtMoney(m.netDebt) : 'خالص'})</span>` : ''}
-                    <span style="font-size:0.76rem;color:#7c3aed;font-weight:800;margin-right:6px;">🪵 بالتات: ${m.netPalletsAtClient}</span>
+                    <span style="font-size:0.76rem;color:#7c3aed;font-weight:800;margin-right:6px;">🌲 بالتات: ${m.netPalletsAtClient}</span>
                   </div>
                   <div style="display:flex;gap:6px;">
                     ${showPrices ? `<button type="button" class="btn btn-sm btn-primary" onclick="closeModal(); openClientFullHistoryModal('${pt.id}', 'all');">📂 كشف الحساب</button>` : ''}
@@ -41231,7 +41281,7 @@ function renderActiveShipmentBatchBannerHtml() {
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:10px;font-size:0.8rem;font-weight:800;margin-top:4px;">
             <span style="color:#0284c7;">⚙️ المشغل: ${processedLogs} جذع (${fmtNum(processedRawM3, 3)} م³)</span>
-            <span style="color:#16a34a;">🪵 الإنتاج المربوط بالرسالة: ${fmtNum(prodStats.totalSheets, 0)} قطعة (${fmtNum(prodStats.totalVolumeM3, 3)} م³)</span>
+            <span style="color:#16a34a;">🌲 الإنتاج المربوط بالرسالة: ${fmtNum(prodStats.totalSheets, 0)} قطعة (${fmtNum(prodStats.totalVolumeM3, 3)} م³)</span>
             ${liveYieldPct > 0 ? `
               <span style="color:#0f766e;">📊 التصافي اللحظي: ${liveYieldPct}%</span>
               <span style="color:#dc2626;">♻️ هالك فعلي (50%): ${liveActualScrapPct}%</span>
@@ -41697,7 +41747,7 @@ function openDebtAgingAndCollectionWindowModal(filterBucket = '') {
                     ${r.isOverLimit ? `<span class="badge badge-danger" style="font-size:0.64rem;margin-top:2px;">⚠️ متجاوز بـ ${fmtMoney(r.metrics.netDebt - r.creditLimit)}</span>` : ''}
                   </td>
                   <td>
-                    <span class="badge ${r.metrics.netPalletsAtClient >= 20 ? 'badge-danger' : 'badge-warning'}">🪵 ${r.metrics.netPalletsAtClient} بالتة</span>
+                    <span class="badge ${r.metrics.netPalletsAtClient >= 20 ? 'badge-danger' : 'badge-warning'}">🌲 ${r.metrics.netPalletsAtClient} بالتة</span>
                   </td>
                   <td>
                     <div style="display:flex;gap:5px;flex-wrap:wrap;">
@@ -44422,7 +44472,7 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
             💼 1️⃣ مصروفات العهدة (الـ 12 بنداً)
           </button>
           <button type="button" class="btn btn-sm ${_adminCustodyModalSubTab === 'scrap_sale' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;" onclick="openAdminCustodyAndTimesheetWindowModal('scrap_sale')">
-            ♻️🪵 2️⃣ بيع الهوالك وشراء خشب الحريق
+            ♻️🌲 2️⃣ بيع الهوالك وشراء خشب الحريق
           </button>
           <button type="button" class="btn btn-sm ${_adminCustodyModalSubTab === 'timesheet' ? 'btn-primary' : 'btn-outline'}" style="font-weight:900;border-color:#0284c7;${_adminCustodyModalSubTab === 'timesheet' ? 'background:#0284c7;' : 'color:#0369a1;'}" onclick="openAdminCustodyAndTimesheetWindowModal('timesheet')">
             👷⏱️ 3️⃣ كشف التايم شيت الورقي اليومي الكامل (ملء الشاشة — ص / م)${m.scopedTs.length > 0 ? ` (${m.scopedTs.length})` : ''}
@@ -44758,7 +44808,7 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
         ` : _adminCustodyModalSubTab === 'scrap_sale' ? `
           <div style="background:rgba(22,163,74,0.07);border:1.5px solid #16a34a;border-radius:12px;padding:12px 14px;margin-bottom:14px;">
             <div style="font-weight:900;color:#15803d;font-size:0.94rem;margin-bottom:4px;">
-              ♻️🪵 منظومة بيع الهوالك والقصاقيص وشراء خشب الحريق للغلاية (بمعرفة المدير الإداري):
+              ♻️🌲 منظومة بيع الهوالك والقصاقيص وشراء خشب الحريق للغلاية (بمعرفة المدير الإداري):
             </div>
             <small style="color:var(--text-main);font-weight:700;display:block;margin-bottom:10px;">
               • أي مبلغ يدخل من <strong>بيع الهوالك والقصاقيص</strong> يدخل فوراً في رصيد عهدة المدير الإداري، وفي نفس الوقت <strong>يُخصم تلقائياً من إجمالي المصروفات الشهرية (الـ 540,000 ج.م)</strong> لتخفيض التكلفة والوصول لنقطة التعادل أسرع! (بينما خشب الحريق يتم شراؤه للمصنع فقط كمصروف).
@@ -50798,7 +50848,7 @@ function openShipmentEntryCostEgpModal(shipmentKeyOverride = '', returnTarget = 
           </select>
           <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;font-size:0.8rem;font-weight:800;color:var(--text-main);">
             <span>📦 الحاويات: <strong style="color:#047857;">${shp.containersCount} حاوية</strong></span>
-            <span>🪵 عدد الجذوع: <strong>${shp.totalLogsCount} جذع</strong></span>
+            <span>🌲 عدد الجذوع: <strong>${shp.totalLogsCount} جذع</strong></span>
             <span>📐 إجمالي التكعيب: <strong style="color:var(--primary);">${fmtNum(shp.totalLogsM3, 4)} م³</strong></span>
             <span>📅 تاريخ الدخول: <strong>${shp.arrivalDate || '—'}</strong></span>
           </div>
@@ -51224,7 +51274,7 @@ function openShipmentFullCostingReportModal(shipmentKeyOverride = '', fixedModeO
             </div>
             <small style="color:#065f46;font-weight:800;display:block;margin-top:2px;">
               ${m.operatedRawWoodTotalCostEgp > 0
-                ? `🪵 خشب خام (${shp.isEntryCostApprovedEgp ? 'معتمد ج.م' : 'تقديري'}): ${fmtMoney(m.rawWoodCostPerVeneerM3)}/م³ + مصروفات: ${fmtMoney(m.netOperatingCostPerVeneerM3)}/م³`
+                ? `🌲 خشب خام (${shp.isEntryCostApprovedEgp ? 'معتمد ج.م' : 'تقديري'}): ${fmtMoney(m.rawWoodCostPerVeneerM3)}/م³ + مصروفات: ${fmtMoney(m.netOperatingCostPerVeneerM3)}/م³`
                 : `أدخل تكلفة دخول الرسالة (CIF + تخليص + أخرى بالجنيه) بالأعلى`}
             </small>
             ${m.avgSellingPricePerVeneerM3 > 0 && shp.producedVeneerM3 > 0 ? `
@@ -51510,7 +51560,7 @@ function printShipmentFullCostingReportPdf(shipmentKey = '', fixedMode = 'prorat
       <h3 style="margin:14px 0 6px 0;">3️⃣ الخلاصة النهائية لتكلفة 1 م³ قشرة منتجة في هذه الرسالة:</h3>
       <table class="pdf-report-table">
         <tbody>
-          ${m.operatedRawWoodTotalCostEgp > 0 ? `<tr><td><strong>🪵 تكلفة الخشب الخام (الجذوع المشغلة)</strong></td><td>${fmtMoney(m.operatedRawWoodTotalCostEgp)}</td><td><strong>${fmtMoney(m.rawWoodCostPerVeneerM3)} / م³ قشرة</strong></td></tr>` : ''}
+          ${m.operatedRawWoodTotalCostEgp > 0 ? `<tr><td><strong>🌲 تكلفة الخشب الخام (الجذوع المشغلة)</strong></td><td>${fmtMoney(m.operatedRawWoodTotalCostEgp)}</td><td><strong>${fmtMoney(m.rawWoodCostPerVeneerM3)} / م³ قشرة</strong></td></tr>` : ''}
           <tr><td><strong>🔥 تكلفة خشب الحريق للغلاية</strong></td><td>${fmtMoney(m.firewoodTotalEgp)}</td><td><strong>${fmtMoney(m.firewoodCostPerVeneerM3)} / م³ قشرة</strong></td></tr>
           <tr><td><strong>💼 إجمالي مصروفات التشغيل (الإداري شاملة خشب الحريق)</strong></td><td>${fmtMoney(m.totalAdminOperatingExpensesEgp)}</td><td><strong>${fmtMoney(m.adminCostPerVeneerM3)} / م³ قشرة</strong></td></tr>
           ${canSeeConfidential ? `<tr><td><strong>🏦 نصيب المرتبات والإيجار ومصروفات الإدارة</strong></td><td>${fmtMoney(m.totalAcctAllocatedExpensesEgp)}</td><td><strong>${fmtMoney(m.acctCostPerVeneerM3)} / م³ قشرة</strong></td></tr>` : ''}
