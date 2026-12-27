@@ -480,10 +480,18 @@ function getWindowsCatalogForCurrentUser() {
   if (canAi) {
     items.push({ kind: 'ai_advisor', title: 'المستشار الذكي (Gemini AI)', shortTitle: 'المستشار الذكي', icon: '🤖', accent: '#7c3aed', category: 'smart' });
   }
+  items.push({
+    kind: 'daily_partners_summary',
+    title: isAdmin ? 'ملخص اليوم للشركاء (تفصيل حركات كل مستخدم + المصنع)' : 'تقفيلة وملخص اليوم للمصنع',
+    shortTitle: isAdmin ? 'ملخص اليوم للشركاء' : 'ملخص اليوم',
+    icon: isAdmin ? '👑' : '📅',
+    accent: '#b45309',
+    category: 'smart'
+  });
   if (canPnl) {
     items.push({ kind: 'pnl', title: 'قائمة الأرباح والخسائر (P&L)', shortTitle: 'الأرباح والخسائر', icon: '📊', accent: '#047857', category: 'finance' });
     items.push({ kind: 'audit_radar', title: 'رادار اكتمال ومراجعة البيانات', shortTitle: 'رادار المراجعة', icon: '🕵️', accent: '#0f766e', category: 'smart' });
-    items.push({ kind: 'daily_briefing', title: 'ملخص اليوم الشامل (دقيقة واحدة)', shortTitle: 'ملخص اليوم', icon: '⚡', accent: '#0284c7', category: 'smart' });
+    items.push({ kind: 'daily_briefing', title: 'ملخص اليوم الشامل (دقيقة واحدة)', shortTitle: 'ملخص الدقيقة الواحدة', icon: '⚡', accent: '#0284c7', category: 'smart' });
   }
   if (canShipCost) {
     items.push({ kind: 'shipment_costing', title: 'تكلفة رسائل الجذوع وخشب الحريق', shortTitle: 'تكلفة الجذوع والحريق', icon: '🌲', accent: '#92400e', category: 'finance' });
@@ -1043,6 +1051,9 @@ function renderWindowsDesktopHomeHtml() {
           </div>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:7px;align-items:center;">
+          <button type="button" onclick="openWorkspaceWindow('daily_partners_summary')" style="background:linear-gradient(135deg,#d97706,#b45309);color:#fff;border:1px solid #fbbf24;padding:8px 13px;border-radius:10px;font-weight:900;font-size:0.8rem;cursor:pointer;font-family:'Cairo',sans-serif;">
+            ${(typeof isFullAdmin === 'function' && isFullAdmin(currentUser)) ? '👑📅 ملخص اليوم للشركاء' : '📅 ملخص اليوم'}
+          </button>
           <button type="button" onclick="toggleWindowsSplitCompareMode()" style="background:linear-gradient(135deg,#7c3aed,#5b21b6);color:#fff;border:none;padding:8px 13px;border-radius:10px;font-weight:900;font-size:0.8rem;cursor:pointer;font-family:'Cairo',sans-serif;">
             ⇄ مقارنة شباكين (جنب بعض)
           </button>
@@ -1209,7 +1220,15 @@ function refreshWindowsWorkspaceChromeAndLayout() {
     `).join('');
   }
 
-  // 5) Update Live Mini Badge + Pending Sync Pill
+  // 5) Update Live Mini Badge + Daily Partners Summary Button + Pending Sync Pill
+  const dailyBtn = document.getElementById('win-daily-partners-btn');
+  if (dailyBtn) {
+    const isPartnerExec = typeof isFullAdmin === 'function' && isFullAdmin(currentUser);
+    dailyBtn.textContent = isPartnerExec ? '👑 ملخص اليوم للشركاء' : '📅 ملخص اليوم';
+    dailyBtn.title = isPartnerExec
+      ? 'ملخص اليوم للشركاء: تفصيل كل ما تم تنفيذه عند كل مستخدم على حدة + الملخص التشغيلي للمصنع'
+      : 'فتح شباك تقفيلة وملخص اليوم للمصنع';
+  }
   const miniEl = document.getElementById('win-mini-kpi-badge');
   if (miniEl) {
     miniEl.textContent = kpiData.miniBadgeText;
@@ -1287,6 +1306,11 @@ function mountOrRefreshWindowsWorkspaceShell(forceReset = false) {
         <!-- Split-Screen 2-Windows Comparison Toggle -->
         <button id="win-split-toggle-btn" type="button" onclick="toggleWindowsSplitCompareMode()" style="background:rgba(255,255,255,0.12);color:#fff;border:1px solid rgba(255,255,255,0.28);border-radius:8px;padding:4px 9px;font-size:0.75rem;font-weight:900;cursor:pointer;flex-shrink:0;font-family:'Cairo',Tahoma,sans-serif;">
           ⇄ مقارنة شباكين
+        </button>
+
+        <!-- Direct 1-Click Daily Partners Summary Button -->
+        <button id="win-daily-partners-btn" type="button" data-win-launcher-kind="daily_partners_summary" data-win-launcher-title="ملخص اليوم للشركاء" data-win-launcher-icon="👑" data-win-launcher-accent="#b45309" onclick="openWorkspaceWindow('daily_partners_summary')" style="background:linear-gradient(135deg,#d97706,#b45309);color:#fff;border:1px solid #fbbf24;border-radius:8px;padding:4px 9px;font-size:0.74rem;font-weight:900;cursor:pointer;flex-shrink:0;font-family:'Cairo',Tahoma,sans-serif;">
+          👑 ملخص اليوم للشركاء
         </button>
 
         <!-- Live Mini KPI Badge -->
@@ -1409,6 +1433,8 @@ function applyEmbeddedWindowPaneTargetOnBoot() {
         openMonthlyPnlStatementModal();
       } else if (target === 'audit_radar' && typeof openMonthlyAuditRadarModal === 'function') {
         openMonthlyAuditRadarModal();
+      } else if (target === 'daily_partners_summary' && typeof openDailyFactorySummaryWindowModal === 'function') {
+        openDailyFactorySummaryWindowModal();
       } else if (target === 'daily_briefing' && typeof openExecutiveDailyBriefingModal === 'function') {
         openExecutiveDailyBriefingModal();
       } else if (target === 'shipment_costing' && typeof openShipmentFullCostingReportModal === 'function') {
