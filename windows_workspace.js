@@ -13,6 +13,7 @@
    ============================================================================ */
 
 const WIN_WORKSPACE_MODE_PREFIX = 'al_asimah_workspace_mode_v1_';
+const WIN_HOME_PINS_PREFIX = 'al_asimah_home_pins_v1_';
 
 let _winOpenTabs = [];       // [{ id, kind, title, icon, accent, iframeReady }]
 let _winActiveTabId = null;  // null => Desktop Home KPI Cards
@@ -23,6 +24,365 @@ let _winSplitRatioPct = 50;  // Draggable divider percentage (25..75)
 let _winTabSeq = 1;
 let _winMenuOpen = false;
 let _winOverlayMounted = false;
+let _winPendingPaneActions = {}; // tabId -> actionCode to run once iframe finishes boot
+
+function getHomePinsStorageKey(user = (typeof currentUser !== 'undefined' ? currentUser : null)) {
+  const uid = user?.id || localStorage.getItem('al_asimah_active_user_id') || 'default';
+  return `${WIN_HOME_PINS_PREFIX}${uid}`;
+}
+
+function loadUserHomePinsConfig(user = (typeof currentUser !== 'undefined' ? currentUser : null)) {
+  const def = { pinned: [], hiddenKpis: [], hiddenTiles: [] };
+  try {
+    const raw = localStorage.getItem(getHomePinsStorageKey(user));
+    if (!raw) return def;
+    const parsed = JSON.parse(raw);
+    return {
+      pinned: Array.isArray(parsed?.pinned) ? parsed.pinned.filter(Boolean) : [],
+      hiddenKpis: Array.isArray(parsed?.hiddenKpis) ? parsed.hiddenKpis.filter(Boolean) : [],
+      hiddenTiles: Array.isArray(parsed?.hiddenTiles) ? parsed.hiddenTiles.filter(Boolean) : []
+    };
+  } catch (_) {
+    return def;
+  }
+}
+
+function saveUserHomePinsConfig(cfg, user = (typeof currentUser !== 'undefined' ? currentUser : null)) {
+  try {
+    localStorage.setItem(getHomePinsStorageKey(user), JSON.stringify({
+      pinned: Array.isArray(cfg?.pinned) ? cfg.pinned : [],
+      hiddenKpis: Array.isArray(cfg?.hiddenKpis) ? cfg.hiddenKpis : [],
+      hiddenTiles: Array.isArray(cfg?.hiddenTiles) ? cfg.hiddenTiles : []
+    }));
+  } catch (_) {}
+  try {
+    if (isEmbeddedWindowPaneMode() && window.parent && window.parent !== window && typeof window.parent.onWindowsHomePinsChanged === 'function') {
+      window.parent.onWindowsHomePinsChanged();
+    } else if (_winOverlayMounted) {
+      refreshWindowsWorkspaceChromeAndLayout();
+    }
+  } catch (_) {}
+}
+
+function hashWinPinKey(str) {
+  let h = 2166136261;
+  const s = String(str || '');
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
+
+function extractIconAndLabelFromButton(el) {
+  const raw = String(el?.innerText || el?.textContent || '').replace(/\s+/g, ' ').trim();
+  if (!raw) return { icon: '⭐', label: 'اختصار سريع' };
+  const m = raw.match(/^([\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2300}-\u{23FF}\u{FE0F}⇄📌⚡📊📦🤝🏦👑👷🚚✅🤖💬📄🌐💼📈🧭⚙️🌲🔥💰🔍☁️]+)\s*(.+)$/u);
+  if (m && m[2]) {
+    return { icon: m[1].slice(0, 4), label: m[2].trim().slice(0, 62) };
+  }
+  return { icon: '⭐', label: raw.slice(0, 62) };
+}
+
+function isActionButtonPinnable(el) {
+  if (!el) return false;
+  const onclick = String(el.getAttribute('onclick') || '').trim();
+  if (!onclick) return false;
+  // Exclude close/cancel/delete/pagination/internal-chrome buttons
+  if (/closeModal|logout|delete|remove|reject|cancel|closeWorkspaceTab|showWindowsDesktopHome|toggleWindows|setUserWorkspaceModePref|submit|confirm\(|event\.stopPropagation\(\)\s*;?\s*$/i.test(onclick)) {
+    return false;
+  }
+  const txt = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+  if (!txt || txt.length < 2 || txt === '✕' || txt === '×' || txt === 'إلغاء' || txt === 'إغلاق' || txt === 'حذف') return false;
+  return true;
+}
+
+function showWindowsPinToast(msg, bg = '#0f766e') {
+  try {
+    if (typeof showToast === 'function') {
+      showToast(msg, 'success');
+      return;
+    }
+  } catch (_) {}
+  let el = document.getElementById('win-pin-mini-toast');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'win-pin-mini-toast';
+    el.style.cssText = 'position:fixed;bottom:18px;right:18px;z-index:999999;color:#fff;padding:10px 16px;border-radius:10px;font-weight:900;font-size:0.82rem;box-shadow:0 10px 28px rgba(0,0,0,0.28);font-family:"Cairo",Tahoma,sans-serif;direction:rtl;transition:opacity 0.2s;';
+    document.body.appendChild(el);
+  }
+  el.style.background = bg;
+  el.textContent = msg;
+  el.style.opacity = '1';
+  el.style.display = 'block';
+  clearTimeout(el._t);
+  el._t = setTimeout(() => { el.style.opacity = '0'; setTimeout(() => { el.style.display = 'none'; }, 220); }, 2600);
+}
+
+function closeWindowsPinContextMenu() {
+  const m = document.getElementById('win-pin-context-menu');
+  if (m) m.remove();
+}
+
+function openWindowsPinContextMenu(clientX, clientY, actionsList) {
+  closeWindowsPinContextMenu();
+  if (!Array.isArray(actionsList) || actionsList.length === 0) return;
+
+  const menu = document.createElement('div');
+  menu.id = 'win-pin-context-menu';
+  menu.setAttribute('dir', 'rtl');
+  menu.style.cssText = 'position:fixed;z-index:999999;min-width:240px;max-width:310px;background:#ffffff;color:#0f172a;border:2px solid #0f766e;border-radius:12px;box-shadow:0 16px 42px rgba(15,23,42,0.32);padding:6px;font-family:"Cairo",Tahoma,sans-serif;';
+
+  actionsList.forEach((act, idx) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.style.cssText = `width:100%;text-align:right;background:transparent;border:none;padding:9px 11px;border-radius:8px;cursor:pointer;font-weight:900;font-size:0.82rem;display:flex;align-items:center;gap:8px;color:${act.danger ? '#dc2626' : '#0f172a'};font-family:"Cairo",Tahoma,sans-serif;${idx > 0 ? 'margin-top:2px;border-top:1px solid #f1f5f9;' : ''}`;
+    btn.innerHTML = `<span style="font-size:1rem;">${act.icon || '📌'}</span><span style="flex:1;">${act.label}</span>`;
+    btn.onmouseover = () => { btn.style.background = act.danger ? '#fef2f2' : '#f0fdfa'; };
+    btn.onmouseout = () => { btn.style.background = 'transparent'; };
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      closeWindowsPinContextMenu();
+      try { act.onClick(); } catch (err) { console.warn('[WinPin] action error:', err); }
+    };
+    menu.appendChild(btn);
+  });
+
+  document.body.appendChild(menu);
+  const rect = menu.getBoundingClientRect();
+  const vw = window.innerWidth || 1024;
+  const vh = window.innerHeight || 768;
+  const left = Math.max(8, Math.min(clientX, vw - rect.width - 10));
+  const top = Math.max(8, Math.min(clientY, vh - rect.height - 10));
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+}
+
+function handleUniversalPinContextTrigger(targetEl, clientX, clientY) {
+  if (!targetEl) return false;
+  const cfg = loadUserHomePinsConfig();
+
+  // 1) Custom Pinned Shortcut Card on Desktop Home
+  const pinnedCard = targetEl.closest('[data-pinned-shortcut-id]');
+  if (pinnedCard) {
+    const pid = pinnedCard.getAttribute('data-pinned-shortcut-id');
+    const item = cfg.pinned.find(x => x.id === pid);
+    if (!item) return false;
+    openWindowsPinContextMenu(clientX, clientY, [
+      {
+        icon: '🗑️',
+        label: 'إزالة من الشاشة الرئيسية للكروت',
+        danger: true,
+        onClick: () => {
+          cfg.pinned = cfg.pinned.filter(x => x.id !== pid);
+          saveUserHomePinsConfig(cfg);
+          showWindowsPinToast(`🗑️ تمت إزالة «${item.label}» من الشاشة الرئيسية`, '#b91c1c');
+        }
+      },
+      {
+        icon: '🚀',
+        label: 'فتح الاختصار الآن',
+        onClick: () => executePinnedHomeShortcut(pid)
+      }
+    ]);
+    return true;
+  }
+
+  // 2) Default KPI Card on Desktop Home
+  const kpiCard = targetEl.closest('[data-home-kpi-key]');
+  if (kpiCard) {
+    const kKey = kpiCard.getAttribute('data-home-kpi-key');
+    const kKind = kpiCard.getAttribute('data-home-kpi-kind') || kKey;
+    const kTitle = kpiCard.getAttribute('data-home-kpi-title') || 'الكارت';
+    openWindowsPinContextMenu(clientX, clientY, [
+      {
+        icon: '🗑️',
+        label: 'إزالة هذا الكارت من الشاشة الرئيسية',
+        danger: true,
+        onClick: () => {
+          if (!cfg.hiddenKpis.includes(kKey)) cfg.hiddenKpis.push(kKey);
+          saveUserHomePinsConfig(cfg);
+          showWindowsPinToast(`🗑️ تمت إزالة كارت «${kTitle}» من الرئيسية (يمكنك استعادته في أي وقت)`, '#b91c1c');
+        }
+      },
+      {
+        icon: '⇄',
+        label: 'فتح في وضع المقارنة (جنب بعض)',
+        onClick: () => openWorkspaceWindow(kKind, { forceNew: true, intoSide: 'left' })
+      }
+    ]);
+    return true;
+  }
+
+  // 3) Window Launcher Tile or + New Window item
+  const tileEl = targetEl.closest('[data-win-launcher-kind]');
+  if (tileEl) {
+    const kind = tileEl.getAttribute('data-win-launcher-kind');
+    const title = tileEl.getAttribute('data-win-launcher-title') || kind;
+    const icon = tileEl.getAttribute('data-win-launcher-icon') || '📌';
+    const accent = tileEl.getAttribute('data-win-launcher-accent') || '#0f766e';
+    const pinId = `win_${kind}`;
+    const alreadyPinned = cfg.pinned.some(x => x.id === pinId);
+    const acts = [
+      alreadyPinned
+        ? {
+            icon: '🗑️',
+            label: 'إزالة من الاختصارات المثبّتة بالأعلى',
+            danger: true,
+            onClick: () => {
+              cfg.pinned = cfg.pinned.filter(x => x.id !== pinId);
+              saveUserHomePinsConfig(cfg);
+              showWindowsPinToast(`🗑️ تمت إزالة «${title}» من الاختصارات المثبّتة`, '#b91c1c');
+            }
+          }
+        : {
+            icon: '📌',
+            label: 'إضافة للشاشة الرئيسية للكروت (اختصاراتي)',
+            onClick: () => {
+              cfg.pinned.unshift({ id: pinId, type: 'window', kind, label: title, icon, accent });
+              saveUserHomePinsConfig(cfg);
+              showWindowsPinToast(`📌 تمت إضافة «${title}» للشاشة الرئيسية للكروت!`, '#059669');
+            }
+          },
+      {
+        icon: '⇄',
+        label: 'فتح في وضع المقارنة (شباكين جنب بعض)',
+        onClick: () => openWorkspaceWindow(kind, { forceNew: true, intoSide: 'left' })
+      }
+    ];
+    if (tileEl.hasAttribute('data-win-hideable-tile')) {
+      acts.push({
+        icon: '🙈',
+        label: 'إخفاء هذا الشباك من الشاشة الرئيسية',
+        danger: true,
+        onClick: () => {
+          if (!cfg.hiddenTiles.includes(kind)) cfg.hiddenTiles.push(kind);
+          saveUserHomePinsConfig(cfg);
+          showWindowsPinToast(`🙈 تم إخفاء «${title}» من الشاشة الرئيسية`, '#b91c1c');
+        }
+      });
+    }
+    openWindowsPinContextMenu(clientX, clientY, acts);
+    return true;
+  }
+
+  // 4) ANY Action Button inside an open window (or Classic screen!)
+  const btnEl = targetEl.closest('button[onclick], a[onclick], [role="button"][onclick]');
+  if (btnEl && isActionButtonPinnable(btnEl)) {
+    const actionCode = String(btnEl.getAttribute('onclick') || '').trim();
+    const { icon, label } = extractIconAndLabelFromButton(btnEl);
+    const pInfo = getEmbeddedWindowPaneParams();
+    const sourceKind = pInfo.isPane
+      ? pInfo.target
+      : (typeof activeTab !== 'undefined' && activeTab ? activeTab : 'dashboard');
+    const pinId = `act_${hashWinPinKey(`${sourceKind}::${actionCode}`)}`;
+    const alreadyPinned = cfg.pinned.some(x => x.id === pinId);
+
+    openWindowsPinContextMenu(clientX, clientY, [
+      alreadyPinned
+        ? {
+            icon: '🗑️',
+            label: `إزالة «${label.slice(0, 36)}» من الشاشة الرئيسية`,
+            danger: true,
+            onClick: () => {
+              cfg.pinned = cfg.pinned.filter(x => x.id !== pinId);
+              saveUserHomePinsConfig(cfg);
+              showWindowsPinToast(`🗑️ تمت إزالة «${label}» من الشاشة الرئيسية للكروت`, '#b91c1c');
+            }
+          }
+        : {
+            icon: '📌',
+            label: `إضافة «${label.slice(0, 36)}» للشاشة الرئيسية للكروت`,
+            onClick: () => {
+              cfg.pinned.unshift({
+                id: pinId,
+                type: 'action',
+                sourceKind,
+                actionCode,
+                label,
+                icon,
+                accent: '#0f766e'
+              });
+              saveUserHomePinsConfig(cfg);
+              showWindowsPinToast(`📌 تمت إضافة «${label}» للشاشة الرئيسية للكروت!`, '#059669');
+            }
+          }
+    ]);
+    return true;
+  }
+
+  return false;
+}
+
+function executePinnedHomeShortcut(pinId) {
+  const cfg = loadUserHomePinsConfig();
+  const item = cfg.pinned.find(x => x.id === pinId);
+  if (!item) return;
+
+  if (item.type === 'window') {
+    openWorkspaceWindow(item.kind || 'dashboard');
+    return;
+  }
+
+  if (item.type === 'action' && item.actionCode) {
+    const targetKind = item.sourceKind || 'dashboard';
+    // Check if an iframe for targetKind is already open and ready
+    const existingTab = _winOpenTabs.find(t => t.kind === targetKind);
+    openWorkspaceWindow(targetKind);
+    const activeTab = existingTab || _winOpenTabs.find(t => t.kind === targetKind);
+    if (!activeTab) return;
+
+    const tryRunNow = () => {
+      try {
+        const frame = document.getElementById(`win-iframe-${activeTab.id}`);
+        if (frame && frame.contentWindow && typeof frame.contentWindow.__runWinPinnedAction === 'function') {
+          frame.contentWindow.__runWinPinnedAction(item.actionCode);
+          return true;
+        }
+      } catch (_) {}
+      return false;
+    };
+
+    if (!tryRunNow()) {
+      _winPendingPaneActions[activeTab.id] = item.actionCode;
+      // Also poll gently as fallback in case onload already fired
+      let tries = 0;
+      const iv = setInterval(() => {
+        tries++;
+        if (tryRunNow() || tries >= 20) {
+          delete _winPendingPaneActions[activeTab.id];
+          clearInterval(iv);
+        }
+      }, 220);
+    }
+  }
+}
+
+function restoreDefaultWindowsHomeCards() {
+  const cfg = loadUserHomePinsConfig();
+  cfg.hiddenKpis = [];
+  cfg.hiddenTiles = [];
+  saveUserHomePinsConfig(cfg);
+  showWindowsPinToast('✅ تمت استعادة جميع الكروت والشبابيك الافتراضية على الرئيسية', '#059669');
+}
+
+window.onWindowsHomePinsChanged = function() {
+  if (_winOverlayMounted) {
+    refreshWindowsWorkspaceChromeAndLayout();
+  }
+};
+
+window.__runWinPinnedAction = function(actionCode) {
+  try {
+    if (!actionCode) return;
+    // Strip harmless leading event.stopPropagation()
+    const clean = String(actionCode).replace(/event\.stopPropagation\(\)\s*;?/g, '').trim();
+    const fn = new Function(clean);
+    fn();
+  } catch (err) {
+    console.warn('[WinPin] execute action error:', err);
+  }
+};
 
 function isEmbeddedWindowPaneMode() {
   try {
@@ -661,6 +1021,10 @@ function applyWindowsPanesGeometryOnly() {
 function renderWindowsDesktopHomeHtml() {
   const catalog = getWindowsCatalogForCurrentUser();
   const kpiData = computeWindowsDesktopKpis();
+  const pinsCfg = loadUserHomePinsConfig();
+  const visibleKpiCards = kpiData.cards.filter(c => !pinsCfg.hiddenKpis.includes(`${c.kind}_${c.title}`));
+  const visibleCatalog = catalog.filter(w => !pinsCfg.hiddenTiles.includes(w.kind));
+  const hasHiddenDefaults = pinsCfg.hiddenKpis.length > 0 || pinsCfg.hiddenTiles.length > 0;
   const logoSrc = typeof getFactoryLogoSrc === 'function' ? getFactoryLogoSrc() : './icons/logo.svg';
   const factoryName = state?.factoryInfo?.name || 'مصنع العاصمة للصناعات المتخصصة';
   const showPrices = typeof canSeeFinancialPrices === 'function' && canSeeFinancialPrices();
@@ -668,13 +1032,13 @@ function renderWindowsDesktopHomeHtml() {
   return `
     <div style="max-width:1380px;margin:0 auto;padding:16px 18px 80px;direction:rtl;font-family:'Cairo',Tahoma,sans-serif;">
       <!-- Welcome & Quick Actions Header -->
-      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;background:var(--bg-card,#ffffff);border:1.5px solid var(--border-color,#cbd5e1);border-radius:16px;padding:12px 16px;box-shadow:0 4px 16px rgba(15,23,42,0.06);">
+      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;background:var(--bg-card,#ffffff);border:1.5px solid var(--border-color,#cbd5e1);border-radius:16px;padding:12px 16px;box-shadow:0 4px 16px rgba(15,23,42,0.06);">
         <div style="display:flex;align-items:center;gap:12px;min-width:0;">
           <img src="${logoSrc}" alt="شعار المصنع" style="width:46px;height:46px;object-fit:contain;background:#fff;border-radius:10px;border:1px solid #cbd5e1;padding:3px;flex-shrink:0;" />
           <div style="min-width:0;">
             <div style="font-size:1.05rem;font-weight:900;color:var(--text-main,#0f172a);">🖥️ سطح مكتب ${factoryName}</div>
             <div style="font-size:0.78rem;font-weight:700;color:var(--text-muted,#64748b);">
-              مرحباً <strong>${currentUser?.name || ''}</strong> (${currentUser?.roleTitle || ''}) — اضغط أي كارت أو شباك لفتحه بملء الشاشة 100% أو افتح شباكين للمقارنة!
+              مرحباً <strong>${currentUser?.name || ''}</strong> — اضغط <strong>كليك يمين</strong> (أو <strong>ضغط مستمر على الموبايل</strong>) على أي زر أو كارت في البرنامج لإضافته أو إزالته من هنا!
             </div>
           </div>
         </div>
@@ -696,32 +1060,64 @@ function renderWindowsDesktopHomeHtml() {
         </div>
       </div>
 
-      <!-- 6 Large Live Results KPI Cards -->
-      <div style="font-size:0.86rem;font-weight:900;color:var(--text-main,#0f172a);margin-bottom:10px;">
-        📊 كروت النتائج الحية (اضغط أي كارت لفتح شباكه بملء الشاشة 100%):
-      </div>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-bottom:22px;">
-        ${kpiData.cards.map(c => `
-          <button type="button" onclick="openWorkspaceWindow('${c.kind}')" style="text-align:right;background:var(--bg-card,#ffffff);border:1.5px solid ${c.highlight ? '#dc2626' : 'var(--border-color,#cbd5e1)'};border-right:6px solid ${c.accent};border-radius:14px;padding:15px 16px;cursor:pointer;box-shadow:0 3px 12px rgba(15,23,42,0.06);transition:transform 0.14s ease,box-shadow 0.14s ease;font-family:'Cairo',Tahoma,sans-serif;display:flex;flex-direction:column;gap:6px;"
-            onmouseover="this.style.transform='translateY(-2px)';this.style.boxShadow='0 10px 24px rgba(15,23,42,0.12)';"
-            onmouseout="this.style.transform='';this.style.boxShadow='0 3px 12px rgba(15,23,42,0.06)';">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;">
-              <span style="font-size:0.84rem;font-weight:900;color:var(--text-muted,#475569);">${c.title}</span>
-              <span style="font-size:1.35rem;">${c.icon}</span>
-            </div>
-            <div style="font-size:1.25rem;font-weight:900;color:${c.accent};line-height:1.3;">${c.value}</div>
-            <div style="font-size:0.77rem;font-weight:700;color:var(--text-muted,#64748b);line-height:1.45;">${c.sub}</div>
-          </button>
-        `).join('')}
-      </div>
+      ${pinsCfg.pinned.length > 0 ? `
+        <!-- User Custom Pinned Shortcuts -->
+        <div style="margin-bottom:18px;background:rgba(15,118,110,0.06);border:1.5px solid rgba(15,118,110,0.35);border-radius:14px;padding:12px 14px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:9px;">
+            <span style="font-size:0.86rem;font-weight:900;color:#0f766e;">📌 اختصاراتي المثبّتة (${pinsCfg.pinned.length} — كليك يمين أو ضغط مستمر للإزالة):</span>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:9px;">
+            ${pinsCfg.pinned.map(p => `
+              <button type="button" data-pinned-shortcut-id="${p.id}" onclick="executePinnedHomeShortcut('${p.id}')" style="text-align:right;background:#ffffff;border:1.5px solid #0d9488;border-right:5px solid ${p.accent || '#0f766e'};border-radius:11px;padding:10px 12px;cursor:pointer;display:flex;align-items:center;gap:9px;box-shadow:0 2px 8px rgba(15,118,110,0.1);font-family:'Cairo',Tahoma,sans-serif;">
+                <span style="font-size:1.25rem;flex-shrink:0;">${p.icon || '📌'}</span>
+                <div style="min-width:0;flex:1;">
+                  <div style="font-size:0.82rem;font-weight:900;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${p.label}</div>
+                  <div style="font-size:0.69rem;font-weight:700;color:#0f766e;">${p.type === 'action' ? '⚡ تنفيذ مباشر ↗' : 'فتح الشباك ↗'}</div>
+                </div>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      ` : ''}
+
+      <!-- Large Live Results KPI Cards -->
+      ${visibleKpiCards.length > 0 ? `
+        <div style="font-size:0.86rem;font-weight:900;color:var(--text-main,#0f172a);margin-bottom:10px;">
+          📊 كروت النتائج الحية (اضغط للفتح بملء الشاشة — أو كليك يمين / ضغط مستمر لإزالة أي كارت):
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-bottom:22px;">
+          ${visibleKpiCards.map(c => {
+            const kKey = `${c.kind}_${c.title}`;
+            return `
+            <button type="button" data-home-kpi-key="${kKey}" data-home-kpi-kind="${c.kind}" data-home-kpi-title="${c.title}" onclick="openWorkspaceWindow('${c.kind}')" style="text-align:right;background:var(--bg-card,#ffffff);border:1.5px solid ${c.highlight ? '#dc2626' : 'var(--border-color,#cbd5e1)'};border-right:6px solid ${c.accent};border-radius:14px;padding:15px 16px;cursor:pointer;box-shadow:0 3px 12px rgba(15,23,42,0.06);transition:transform 0.14s ease,box-shadow 0.14s ease;font-family:'Cairo',Tahoma,sans-serif;display:flex;flex-direction:column;gap:6px;"
+              onmouseover="this.style.transform='translateY(-2px)';this.style.boxShadow='0 10px 24px rgba(15,23,42,0.12)';"
+              onmouseout="this.style.transform='';this.style.boxShadow='0 3px 12px rgba(15,23,42,0.06)';">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;">
+                <span style="font-size:0.84rem;font-weight:900;color:var(--text-muted,#475569);">${c.title}</span>
+                <span style="font-size:1.35rem;">${c.icon}</span>
+              </div>
+              <div style="font-size:1.25rem;font-weight:900;color:${c.accent};line-height:1.3;">${c.value}</div>
+              <div style="font-size:0.77rem;font-weight:700;color:var(--text-muted,#64748b);line-height:1.45;">${c.sub}</div>
+            </button>
+          `;
+          }).join('')}
+        </div>
+      ` : ''}
 
       <!-- Quick Launcher Grid for All System Windows -->
-      <div style="font-size:0.86rem;font-weight:900;color:var(--text-main,#0f172a);margin-bottom:10px;">
-        ⇄ شبابيك وأقسام النظام (كل شباك يفتح بملء الشاشة بالكامل مع إمكانية فتح أكتر من شباك معاً):
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+        <div style="font-size:0.86rem;font-weight:900;color:var(--text-main,#0f172a);">
+          ⇄ شبابيك وأقسام النظام (كليك يمين أو ضغط مستمر للتثبيت بالأعلى أو الإخفاء):
+        </div>
+        ${hasHiddenDefaults ? `
+          <button type="button" onclick="restoreDefaultWindowsHomeCards()" style="background:#fef3c7;color:#92400e;border:1.5px solid #f59e0b;border-radius:9px;padding:4px 11px;font-size:0.76rem;font-weight:900;cursor:pointer;font-family:'Cairo',Tahoma,sans-serif;">
+            ↩️ استعادة الكروت المخفية (${pinsCfg.hiddenKpis.length + pinsCfg.hiddenTiles.length})
+          </button>
+        ` : ''}
       </div>
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(235px,1fr));gap:10px;">
-        ${catalog.map(w => `
-          <div style="background:var(--bg-card,#ffffff);border:1.5px solid var(--border-color,#cbd5e1);border-radius:12px;padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;box-shadow:0 2px 6px rgba(15,23,42,0.04);">
+        ${visibleCatalog.map(w => `
+          <div data-win-launcher-kind="${w.kind}" data-win-launcher-title="${w.shortTitle}" data-win-launcher-icon="${w.icon}" data-win-launcher-accent="${w.accent}" data-win-hideable-tile="1" style="background:var(--bg-card,#ffffff);border:1.5px solid var(--border-color,#cbd5e1);border-radius:12px;padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;box-shadow:0 2px 6px rgba(15,23,42,0.04);">
             <button type="button" onclick="openWorkspaceWindow('${w.kind}')" style="border:none;background:transparent;display:flex;align-items:center;gap:10px;cursor:pointer;text-align:right;flex:1;min-width:0;padding:0;font-family:'Cairo',Tahoma,sans-serif;">
               <span style="width:38px;height:38px;border-radius:10px;background:${w.accent};color:#fff;display:flex;align-items:center;justify-content:center;font-size:1.15rem;flex-shrink:0;">${w.icon}</span>
               <div style="min-width:0;">
@@ -803,7 +1199,7 @@ function refreshWindowsWorkspaceChromeAndLayout() {
   if (menu) {
     menu.style.display = _winMenuOpen ? 'block' : 'none';
     menu.innerHTML = catalog.map(w => `
-      <div style="display:flex;align-items:center;gap:4px;">
+      <div data-win-launcher-kind="${w.kind}" data-win-launcher-title="${w.shortTitle}" data-win-launcher-icon="${w.icon}" data-win-launcher-accent="${w.accent}" style="display:flex;align-items:center;gap:4px;">
         <button type="button" onclick="openWorkspaceWindow('${w.kind}')" style="flex:1;text-align:right;background:transparent;border:none;color:#0f172a;padding:7px 9px;border-radius:8px;cursor:pointer;font-weight:800;font-size:0.79rem;display:flex;align-items:center;gap:7px;font-family:'Cairo',Tahoma,sans-serif;" onmouseover="this.style.background='#f1f5f9'" onmouseout="this.style.background='transparent'">
           <span>${w.icon}</span>
           <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${w.title}</span>
@@ -1018,14 +1414,78 @@ function applyEmbeddedWindowPaneTargetOnBoot() {
   return true;
 }
 
-// Close dropdown on outside click
+// Close dropdown & context menu on outside click
 document.addEventListener('click', (e) => {
   if (_winMenuOpen && !e.target.closest('#win-new-dropdown-menu') && !e.target.closest('button[onclick*="toggleWindowsNewMenu"]')) {
     _winMenuOpen = false;
     const m = document.getElementById('win-new-dropdown-menu');
     if (m) m.style.display = 'none';
   }
+  if (!e.target.closest('#win-pin-context-menu')) {
+    closeWindowsPinContextMenu();
+  }
 });
+
+// Desktop Right-Click (contextmenu) on ANY button, KPI card, or window tile -> Pin / Unpin to Home Cards!
+document.addEventListener('contextmenu', (e) => {
+  try {
+    if (typeof currentUser === 'undefined' || !currentUser) return;
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable)) return;
+    if (handleUniversalPinContextTrigger(e.target, e.clientX, e.clientY)) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  } catch (_) {}
+}, true);
+
+// Mobile Long-Press (520ms) on ANY button, KPI card, or window tile -> Pin / Unpin to Home Cards!
+(function bindMobileLongPressPinMenu() {
+  let lpTimer = null;
+  let lpStartX = 0;
+  let lpStartY = 0;
+  let lpTriggered = false;
+
+  document.addEventListener('touchstart', (e) => {
+    try {
+      if (typeof currentUser === 'undefined' || !currentUser) return;
+      if (!e.touches || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+      lpStartX = t.clientX;
+      lpStartY = t.clientY;
+      lpTriggered = false;
+      const targetEl = e.target;
+      clearTimeout(lpTimer);
+      lpTimer = setTimeout(() => {
+        if (handleUniversalPinContextTrigger(targetEl, lpStartX, lpStartY)) {
+          lpTriggered = true;
+          try { if (navigator.vibrate) navigator.vibrate(25); } catch (_) {}
+        }
+      }, 520);
+    } catch (_) {}
+  }, { passive: true });
+
+  document.addEventListener('touchmove', (e) => {
+    if (!lpTimer || !e.touches || !e.touches[0]) return;
+    const dx = Math.abs(e.touches[0].clientX - lpStartX);
+    const dy = Math.abs(e.touches[0].clientY - lpStartY);
+    if (dx > 12 || dy > 12) {
+      clearTimeout(lpTimer);
+      lpTimer = null;
+    }
+  }, { passive: true });
+
+  const cancelLp = (e) => {
+    clearTimeout(lpTimer);
+    lpTimer = null;
+    if (lpTriggered) {
+      e.preventDefault();
+      lpTriggered = false;
+    }
+  };
+  document.addEventListener('touchend', cancelLp, { passive: false });
+  document.addEventListener('touchcancel', () => { clearTimeout(lpTimer); lpTimer = null; lpTriggered = false; }, { passive: true });
+})();
 
 // Re-adjust split geometry cleanly on window resize
 window.addEventListener('resize', () => {
