@@ -4392,7 +4392,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 357;
+const CLIENT_APP_VERSION = 358;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -4899,6 +4899,30 @@ async function loadData() {
   const hadPreExistingCachedChats = Array.isArray(state?.chatMessages) && state.chatMessages.length > 0;
   const cachedChatIdsSet = new Set((state?.chatMessages || []).map(c => c && c.id).filter(Boolean));
   const savedUserIdEarly = localStorage.getItem(SESSION_USER_KEY);
+
+  // v358 Instant Embedded Window Pane Boot: zero duplicate cloud boot fetch or polling!
+  if (typeof isEmbeddedWindowPaneMode === 'function' && isEmbeddedWindowPaneMode()) {
+    try {
+      if (window.parent && window.parent !== window && window.parent.state && Array.isArray(window.parent.state.users) && window.parent.state.users.length > 0) {
+        state = normalizeState(JSON.parse(JSON.stringify(window.parent.state)));
+        hasValidCache = true;
+      }
+    } catch (_) {}
+    if (hasValidCache) {
+      applyRolePermissionGuardsToUsers(state.users);
+      if (savedUserIdEarly) {
+        currentUser = state.users.find(u => u.id === savedUserIdEarly) || null;
+      }
+      try { updateUndoBaselineSnapshot(state); } catch (_) {}
+      if (currentUser && typeof applyEmbeddedWindowPaneTargetOnBoot === 'function') {
+        applyEmbeddedWindowPaneTargetOnBoot();
+      }
+      render();
+      window._initialDataLoadCompleted = true;
+      scheduleIdlePdfLibsWarmup();
+      return;
+    }
+  }
 
   // v178 Instant Boot: If local cache exists, render the full UI IMMEDIATELY (<100ms) instead of showing a blank screen waiting for Firebase!
   if (hasValidCache) {
@@ -6164,6 +6188,14 @@ async function saveState(logMessage = '', hiddenFromRoles = [], forceReplaceMode
   }
   updateUndoBaselineSnapshot(state);
   render();
+  if (typeof isEmbeddedWindowPaneMode === 'function' && isEmbeddedWindowPaneMode()) {
+    try {
+      const pInfo = typeof getEmbeddedWindowPaneParams === 'function' ? getEmbeddedWindowPaneParams() : {};
+      if (window.parent && window.parent !== window && typeof window.parent.onEmbeddedPaneStateSaved === 'function') {
+        window.parent.onEmbeddedPaneStateSaved(pInfo.tabId || '');
+      }
+    } catch (_) {}
+  }
 
   // Step 2 (Serialized Cloud Upload Queue): never allow overlapping concurrent PUTs to Firebase!
   _activeCloudUploadCount++;
@@ -6750,6 +6782,12 @@ function submitQuickSwitchUserModal(e, targetUserId) {
     return;
   }
   sidebarOpen = false;
+  if (typeof unmountWindowsWorkspaceShell === 'function') {
+    _winOpenTabs = [];
+    _winActiveTabId = null;
+    _winSplitActive = false;
+    unmountWindowsWorkspaceShell();
+  }
   activateLoggedInUserContext(user);
   closeModal();
   render();
@@ -6758,6 +6796,12 @@ function submitQuickSwitchUserModal(e, targetUserId) {
 function logout() {
   localStorage.removeItem(SESSION_USER_KEY);
   if (typeof clearSavedViewStateOnLogout === 'function') clearSavedViewStateOnLogout();
+  if (typeof unmountWindowsWorkspaceShell === 'function') {
+    _winOpenTabs = [];
+    _winActiveTabId = null;
+    _winSplitActive = false;
+    unmountWindowsWorkspaceShell();
+  }
   currentUser = null;
   sidebarOpen = false;
   render();
@@ -7413,9 +7457,27 @@ function render() {
   }
 
   if (!currentUser) {
+    if (typeof unmountWindowsWorkspaceShell === 'function') unmountWindowsWorkspaceShell();
     syncMobileLandscapePortal();
     appEl.innerHTML = renderLoginScreen();
     return;
+  }
+  if (typeof isWindowsWorkspaceActive === 'function' && isWindowsWorkspaceActive()) {
+    if (typeof syncCurrentStaffPushSubscription === 'function') {
+      syncCurrentStaffPushSubscription(false);
+    }
+    if (typeof applyUiPreferencesToDom === 'function') {
+      applyUiPreferencesToDom();
+    }
+    if (typeof mountOrRefreshWindowsWorkspaceShell === 'function') {
+      mountOrRefreshWindowsWorkspaceShell(false);
+    }
+    if (typeof renderFloatingAiAdvisorWidget === 'function') {
+      try { renderFloatingAiAdvisorWidget(); } catch (_) {}
+    }
+    return;
+  } else if (typeof unmountWindowsWorkspaceShell === 'function') {
+    unmountWindowsWorkspaceShell();
   }
   if (typeof syncCurrentStaffPushSubscription === 'function') {
     syncCurrentStaffPushSubscription(false);
@@ -7660,6 +7722,9 @@ function render() {
             </div>
 
             <div class="topbar-toggle-controls">
+              <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff;font-weight:900;padding:4px 10px;font-size:0.78rem;border:1.5px solid #5eead4;" onclick="if(typeof setUserWorkspaceModePref==='function') setUserWorkspaceModePref('windows');" title="التبديل إلى نظام الشبابيك الكاملة (ويندوز) مع إمكانية فتح ومقارنة شباكين جنباً إلى جنب">
+                🖥️ وضع الشبابيك (ويندوز)
+              </button>
               <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:900;padding:4px 10px;font-size:0.78rem;border:1.5px solid #7dd3fc;" onclick="openGlobalSmartSearchModal()" title="البحث الشامل الذكي (تخانة / جودة / عميل / سيريال / شيك) — اختصار Ctrl+K">
                 🔍 بحث شامل
               </button>
