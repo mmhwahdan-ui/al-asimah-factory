@@ -1,7 +1,7 @@
 {
   "version": 358,
   "tag": "v358",
-  "generatedAt": "2026-12-27T08:56:38.399Z",
+  "generatedAt": "2026-12-27T08:57:30.044Z",
   "cloudBaseUrl": "https://mmhwahdan-ui.github.io/al-asimah-factory/",
   "files": [
     {
@@ -143,6 +143,11 @@
       "path": "client_compensations.js",
       "size": 79120,
       "sha256": "f67c661948f1bff6b627518f38306e82f9b39b2d57dfb3c1e94762a4584dbccb"
+    },
+    {
+      "path": "windows_workspace.js",
+      "size": 55316,
+      "sha256": "ad7176bc3d6f966c9e206eb8245d7f6ba4cf41fead5103bb634c2f55fbea9c26"
     },
     {
       "path": "lan_sync_server.ota.js",
