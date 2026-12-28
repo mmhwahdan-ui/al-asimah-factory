@@ -18,7 +18,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="./icons/logo.svg" />
   <link rel="apple-touch-icon" sizes="192x192" href="./icons/icon-192.png" />
-  <link rel="stylesheet" href="./styles.css?v=359" />
+  <link rel="stylesheet" href="./styles.css?v=366" />
   <script>
     (function() {
       window.__bootErrors = [];
@@ -73,8 +73,8 @@
   <script src="./factory_push_pwa.js?v=345"></script>
   <script src="./whatsapp_chat_bridge.js?v=291"></script>
   <script src="./client_compensations.js?v=356"></script>
-  <script src="./windows_workspace.js?v=365"></script>
-  <script src="./app.js?v=365" onerror="try{window.__bootErrors.push('فشل تحميل app.js — تحقق من اتصال الإنترنت أو سرعة الواي فاي');}catch(_){}"></script>
+  <script src="./windows_workspace.js?v=366"></script>
+  <script src="./app.js?v=366" onerror="try{window.__bootErrors.push('فشل تحميل app.js — تحقق من اتصال الإنترنت أو سرعة الواي فاي');}catch(_){}"></script>
   <script src="./ai_advisor_ui.js?v=359"></script>
   <script>
     if ('serviceWorker' in navigator) {
@@ -84,7 +84,7 @@
         }
       });
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=365').then(reg => {
+        navigator.serviceWorker.register('./sw.js?v=366').then(reg => {
           reg.update();
         }).catch(() => {});
       });

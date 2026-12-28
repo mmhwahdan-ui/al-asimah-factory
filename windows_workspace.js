@@ -24,7 +24,7 @@ let _winSplitRatioPct = 50;  // Draggable divider percentage (25..75)
 let _winTabSeq = 1;
 let _winMenuOpen = false;
 let _winOverlayMounted = false;
-let _winPendingPaneActions = {}; // tabId -> actionCode to run once iframe finishes boot
+window._winPendingPaneActions = window._winPendingPaneActions || {}; // tabId -> actionCode to run once iframe finishes boot
 
 function getHomePinsStorageKey(user = (typeof currentUser !== 'undefined' ? currentUser : null)) {
   const uid = user?.id || localStorage.getItem('al_asimah_active_user_id') || 'default';
@@ -271,10 +271,42 @@ function handleUniversalPinContextTrigger(targetEl, clientX, clientY) {
   if (btnEl && isActionButtonPinnable(btnEl)) {
     const actionCode = String(btnEl.getAttribute('onclick') || '').trim();
     const { icon, label } = extractIconAndLabelFromButton(btnEl);
+
+    // If this button directly opens a Workspace Window (e.g. from Desktop Home header), pin it cleanly as type:'window'!
+    const directWinMatch = actionCode.match(/openWorkspaceWindow\(\s*['"]([^'"]+)['"]/);
+    if (directWinMatch && directWinMatch[1]) {
+      const winKind = directWinMatch[1];
+      const pinId = `win_${winKind}`;
+      const alreadyPinned = cfg.pinned.some(x => x.id === pinId);
+      openWindowsPinContextMenu(clientX, clientY, [
+        alreadyPinned
+          ? {
+              icon: '🗑️',
+              label: `إزالة «${label.slice(0, 36)}» من الشاشة الرئيسية`,
+              danger: true,
+              onClick: () => {
+                cfg.pinned = cfg.pinned.filter(x => x.id !== pinId);
+                saveUserHomePinsConfig(cfg);
+                showWindowsPinToast(`🗑️ تمت إزالة «${label}» من الشاشة الرئيسية`, '#b91c1c');
+              }
+            }
+          : {
+              icon: '📌',
+              label: `إضافة «${label.slice(0, 36)}» للشاشة الرئيسية للكروت`,
+              onClick: () => {
+                cfg.pinned.unshift({ id: pinId, type: 'window', kind: winKind, label, icon, accent: '#0f766e' });
+                saveUserHomePinsConfig(cfg);
+                showWindowsPinToast(`📌 تمت إضافة «${label}» للشاشة الرئيسية للكروت!`, '#059669');
+              }
+            }
+      ]);
+      return true;
+    }
+
     const pInfo = getEmbeddedWindowPaneParams();
     const sourceKind = pInfo.isPane
       ? pInfo.target
-      : (typeof activeTab !== 'undefined' && activeTab ? activeTab : 'dashboard');
+      : (typeof activeTab !== 'undefined' && activeTab && activeTab !== 'quick_home' ? activeTab : 'dashboard');
     const pinId = `act_${hashWinPinKey(`${sourceKind}::${actionCode}`)}`;
     const alreadyPinned = cfg.pinned.some(x => x.id === pinId);
 
@@ -314,6 +346,36 @@ function handleUniversalPinContextTrigger(targetEl, clientX, clientY) {
   return false;
 }
 
+function inferBestWindowKindForPinnedAction(actionCode, fallbackSourceKind) {
+  const code = String(actionCode || '').trim();
+  const winMatch = code.match(/openWorkspaceWindow\(\s*['"]([^'"]+)['"]/);
+  if (winMatch && winMatch[1]) return { directWindowKind: winMatch[1] };
+
+  const tabMatch = code.match(/^\s*setTab\(\s*['"]([^'"]+)['"]\s*\)\s*;?\s*$/);
+  if (tabMatch && tabMatch[1]) return { directWindowKind: tabMatch[1] };
+
+  if (/^\s*(toggleWindowsSplitCompareMode|openGlobalSmartSearchModal|forceRefreshFromCloud|manualCloudSyncNow)\s*\(/.test(code)) {
+    return { runInParent: true };
+  }
+
+  // Known full-screen windows -> route cleanly to their exact host pane
+  if (/openDailyFactorySummaryWindowModal/.test(code)) return { hostKind: 'daily_partners_summary' };
+  if (/openExecutiveDailyBriefingModal/.test(code)) return { hostKind: 'daily_briefing' };
+  if (/openSmartAiAssistantModal/.test(code)) return { hostKind: 'ai_advisor' };
+  if (/openMonthlyPnlStatementModal/.test(code)) return { hostKind: 'pnl' };
+  if (/openMonthlyAuditRadarModal/.test(code)) return { hostKind: 'audit_radar' };
+  if (/openShipmentFullCostingReportModal/.test(code)) return { hostKind: 'shipment_costing' };
+  if (/openPriceQuotationsWindowModal/.test(code)) return { hostKind: 'quotations' };
+  if (/openClientCashHandoverModal/.test(code)) return { hostKind: 'cash_handover' };
+  if (/openClientPortalAdminModal/.test(code)) return { hostKind: 'client_portal' };
+  if (/openAdminCustodyAndTimesheetWindowModal/.test(code)) return { hostKind: 'admin_custody' };
+  if (/openAccountsManagerBreakEvenWindowModal/.test(code)) return { hostKind: 'breakeven' };
+  if (/openPartnerCustodyForCurrentUser/.test(code)) return { hostKind: 'partner_custody' };
+
+  const safeFallback = (fallbackSourceKind && fallbackSourceKind !== 'quick_home') ? fallbackSourceKind : 'dashboard';
+  return { hostKind: safeFallback };
+}
+
 function executePinnedHomeShortcut(pinId) {
   const cfg = loadUserHomePinsConfig();
   const item = cfg.pinned.find(x => x.id === pinId);
@@ -325,36 +387,39 @@ function executePinnedHomeShortcut(pinId) {
   }
 
   if (item.type === 'action' && item.actionCode) {
-    const targetKind = item.sourceKind || 'dashboard';
-    // Check if an iframe for targetKind is already open and ready
-    const existingTab = _winOpenTabs.find(t => t.kind === targetKind);
-    openWorkspaceWindow(targetKind);
-    const activeTab = existingTab || _winOpenTabs.find(t => t.kind === targetKind);
-    if (!activeTab) return;
-
-    const tryRunNow = () => {
-      try {
-        const frame = document.getElementById(`win-iframe-${activeTab.id}`);
-        if (frame && frame.contentWindow && typeof frame.contentWindow.__runWinPinnedAction === 'function') {
-          frame.contentWindow.__runWinPinnedAction(item.actionCode);
-          return true;
-        }
-      } catch (_) {}
-      return false;
-    };
-
-    if (!tryRunNow()) {
-      _winPendingPaneActions[activeTab.id] = item.actionCode;
-      // Also poll gently as fallback in case onload already fired
-      let tries = 0;
-      const iv = setInterval(() => {
-        tries++;
-        if (tryRunNow() || tries >= 20) {
-          delete _winPendingPaneActions[activeTab.id];
-          clearInterval(iv);
-        }
-      }, 220);
+    const route = inferBestWindowKindForPinnedAction(item.actionCode, item.sourceKind);
+    if (route.directWindowKind) {
+      openWorkspaceWindow(route.directWindowKind);
+      return;
     }
+    if (route.runInParent) {
+      window.__runWinPinnedAction(item.actionCode);
+      return;
+    }
+
+    const targetKind = route.hostKind || 'dashboard';
+    const existingTab = _winOpenTabs.find(t => t.kind === targetKind);
+
+    // If iframe already exists and has finished booting, execute immediately inside it!
+    if (existingTab) {
+      openWorkspaceWindow(targetKind);
+      const frame = document.getElementById(`win-iframe-${existingTab.id}`);
+      if (frame && frame.contentWindow && frame.contentWindow.__winPaneReady === true && typeof frame.contentWindow.__runWinPinnedAction === 'function') {
+        frame.contentWindow.__runWinPinnedAction(item.actionCode);
+        return;
+      }
+      // Still booting: queue on parent so applyEmbeddedWindowPaneTargetOnBoot runs it cleanly right after boot!
+      window._winPendingPaneActions[existingTab.id] = item.actionCode;
+      return;
+    }
+
+    // Open fresh pane with pendingActionCode pre-registered BEFORE iframe loads (zero race condition & skips default modal!)
+    openWorkspaceWindow(targetKind, {
+      pendingActionCode: item.actionCode,
+      customTitle: item.label ? String(item.label).slice(0, 28) : undefined,
+      customIcon: item.icon || '📌',
+      customAccent: item.accent || '#0f766e'
+    });
   }
 }
 
@@ -375,10 +440,23 @@ window.onWindowsHomePinsChanged = function() {
 window.__runWinPinnedAction = function(actionCode) {
   try {
     if (!actionCode) return;
-    // Strip harmless leading event.stopPropagation()
-    const clean = String(actionCode).replace(/event\.stopPropagation\(\)\s*;?/g, '').trim();
-    const fn = new Function(clean);
-    fn();
+    const clean = String(actionCode).trim();
+    // If inside an embedded pane and action targets parent workspace window, delegate to parent!
+    if (isEmbeddedWindowPaneMode() && /openWorkspaceWindow\s*\(/.test(clean) && window.parent && window.parent !== window) {
+      const m = clean.match(/openWorkspaceWindow\(\s*['"]([^'"]+)['"]/);
+      if (m && m[1] && typeof window.parent.openWorkspaceWindow === 'function') {
+        window.parent.openWorkspaceWindow(m[1]);
+        return;
+      }
+    }
+    const safeEvent = {
+      stopPropagation() {},
+      preventDefault() {},
+      target: document.body,
+      currentTarget: document.body
+    };
+    const fn = new Function('event', clean);
+    fn(safeEvent);
   } catch (err) {
     console.warn('[WinPin] execute action error:', err);
   }
@@ -710,28 +788,41 @@ function buildEmbeddedPaneUrl(kind, tabId) {
 
 function openWorkspaceWindow(kind, opts = {}) {
   const catalog = getWindowsCatalogForCurrentUser();
-  const meta = catalog.find(w => w.kind === kind) || catalog[0];
+  const meta = catalog.find(w => w.kind === kind)
+    || catalog.find(w => w.kind === 'dashboard')
+    || {
+      kind: kind || 'dashboard',
+      title: opts.customTitle || 'شباك النظام',
+      shortTitle: opts.customTitle || 'شباك النظام',
+      icon: opts.customIcon || '📌',
+      accent: opts.customAccent || '#0f766e'
+    };
   if (!meta) return;
 
   _winMenuOpen = false;
   const forceNewInstance = Boolean(opts.forceNew);
   const openIntoSide = opts.intoSide || ''; // 'right' | 'left' | ''
 
-  let tab = !forceNewInstance ? _winOpenTabs.find(t => t.kind === kind) : null;
+  let tab = !forceNewInstance ? _winOpenTabs.find(t => t.kind === meta.kind) : null;
   if (!tab) {
-    const sameCount = _winOpenTabs.filter(t => t.kind === kind).length;
+    const sameCount = _winOpenTabs.filter(t => t.kind === meta.kind).length;
     const seq = _winTabSeq++;
-    const tabId = `wtab_${kind}_${seq}`;
+    const tabId = `wtab_${meta.kind}_${seq}`;
     const titleSuffix = sameCount > 0 ? ` (${sameCount + 1})` : '';
     tab = {
       id: tabId,
       kind: meta.kind,
       title: (opts.customTitle || meta.shortTitle || meta.title) + titleSuffix,
-      icon: meta.icon,
-      accent: meta.accent
+      icon: opts.customIcon || meta.icon,
+      accent: opts.customAccent || meta.accent
     };
+    if (opts.pendingActionCode) {
+      window._winPendingPaneActions[tabId] = opts.pendingActionCode;
+    }
     _winOpenTabs.push(tab);
     ensureWindowIframeMounted(tab);
+  } else if (opts.pendingActionCode) {
+    window._winPendingPaneActions[tab.id] = opts.pendingActionCode;
   }
 
   if (openIntoSide === 'left') {
@@ -1401,14 +1492,45 @@ window.syncEmbeddedPaneFromLocalStorage = function() {
 
 // Opens the requested screen at 100% full-screen inside an embedded ?winPane=1 iframe
 function applyEmbeddedWindowPaneTargetOnBoot() {
-  const { isPane, target } = getEmbeddedWindowPaneParams();
+  const { isPane, target, tabId } = getEmbeddedWindowPaneParams();
   if (!isPane || !currentUser) return false;
 
   document.body.classList.add('win-embedded-pane-mode');
+  window.__winPaneReady = false;
+
+  const consumePendingAction = () => {
+    try {
+      if (tabId && window.parent && window.parent !== window && window.parent._winPendingPaneActions && window.parent._winPendingPaneActions[tabId]) {
+        const code = window.parent._winPendingPaneActions[tabId];
+        delete window.parent._winPendingPaneActions[tabId];
+        return code;
+      }
+    } catch (_) {}
+    return '';
+  };
 
   const tabTargets = new Set(['dashboard', 'warehouses', 'production', 'approvals', 'accounting', 'chat', 'reports', 'settings', 'user_guide', 'quick_home']);
   if (tabTargets.has(target)) {
     if (typeof setTab === 'function') setTab(target);
+    const pendingCode = consumePendingAction();
+    if (pendingCode) {
+      setTimeout(() => {
+        window.__winPaneReady = true;
+        window.__runWinPinnedAction(pendingCode);
+      }, 120);
+    } else {
+      window.__winPaneReady = true;
+    }
+    return true;
+  }
+
+  // If a pinned action was queued for this pane, execute it directly instead of opening the default modal!
+  const pendingAction = consumePendingAction();
+  if (pendingAction) {
+    setTimeout(() => {
+      window.__winPaneReady = true;
+      window.__runWinPinnedAction(pendingAction);
+    }, 120);
     return true;
   }
 
@@ -1448,6 +1570,8 @@ function applyEmbeddedWindowPaneTargetOnBoot() {
       }
     } catch (err) {
       console.warn('[WinPane] openModalTarget error:', err);
+    } finally {
+      window.__winPaneReady = true;
     }
   };
 

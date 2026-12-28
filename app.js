@@ -2183,6 +2183,12 @@ function openBannerAlertTarget() {
   if (!activeBannerAlert) return;
   const item = { ...activeBannerAlert };
   dismissLiveBannerAlert();
+  if (typeof isWindowsWorkspaceActive === 'function' && isWindowsWorkspaceActive() && typeof openWorkspaceWindow === 'function') {
+    const inferred = typeof inferActionScope === 'function' ? inferActionScope(item.action || '') : {};
+    const target = item.targetTab || inferred.targetTab || 'approvals';
+    openWorkspaceWindow(target);
+    return;
+  }
   navigateToNotificationTarget(item);
 }
 
@@ -2225,7 +2231,19 @@ function renderLiveBannerDOM() {
 
 function checkIncomingNotifications(prevLogs = [], newLogs = [], prevChats = [], newChats = [], prevOrders = [], newOrders = [], prevReturns = [], newReturns = []) {
   if (!currentUser) return;
+  // v366: Embedded Windows iframes must NEVER ring duplicate alarms (parent shell handles live alerts cleanly!)
+  if (typeof isEmbeddedWindowPaneMode === 'function' && isEmbeddedWindowPaneMode()) return;
+
   const seen = getSeenNotifIds();
+  // v366 FRESHNESS GUARD: Historical records older than 6 hours NEVER pop up or ring as "إشعار فوري"!
+  const MAX_LIVE_ALERT_AGE_MS = 6 * 3600 * 1000;
+  const nowMs = Date.now();
+  const isFreshTimestamp = (rawTs) => {
+    if (!rawTs) return false;
+    const ms = Date.parse(String(rawTs));
+    if (!Number.isFinite(ms)) return false;
+    return (nowMs - ms) <= MAX_LIVE_ALERT_AGE_MS && (ms - nowMs) <= 3600000;
+  };
 
   // 1) Direct live check for newly arrived or newly approved Preparation Orders & Car Dispatch Orders
   const prevOrderStageMap = new Map((prevOrders || []).map(o => [o.id, o.stage || o.status]));
@@ -2239,6 +2257,11 @@ function checkIncomingNotifications(prevLogs = [], newLogs = [], prevChats = [],
     const stageAlertKey = `ord_stage_${ord.id}_${curStage}`;
 
     if (curStage !== oldStage && !seen.has(stageAlertKey)) {
+      const ordTs = ord.updatedAt || ord.accountantReleaseAt || ord.warehousePrepApprovedAt || ord.executiveApprovedAt || ord.createdAt;
+      if (ordTs && !isFreshTimestamp(ordTs)) {
+        markNotifIdsSeen([stageAlertKey]);
+        continue;
+      }
       if (curStage === 'pending_warehouse_prep' && isWarehouseOrAdmin) {
         const msg = `📦 أمر تجهيز طلبية جديد (${ord.orderNumber}) لصالح العميل (${ord.clientName}) — إجمالي الكمية: ${fmtNum(ord.totalSheetsCount || 0, 0)} قطعة جاهز للتجهيز الآن!`;
         playLongAlertSound(true);
@@ -2340,9 +2363,18 @@ function checkIncomingNotifications(prevLogs = [], newLogs = [], prevChats = [],
 
   const prevLogIds = new Set((prevLogs || []).map(l => l.id));
 
-  // Find newly arrived workflow logs (excluding edits/modifications) that currentUser has permission to view
+  // Silently mark any historical logs (> 6 hours old) as seen so re-merged old records NEVER pop up!
+  const staleLogIds = (newLogs || [])
+    .filter(l => l && l.id && !prevLogIds.has(l.id) && !seen.has(l.id) && !isFreshTimestamp(l.timestamp || l.at || l.createdAt))
+    .map(l => l.id);
+  if (staleLogIds.length > 0) {
+    markNotifIdsSeen(staleLogIds);
+  }
+
+  // Find newly arrived FRESH (< 6h) workflow logs (excluding edits/modifications) that currentUser has permission to view
   const freshAuthorizedLogs = (newLogs || []).filter(l =>
     l && l.id && !prevLogIds.has(l.id) && !seen.has(l.id) &&
+    isFreshTimestamp(l.timestamp || l.at || l.createdAt) &&
     l.actorId !== currentUser.id &&
     canUserReceivePushAlert(currentUser, l)
   );
@@ -2357,9 +2389,16 @@ function checkIncomingNotifications(prevLogs = [], newLogs = [], prevChats = [],
   }
 
   const prevChatIds = new Set((prevChats || []).map(c => c.id));
+  const staleChats = (newChats || []).filter(c =>
+    c && c.id && !prevChatIds.has(c.id) && !isChatMsgSeenByUser(c, currentUser) && !isFreshTimestamp(c.createdAt || c.timestamp)
+  );
+  if (staleChats.length > 0) {
+    markChatMessagesSeen(staleChats, true);
+  }
   const freshAuthorizedChats = (newChats || []).filter(c =>
     c && c.id && !prevChatIds.has(c.id) &&
     !isChatMsgSeenByUser(c, currentUser) &&
+    isFreshTimestamp(c.createdAt || c.timestamp) &&
     c.senderId !== currentUser.id &&
     canUserSeeChatMessage(currentUser, c)
   );
@@ -4607,7 +4646,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 365;
+const CLIENT_APP_VERSION = 366;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';

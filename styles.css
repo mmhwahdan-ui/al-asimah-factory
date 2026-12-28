@@ -1184,6 +1184,11 @@ body.is-printing-mode #print-area {
   animation: pulseAlertBanner 1.2s infinite alternate;
 }
 
+/* v366: In Windows Desktop Mode, place live alert banner cleanly BELOW the 42px top bar so it never hides buttons or tabs! */
+body.win-workspace-active .live-alert-banner {
+  top: 50px;
+}
+
 @keyframes pulseAlertBanner {
   0% { box-shadow: 0 15px 35px rgba(0, 0, 0, 0.4), 0 0 0 2px rgba(245, 158, 11, 0.2); }
   100% { box-shadow: 0 20px 45px rgba(245, 158, 11, 0.35), 0 0 0 6px rgba(245, 158, 11, 0.45); }
