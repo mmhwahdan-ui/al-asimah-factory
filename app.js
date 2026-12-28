@@ -4646,7 +4646,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 366;
+const CLIENT_APP_VERSION = 367;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -43091,12 +43091,11 @@ function canManageWorkerRoster(user = currentUser) {
 }
 
 // صلاحية عرض وطباعة كشف مستحقات وتصفية العامل حتى تاريخ اليوم (التايم شيت الفعلي + السلف + القروض):
-// مخصصة للمحاسب + مدير الحسابات + الشركاء (عبد المنعم ووهدان) فقط
+// متاحة للمدير الإداري (لمنع صرف سلف تتجاوز مستحق العامل) + المحاسب + مدير الحسابات + الشركاء (عبد المنعم ووهدان)
 function canViewWorkerEarlySettlementDetails(user = currentUser) {
   if (!user || isWarehouseKeeperOnly(user)) return false;
-  if (user.roleKey === 'admin_manager' || user.id === 'u-5') return false;
   if (isFullAdmin(user)) return true;
-  return ['accounts_manager', 'accounting_manager', 'accountant'].includes(user.roleKey);
+  return ['admin_manager', 'accounts_manager', 'accounting_manager', 'accountant'].includes(user.roleKey);
 }
 
 // الحسابات السرية لمدير الحسابات والمحاسب والشركاء فقط — مخفية تماماً عن المدير الإداري!
@@ -46251,19 +46250,50 @@ function renderWorkerAdvancesMonthlyTabHtml(monthStr, canEdit) {
   const isFullyPosted = s.totalAdvances > 0 && s.unpostedDelta <= 0;
   const canPostNow = canEdit && s.totalAdvances > 0 && (s.unpostedDelta > 0 || (s.openPostedTx && Math.abs(Number(s.openPostedTx.amount || 0) - (s.totalAdvances - s.lockedPostedAmount)) > 0.01));
 
+  // Compute live to-date worker earnings so Admin Manager, Partners, Accountant & Accounts Manager
+  // immediately see each worker's earned balance vs advances taken & remaining allowed limit!
+  const metricsMonth = typeof computeAdminCustodyAndTimesheetMetrics === 'function'
+    ? computeAdminCustodyAndTimesheetMetrics(s.month, 'all')
+    : { workerSummaries: [] };
+  const wSumByKey = new Map();
+  for (const ws of (metricsMonth?.workerSummaries || [])) {
+    if (!ws) continue;
+    if (ws.workerId) wSumByKey.set(String(ws.workerId), ws);
+    if (ws.workerCode) wSumByKey.set(`code:${String(ws.workerCode).toUpperCase()}`, ws);
+    if (ws.workerName) wSumByKey.set(`name:${String(ws.workerName).trim()}`, ws);
+  }
+  const enrichedByWorker = s.byWorker.map(w => {
+    const ws = wSumByKey.get(String(w.workerId || ''))
+      || wSumByKey.get(`code:${String(w.workerCode || '').toUpperCase()}`)
+      || wSumByKey.get(`name:${String(w.workerName || '').trim()}`)
+      || null;
+    const earnedBeforeAdv = ws
+      ? +Math.max(0, Number(ws.totalDailyWages || 0) + Number(ws.totalOvertimeAmount || 0) + Number(ws.totalBonus || 0) - Number(ws.totalExtraPenaltyDeduction || 0) - Number(ws.paidFromAdminCustody || 0)).toFixed(2)
+      : 0;
+    const remainingAllowed = +(earnedBeforeAdv - Number(w.total || 0)).toFixed(2);
+    return {
+      ...w,
+      resolvedWorkerId: ws?.workerId || w.workerId || '',
+      earnedBeforeAdv,
+      remainingAllowed,
+      isOverdrawn: ws ? remainingAllowed < -0.01 : false
+    };
+  });
+  const overdrawnWorkers = enrichedByWorker.filter(w => w.isOverdrawn);
+
   return `
     <div style="background:linear-gradient(135deg,rgba(202,138,4,0.08),rgba(245,158,11,0.05));border:2px solid #ca8a04;border-radius:14px;padding:14px;margin-bottom:14px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
         <div>
           <div style="font-weight:900;color:#854d0e;font-size:1.02rem;">
-            💵 كشف سلف العمال الشهري (من التايم شيت الورقي) — شهر (${s.month})
+            💵 كشف سلف العمال الشهري ومستحقاتهم حتى اليوم — شهر (${s.month})
           </div>
           <small style="color:#a16207;font-weight:700;">
-            يجمع كل السلف اليومية التي سجلها المدير الإداري للعمال بالأسماء والتواريخ، لضمّها وخصمها دفعة واحدة من عهدة المدير الإداري وقت التسوية وصرف المرتبات (1 – 5 من الشهر التالي).
+            ظاهر للمدير الإداري والشركاء والمحاسب ومدير الحسابات — السلف لا تدخل التسوية إلا بضغط زر «ضم السلف إلى التسوية»، مع بيان المتبقي المسموح سحبه لكل عامل حتى لا يتجاوز مستحقه.
           </small>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-          <input id="adv-post-date-input" type="date" class="form-control" style="width:150px;font-weight:800;border-color:#ca8a04;padding:5px 8px;" value="${todayStr()}" title="تاريخ قيد ضم السلف في عهدة المدير الإداري" />
+          ${canEdit ? `<input id="adv-post-date-input" type="date" class="form-control" style="width:150px;font-weight:800;border-color:#ca8a04;padding:5px 8px;" value="${todayStr()}" title="تاريخ قيد ضم السلف في عهدة المدير الإداري" />` : ''}
           ${canPostNow ? `
             <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#16a34a,#047857);color:#fff;font-weight:900;padding:8px 16px;font-size:0.88rem;box-shadow:0 6px 16px rgba(22,163,74,0.32);" onclick="postWorkerAdvancesToAdminCustodySettlement('${s.month}')">
               💸 ضم السلف إلى التسوية (${fmtMoney(s.openPostedTx ? (s.totalAdvances - s.lockedPostedAmount) : s.unpostedDelta)})
@@ -46275,6 +46305,13 @@ function renderWorkerAdvancesMonthlyTabHtml(monthStr, canEdit) {
           ` : ''}
         </div>
       </div>
+
+      ${overdrawnWorkers.length > 0 ? `
+        <div style="background:#fef2f2;border:2px solid #dc2626;border-radius:10px;padding:9px 12px;margin-bottom:12px;color:#991b1b;font-weight:900;font-size:0.84rem;">
+          🚨 تنبيه رقابي: يوجد (${overdrawnWorkers.length}) عامل سحبوا سلفاً تتجاوز مستحقهم الفعلي حتى اليوم:
+          ${overdrawnWorkers.map(w => `<span style="display:inline-block;margin:2px 4px;background:#fee2e2;border:1px solid #f87171;padding:1px 7px;border-radius:6px;">${w.workerName} (تجاوز بـ ${fmtMoney(Math.abs(w.remainingAllowed))})</span>`).join('')}
+        </div>
+      ` : ''}
 
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin-bottom:12px;">
         <div style="background:var(--bg-card);padding:10px 12px;border-radius:10px;border-right:4px solid #ca8a04;">
@@ -46300,28 +46337,44 @@ function renderWorkerAdvancesMonthlyTabHtml(monthStr, canEdit) {
           لا توجد أي سلف عمال مسجلة في التايم شيت الورقي خلال شهر (${s.month}).
         </div>
       ` : `
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px;">
           <div style="background:var(--bg-card);border:1px solid var(--border-color);border-radius:12px;padding:12px;">
-            <div style="font-weight:900;color:#0f172a;font-size:0.9rem;margin-bottom:8px;">👷‍♂️ 1) إجمالي السلف مجمّع لكل عامل (${s.byWorker.length} عامل):</div>
+            <div style="font-weight:900;color:#0f172a;font-size:0.9rem;margin-bottom:8px;">👷‍♂️ 1) حساب ومستحق وسلف كل عامل حتى اليوم (${enrichedByWorker.length} عامل):</div>
             <div class="table-responsive">
-              <table style="font-size:0.82rem;">
+              <table style="font-size:0.8rem;">
                 <thead>
                   <tr>
                     <th>#</th>
                     <th>الكود</th>
                     <th>اسم العامل</th>
-                    <th>عدد السلف</th>
-                    <th>إجمالي السلف</th>
+                    <th>المستحق حتى اليوم</th>
+                    <th>السلف (${s.entries.length})</th>
+                    <th>المتبقي المسموح</th>
+                    <th>كشف</th>
                   </tr>
                 </thead>
                 <tbody>
-                  ${s.byWorker.map((w, i) => `
-                    <tr>
+                  ${enrichedByWorker.map((w, i) => `
+                    <tr style="${w.isOverdrawn ? 'background:#fef2f2;' : ''}">
                       <td><strong>${i + 1}</strong></td>
                       <td><span class="badge badge-info">${w.workerCode || '—'}</span></td>
-                      <td><strong>${w.workerName}</strong></td>
-                      <td style="text-align:center;font-weight:800;">${w.count}</td>
-                      <td style="font-weight:900;color:#b45309;">${fmtMoney(w.total)}</td>
+                      <td style="text-align:right;">
+                        ${w.resolvedWorkerId
+                          ? `<button type="button" onclick="openWorkerEarlySettlementModal('${w.resolvedWorkerId}', '${s.month}', false)" style="background:none;border:none;padding:0;cursor:pointer;font-weight:900;color:#0369a1;text-decoration:underline;font-family:inherit;font-size:inherit;text-align:right;">${w.workerName}</button>`
+                          : `<strong>${w.workerName}</strong>`}
+                      </td>
+                      <td style="font-weight:800;color:#0f766e;white-space:nowrap;">${fmtMoney(w.earnedBeforeAdv)}</td>
+                      <td style="font-weight:900;color:#b45309;white-space:nowrap;">${fmtMoney(w.total)} <small style="color:#64748b;">(${w.count})</small></td>
+                      <td style="font-weight:900;white-space:nowrap;color:${w.isOverdrawn ? '#dc2626' : '#15803d'};">
+                        ${w.isOverdrawn
+                          ? `<span class="badge" style="background:#dc2626;color:#fff;font-size:0.72rem;">🚨 تجاوز ${fmtMoney(Math.abs(w.remainingAllowed))}</span>`
+                          : fmtMoney(w.remainingAllowed)}
+                      </td>
+                      <td>
+                        ${w.resolvedWorkerId
+                          ? `<button type="button" class="btn btn-sm" style="background:#059669;color:#fff;padding:2px 7px;font-size:0.7rem;font-weight:900;" onclick="openWorkerEarlySettlementModal('${w.resolvedWorkerId}', '${s.month}', false)">👁️ كشف</button>`
+                          : '—'}
+                      </td>
                     </tr>
                   `).join('')}
                 </tbody>
@@ -47520,12 +47573,45 @@ function recalcBatchWorkerRowLive(workerId) {
   }
 
   const calc = evaluateWorkerTimesheetDayCalc(workerObj, rowInp);
+  let overdrawWarnHtml = '';
+  const dedInputEl = document.getElementById(`ts-b-${workerId}-ded`);
+  if (dedInputEl) {
+    dedInputEl.style.borderColor = '#fde047';
+    dedInputEl.style.background = '#ffffff';
+    dedInputEl.title = '';
+  }
+  if (Number(rowInp.manualCashDeduction || 0) > 0 && typeof computeAdminCustodyAndTimesheetMetrics === 'function') {
+    try {
+      const ym = String(dateStr || '').slice(0, 7);
+      const mLive = computeAdminCustodyAndTimesheetMetrics(ym, 'all');
+      const ws = (mLive?.workerSummaries || []).find(x => x && x.workerId === workerId);
+      if (ws) {
+        const existingToday = (state?.workerTimesheetEntries || []).find(r => r && r.date === dateStr && r.workerId === workerId);
+        const oldTodayDed = Number(existingToday?.manualCashDeduction || 0);
+        const oldTodayEarned = Number(existingToday?.dailyWageAmount || 0) + Number(existingToday?.overtimeAmount || 0) - Number(existingToday?.penaltyDeductionAmount || 0);
+        const newTodayEarned = Number(calc.dailyWageAmount || 0) + Number(calc.overtimeAmount || 0) - Number(calc.penaltyDeductionAmount || 0);
+        const earnedBeforeAdv = Number(ws.totalDailyWages || 0) + Number(ws.totalOvertimeAmount || 0) + Number(ws.totalBonus || 0) - Number(ws.totalExtraPenaltyDeduction || 0) - Number(ws.paidFromAdminCustody || 0) - oldTodayEarned + newTodayEarned;
+        const projectedAdv = Number(ws.totalManualDeductions || 0) - oldTodayDed + Number(rowInp.manualCashDeduction || 0);
+        const remAfterAdv = +(earnedBeforeAdv - projectedAdv).toFixed(2);
+        if (remAfterAdv < -0.01) {
+          if (dedInputEl) {
+            dedInputEl.style.borderColor = '#dc2626';
+            dedInputEl.style.background = '#fee2e2';
+            dedInputEl.title = `تحذير: السلفة تتجاوز مستحق العامل حتى اليوم بمبلغ ${fmtMoney(Math.abs(remAfterAdv))}!`;
+          }
+          overdrawWarnHtml = `<div style="margin-top:2px;background:#dc2626;color:#fff;padding:1px 4px;border-radius:4px;font-size:0.62rem;font-weight:900;">🚨 تجاوز المستحق بـ ${fmtNum(Math.abs(remAfterAdv), 0)} ج</div>`;
+        } else {
+          overdrawWarnHtml = `<div style="margin-top:2px;color:#047857;font-size:0.62rem;font-weight:900;">✅ متبقي له: ${fmtNum(remAfterAdv, 0)} ج</div>`;
+        }
+      }
+    } catch (_) {}
+  }
   summaryCell.innerHTML = formatBatchRowCalcBadgeHtml({
     ...calc,
     date: dateStr,
     attendanceStatus: rowInp.attendanceStatus,
     absencePermission: rowInp.absencePermission
-  });
+  }) + overdrawWarnHtml;
   if (trEl) {
     trEl.style.background = rowInp.attendanceStatus === 'absent' ? 'rgba(220,38,38,0.08)' : 'rgba(22,163,74,0.06)';
   }
@@ -48398,7 +48484,7 @@ function closeWorkerEarlySettlementModal() {
 
 function openWorkerEarlySettlementModal(workerId, monthStr = '', forceSettlementMode = null) {
   if (!canViewWorkerEarlySettlementDetails(currentUser)) {
-    alert('⛔ عفواً، كشف مستحقات وتصفية العامل متاح للمحاسب ومدير الحسابات والشركاء فقط.');
+    alert('⛔ عفواً، كشف مستحقات وتصفية العامل متاح للمدير الإداري والمحاسب ومدير الحسابات والشركاء فقط.');
     return;
   }
   const mStr = (monthStr && monthStr !== 'all' && /^\d{4}-\d{2}$/.test(monthStr))
@@ -49578,6 +49664,16 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
                   </small>
                 </div>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  ${(() => {
+                    const advP = typeof computeMonthlyWorkerAdvancesSummary === 'function'
+                      ? computeMonthlyWorkerAdvancesSummary(_acctExpSelectedMonth)
+                      : { totalAdvances: 0, unpostedDelta: 0 };
+                    return `
+                      <button type="button" class="btn btn-sm" style="font-weight:900;background:#fef3c7;border:1.5px solid #ca8a04;color:#854d0e;" onclick="openAdminCustodyAndTimesheetWindowModal('worker_advances', '${_acctExpSelectedMonth}')" title="عرض كشف سلف العمال المسجلة من المدير الإداري ومستحق كل عامل">
+                        💵 كشف سلف العمال (${fmtMoney(advP.totalAdvances)})${advP.unpostedDelta > 0 ? ` • لم تُضم: ${fmtMoney(advP.unpostedDelta)}` : ''}
+                      </button>
+                    `;
+                  })()}
                   <button type="button" class="btn btn-sm btn-outline" style="font-weight:900;border-color:#0f766e;color:#0f766e;" onclick="openAdminCustodyAndTimesheetWindowModal('workers_roster', '${_acctExpSelectedMonth}')">
                     👷📋 تكويد العمالة ووقف/تشغيل عامل (${am.workerSummaries.length})
                   </button>
