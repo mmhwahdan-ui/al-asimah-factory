@@ -1,6 +1,7 @@
 // نظام إدارة المخازن والإنتاج والحسابات - مصنع العاصمة للصناعات المتخصصة
 const STORAGE_KEY = 'al_asimah_factory_clean_v4';
 const SESSION_USER_KEY = 'al_asimah_active_user_id';
+const SESSION_PIN_SIG_KEY = 'al_asimah_active_user_pin_sig';
 const THEME_KEY = 'al_asimah_theme';
 const VISION_MODE_KEY = 'al_asimah_vision_mode';
 
@@ -4188,6 +4189,9 @@ async function probeAndSyncCloudOriginWithLocalhostBridge(forcePush = false, act
         state = merged;
         safePersistStateToLocalStorage(state, nextJson);
         updateUndoBaselineSnapshot(state);
+        if (typeof enforceSilentSessionPinMatch === 'function' && !enforceSilentSessionPinMatch(state.users)) {
+          return true;
+        }
         if (prevUi !== canonicalUiSignature(merged) && isSafeToAutoRenderFromPoll()) {
           render();
         }
@@ -4646,7 +4650,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 368;
+const CLIENT_APP_VERSION = 369;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -5190,6 +5194,12 @@ async function loadData() {
     if (savedUserIdEarly) {
       currentUser = state.users.find(u => u.id === savedUserIdEarly) || null;
       if (currentUser) {
+        // v369: Capture cached PIN signature BEFORE cloud merge so any remote PIN change silently forces logout!
+        try {
+          if (!localStorage.getItem(SESSION_PIN_SIG_KEY)) {
+            localStorage.setItem(SESSION_PIN_SIG_KEY, String(currentUser.pin || '').trim());
+          }
+        } catch (_) {}
         const didRestoreSavedTab = typeof applySavedTabBeforeBootRender === 'function' ? applySavedTabBeforeBootRender(currentUser) : false;
         if (!didRestoreSavedTab && isQuickAccessPilotUser(currentUser) && getQuickAccessAutoHomeEnabled(currentUser)) {
           activeTab = 'quick_home';
@@ -5256,7 +5266,11 @@ async function loadData() {
   if (state && state.users) {
     const savedUserId = localStorage.getItem(SESSION_USER_KEY);
     if (savedUserId) {
-      currentUser = state.users.find(u => u.id === savedUserId) || null;
+      if (enforceSilentSessionPinMatch(state.users)) {
+        currentUser = state.users.find(u => u.id === savedUserId) || null;
+      } else {
+        currentUser = null;
+      }
     }
     if (currentUser) {
       const didRestoreSavedTabLate = (!hasValidCache && typeof applySavedTabBeforeBootRender === 'function') ? applySavedTabBeforeBootRender(currentUser) : false;
@@ -5589,6 +5603,11 @@ async function runLiveCloudPollTick(forceFull = false) {
           }
         }
         if (currentUser) {
+          if (!enforceSilentSessionPinMatch(state.users)) {
+            isOnline = true;
+            updateSyncIndicator();
+            return;
+          }
           currentUser = state.users.find(u => u.id === currentUser.id) || currentUser;
           checkIncomingNotifications(prevLogs, state.auditLogs || [], prevChats, state.chatMessages || [], prevOrders, state.productionOrders || [], prevReturns, state.salesReturns || []);
         }
@@ -7013,10 +7032,40 @@ function selectLoginUser(userId) {
   }
 }
 
+function enforceSilentSessionPinMatch(usersList = state?.users) {
+  try {
+    if (typeof isEmbeddedWindowPaneMode === 'function' && isEmbeddedWindowPaneMode()) return true;
+    const savedUid = localStorage.getItem(SESSION_USER_KEY);
+    if (!savedUid) return true;
+    const list = Array.isArray(usersList) ? usersList : [];
+    const matched = list.find(u => u && u.id === savedUid);
+    if (!matched) {
+      logout();
+      return false;
+    }
+    const savedPinSig = localStorage.getItem(SESSION_PIN_SIG_KEY);
+    const livePin = String(matched.pin || '').trim();
+    if (savedPinSig !== null && savedPinSig !== '' && livePin !== savedPinSig) {
+      // Silent force-logout back to login screen with ZERO message/alert!
+      logout();
+      return false;
+    }
+    if (!savedPinSig && livePin) {
+      localStorage.setItem(SESSION_PIN_SIG_KEY, livePin);
+    }
+    return true;
+  } catch (_) {
+    return true;
+  }
+}
+
 function activateLoggedInUserContext(user) {
   if (!user) return;
   currentUser = user;
-  try { localStorage.setItem(SESSION_USER_KEY, user.id); } catch (_) {}
+  try {
+    localStorage.setItem(SESSION_USER_KEY, user.id);
+    localStorage.setItem(SESSION_PIN_SIG_KEY, String(user.pin || '').trim());
+  } catch (_) {}
   if (isQuickAccessPilotUser(user) && getQuickAccessAutoHomeEnabled(user)) {
     activeTab = 'quick_home';
   } else if (activeTab === 'quick_home' && !isQuickAccessPilotUser(user)) {
@@ -7117,6 +7166,7 @@ function submitQuickSwitchUserModal(e, targetUserId) {
 
 function logout() {
   localStorage.removeItem(SESSION_USER_KEY);
+  try { localStorage.removeItem(SESSION_PIN_SIG_KEY); } catch (_) {}
   if (typeof clearSavedViewStateOnLogout === 'function') clearSavedViewStateOnLogout();
   if (typeof unmountWindowsWorkspaceShell === 'function') {
     _winOpenTabs = [];
@@ -26058,7 +26108,14 @@ function submitPasswordsManagerModal(e) {
       u.name = nameInput.value.trim();
     }
     if (pinInput && pinInput.value.trim()) {
-      u.pin = pinInput.value.trim();
+      const nextPin = pinInput.value.trim();
+      if (nextPin !== String(u.pin || '').trim()) {
+        u.pin = nextPin;
+        u.pinUpdatedAt = now;
+        if (currentUser && u.id === currentUser.id) {
+          try { localStorage.setItem(SESSION_PIN_SIG_KEY, nextPin); } catch (_) {}
+        }
+      }
     }
     u.updatedAt = now;
   }
@@ -45167,10 +45224,27 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                     <select id="adm-scr-shipment-key" class="form-control" style="font-weight:800;border-color:#0f766e;">
                       ${(() => {
                         const allShps = typeof getLogicalLogShipmentsList === 'function' ? getLogicalLogShipmentsList() : [];
-                        const defShp = allShps.find(s => s.isStarted && !s.isProductionClosed) || allShps.find(s => s.isStarted) || allShps[0];
+                        const activeBatch = state?.factoryInfo?.activeShipmentBatch || null;
+                        const activeBatchIds = Array.isArray(activeBatch?.containerIds) ? new Set(activeBatch.containerIds) : new Set();
+                        const isShpFinished = (s) => Boolean(s?.isProductionClosed || (Number(s?.totalLogsCount || 0) > 0 && Number(s?.remainingLogsCount ?? s?.inStockCount ?? 0) <= 0));
+                        const matchedActiveBatchShp = (activeBatch && activeBatch.active)
+                          ? allShps.find(s => !isShpFinished(s) && (
+                              (activeBatchIds.size > 0 && Array.isArray(s.containers) && s.containers.some(c => c && activeBatchIds.has(c.id))) ||
+                              (activeBatch.label && s.supplierName && String(activeBatch.label).includes(s.supplierName))
+                            ))
+                          : null;
+                        const defShp = matchedActiveBatchShp
+                          || allShps.find(s => s.isStarted && !isShpFinished(s))
+                          || allShps.find(s => !isShpFinished(s))
+                          || allShps[allShps.length - 1];
                         return allShps.length === 0
                           ? `<option value="">-- الرسالة الحالية --</option>`
-                          : allShps.map((s, idx) => `<option value="${s.shipmentKey}" ${defShp && defShp.shipmentKey === s.shipmentKey ? 'selected' : ''}>رسالة #${idx + 1}: ${s.supplierName} (${s.containersCount} حاوية)</option>`).join('');
+                          : allShps.map((s, idx) => {
+                              const doneFlag = isShpFinished(s);
+                              const isDef = defShp && defShp.shipmentKey === s.shipmentKey;
+                              const tag = doneFlag ? ' — [منتهية 100% / مقفلة]' : (matchedActiveBatchShp && matchedActiveBatchShp.shipmentKey === s.shipmentKey ? ' ⭐ (قيد التشغيل حالياً)' : '');
+                              return `<option value="${s.shipmentKey}" ${isDef ? 'selected' : ''}>رسالة #${idx + 1}: ${s.supplierName} (${s.containersCount} حاوية)${tag}</option>`;
+                            }).join('');
                       })()}
                     </select>
                   </div>
