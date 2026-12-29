@@ -4650,7 +4650,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 369;
+const CLIENT_APP_VERSION = 370;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -24720,7 +24720,7 @@ function renderMatrixCellModalUI(selectedWoodId, defaultSheets = 400) {
 
   modalRoot.innerHTML = `
     <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
-      <div class="modal-box" style="max-width:780px;">
+      <div class="modal-box" style="max-width:${ctx.op === 'history' ? '1020px' : '780px'};">
         <div class="card-header">
           <div>
             <div class="card-title">
@@ -24741,7 +24741,7 @@ function renderMatrixCellModalUI(selectedWoodId, defaultSheets = 400) {
           </div>
         ` : ''}
 
-        <!-- Operation Selector Tabs (إضافة كميات إنتاج | إضافة مرتجع مبيعات | خروج لإعادة التشغيل) -->
+        <!-- Operation Selector Tabs (إضافة كميات إنتاج | إضافة مرتجع مبيعات | خروج لإعادة التشغيل | تعديل رصيد | حركات المنتج) -->
         <div class="tabs-bar" style="margin-bottom:14px;">
           <button type="button" class="tab-btn ${ctx.op === 'in' ? 'active' : ''}" onclick="activeCellContext.op='in'; renderMatrixCellModalUI('${selectedWoodId}', ${defaultSheets});">
             📥 إضافة كميات إنتاج
@@ -24757,8 +24757,12 @@ function renderMatrixCellModalUI(selectedWoodId, defaultSheets = 400) {
               ✏️ تعديل رصيد مباشر
             </button>
           ` : ''}
+          <button type="button" class="tab-btn ${ctx.op === 'history' ? 'active' : ''}" style="${ctx.op === 'history' ? '' : 'border:1.5px solid #0284c7;color:#0369a1;font-weight:900;'}" onclick="activeCellContext.op='history'; renderMatrixCellModalUI('${selectedWoodId}', ${defaultSheets});">
+            📋 حركات المنتج (كارت الصنف)
+          </button>
         </div>
 
+        ${ctx.op === 'history' ? renderMatrixCellHistorySectionHtml(ctx, selectedWoodId, thicknesses, grades) : `
         ${ctx.op === 'sales_return' ? `
           <div style="background:rgba(124,58,237,0.1);border:2px solid #7c3aed;padding:12px 16px;border-radius:10px;margin-bottom:14px;font-size:0.86rem;">
             🔄 <strong style="color:#6d28d9;">قاعدة إضافة مرتجع المبيعات للمخزن:</strong><br/>
@@ -24961,10 +24965,345 @@ function renderMatrixCellModalUI(selectedWoodId, defaultSheets = 400) {
             </button>
           </div>
         </form>
+        `}
       </div>
     </div>
   `;
-  updateMatrixCellModalPreview();
+  if (ctx.op !== 'history') {
+    updateMatrixCellModalPreview();
+  }
+}
+
+let _cellHistoryDateFrom = '';
+let _cellHistoryDateTo = '';
+
+function getMatrixCellMovementsList(ctx, dateFrom = '', dateTo = '') {
+  if (!ctx) return [];
+  const allMovs = (state?.warehouseMovements || []).filter(m => m && m.warehouseType === 'finished_veneers');
+  const ordersById = new Map((state?.productionOrders || []).filter(Boolean).map(o => [o.id, o]));
+  const ordersByNum = new Map((state?.productionOrders || []).filter(Boolean).map(o => [String(o.orderNumber || '').trim(), o]));
+  const targetThkMm = Number(ctx.thkMm || 0);
+  const targetDir = ctx.direction === 'sada' ? 'sada' : 'qas';
+  const targetGradeId = String(ctx.gradeId || '').trim();
+  const targetGradeCode = String(ctx.gradeCode || '').trim().toUpperCase();
+  const targetGradeNameClean = String(ctx.gradeName || '').replace(/^جودة\s*\((.+)\)$/, '$1').trim().toUpperCase();
+  const targetCellKey = typeof getCellPriceKey === 'function' ? getCellPriceKey(ctx.thkId, ctx.gradeId) : `${ctx.thkId}__${ctx.gradeId}`;
+
+  const normGradeToken = (raw) => {
+    const s = String(raw || '').replace(/^جودة\s*\((.+)\)$/, '$1').trim().toUpperCase();
+    if (s === 'ABC+' || s === '+ABC') return '+ABC';
+    if (s === 'C+' || s === '+C') return '+C';
+    if (s === 'C+/PS/K-B' || s === 'PS') return 'PS';
+    if (s === 'P- C قطع' || s === 'P-C قطع' || s === 'P- C' || s === 'P-C') return 'P- C قطع';
+    return s;
+  };
+  const targetGradeNorm = normGradeToken(targetGradeCode || targetGradeNameClean);
+  const escapeRx = (str) => String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const thkRx = new RegExp(`(?:^|[^\\d.])${escapeRx(String(targetThkMm))}\\s*(?:مم|mm)`, 'i');
+
+  const rows = [];
+  for (const m of allMovs) {
+    const mDate = String(m.date || m.createdAt || '').slice(0, 10);
+    if (dateFrom && mDate < dateFrom) continue;
+    if (dateTo && mDate > dateTo) continue;
+
+    const sumTxt = String(m.itemSummary || '');
+    const cat = String(m.movementCategory || '').toLowerCase();
+    const rawDir = String(m.direction || m.type || '').toLowerCase();
+    const sh = Number(m.sheetsCount || m.totalSheets || m.quantity || 0);
+
+    // 1) Check Thickness & Direction
+    const thkMatches =
+      (m.thicknessId && m.thicknessId === ctx.thkId) ||
+      (m.cellKey && String(m.cellKey).startsWith(`${ctx.thkId}__`)) ||
+      (Number(m.thicknessMm || 0) === targetThkMm && (
+        (m.directionCode && m.directionCode === targetDir) ||
+        (targetDir === 'sada' ? /سدا/.test(sumTxt) : /قص/.test(sumTxt))
+      )) ||
+      (thkRx.test(sumTxt) && (targetDir === 'sada' ? /سدا/.test(sumTxt) : !/سدا/.test(sumTxt)));
+    if (!thkMatches) continue;
+
+    // 2) Handle Grade Transfers (can be OUT from this grade OR IN to this grade!)
+    let effectiveIn = 0;
+    let effectiveOut = 0;
+    let matched = false;
+    let partyText = '';
+
+    if (cat === 'grade_transfer') {
+      const trMatch = sumTxt.match(/من\s+جودة\s*\(([^)]+)\)\s*إلى\s+جودة\s*\(([^)]+)\)/);
+      if (trMatch) {
+        const fromG = normGradeToken(trMatch[1]);
+        const toG = normGradeToken(trMatch[2]);
+        if (fromG === targetGradeNorm) {
+          matched = true;
+          effectiveOut = sh;
+          partyText = `🔀 تحويل جودة إلى (${trMatch[2]})`;
+        } else if (toG === targetGradeNorm) {
+          matched = true;
+          effectiveIn = sh;
+          partyText = `🔀 تحويل جودة من (${trMatch[1]})`;
+        }
+      }
+    } else {
+      // Standard movement grade match
+      if (m.cellKey && String(m.cellKey) === targetCellKey) {
+        matched = true;
+      } else if (m.gradeId && targetGradeId && m.gradeId === targetGradeId) {
+        matched = true;
+      } else if (m.gradeCode && normGradeToken(m.gradeCode) === targetGradeNorm) {
+        matched = true;
+      } else {
+        // Fallback: parse exact grade from itemSummary
+        const gMatches = [];
+        const rxParen = /جودة\s*\(([^)]+)\)/g;
+        let gm;
+        while ((gm = rxParen.exec(sumTxt)) !== null) gMatches.push(normGradeToken(gm[1]));
+        const rxCross = /×\s*([^\s—\-(]+(?:\s+قطع)?)/g;
+        while ((gm = rxCross.exec(sumTxt)) !== null) gMatches.push(normGradeToken(gm[1]));
+        if (gMatches.includes(targetGradeNorm)) {
+          matched = true;
+        }
+      }
+
+      if (matched) {
+        if (rawDir === 'in') effectiveIn = sh;
+        else if (rawDir === 'out') effectiveOut = sh;
+      }
+    }
+
+    if (!matched || (effectiveIn <= 0 && effectiveOut <= 0)) continue;
+
+    // 3) Extract "خرج لمين / الجهة" + Voucher / Order reference clearly!
+    const ordObj = (m.orderId && ordersById.get(m.orderId)) || (() => {
+      const om = sumTxt.match(/ORD-\d{4}-\d+/);
+      return om ? ordersByNum.get(om[0]) : null;
+    })();
+    const ordNum = ordObj?.orderNumber || (sumTxt.match(/ORD-\d{4}-\d+/) || [''])[0];
+    const vNo = String(m.issueVoucherNo || m.receiptVoucherNo || m.voucherNumber || '').trim()
+      || (sumTxt.match(/(?:إذن داخلي|دفتري|إذن إضافة رقم|إذن مخزن)\s*(?:#|\()?\s*([0-9]+)/) || ['', ''])[1];
+    const clientFromText = (sumTxt.match(/(?:للعميل|من العميل|العميل\s*\/?)\s*\(?([^—()\n]+?)\)?(?:\s*—|\s*$)/) || ['', ''])[1].trim();
+    const clientName = ordObj?.clientName || ordObj?.partnerName || m.clientName || clientFromText;
+
+    if (!partyText) {
+      if (cat === 'sales_exit') {
+        const carM = sumTxt.match(/سيارة رقم\s*\(([^)]+)\)/);
+        partyText = `🚚 مبيعات للعميل: ${clientName || 'عميل'}${carM ? ` (سيارة ${carM[1]})` : ''}`;
+      } else if (cat === 'client_compensation') {
+        partyText = `🤝 تعويض للعميل: ${clientName || 'عميل'}`;
+      } else if (cat === 'sales_return_in') {
+        partyText = `🔄 مرتجع من العميل: ${clientName || 'عميل'}`;
+      } else if (cat === 'production_in') {
+        partyText = `📥 إنتاج جديد للمصنع`;
+      } else if (cat === 'rework') {
+        partyText = `♻️ خروج لإعادة التشغيل والفرز`;
+      } else if (cat === 'adjustment') {
+        partyText = rawDir === 'in' ? `✏️ تسوية / إثبات رصيد (+)` : `✏️ تسوية / تعديل رصيد (−)`;
+      } else {
+        partyText = m.directionLabel || 'حركة مخزن';
+      }
+    }
+
+    const refParts = [];
+    if (vNo) refParts.push(`إذن #${vNo}`);
+    if (ordNum) refParts.push(ordNum);
+    if (!refParts.length && m.referenceCode) refParts.push(m.referenceCode);
+
+    rows.push({
+      id: m.id,
+      date: mDate,
+      sortKey: `${mDate}_${String(m.createdAt || m.updatedAt || '')}`,
+      inQty: effectiveIn,
+      outQty: effectiveOut,
+      partyText,
+      summaryShort: sumTxt.slice(0, 120),
+      refText: refParts.join(' • ') || '—',
+      actor: m.performedBy || m.approvedBy || '—'
+    });
+  }
+
+  rows.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+  return rows;
+}
+
+function setCellHistoryDatePreset(preset, selectedWoodId) {
+  const today = todayStr();
+  if (preset === 'all') {
+    _cellHistoryDateFrom = '';
+    _cellHistoryDateTo = '';
+  } else if (preset === 'month') {
+    _cellHistoryDateFrom = `${today.slice(0, 7)}-01`;
+    _cellHistoryDateTo = today;
+  } else if (preset === 'week') {
+    const d = new Date();
+    d.setDate(d.getDate() - 7);
+    _cellHistoryDateFrom = d.toISOString().slice(0, 10);
+    _cellHistoryDateTo = today;
+  }
+  renderMatrixCellModalUI(selectedWoodId, activeCellContext?.currentSheets || 500);
+}
+
+function renderMatrixCellHistorySectionHtml(ctx, selectedWoodId, thicknesses, grades) {
+  const rows = getMatrixCellMovementsList(ctx, _cellHistoryDateFrom, _cellHistoryDateTo);
+  const totIn = rows.reduce((s, r) => s + Number(r.inQty || 0), 0);
+  const totOut = rows.reduce((s, r) => s + Number(r.outQty || 0), 0);
+  const netPeriod = totIn - totOut;
+  const thkFactor = (250 * 125 * Number(ctx.thkMm || 1.5)) / 10000000;
+
+  return `
+    <div>
+      <!-- Product Switcher + Date Range Filter Bar -->
+      <div style="background:rgba(2,132,199,0.06);border:1.5px solid #0284c7;border-radius:12px;padding:10px 12px;margin-bottom:12px;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;align-items:end;">
+          <div class="form-group" style="margin:0;">
+            <label style="font-weight:800;font-size:0.76rem;">التخانة والاتجاه</label>
+            <select class="form-control" style="font-weight:800;padding:5px 8px;" onchange="switchMatrixModalCell(this.value, '${ctx.gradeId}')">
+              ${thicknesses.map(t => `<option value="${t.id}" ${t.id === ctx.thkId ? 'selected' : ''}>${t.mm} مم — ${t.direction === 'sada' ? 'سدا' : 'قص'}</option>`).join('')}
+            </select>
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label style="font-weight:800;font-size:0.76rem;">درجة الجودة</label>
+            <select class="form-control" style="font-weight:800;padding:5px 8px;" onchange="switchMatrixModalCell('${ctx.thkId}', this.value)">
+              ${grades.map(g => `<option value="${g.id}" ${g.id === ctx.gradeId ? 'selected' : ''}>${g.name} (${g.code})</option>`).join('')}
+            </select>
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label style="font-weight:800;font-size:0.76rem;">📅 من تاريخ</label>
+            <input id="cell-hist-from" type="date" class="form-control" style="font-weight:800;padding:5px 8px;" value="${_cellHistoryDateFrom}" onchange="_cellHistoryDateFrom=this.value; renderMatrixCellModalUI('${selectedWoodId}', ${ctx.currentSheets});" />
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label style="font-weight:800;font-size:0.76rem;">📅 إلى تاريخ</label>
+            <input id="cell-hist-to" type="date" class="form-control" style="font-weight:800;padding:5px 8px;" value="${_cellHistoryDateTo}" onchange="_cellHistoryDateTo=this.value; renderMatrixCellModalUI('${selectedWoodId}', ${ctx.currentSheets});" />
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-top:8px;">
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm ${!_cellHistoryDateFrom && !_cellHistoryDateTo ? 'btn-primary' : 'btn-outline'}" style="font-weight:800;padding:3px 9px;" onclick="setCellHistoryDatePreset('all', '${selectedWoodId}')">الكل</button>
+            <button type="button" class="btn btn-sm btn-outline" style="font-weight:800;padding:3px 9px;" onclick="setCellHistoryDatePreset('month', '${selectedWoodId}')">هذا الشهر</button>
+            <button type="button" class="btn btn-sm btn-outline" style="font-weight:800;padding:3px 9px;" onclick="setCellHistoryDatePreset('week', '${selectedWoodId}')">آخر 7 أيام</button>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm btn-primary" style="background:#0f172a;border-color:#0f172a;font-weight:900;padding:4px 10px;" onclick="printMatrixCellHistoryPdf()">🖨️ طباعة كارت الصنف PDF</button>
+            <button type="button" class="btn btn-sm" style="background:#25D366;color:#fff;font-weight:800;padding:4px 10px;" onclick="sendReportViaWhatsAppImage(() => printMatrixCellHistoryPdf())">🖼️ واتساب صورة</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Summary KPI Strip -->
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;margin-bottom:12px;">
+        <div style="background:var(--bg-card);border:1.5px solid #16a34a;border-right:5px solid #16a34a;border-radius:10px;padding:8px 12px;">
+          <small style="color:var(--text-muted);font-weight:800;">📥 إجمالي الإضافة (+)</small>
+          <div style="font-size:1.1rem;font-weight:900;color:#15803d;">+${fmtNum(totIn, 0)} وش <small style="font-size:0.75rem;">(${fmtNum(totIn * thkFactor, 2)} م³)</small></div>
+        </div>
+        <div style="background:var(--bg-card);border:1.5px solid #dc2626;border-right:5px solid #dc2626;border-radius:10px;padding:8px 12px;">
+          <small style="color:var(--text-muted);font-weight:800;">📤 إجمالي الخروج (−)</small>
+          <div style="font-size:1.1rem;font-weight:900;color:#dc2626;">−${fmtNum(totOut, 0)} وش <small style="font-size:0.75rem;">(${fmtNum(totOut * thkFactor, 2)} م³)</small></div>
+        </div>
+        <div style="background:var(--bg-card);border:1.5px solid #0f766e;border-right:5px solid #0f766e;border-radius:10px;padding:8px 12px;">
+          <small style="color:var(--text-muted);font-weight:800;">📦 الرصيد الفعلي الحالي بالخلية</small>
+          <div style="font-size:1.1rem;font-weight:900;color:#0f766e;">${fmtNum(ctx.currentSheets, 0)} وش <small style="font-size:0.75rem;">(${fmtNum(ctx.currentM3, 3)} م³)</small></div>
+        </div>
+      </div>
+
+      <!-- Ledger Table: Date | Addition | Exit | To Whom / Party | Voucher | Actor -->
+      <div class="table-responsive" style="max-height:420px;overflow-y:auto;border:1.5px solid var(--border-color);border-radius:10px;">
+        <table style="font-size:0.82rem;margin:0;">
+          <thead>
+            <tr style="background:#0f172a;color:#fff;">
+              <th style="width:96px;">📅 التاريخ</th>
+              <th style="width:96px;background:#14532d;color:#dcfce7;">➕ إضافة</th>
+              <th style="width:96px;background:#7f1d1d;color:#fee2e2;">➖ خروج</th>
+              <th>👤 خرج لمين / الجهة والبيان</th>
+              <th style="width:140px;">🧾 رقم الإذن / الطلبية</th>
+              <th style="width:95px;">بواسطة</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.length === 0 ? `
+              <tr><td colspan="6" style="text-align:center;padding:24px;color:var(--text-muted);font-weight:800;">لا توجد حركات مسجلة لهذا الصنف في الفترة المحددة.</td></tr>
+            ` : rows.map(r => `
+              <tr>
+                <td style="white-space:nowrap;font-weight:900;color:#0f172a;">${r.date}</td>
+                <td style="white-space:nowrap;font-weight:900;color:#15803d;background:${r.inQty > 0 ? 'rgba(22,163,74,0.08)' : 'transparent'};">
+                  ${r.inQty > 0 ? `+${fmtNum(r.inQty, 0)} وش` : '—'}
+                </td>
+                <td style="white-space:nowrap;font-weight:900;color:#dc2626;background:${r.outQty > 0 ? 'rgba(220,38,38,0.08)' : 'transparent'};">
+                  ${r.outQty > 0 ? `−${fmtNum(r.outQty, 0)} وش` : '—'}
+                </td>
+                <td style="text-align:right;font-weight:800;">
+                  <div>${r.partyText}</div>
+                  <small style="color:var(--text-muted);font-weight:600;font-size:0.72rem;display:block;">${r.summaryShort}</small>
+                </td>
+                <td style="font-weight:800;color:#0369a1;white-space:nowrap;">${r.refText}</td>
+                <td style="font-size:0.76rem;color:var(--text-muted);font-weight:700;">${r.actor}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+          <tfoot>
+            <tr style="background:#e2e8f0;font-weight:900;">
+              <td>الإجمالي (${rows.length})</td>
+              <td style="color:#15803d;white-space:nowrap;">+${fmtNum(totIn, 0)} وش</td>
+              <td style="color:#dc2626;white-space:nowrap;">−${fmtNum(totOut, 0)} وش</td>
+              <td colspan="3" style="text-align:right;">صافي حركات الفترة: <strong style="color:${netPeriod >= 0 ? '#0f766e' : '#dc2626'};">${netPeriod >= 0 ? '+' : ''}${fmtNum(netPeriod, 0)} وش</strong> | الرصيد الحالي الفعلي بالمخزن: <strong>${fmtNum(ctx.currentSheets, 0)} وش</strong></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+function printMatrixCellHistoryPdf() {
+  if (!activeCellContext) return;
+  const ctx = activeCellContext;
+  const rows = getMatrixCellMovementsList(ctx, _cellHistoryDateFrom, _cellHistoryDateTo);
+  const totIn = rows.reduce((s, r) => s + Number(r.inQty || 0), 0);
+  const totOut = rows.reduce((s, r) => s + Number(r.outQty || 0), 0);
+  const periodLabel = (_cellHistoryDateFrom || _cellHistoryDateTo)
+    ? `من ${_cellHistoryDateFrom || 'البداية'} إلى ${_cellHistoryDateTo || todayStr()}`
+    : 'كافة الحركات منذ بداية التشغيل';
+  _lastActiveReportGeneratorFn = () => printMatrixCellHistoryPdf();
+
+  triggerOfficialReportPdf(
+    `📋 كارت صنف وحركات مخزن المنتج التام: ${ctx.thkMm} مم (${ctx.directionLabel}) × ${ctx.gradeName}`,
+    `الفترة: ${periodLabel} | إجمالي الإضافة: +${fmtNum(totIn, 0)} وش | إجمالي الخروج: −${fmtNum(totOut, 0)} وش | الرصيد الحالي: ${fmtNum(ctx.currentSheets, 0)} وش (${fmtNum(ctx.currentM3, 3)} م³)`,
+    `
+      <table class="pdf-report-table">
+        <thead>
+          <tr>
+            <th>م</th>
+            <th>التاريخ</th>
+            <th>إضافة (+)</th>
+            <th>خروج (−)</th>
+            <th>خرج لمين / الجهة والبيان</th>
+            <th>رقم الإذن / الطلبية</th>
+            <th>بواسطة</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.map((r, idx) => `
+            <tr>
+              <td>${idx + 1}</td>
+              <td style="white-space:nowrap;font-weight:800;">${r.date}</td>
+              <td style="color:#15803d;font-weight:900;white-space:nowrap;">${r.inQty > 0 ? `+${fmtNum(r.inQty, 0)}` : '—'}</td>
+              <td style="color:#dc2626;font-weight:900;white-space:nowrap;">${r.outQty > 0 ? `−${fmtNum(r.outQty, 0)}` : '—'}</td>
+              <td style="text-align:right;font-weight:800;">${r.partyText}</td>
+              <td style="white-space:nowrap;">${r.refText}</td>
+              <td>${r.actor}</td>
+            </tr>
+          `).join('') || `<tr><td colspan="7" style="text-align:center;">لا توجد حركات في هذه الفترة</td></tr>`}
+        </tbody>
+        <tfoot>
+          <tr style="font-weight:900;background:#e2e8f0;">
+            <td colspan="2">الإجمالي (${rows.length})</td>
+            <td style="color:#15803d;">+${fmtNum(totIn, 0)} وش</td>
+            <td style="color:#dc2626;">−${fmtNum(totOut, 0)} وش</td>
+            <td colspan="3" style="text-align:right;">الرصيد الحالي الفعلي بالخلية: ${fmtNum(ctx.currentSheets, 0)} وش (${fmtNum(ctx.currentM3, 3)} م³)</td>
+          </tr>
+        </tfoot>
+      </table>
+    `,
+    false
+  );
 }
 
 function getEffectiveCellModalThicknessAndDimensions() {
@@ -26771,6 +27110,26 @@ function computeSmartCanvasPageRanges(centeredCanvas, contentEl = null, isLandsc
   const pageMaxSourceH = Math.max(100, Math.floor(imgW * (availH / availW)));
 
   const isSinglePageStmt = Boolean(contentEl && contentEl.querySelector && contentEl.querySelector('[data-single-page-statement="1"]'));
+
+  // v370: Honor explicit per-worker A4 pages (.worker-payslip-page) so each worker ALWAYS lands on their own exact physical A4 sheet!
+  try {
+    const explicitPages = contentEl && contentEl.querySelectorAll ? Array.from(contentEl.querySelectorAll('.worker-payslip-page')) : [];
+    if (explicitPages.length > 1) {
+      const rootRect = contentEl.getBoundingClientRect();
+      if (rootRect && rootRect.height > 20) {
+        const scaleY = imgH / rootRect.height;
+        const perWorkerRanges = [];
+        for (const pgEl of explicitPages) {
+          const r = pgEl.getBoundingClientRect();
+          const sY = Math.max(0, Math.floor((r.top - rootRect.top) * scaleY));
+          const eY = Math.min(imgH, Math.ceil((r.bottom - rootRect.top) * scaleY));
+          if (eY - sY > 20) perWorkerRanges.push({ startY: sY, endY: eY });
+        }
+        if (perWorkerRanges.length === explicitPages.length) return perWorkerRanges;
+      }
+    }
+  } catch (_) {}
+
   const exactBreaks = Array.isArray(centeredCanvas._exactBreakYs)
     ? centeredCanvas._exactBreakYs.filter(y => y > 40 && y < imgH - 40).sort((a, b) => a - b)
     : [];
@@ -45504,9 +45863,16 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
           <details ${canViewWorkerEarlySettlementDetails(currentUser) ? 'open' : ''} style="background:var(--bg-card);border:1.5px solid ${canViewWorkerEarlySettlementDetails(currentUser) ? '#059669' : 'var(--border-color)'};border-radius:10px;padding:6px 10px;">
             <summary style="cursor:pointer;font-weight:900;color:${canViewWorkerEarlySettlementDetails(currentUser) ? '#047857' : 'var(--primary)'};font-size:0.88rem;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
               <span>${canViewWorkerEarlySettlementDetails(currentUser) ? `💰📋 مستحقات كل عامل الفعلية حتى اليوم (للتصفية) وتجميع رواتب شهر (${_adminCustodySelectedMonth}) — اضغط على اسم أي عامل لعرض وطباعة كشفه` : `📋 عرض شيت تجميع رواتب ومستحقات العمالة عن شهر (${_adminCustodySelectedMonth}) — (اضغط للفتح أو الإغلاق)`}</span>
-              <button type="button" class="btn btn-sm btn-primary" style="font-weight:800;padding:3px 10px;" onclick="event.stopPropagation();printWorkersMonthlyPayrollSheetPdf('${_adminCustodySelectedMonth}')">
-                🖨️ طباعة كشف المرتبات الشهري PDF
-              </button>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-sm btn-primary" style="font-weight:800;padding:3px 10px;" onclick="event.stopPropagation();printWorkersMonthlyPayrollSheetPdf('${_adminCustodySelectedMonth}')">
+                  🖨️ طباعة كشف المرتبات الشهري PDF
+                </button>
+                ${canAccessAccountsManagerConfidentialWindow(currentUser) ? `
+                  <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#047857,#0f766e);color:#fff;font-weight:900;padding:3px 10px;" onclick="event.stopPropagation();printAllWorkersIndividualPayslipsPdf('${_adminCustodySelectedMonth}')" title="طباعة كشف مستحقات تفصيلي لكل عامل في ورقة A4 منفصلة للتوقيع عند القبض">
+                    🖨️📄 طباعة شيت قبض كل عامل منفرداً (للتوقيع)
+                  </button>
+                ` : ''}
+              </div>
             </summary>
             <div class="table-responsive" style="margin-top:8px;">
               <table>
@@ -48955,6 +49321,182 @@ function printWorkerEarlySettlementPdf(workerId, monthStr = '') {
   );
 }
 
+// v370: Batch 1-Click Print of Individual Worker Pay-Slips (1 Separate A4 Page Per Worker for Signature!)
+// Strictly for Partners (عبد المنعم / وهدان) + Accountant + Accounts Manager!
+function printAllWorkersIndividualPayslipsPdf(monthStr = '') {
+  if (!canAccessAccountsManagerConfidentialWindow(currentUser)) {
+    alert('⛔ عفواً، طباعة شيتات قبض العمال المنفصلة متاحة لمدير الحسابات والمحاسب والشركاء فقط.');
+    return;
+  }
+  const mStr = (monthStr && monthStr !== 'all' && /^\d{4}-\d{2}$/.test(monthStr))
+    ? monthStr
+    : getCurrentYearMonthStr();
+  const metrics = computeAdminCustodyAndTimesheetMetrics(mStr, 'all');
+  const workersList = (metrics.workerSummaries || []).filter(w =>
+    w && (w.active || w.daysWorked > 0 || w.totalOvertimeAmount > 0 || w.totalManualDeductions > 0)
+  );
+  if (workersList.length === 0) {
+    alert(`⚠️ لا توجد بيانات عمالة مسجلة لطباعة شيتات القبض عن شهر (${mStr}).`);
+    return;
+  }
+
+  _lastActiveReportGeneratorFn = () => printAllWorkersIndividualPayslipsPdf(mStr);
+  const factoryName = state?.factoryInfo?.name || 'مصنع العاصمة للصناعات المتخصصة';
+  const logoSrc = typeof getFactoryLogoSrc === 'function' ? getFactoryLogoSrc() : './icons/logo.svg';
+
+  const pagesHtml = workersList.map((wSum, idx) => {
+    const st = computeWorkerEarlySettlementStatement(wSum.workerId, mStr);
+    const finalNetToPay = Number(wSum.netPayableByAccounts ?? st.netTimesheetEntitlementToDate ?? 0);
+    const tafqeetRaw = typeof numberToArabicTafqeet === 'function' ? String(numberToArabicTafqeet(finalNetToPay) || '') : '';
+    const tafqeetClean = tafqeetRaw.trim().replace(/^فقط\s+/, '').replace(/\s*(فقط\s*)?لا\s*غير\s*$/, '').trim();
+    const tafqeetLine = tafqeetClean ? `فقط ${tafqeetClean} لا غير` : '';
+    const isLast = idx === workersList.length - 1;
+
+    const dayRowsHtml = (st.dayRows || []).map((r, i) => `
+      <tr>
+        <td>${i + 1}</td>
+        <td style="white-space:nowrap;font-weight:800;">${r.date}</td>
+        <td style="white-space:nowrap;">${r.dayName}</td>
+        <td style="font-size:7.8px;">${r.statusLabel}</td>
+        <td style="white-space:nowrap;font-weight:800;">${fmtNum(r.workedHrs, 1)} س</td>
+        <td style="white-space:nowrap;color:${r.otHrs > 0 ? '#0369a1' : r.shortHrs > 0 ? '#dc2626' : '#64748b'};font-weight:800;">${r.otHrs > 0 ? `+${fmtNum(r.otHrs, 1)} س إضافي` : r.shortHrs > 0 ? `−${fmtNum(r.shortHrs, 1)} س نقص` : '—'}</td>
+        <td style="color:#15803d;font-weight:800;white-space:nowrap;">${r.dayWage > 0 ? fmtMoney(r.dayWage) : '—'}</td>
+        <td style="color:#0369a1;font-weight:800;white-space:nowrap;">${r.otAmt > 0 ? `+ ${fmtMoney(r.otAmt)}` : '—'}</td>
+        <td style="color:#b91c1c;font-weight:800;white-space:nowrap;">${r.extraPenaltyDed > 0 ? `− ${fmtMoney(r.extraPenaltyDed)}` : '—'}</td>
+        <td style="color:#b45309;font-weight:800;white-space:nowrap;">${r.advanceDed > 0 ? `− ${fmtMoney(r.advanceDed)}` : '—'}</td>
+        <td style="font-weight:900;color:${r.netDay >= 0 ? '#065f46' : '#b91c1c'};background:#f8fafc;white-space:nowrap;">${fmtMoney(r.netDay)}</td>
+        <td style="text-align:right;font-size:7.6px;">${r.notes || '—'}</td>
+      </tr>
+    `).join('');
+
+    return `
+      <div class="worker-payslip-page" style="box-sizing:border-box;width:100%;padding:6px 10px 8px;${isLast ? 'page-break-after:auto;break-after:auto;' : 'page-break-after:always;break-after:page;'}">
+        <!-- Official Per-Worker Header -->
+        <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #0f766e;padding-bottom:5px;margin-bottom:6px;">
+          <div style="text-align:right;">
+            <div style="font-size:14px;font-weight:900;color:#0f172a;">🏭 ${factoryName}</div>
+            <div style="font-size:11.5px;font-weight:900;color:#0f766e;">💵 كشف مستحقات وقبض عامل عن شهر (${mStr}) — ورقة (${idx + 1} من ${workersList.length})</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <div style="font-size:9px;text-align:right;border:1px solid #cbd5e1;padding:3px 7px;border-radius:6px;background:#f8fafc;">
+              <div><strong>تاريخ الطباعة:</strong> ${todayStr()}</div>
+              <div><strong>كود العامل:</strong> ${st.workerCode || '—'}</div>
+            </div>
+            <img src="${logoSrc}" alt="logo" style="height:36px;max-width:70px;object-fit:contain;" />
+          </div>
+        </div>
+
+        <!-- Worker Info Bar -->
+        <table class="pdf-report-table worker-slip-tbl" style="width:100%;table-layout:fixed;margin-bottom:5px;">
+          <tbody>
+            <tr>
+              <th style="width:13%;">اسم العامل</th>
+              <td style="width:32%;font-weight:900;font-size:10.5px;">${st.workerName}</td>
+              <th style="width:12%;">الوظيفة</th>
+              <td style="width:18%;">${st.jobTitle || '—'}</td>
+              <th style="width:12%;">الراتب الشهري</th>
+              <td style="width:13%;font-weight:900;">${fmtMoney(st.totalSalary)}</td>
+            </tr>
+            <tr>
+              <th>أجر اليوم / الإضافي</th>
+              <td>اليومية: <strong>${fmtMoney(st.dailyRate)}</strong> | ساعة الإضافي: <strong>${fmtMoney(st.hourlyRate)}</strong></td>
+              <th>أيام الحضور</th>
+              <td><strong>${fmtNum(st.daysWorked, 0)} يوم</strong> (${fmtNum(st.totalWorkedHours, 1)} س)</td>
+              <th>ساعات الإضافي</th>
+              <td style="color:#0369a1;font-weight:900;">${fmtNum(st.totalOvertimeHours, 1)} س</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <!-- Exact Day-by-Day Table Matching User's View -->
+        <table class="pdf-report-table worker-slip-tbl" style="width:100%;margin-bottom:6px;">
+          <thead>
+            <tr>
+              <th style="width:22px;">#</th>
+              <th style="width:62px;">التاريخ</th>
+              <th style="width:46px;">اليوم</th>
+              <th style="width:62px;">الحالة</th>
+              <th style="width:44px;">ساعات العمل</th>
+              <th style="width:62px;">الإضافي / النقص</th>
+              <th style="width:52px;">أجر اليوم (+)</th>
+              <th style="width:54px;">قيمة الإضافي (+)</th>
+              <th style="width:48px;">جزاء إضافي (−)</th>
+              <th style="width:50px;">سلفة (−)</th>
+              <th style="width:54px;">صافي اليوم</th>
+              <th>ملاحظات</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${dayRowsHtml || `<tr><td colspan="12" style="text-align:center;padding:8px;">لا توجد أيام مسجلة بالتايم شيت لهذا الشهر</td></tr>`}
+          </tbody>
+        </table>
+
+        <!-- Compact Summary Strip -->
+        <table class="pdf-report-table worker-slip-tbl" style="width:100%;table-layout:fixed;margin-bottom:6px;">
+          <thead>
+            <tr>
+              <th>أجر الأيام / الراتب</th>
+              <th>إجمالي الإضافي (+)</th>
+              <th>خصم نقص ساعات (−)</th>
+              <th>غياب وجزاءات (−)</th>
+              <th>إجمالي السلف (−)</th>
+              <th>تأمين / عهدة (−)</th>
+              <th style="background:#dcfce7;color:#065f46;">💰 صافي المستحق للقبض</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr style="font-weight:900;">
+              <td style="color:#15803d;">${fmtMoney(wSum.workSystem === 'يومي' ? st.earnedDailyWages : (wSum.proratedMonthlyBaseSalary || wSum.totalSalary))}</td>
+              <td style="color:#0369a1;">+${fmtMoney(wSum.totalOvertimeAmount || 0)}</td>
+              <td style="color:#dc2626;">${wSum.totalShortageDeduction > 0 ? `−${fmtMoney(wSum.totalShortageDeduction)}` : '0'}</td>
+              <td style="color:#dc2626;">${wSum.totalAbsencePenaltyDeduction > 0 ? `−${fmtMoney(wSum.totalAbsencePenaltyDeduction)}` : '0'}</td>
+              <td style="color:#b45309;">${wSum.totalManualDeductions > 0 ? `−${fmtMoney(wSum.totalManualDeductions)}` : '0'}</td>
+              <td style="color:#5b21b6;">${(Number(wSum.insuranceAmount || 0) + Number(wSum.paidFromAdminCustody || 0)) > 0 ? `−${fmtMoney(Number(wSum.insuranceAmount || 0) + Number(wSum.paidFromAdminCustody || 0))}` : '0'}</td>
+              <td style="background:#dcfce7;color:#065f46;font-size:11px;">${fmtMoney(finalNetToPay)}</td>
+            </tr>
+            ${tafqeetLine ? `
+              <tr>
+                <td colspan="7" style="text-align:right;background:#f0fdf4;color:#065f46;font-weight:900;font-size:9px;padding:3px 6px;">
+                  المبلغ بالحروف: ${tafqeetLine}
+                  ${st.remainingTreasuryLoans > 0 ? ` &nbsp;|&nbsp; ⚠️ قروض خزينة متبقية على العامل: ${fmtMoney(st.remainingTreasuryLoans)}` : ''}
+                </td>
+              </tr>
+            ` : ''}
+          </tbody>
+        </table>
+
+        <!-- Receipt Declaration & Signature Line -->
+        <div style="border:1.5px solid #0f172a;border-radius:6px;padding:5px 8px;background:#f8fafc;font-size:9px;font-weight:800;text-align:right;margin-bottom:12px;">
+          أقر أنا العامل / <strong>${st.workerName}</strong> (كود: <strong>${st.workerCode || '—'}</strong>) بأنني راجعت كشف أيامي وساعاتي والإضافي والسلف الموضحة أعلاه، واستلمت كامل صافي مستحقاتي عن شهر (<strong>${mStr}</strong>) ومبلغه (<strong>${fmtMoney(finalNetToPay)}</strong>) دون أي اعتراض.
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px;text-align:center;font-weight:900;font-size:9.5px;page-break-inside:avoid;break-inside:avoid;">
+          <div style="border-top:1.5px solid #0f172a;padding-top:4px;">توقيع العامل بالاستلام<br/><span style="font-weight:700;font-size:8.5px;color:#475569;">الاسم: ${st.workerName}</span></div>
+          <div style="border-top:1.5px solid #0f172a;padding-top:4px;">مراجعة المحاسب / مدير الحسابات<br/><span style="font-weight:700;font-size:8.5px;color:#475569;">تاريخ القبض: .... / .... / 2026</span></div>
+          <div style="border-top:1.5px solid #0f172a;padding-top:4px;">اعتماد الشركاء<br/><span style="font-weight:700;font-size:8.5px;color:#475569;">(م. عبد المنعم / م. محمد وهدان)</span></div>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  const fullDocHtml = `
+    <style>
+      .worker-slip-tbl { border-collapse: collapse !important; width: 100% !important; }
+      .worker-slip-tbl th, .worker-slip-tbl td { padding: 2px 3px !important; font-size: 8px !important; line-height: 1.2 !important; }
+      .worker-slip-tbl thead th { background: #e2e8f0 !important; color: #0f172a !important; font-weight: 900 !important; }
+      @media print {
+        .worker-payslip-page { page-break-inside: avoid; break-inside: avoid; }
+      }
+    </style>
+    ${pagesHtml}
+  `;
+
+  openUniversalPrintDocument(
+    fullDocHtml,
+    `كشوف قبض العمال المنفردة للتوقيع — شهر ${mStr} (${workersList.length} عامل)`,
+    false
+  );
+}
+
 function printAdminCustodyAndTimesheetReportPdf(monthStr = '') {
   const mStr = monthStr || _adminCustodySelectedMonth || getCurrentYearMonthStr();
   _lastActiveReportGeneratorFn = () => printAdminCustodyAndTimesheetReportPdf(mStr);
@@ -49888,6 +50430,9 @@ function openAccountsManagerBreakEvenWindowModal(subTab = '', monthOverride = ''
                   <div style="display:flex;gap:6px;flex-wrap:wrap;">
                     <button type="button" class="btn btn-sm btn-primary" style="background:#0284c7;border-color:#0284c7;font-weight:900;" onclick="printWorkersMonthlyPayrollSheetPdf('${_acctExpSelectedMonth}')">
                       🖨️ طباعة كشف مرتبات العمالة PDF
+                    </button>
+                    <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#047857,#0f766e);color:#fff;font-weight:900;" onclick="printAllWorkersIndividualPayslipsPdf('${_acctExpSelectedMonth}')" title="طباعة كشف مستحقات تفصيلي لكل عامل في ورقة A4 منفصلة للتوقيع عند القبض">
+                      🖨️📄 طباعة شيت قبض كل عامل منفرداً (ورقة لكل عامل للتوقيع)
                     </button>
                     ${canEdit ? `
                       <button type="button" class="btn btn-sm btn-success" style="font-weight:900;" onclick="approveAndPostMonthlyPayrollFromTimesheet('${_acctExpSelectedMonth}')">
