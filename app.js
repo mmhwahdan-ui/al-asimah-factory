@@ -4650,7 +4650,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 370;
+const CLIENT_APP_VERSION = 371;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -27392,9 +27392,23 @@ async function ensureJsPdfLoadedGlobal() {
   return ctor || getCtor();
 }
 
+async function captureExplicitMultiPageCanvases(contentEl, isLandscape = false) {
+  const explicitPages = contentEl && contentEl.querySelectorAll
+    ? Array.from(contentEl.querySelectorAll('.worker-payslip-page'))
+    : [];
+  if (explicitPages.length === 0) return null;
+  const canvases = [];
+  for (const pgEl of explicitPages) {
+    const c = await captureReportElementToCenteredCanvas(pgEl, isLandscape);
+    if (c && c.width > 0 && c.height > 0) canvases.push(c);
+  }
+  return canvases.length > 0 ? canvases : null;
+}
+
 async function buildCenteredJsPdfFromElement(contentEl, isLandscape = false, safeName = 'Report.pdf') {
-  const centeredCanvas = await captureReportElementToCenteredCanvas(contentEl, isLandscape);
-  if (!centeredCanvas) return null;
+  const multiCanvases = await captureExplicitMultiPageCanvases(contentEl, isLandscape);
+  const centeredCanvas = multiCanvases ? null : await captureReportElementToCenteredCanvas(contentEl, isLandscape);
+  if (!multiCanvases && !centeredCanvas) return null;
 
   const orientation = isLandscape ? 'landscape' : 'portrait';
   let pdfObj = null;
@@ -27425,6 +27439,33 @@ async function buildCenteredJsPdfFromElement(contentEl, isLandscape = false, saf
   const marginMm = 6;
   const availW = pageW - marginMm * 2;
   const availH = pageH - marginMm * 2;
+
+  // v371: Exact 1-Element-Per-A4-Page rendering (zero vertical drift or overlap across 14+ workers!)
+  if (multiCanvases && multiCanvases.length > 0) {
+    for (let pageIdx = 0; pageIdx < multiCanvases.length; pageIdx++) {
+      const c = multiCanvases[pageIdx];
+      if (pageIdx > 0) pdfObj.addPage();
+      let drawW = availW;
+      let drawH = +(drawW * (c.height / Math.max(1, c.width))).toFixed(2);
+      if (drawH > availH) {
+        drawH = availH;
+        drawW = +(drawH * (c.width / Math.max(1, c.height))).toFixed(2);
+      }
+      const offsetX = +((pageW - drawW) / 2).toFixed(2);
+      const offsetY = marginMm;
+      pdfObj.addImage(c.toDataURL('image/jpeg', 0.94), 'JPEG', offsetX, offsetY, drawW, drawH, undefined, 'FAST');
+    }
+    if (typeof pdfObj.setProperties === 'function') {
+      pdfObj.setProperties({
+        title: safeName.replace(/\.pdf$/i, ''),
+        subject: 'Al Asimah Factory Official PDF Report',
+        author: 'Al Asimah Factory',
+        creator: 'Al Asimah Factory'
+      });
+    }
+    return pdfObj;
+  }
+
   const imgW = centeredCanvas.width;
   const imgH = centeredCanvas.height;
 
@@ -28498,9 +28539,26 @@ async function triggerCleanDirectPrint(btnEl = null) {
     let pageEntries = [];
     if (contentEl && contentEl.innerHTML.trim() && typeof captureReportElementToCenteredCanvas === 'function') {
       try {
-        const centeredCanvas = await captureReportElementToCenteredCanvas(contentEl, isLand);
-        if (centeredCanvas) {
-          pageEntries = sliceCanvasToRasterPrintPageUrls(centeredCanvas, contentEl, isLand);
+        const multiCanvases = await captureExplicitMultiPageCanvases(contentEl, isLand);
+        if (multiCanvases && multiCanvases.length > 0) {
+          const pW = isLand ? 297 : 210;
+          const pH = isLand ? 210 : 297;
+          const aW = pW - 12;
+          const aH = pH - 12;
+          pageEntries = multiCanvases.map(c => {
+            let drawW = aW;
+            let drawH = +(drawW * (c.height / Math.max(1, c.width))).toFixed(2);
+            if (drawH > aH) {
+              drawH = aH;
+              drawW = +(drawH * (c.width / Math.max(1, c.height))).toFixed(2);
+            }
+            return { src: c.toDataURL('image/png'), drawW, drawH };
+          });
+        } else {
+          const centeredCanvas = await captureReportElementToCenteredCanvas(contentEl, isLand);
+          if (centeredCanvas) {
+            pageEntries = sliceCanvasToRasterPrintPageUrls(centeredCanvas, contentEl, isLand);
+          }
         }
       } catch (_) {
         pageEntries = [];
@@ -49370,7 +49428,7 @@ function printAllWorkersIndividualPayslipsPdf(monthStr = '') {
     `).join('');
 
     return `
-      <div class="worker-payslip-page" style="box-sizing:border-box;width:100%;padding:6px 10px 8px;${isLast ? 'page-break-after:auto;break-after:auto;' : 'page-break-after:always;break-after:page;'}">
+      <div class="worker-payslip-page" style="box-sizing:border-box;width:100%;background:#ffffff;padding:8px 10px 10px;${isLast ? 'page-break-after:auto;break-after:auto;' : 'page-break-after:always;break-after:page;'}">
         <!-- Official Per-Worker Header -->
         <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #0f766e;padding-bottom:5px;margin-bottom:6px;">
           <div style="text-align:right;">
