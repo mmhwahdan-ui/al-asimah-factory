@@ -4677,7 +4677,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 373;
+const CLIENT_APP_VERSION = 374;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -10495,6 +10495,16 @@ function getQuickAccessActionsCatalog(user = currentUser) {
       run: () => openAccountsManagerBreakEvenWindowModal('treasury_settlement')
     },
     {
+      id: 'rep_shipment_grade_sorting',
+      gateway: 'reports',
+      icon: '⭐',
+      color: '#7c3aed',
+      title: 'تحليل فرز وجودات القشرة (ABC+ / PS / C / R)',
+      sub: 'تقييم جودة خشب كل رسالة ونسب الفرز الفعلية + طباعة وإرسال واتساب',
+      allowed: isFullAdmin(user) || canSeeLogPurchaseCosts(user) || hasPerm('warehouses'),
+      run: () => openShipmentGradeSortingModal()
+    },
+    {
       id: 'rep_partner_custody',
       gateway: 'reports',
       icon: '🤝',
@@ -10804,6 +10814,11 @@ function renderQuickAccessHomeTab() {
             </small>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            ${isFullAdmin(currentUser) ? `
+              <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#7c3aed,#5b21b6);color:#fff;font-weight:900;" onclick="openShipmentGradeSortingModal()">
+                ⭐ تحليل فرز وجودات القشرة (ABC+ / C / R)
+              </button>
+            ` : ''}
             <button type="button" class="btn btn-sm ${autoHomeOn ? 'btn-success' : 'btn-outline'}" style="font-weight:900;" onclick="toggleQuickAccessAutoHome()">
               ${autoHomeOn ? '🎯 الفتح التلقائي هنا: مفعّل' : '🎯 تفعيل الفتح التلقائي هنا'}
             </button>
@@ -11152,6 +11167,7 @@ function renderDashboard() {
           ${canCodeNewClients(currentUser) ? `
             <button class="btn btn-primary" onclick="openNewPartnerModal()">🤝 تكويد وإضافة عميل جديد بالكود</button>
           ` : ''}
+          <button class="btn" style="background:linear-gradient(135deg,#7c3aed,#5b21b6);color:#fff;font-weight:900;" onclick="openShipmentGradeSortingModal()">⭐ تحليل فرز وجودات القشرة (ABC+ / C / R)</button>
           <button class="btn" style="background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff;font-weight:900;" onclick="openContainerShipmentYieldWindowModal()">🚢 حاسبة تصافي وهالك الرسائل المجمعة</button>
           ${canSeeLogPurchaseCosts(currentUser) ? `
             <button class="btn" style="background:linear-gradient(135deg,#ea580c,#b45309);color:#fff;font-weight:900;" onclick="openShipmentFullCostingReportModal()">🔥🚢 تكلفة كل رسالة جذوع (خشب الحريق + المصروفات / م³)</button>
@@ -39245,6 +39261,34 @@ function transferShipmentBatchScrapToWarehouse() {
 
 function printShipmentYieldAnalysisReportPdf() {
   const m = computeShipmentBatchYieldMetrics();
+  const activeBatchKey = (state?.factoryInfo?.activeShipmentBatch?.active &&
+    JSON.stringify((state.factoryInfo.activeShipmentBatch.containerIds || []).slice().sort()) === JSON.stringify(shipmentYieldSelectedContainerIds.slice().sort()))
+    ? state.factoryInfo.activeShipmentBatch.key
+    : '';
+  const prodStats = computeProductionAndGradesForShipment(
+    shipmentYieldSelectedContainerIds,
+    shipmentYieldDateFrom,
+    shipmentYieldDateTo,
+    activeBatchKey
+  );
+  const rawDenom = Number(m.processedRawM3 || 0) > 0 ? Number(m.processedRawM3) : Number(m.baseRawM3 || 0);
+  const showPrices = canSeeFinancialPrices();
+  const gradeRowsHtml = (prodStats.gradeBreakdown || []).map(g => {
+    const pctOfRaw = rawDenom > 0 ? +((g.volumeM3 / rawDenom) * 100).toFixed(1) : 0;
+    return `
+      <tr>
+        <td><strong>${g.gradeCode}</strong> (${g.gradeName})</td>
+        <td><strong>${fmtNum(g.sheets, 0)} قطعة</strong></td>
+        <td><strong>${fmtNum(g.volumeM3, 4)} م³</strong></td>
+        <td><strong>${fmtNum(g.pctOfVolume, 1)}%</strong></td>
+        <td><strong>${fmtNum(pctOfRaw, 1)}%</strong></td>
+        <td style="font-size:0.78rem;">${g.thicknessSummary || '-'}</td>
+        ${showPrices ? `<td><strong>${fmtMoney(g.totalValue)}</strong></td>` : ''}
+      </tr>
+    `;
+  }).join('');
+  const totalPctOfRaw = rawDenom > 0 ? +((prodStats.totalVolumeM3 / rawDenom) * 100).toFixed(1) : 0;
+
   const rowsHtml = m.containers.map((c, idx) => {
     const cm = getContainerMetrics(c);
     return `
@@ -39262,8 +39306,8 @@ function printShipmentYieldAnalysisReportPdf() {
 
   closeModal();
   triggerOfficialReportPdf(
-    '🚢📊 تقرير تصافي وهالك رسالة الحاويات المجمعة (التشغيل على عدة أيام)',
-    `إجمالي الحاويات المشمولة: (${m.containersCount} حاوية) — تطبيق معادلة المصنع: 50% من الفرق هالك فعلي و50% فاقد منعدم (انكماش القشرة + حرق الكَلَف الخارجي)`,
+    '🚢📊 تقرير تصافي وهالك وفرز جودات الرسالة المجمعة',
+    `إجمالي الحاويات المشمولة: (${m.containersCount} حاوية) — الجذوع المُشغَّلة فعلياً: ${fmtNum(rawDenom, 3)} م³`,
     `
       <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px;">
         <div style="border:1.5px solid #0f766e;padding:10px;border-radius:8px;">
@@ -39283,6 +39327,35 @@ function printShipmentYieldAnalysisReportPdf() {
           <div style="font-weight:900;font-size:1.05rem;color:#475569;">${fmtNum(m.vanishedLossPct, 1)}% (${fmtNum(m.vanishedLossM3, 3)} م³ = ${fmtNum(m.vanishedLossTon, 3)} طن)</div>
         </div>
       </div>
+
+      ${gradeRowsHtml ? `
+        <h3 style="margin:12px 0 6px 0;color:#5b21b6;">⭐ تحليل فرز وجودات قشرة الرسالة (${prodStats.movementsCount} دفعة = ${fmtNum(prodStats.totalSheets, 0)} قطعة = ${fmtNum(prodStats.totalVolumeM3, 3)} م³):</h3>
+        <table class="pdf-report-table" style="margin-bottom:14px;">
+          <thead>
+            <tr>
+              <th>درجة الجودة (الفرز)</th>
+              <th>القطع المنتجة</th>
+              <th>الحجم (م³)</th>
+              <th>% من الإنتاج</th>
+              <th>% من الجذوع المُشغَّلة</th>
+              <th>تفصيل التخانات (قص / سدا)</th>
+              ${showPrices ? '<th>القيمة التقديرية</th>' : ''}
+            </tr>
+          </thead>
+          <tbody>
+            ${gradeRowsHtml}
+            <tr style="background:#f1f5f9;font-weight:900;">
+              <td>📊 الإجمالي (${prodStats.gradeBreakdown.length} جودات)</td>
+              <td>${fmtNum(prodStats.totalSheets, 0)} قطعة</td>
+              <td>${fmtNum(prodStats.totalVolumeM3, 3)} م³</td>
+              <td>100%</td>
+              <td>${fmtNum(totalPctOfRaw, 1)}%</td>
+              <td>—</td>
+              ${showPrices ? `<td>${fmtMoney(prodStats.totalValue)}</td>` : ''}
+            </tr>
+          </tbody>
+        </table>
+      ` : ''}
 
       <h3 style="margin:12px 0 6px 0;">بيان الحاويات الداخلة في حساب الرسالة المجمعة:</h3>
       <table class="pdf-report-table">
@@ -42428,7 +42501,353 @@ function deactivateActiveShipmentBatch() {
   saveState(`⏹️ إيقاف ربط الرسالة النشطة (${oldLbl})`);
 }
 
-// Item 2: Shipment Grade Breakdown inside Yield Modal (فرز وجودات الرسالة: ABC+ / C / R / P-C)
+// Item 2: Shipment Grade Breakdown inside Yield Modal + Standalone Partner Grade Sorting Screen + Print/WhatsApp Export
+let gradeSortSelectedGroupKey = '';
+let gradeSortDateFrom = '';
+let gradeSortDateTo = '';
+
+function getGradeSortingContextData(groupKey = null, dateFrom = '', dateTo = '') {
+  const groups = getShipmentGroupsFromContainers();
+  const containers = state?.logContainers || [];
+  let chosenKey = groupKey;
+  if (!chosenKey) {
+    // Prefer the shipment with the most processed wood (e.g. 13-container invoice 5559) so partners immediately see complete real sorting stats!
+    const bestGrp = [...groups].sort((a, b) => Number(b.processedVolumeM3 || 0) - Number(a.processedVolumeM3 || 0))[0];
+    chosenKey = bestGrp ? bestGrp.key : 'all';
+  }
+  let targetIds = [];
+  let label = 'جميع رسائل الجذوع';
+  let activeBatchKey = '';
+  if (chosenKey === 'all') {
+    targetIds = containers.map(c => c.id);
+    label = `جميع رسائل الجذوع (${containers.length} حاوية)`;
+  } else {
+    const g = groups.find(x => x.key === chosenKey);
+    if (g) {
+      targetIds = [...g.containerIds];
+      label = `${g.supplierName} (${g.containerIds.length} حاوية)`;
+      const ab = state?.factoryInfo?.activeShipmentBatch;
+      if (ab && ab.active && JSON.stringify((ab.containerIds || []).slice().sort()) === JSON.stringify(targetIds.slice().sort())) {
+        activeBatchKey = ab.key || '';
+      }
+    } else {
+      targetIds = containers.map(c => c.id);
+    }
+  }
+  const selConts = containers.filter(c => targetIds.includes(c.id));
+  let totalRawM3 = 0;
+  let processedRawM3 = 0;
+  let totalLogs = 0;
+  let processedLogs = 0;
+  for (const c of selConts) {
+    const cm = getContainerMetrics(c);
+    totalRawM3 += cm.totalVolumeM3;
+    processedRawM3 += cm.processedVolumeM3;
+    totalLogs += cm.totalLogsCount;
+    processedLogs += cm.processedLogsCount;
+  }
+  totalRawM3 = +totalRawM3.toFixed(4);
+  processedRawM3 = +processedRawM3.toFixed(4);
+  const rawDenomM3 = processedRawM3 > 0 ? processedRawM3 : totalRawM3;
+  const prodStats = computeProductionAndGradesForShipment(targetIds, dateFrom, dateTo, activeBatchKey);
+  const abcRow = (prodStats.gradeBreakdown || []).find(g => String(g.gradeCode || '').toUpperCase().includes('ABC'));
+  const totalYieldPctOfProcessed = rawDenomM3 > 0 ? +((prodStats.totalVolumeM3 / rawDenomM3) * 100).toFixed(1) : 0;
+
+  return {
+    groups,
+    chosenKey,
+    label,
+    containersCount: selConts.length,
+    totalLogs,
+    processedLogs,
+    totalRawM3,
+    processedRawM3,
+    rawDenomM3,
+    prodStats,
+    abcPct: abcRow ? Number(abcRow.pctOfVolume || 0) : 0,
+    abcSheets: abcRow ? Number(abcRow.sheets || 0) : 0,
+    totalYieldPctOfProcessed,
+    dateFrom,
+    dateTo
+  };
+}
+
+function buildShipmentGradeBreakdownPrintBodyHtml(ctx) {
+  const showPrices = canSeeFinancialPrices();
+  const prodStats = ctx.prodStats;
+  const rawDenom = ctx.rawDenomM3;
+  const rowsHtml = (prodStats.gradeBreakdown || []).map(g => {
+    const pctOfRaw = rawDenom > 0 ? +((g.volumeM3 / rawDenom) * 100).toFixed(1) : 0;
+    const isTop = String(g.gradeCode || '').toUpperCase().includes('ABC');
+    return `
+      <tr style="${isTop ? 'background:#f0fdf4;' : ''}">
+        <td style="font-weight:900;">${g.gradeCode} — ${g.gradeName}</td>
+        <td style="font-weight:800;">${fmtNum(g.sheets, 0)} قطعة</td>
+        <td style="font-weight:900;color:#0f766e;">${fmtNum(g.volumeM3, 4)} م³</td>
+        <td style="font-weight:900;color:${isTop ? '#15803d' : '#0369a1'};">${fmtNum(g.pctOfVolume, 1)}%</td>
+        <td style="font-weight:800;">${fmtNum(pctOfRaw, 1)}%</td>
+        <td style="font-size:0.78rem;text-align:right;">${g.thicknessSummary || '-'}</td>
+        ${showPrices ? `<td style="font-weight:900;color:#047857;">${fmtMoney(g.totalValue)}</td>` : ''}
+      </tr>
+    `;
+  }).join('');
+
+  return `
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px;">
+      <div style="border:1.5px solid #5b21b6;background:#f5f3ff;padding:9px 10px;border-radius:8px;text-align:center;">
+        <div style="font-size:0.74rem;color:#5b21b6;font-weight:800;">إجمالي الإنتاج المفرز</div>
+        <div style="font-size:1.05rem;font-weight:900;color:#3b0764;">${fmtNum(prodStats.totalSheets, 0)} قطعة (${fmtNum(prodStats.totalVolumeM3, 3)} م³)</div>
+        <div style="font-size:0.7rem;color:#64748b;">${prodStats.movementsCount} دفعة إنتاج</div>
+      </div>
+      <div style="border:1.5px solid #16a34a;background:#f0fdf4;padding:9px 10px;border-radius:8px;text-align:center;">
+        <div style="font-size:0.74rem;color:#15803d;font-weight:800;">نسبة الدرجة الأولى (ABC+)</div>
+        <div style="font-size:1.15rem;font-weight:900;color:#15803d;">${fmtNum(ctx.abcPct, 1)}%</div>
+        <div style="font-size:0.7rem;color:#166534;">${fmtNum(ctx.abcSheets, 0)} قطعة درجة أولى</div>
+      </div>
+      <div style="border:1.5px solid #0284c7;background:#f0f9ff;padding:9px 10px;border-radius:8px;text-align:center;">
+        <div style="font-size:0.74rem;color:#0369a1;font-weight:800;">الجذوع المُشغَّلة فعلياً</div>
+        <div style="font-size:1.05rem;font-weight:900;color:#0c4a6e;">${fmtNum(ctx.rawDenomM3, 3)} م³</div>
+        <div style="font-size:0.7rem;color:#0369a1;">نسبة التصافي: ${fmtNum(ctx.totalYieldPctOfProcessed, 1)}% (${ctx.processedLogs}/${ctx.totalLogs} جذع)</div>
+      </div>
+      ${showPrices ? `
+        <div style="border:1.5px solid #047857;background:#ecfdf5;padding:9px 10px;border-radius:8px;text-align:center;">
+          <div style="font-size:0.74rem;color:#047857;font-weight:800;">القيمة التقديرية للإنتاج</div>
+          <div style="font-size:1.05rem;font-weight:900;color:#065f46;">${fmtMoney(prodStats.totalValue)}</div>
+          <div style="font-size:0.7rem;color:#047857;">حسب جدول أسعار المصنع</div>
+        </div>
+      ` : ''}
+    </div>
+
+    <table class="pdf-report-table">
+      <thead>
+        <tr>
+          <th>درجة الجودة (الفرز)</th>
+          <th>إجمالي القطع المنتجة</th>
+          <th>الحجم (م³)</th>
+          <th>نسبتها من الإنتاج (%)</th>
+          <th>نسبتها من الجذوع المُشغَّلة (%)</th>
+          <th>تفصيل التخانات (قص / سدا)</th>
+          ${showPrices ? '<th>القيمة التقديرية</th>' : ''}
+        </tr>
+      </thead>
+      <tbody>
+        ${rowsHtml || '<tr><td colspan="7" style="text-align:center;">لا توجد دفعات إنتاج مسجلة لهذه الرسالة</td></tr>'}
+        ${prodStats.gradeBreakdown.length > 0 ? `
+          <tr style="background:#f1f5f9;font-weight:900;border-top:2px solid #0f172a;">
+            <td>📊 الإجمالي (${prodStats.gradeBreakdown.length} جودات)</td>
+            <td>${fmtNum(prodStats.totalSheets, 0)} قطعة</td>
+            <td>${fmtNum(prodStats.totalVolumeM3, 3)} م³</td>
+            <td>100%</td>
+            <td>${fmtNum(ctx.totalYieldPctOfProcessed, 1)}%</td>
+            <td>—</td>
+            ${showPrices ? `<td>${fmtMoney(prodStats.totalValue)}</td>` : ''}
+          </tr>
+        ` : ''}
+      </tbody>
+    </table>
+  `;
+}
+
+function printShipmentGradeBreakdownPdf(fromStandaloneModal = false) {
+  let ctx;
+  if (fromStandaloneModal) {
+    ctx = getGradeSortingContextData(gradeSortSelectedGroupKey || null, gradeSortDateFrom, gradeSortDateTo);
+  } else {
+    const m = computeShipmentBatchYieldMetrics();
+    const activeBatchKey = (state?.factoryInfo?.activeShipmentBatch?.active &&
+      JSON.stringify((state.factoryInfo.activeShipmentBatch.containerIds || []).slice().sort()) === JSON.stringify(shipmentYieldSelectedContainerIds.slice().sort()))
+      ? state.factoryInfo.activeShipmentBatch.key
+      : '';
+    const prodStats = computeProductionAndGradesForShipment(
+      shipmentYieldSelectedContainerIds,
+      shipmentYieldDateFrom,
+      shipmentYieldDateTo,
+      activeBatchKey
+    );
+    const rawDenomM3 = Number(m.processedRawM3 || 0) > 0 ? Number(m.processedRawM3) : Number(m.baseRawM3 || 0);
+    const abcRow = (prodStats.gradeBreakdown || []).find(g => String(g.gradeCode || '').toUpperCase().includes('ABC'));
+    ctx = {
+      label: `الحاويات المحددة (${m.containersCount} حاوية)`,
+      totalLogs: m.totalLogsCount || 0,
+      processedLogs: m.processedLogsCount || 0,
+      rawDenomM3,
+      prodStats,
+      abcPct: abcRow ? Number(abcRow.pctOfVolume || 0) : 0,
+      abcSheets: abcRow ? Number(abcRow.sheets || 0) : 0,
+      totalYieldPctOfProcessed: rawDenomM3 > 0 ? +((prodStats.totalVolumeM3 / rawDenomM3) * 100).toFixed(1) : 0,
+      dateFrom: shipmentYieldDateFrom,
+      dateTo: shipmentYieldDateTo
+    };
+  }
+  const periodSub = (ctx.dateFrom || ctx.dateTo) ? ` • الفترة: ${ctx.dateFrom || '...'} إلى ${ctx.dateTo || todayStr()}` : '';
+  triggerOfficialReportPdf(
+    '⭐ تقرير تحليل فرز وجودات قشرة الرسالة (ABC+ / PS / C / R)',
+    `الرسالة: ${ctx.label} — الجذوع المُشغَّلة فعلياً: ${fmtNum(ctx.rawDenomM3, 3)} م³${periodSub}`,
+    buildShipmentGradeBreakdownPrintBodyHtml(ctx),
+    true
+  );
+}
+
+function openShipmentGradeSortingModal(preselectedGroupKey = null) {
+  if (preselectedGroupKey !== null) {
+    gradeSortSelectedGroupKey = preselectedGroupKey;
+  }
+  const ctx = getGradeSortingContextData(gradeSortSelectedGroupKey || null, gradeSortDateFrom, gradeSortDateTo);
+  gradeSortSelectedGroupKey = ctx.chosenKey;
+  const showPrices = canSeeFinancialPrices();
+  const prodStats = ctx.prodStats;
+  const rawDenom = ctx.rawDenomM3;
+
+  const modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) return;
+
+  modalRoot.innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+      <div class="modal-box" style="max-width:1180px;width:96vw;">
+        <div class="card-header" style="border-bottom:2.5px solid #7c3aed;padding-bottom:12px;margin-bottom:14px;">
+          <div>
+            <div class="card-title" style="color:#5b21b6;font-size:1.14rem;">
+              ⭐ تحليل فرز وجودات قشرة الرسائل (طلعت كام % درجة أولى ABC+ وكام % PS و C و R)
+            </div>
+            <small style="color:var(--text-muted);font-weight:700;">
+              تقييم جودة خشب المورد بدقة 100% على مستوى كل رسالة على حدة — النسب منسوبة إلى الجذوع المُشغَّلة فعلياً (${fmtNum(rawDenom, 3)} م³)
+            </small>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <button type="button" class="btn btn-sm" style="background:#0f172a;color:#fff;font-weight:900;" onclick="printShipmentGradeBreakdownPdf(true)">
+              🖨️ طباعة PDF
+            </button>
+            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:900;display:inline-flex;align-items:center;gap:5px;" onclick="sendReportViaWhatsAppImage(() => printShipmentGradeBreakdownPdf(true), '', 'تحليل فرز وجودات القشرة - ${escJsAttr(ctx.label)}')">
+              ${getWhatsAppSvgIconHtml(16)}
+              <span>🖼️ واتساب صورة</span>
+            </button>
+            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#25D366,#128C7E);color:#fff;font-weight:900;display:inline-flex;align-items:center;gap:5px;" onclick="sendReportViaWhatsApp(() => printShipmentGradeBreakdownPdf(true), '', 'تحليل فرز وجودات القشرة - ${escJsAttr(ctx.label)}')">
+              ${getWhatsAppSvgIconHtml(16)}
+              <span>📄 واتساب PDF</span>
+            </button>
+            <button type="button" class="btn btn-sm btn-outline" style="font-weight:800;" onclick="openContainerShipmentYieldWindowModal()">
+              🚢 حاسبة التصافي الكاملة
+            </button>
+            <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕</button>
+          </div>
+        </div>
+
+        <!-- Shipment Selector Pills -->
+        <div style="background:var(--bg-elevated);padding:10px 12px;border-radius:12px;border:1px solid var(--border-color);margin-bottom:14px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+            <strong style="font-size:0.84rem;color:#5b21b6;">🚢 اختر الرسالة المراد تقييم فرز جوداتها:</strong>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <span style="font-size:0.76rem;font-weight:800;">تصفية بالتاريخ (اختياري):</span>
+              <input type="date" class="form-control" style="max-width:138px;padding:3px 6px;font-size:0.78rem;font-weight:700;" value="${gradeSortDateFrom}" onchange="gradeSortDateFrom=this.value; openShipmentGradeSortingModal();" />
+              <span style="font-size:0.76rem;font-weight:800;">إلى</span>
+              <input type="date" class="form-control" style="max-width:138px;padding:3px 6px;font-size:0.78rem;font-weight:700;" value="${gradeSortDateTo}" onchange="gradeSortDateTo=this.value; openShipmentGradeSortingModal();" />
+              ${(gradeSortDateFrom || gradeSortDateTo) ? `<button type="button" class="btn btn-sm btn-outline" style="padding:3px 8px;font-size:0.74rem;" onclick="gradeSortDateFrom=''; gradeSortDateTo=''; openShipmentGradeSortingModal();">مسح الفترة</button>` : ''}
+            </div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            ${ctx.groups.map(g => {
+              const isAct = ctx.chosenKey === g.key;
+              return `
+                <button type="button" class="btn btn-sm" style="background:${isAct ? 'linear-gradient(135deg,#7c3aed,#5b21b6)' : '#fff'};color:${isAct ? '#fff' : '#0f172a'};border:1.5px solid ${isAct ? '#5b21b6' : '#cbd5e1'};font-weight:900;" onclick="openShipmentGradeSortingModal('${escJsAttr(g.key)}')">
+                  🚢 ${g.supplierName} (${g.containerIds.length} حاوية — مُشغَّل ${fmtNum(g.processedVolumeM3, 1)} م³)
+                </button>
+              `;
+            }).join('')}
+            <button type="button" class="btn btn-sm" style="background:${ctx.chosenKey === 'all' ? '#0f766e' : '#fff'};color:${ctx.chosenKey === 'all' ? '#fff' : '#0f172a'};border:1.5px solid ${ctx.chosenKey === 'all' ? '#0f766e' : '#cbd5e1'};font-weight:900;" onclick="openShipmentGradeSortingModal('all')">
+              📦 كل الرسائل معاً (${(state?.logContainers || []).length} حاوية)
+            </button>
+          </div>
+        </div>
+
+        <!-- Live KPI Summary Cards -->
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-bottom:14px;">
+          <div style="background:rgba(124,58,237,0.08);border:1.5px solid #7c3aed;border-radius:12px;padding:11px 13px;">
+            <div style="font-size:0.76rem;color:#5b21b6;font-weight:800;">📦 إجمالي إنتاج القشرة المفرز</div>
+            <div style="font-size:1.18rem;font-weight:900;color:#3b0764;margin-top:2px;">${fmtNum(prodStats.totalSheets, 0)} قطعة (${fmtNum(prodStats.totalVolumeM3, 3)} م³)</div>
+            <small style="color:var(--text-muted);font-weight:700;">من ${prodStats.movementsCount} دفعة إنتاج مسجّلة</small>
+          </div>
+          <div style="background:rgba(22,163,74,0.09);border:1.5px solid #16a34a;border-radius:12px;padding:11px 13px;">
+            <div style="font-size:0.76rem;color:#15803d;font-weight:800;">🥇 نسبة الدرجة الأولى (ABC+)</div>
+            <div style="font-size:1.25rem;font-weight:900;color:#15803d;margin-top:2px;">${fmtNum(ctx.abcPct, 1)}%</div>
+            <small style="color:#166534;font-weight:700;">${fmtNum(ctx.abcSheets, 0)} قطعة درجة أولى</small>
+          </div>
+          <div style="background:rgba(2,132,199,0.08);border:1.5px solid #0284c7;border-radius:12px;padding:11px 13px;">
+            <div style="font-size:0.76rem;color:#0369a1;font-weight:800;">🌲 الجذوع المُشغَّلة فعلياً من الرسالة</div>
+            <div style="font-size:1.18rem;font-weight:900;color:#0c4a6e;margin-top:2px;">${fmtNum(rawDenom, 3)} م³</div>
+            <small style="color:#0369a1;font-weight:800;">التصافي الفعلي: ${fmtNum(ctx.totalYieldPctOfProcessed, 1)}% (${ctx.processedLogs} من ${ctx.totalLogs} جذع)</small>
+          </div>
+          ${showPrices ? `
+            <div style="background:rgba(5,150,105,0.08);border:1.5px solid #059669;border-radius:12px;padding:11px 13px;">
+              <div style="font-size:0.76rem;color:#047857;font-weight:800;">💰 القيمة التقديرية لإنتاج الرسالة</div>
+              <div style="font-size:1.18rem;font-weight:900;color:#065f46;margin-top:2px;">${fmtMoney(prodStats.totalValue)}</div>
+              <small style="color:#047857;font-weight:700;">حسب جدول أسعار البيع المعتمد</small>
+            </div>
+          ` : ''}
+        </div>
+
+        <!-- Detailed Grade Sorting Table -->
+        ${prodStats.gradeBreakdown.length === 0 ? `
+          <div style="padding:20px;text-align:center;background:var(--bg-elevated);border-radius:12px;color:var(--text-muted);font-weight:800;">
+            لا توجد دفعات إنتاج مفرزة مسجّلة على هذه الرسالة حتى الآن.
+          </div>
+        ` : `
+          <div class="table-responsive">
+            <table>
+              <thead>
+                <tr>
+                  <th>درجة الجودة (الفرز)</th>
+                  <th>إجمالي القطع المنتجة</th>
+                  <th>الحجم بالمتر المكعب (م³)</th>
+                  <th>نسبتها من إجمالي الإنتاج (%)</th>
+                  <th>نسبتها من الجذوع المُشغَّلة (%)</th>
+                  <th>تفصيل التخانات (قص / سدا)</th>
+                  ${showPrices ? '<th>القيمة التقديرية</th>' : ''}
+                </tr>
+              </thead>
+              <tbody>
+                ${prodStats.gradeBreakdown.map(g => {
+                  const pctOfRaw = rawDenom > 0 ? +((g.volumeM3 / rawDenom) * 100).toFixed(1) : 0;
+                  const isTopGrade = String(g.gradeCode).toUpperCase().includes('ABC');
+                  return `
+                    <tr style="${isTopGrade ? 'background:rgba(22,163,74,0.07);' : ''}">
+                      <td>
+                        <span class="badge" style="background:${isTopGrade ? '#16a34a' : '#0284c7'};color:#fff;font-weight:900;">${g.gradeCode}</span>
+                        <strong style="margin-right:4px;">${g.gradeName}</strong>
+                      </td>
+                      <td><strong>${fmtNum(g.sheets, 0)} قطعة</strong></td>
+                      <td><strong style="color:var(--primary);">${fmtNum(g.volumeM3, 4)} م³</strong></td>
+                      <td>
+                        <div style="display:flex;align-items:center;gap:6px;">
+                          <strong style="color:${isTopGrade ? '#16a34a' : '#0f766e'};font-size:0.94rem;">${fmtNum(g.pctOfVolume, 1)}%</strong>
+                          <div style="flex:1;min-width:60px;height:8px;background:#e2e8f0;border-radius:99px;overflow:hidden;">
+                            <div style="width:${Math.min(100, g.pctOfVolume)}%;height:100%;background:${isTopGrade ? '#16a34a' : '#0284c7'};"></div>
+                          </div>
+                        </div>
+                      </td>
+                      <td><strong>${fmtNum(pctOfRaw, 1)}% من الجذوع المُشغَّلة</strong></td>
+                      <td><small style="font-weight:700;">${g.thicknessSummary || '-'}</small></td>
+                      ${showPrices ? `<td><strong style="color:var(--success);">${fmtMoney(g.totalValue)}</strong></td>` : ''}
+                    </tr>
+                  `;
+                }).join('')}
+                <tr style="background:rgba(15,23,42,0.06);font-weight:900;border-top:2px solid #0f172a;">
+                  <td>📊 الإجمالي (${prodStats.gradeBreakdown.length} جودات)</td>
+                  <td><strong>${fmtNum(prodStats.totalSheets, 0)} قطعة</strong></td>
+                  <td><strong style="color:var(--primary);">${fmtNum(prodStats.totalVolumeM3, 3)} م³</strong></td>
+                  <td><strong style="color:#0f766e;">100%</strong></td>
+                  <td><strong>${fmtNum(ctx.totalYieldPctOfProcessed, 1)}%</strong></td>
+                  <td>—</td>
+                  ${showPrices ? `<td><strong style="color:var(--success);">${fmtMoney(prodStats.totalValue)}</strong></td>` : ''}
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        `}
+      </div>
+    </div>
+  `;
+}
+
 function renderShipmentGradeBreakdownInsideYieldModalHtml(m) {
   const activeBatchKey = (state?.factoryInfo?.activeShipmentBatch?.active &&
     JSON.stringify((state.factoryInfo.activeShipmentBatch.containerIds || []).slice().sort()) === JSON.stringify(shipmentYieldSelectedContainerIds.slice().sort()))
@@ -42441,6 +42860,8 @@ function renderShipmentGradeBreakdownInsideYieldModalHtml(m) {
     activeBatchKey
   );
   const showPrices = canSeeFinancialPrices();
+  const rawDenom = Number(m.processedRawM3 || 0) > 0 ? Number(m.processedRawM3) : Number(m.baseRawM3 || 0);
+  const totalPctOfRaw = rawDenom > 0 ? +((prodStats.totalVolumeM3 / rawDenom) * 100).toFixed(1) : 0;
 
   return `
     <div style="background:var(--bg-card);padding:12px 14px;border-radius:12px;border:1.5px solid #7c3aed;margin-top:10px;">
@@ -42450,14 +42871,29 @@ function renderShipmentGradeBreakdownInsideYieldModalHtml(m) {
             ⭐ تحليل فرز وجودات قشرة الرسالة (طلعت كام % درجة أولى ABC+ وكام % درجة C و R):
           </div>
           <small style="color:var(--text-muted);">
-            تقييم جودة خشب المورد بناءً على توزيع درجات الفرز الناتجة من تشغيل الرسالة (${prodStats.movementsCount} دفعة إنتاج = ${fmtNum(prodStats.totalSheets, 0)} قطعة = ${fmtNum(prodStats.totalVolumeM3, 3)} م³)
+            تقييم جودة خشب المورد بناءً على توزيع درجات الفرز الناتجة (${prodStats.movementsCount} دفعة إنتاج = ${fmtNum(prodStats.totalSheets, 0)} قطعة = ${fmtNum(prodStats.totalVolumeM3, 3)} م³ — الجذوع المُشغَّلة فعلياً: ${fmtNum(rawDenom, 3)} م³)
           </small>
         </div>
-        ${prodStats.totalVolumeM3 > 0 && Math.abs(Number(shipmentYieldCustomProductionM3 || 0) - prodStats.totalVolumeM3) > 0.01 ? `
-          <button type="button" class="btn btn-sm" style="background:#7c3aed;color:#fff;font-weight:800;" onclick="shipmentYieldCustomProductionM3=${prodStats.totalVolumeM3}; shipmentYieldCustomSheets=${prodStats.totalSheets}; const el=document.getElementById('sy-actual-prod-m3'); if(el) el.value=${prodStats.totalVolumeM3}; recalcShipmentYieldAnalyzerLive();">
-            📥 اعتماد هذا الإنتاج (${fmtNum(prodStats.totalVolumeM3, 3)} م³) لحساب التصافي
-          </button>
-        ` : ''}
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          ${prodStats.gradeBreakdown.length > 0 ? `
+            <button type="button" class="btn btn-sm" style="background:#0f172a;color:#fff;font-weight:900;" onclick="printShipmentGradeBreakdownPdf(false)">
+              🖨️ طباعة جدول الفرز PDF
+            </button>
+            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;font-weight:900;display:inline-flex;align-items:center;gap:4px;" onclick="sendReportViaWhatsAppImage(() => printShipmentGradeBreakdownPdf(false), '', 'تحليل فرز وجودات قشرة الرسالة')">
+              ${getWhatsAppSvgIconHtml(15)}
+              <span>🖼️ واتساب صورة</span>
+            </button>
+            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#25D366,#128C7E);color:#fff;font-weight:900;display:inline-flex;align-items:center;gap:4px;" onclick="sendReportViaWhatsApp(() => printShipmentGradeBreakdownPdf(false), '', 'تحليل فرز وجودات قشرة الرسالة')">
+              ${getWhatsAppSvgIconHtml(15)}
+              <span>📄 واتساب PDF</span>
+            </button>
+          ` : ''}
+          ${prodStats.totalVolumeM3 > 0 && Math.abs(Number(shipmentYieldCustomProductionM3 || 0) - prodStats.totalVolumeM3) > 0.01 ? `
+            <button type="button" class="btn btn-sm" style="background:#7c3aed;color:#fff;font-weight:800;" onclick="shipmentYieldCustomProductionM3=${prodStats.totalVolumeM3}; shipmentYieldCustomSheets=${prodStats.totalSheets}; const el=document.getElementById('sy-actual-prod-m3'); if(el) el.value=${prodStats.totalVolumeM3}; recalcShipmentYieldAnalyzerLive();">
+              📥 اعتماد هذا الإنتاج (${fmtNum(prodStats.totalVolumeM3, 3)} م³) لحساب التصافي
+            </button>
+          ` : ''}
+        </div>
       </div>
 
       ${prodStats.gradeBreakdown.length === 0 ? `
@@ -42473,14 +42909,14 @@ function renderShipmentGradeBreakdownInsideYieldModalHtml(m) {
                 <th>إجمالي القطع المنتجة</th>
                 <th>الحجم بالمتر المكعب (م³)</th>
                 <th>نسبتها من إجمالي الإنتاج (%)</th>
-                <th>نسبتها من خشب الرسالة الخام (%)</th>
+                <th>نسبتها من الجذوع المُشغَّلة (%)</th>
                 <th>تفصيل التخانات (قص / سدا)</th>
                 ${showPrices ? '<th>القيمة التقديرية</th>' : ''}
               </tr>
             </thead>
             <tbody>
               ${prodStats.gradeBreakdown.map(g => {
-                const pctOfRaw = m.baseRawM3 > 0 ? +((g.volumeM3 / m.baseRawM3) * 100).toFixed(1) : 0;
+                const pctOfRaw = rawDenom > 0 ? +((g.volumeM3 / rawDenom) * 100).toFixed(1) : 0;
                 const isTopGrade = String(g.gradeCode).toUpperCase().includes('ABC');
                 return `
                   <tr style="${isTopGrade ? 'background:rgba(22,163,74,0.06);' : ''}">
@@ -42498,12 +42934,21 @@ function renderShipmentGradeBreakdownInsideYieldModalHtml(m) {
                         </div>
                       </div>
                     </td>
-                    <td><strong>${fmtNum(pctOfRaw, 1)}% من الجذوع</strong></td>
+                    <td><strong>${fmtNum(pctOfRaw, 1)}% من الجذوع المُشغَّلة</strong></td>
                     <td><small style="font-weight:700;">${g.thicknessSummary || '-'}</small></td>
                     ${showPrices ? `<td><strong style="color:var(--success);">${fmtMoney(g.totalValue)}</strong></td>` : ''}
                   </tr>
                 `;
               }).join('')}
+              <tr style="background:rgba(15,23,42,0.06);font-weight:900;border-top:2px solid #0f172a;">
+                <td>📊 الإجمالي (${prodStats.gradeBreakdown.length} جودات)</td>
+                <td><strong>${fmtNum(prodStats.totalSheets, 0)} قطعة</strong></td>
+                <td><strong style="color:var(--primary);">${fmtNum(prodStats.totalVolumeM3, 3)} م³</strong></td>
+                <td><strong style="color:#0f766e;">100%</strong></td>
+                <td><strong>${fmtNum(totalPctOfRaw, 1)}%</strong></td>
+                <td>—</td>
+                ${showPrices ? `<td><strong style="color:var(--success);">${fmtMoney(prodStats.totalValue)}</strong></td>` : ''}
+              </tr>
             </tbody>
           </table>
         </div>

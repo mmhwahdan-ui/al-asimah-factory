@@ -360,6 +360,7 @@ function inferBestWindowKindForPinnedAction(actionCode, fallbackSourceKind) {
 
   // Known full-screen windows -> route cleanly to their exact host pane
   if (/openDailyFactorySummaryWindowModal/.test(code)) return { hostKind: 'daily_partners_summary' };
+  if (/openShipmentGradeSortingModal/.test(code)) return { hostKind: 'shipment_grade_sorting' };
   if (/openExecutiveDailyBriefingModal/.test(code)) return { hostKind: 'daily_briefing' };
   if (/openSmartAiAssistantModal/.test(code)) return { hostKind: 'ai_advisor' };
   if (/openMonthlyPnlStatementModal/.test(code)) return { hostKind: 'pnl' };
@@ -571,6 +572,16 @@ function getWindowsCatalogForCurrentUser() {
     items.push({ kind: 'audit_radar', title: 'رادار اكتمال ومراجعة البيانات', shortTitle: 'رادار المراجعة', icon: '🕵️', accent: '#0f766e', category: 'smart' });
     items.push({ kind: 'daily_briefing', title: 'ملخص اليوم الشامل (دقيقة واحدة)', shortTitle: 'ملخص الدقيقة الواحدة', icon: '⚡', accent: '#0284c7', category: 'smart' });
   }
+  if (canShipCost || isAdmin || canWh) {
+    items.push({
+      kind: 'shipment_grade_sorting',
+      title: '⭐ تحليل فرز وجودات القشرة (ABC+ / PS / C / R)',
+      shortTitle: 'فرز وجودات القشرة',
+      icon: '⭐',
+      accent: '#7c3aed',
+      category: 'smart'
+    });
+  }
   if (canShipCost) {
     items.push({ kind: 'shipment_costing', title: 'تكلفة رسائل الجذوع وخشب الحريق', shortTitle: 'تكلفة الجذوع والحريق', icon: '🌲', accent: '#92400e', category: 'finance' });
   }
@@ -718,6 +729,18 @@ function computeWindowsDesktopKpis() {
     }
   } catch (_) {}
 
+  let gradeSortVal = 'تقييم كل رسالة على حدة';
+  let gradeSortSub = 'نسب الدرجة الأولى ABC+ و PS و C و R + طباعة وإرسال واتساب';
+  try {
+    if (typeof getGradeSortingContextData === 'function') {
+      const gs = getGradeSortingContextData(null, '', '');
+      if (gs && gs.prodStats && gs.prodStats.totalVolumeM3 > 0) {
+        gradeSortVal = `ABC+ ${fmtN(gs.abcPct, 1)}% (${fmtN(gs.prodStats.totalVolumeM3, 1)} م³)`;
+        gradeSortSub = `${gs.label.slice(0, 42)} • ${fmtN(gs.prodStats.totalSheets)} قطعة (${gs.prodStats.movementsCount} دفعة) • طباعة وواتساب`;
+      }
+    }
+  } catch (_) {}
+
   const cards = [
     {
       kind: 'treasury_settlement',
@@ -742,6 +765,14 @@ function computeWindowsDesktopKpis() {
       value: `وهدان: ${fmtM(wahdanBal)}`,
       sub: `عبد المنعم: ${fmtM(abdelBal)} • عهدة إسلام: ${fmtM(islamBal)}`,
       accent: '#be185d'
+    },
+    {
+      kind: 'shipment_grade_sorting',
+      icon: '⭐',
+      title: 'تحليل فرز وجودات قشرة الرسائل',
+      value: gradeSortVal,
+      sub: gradeSortSub,
+      accent: '#7c3aed'
     },
     {
       kind: 'warehouses',
@@ -1582,6 +1613,8 @@ function applyEmbeddedWindowPaneTargetOnBoot() {
         openMonthlyAuditRadarModal();
       } else if (target === 'daily_partners_summary' && typeof openDailyFactorySummaryWindowModal === 'function') {
         openDailyFactorySummaryWindowModal();
+      } else if (target === 'shipment_grade_sorting' && typeof openShipmentGradeSortingModal === 'function') {
+        openShipmentGradeSortingModal();
       } else if (target === 'daily_briefing' && typeof openExecutiveDailyBriefingModal === 'function') {
         openExecutiveDailyBriefingModal();
       } else if (target === 'shipment_costing' && typeof openShipmentFullCostingReportModal === 'function') {
