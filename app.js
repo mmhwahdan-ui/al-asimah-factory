@@ -4677,7 +4677,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 375;
+const CLIENT_APP_VERSION = 376;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -42619,6 +42619,191 @@ function getGradeSortingContextData(groupKey = null, dateFrom = '', dateTo = '')
   };
 }
 
+function computeWeightedM3PricingByThickness(prodStats) {
+  const grades = Array.isArray(prodStats?.gradeBreakdown) ? prodStats.gradeBreakdown : [];
+  const catalogGrades = Array.isArray(state?.catalog?.grades) ? state.catalog.grades : [];
+  const thicknesses = typeof getSortedThicknesses === 'function'
+    ? getSortedThicknesses()
+    : [...(state?.catalog?.thicknesses || [])].sort((a, b) => Number(a.mm) - Number(b.mm));
+
+  const normG = (val) => {
+    const s = String(val || '').trim().toUpperCase().replace(/\s+/g, '');
+    if (s === '+ABC' || s === 'ABC+') return 'ABC+';
+    if (s === '+C' || s === 'C+') return 'C+';
+    if (s.includes('P-C') || s.includes('P-Cقطع') || s.includes('PC')) return 'P-C';
+    return s;
+  };
+
+  const rows = [];
+  let sumFullM3 = 0;
+  let countFull = 0;
+  let sumAllPricedM3 = 0;
+  let countAllPriced = 0;
+  let bestFullRow = null;
+
+  for (const t of thicknesses) {
+    if (!t || !Number(t.mm)) continue;
+    const mm = Number(t.mm);
+    const dir = t.direction || 'qas';
+    const sheetsPerM3 = +(1 / (3.125 * (mm / 1000))).toFixed(2);
+    let weightedSum = 0;
+    let coveredPct = 0;
+    const missingGrades = [];
+    const perGradeCells = [];
+
+    for (const g of grades) {
+      const catG = catalogGrades.find(cg =>
+        cg && ((g.gradeId && cg.id === g.gradeId) || normG(cg.code) === normG(g.gradeCode))
+      );
+      const sheetPrice = catG ? Number(getCellUnitPrice(t.id, catG.id, mm, dir) || 0) : 0;
+      const m3Price = sheetPrice > 0 ? +(sheetPrice * sheetsPerM3).toFixed(0) : 0;
+      const weightPct = Number(g.pctOfVolume || 0);
+      if (sheetPrice > 0 && weightPct > 0) {
+        weightedSum += (weightPct / 100) * m3Price;
+        coveredPct += weightPct;
+      } else if (weightPct > 0) {
+        missingGrades.push(`${g.gradeCode} (${fmtNum(weightPct, 1)}%)`);
+      }
+      perGradeCells.push({
+        gradeCode: g.gradeCode,
+        sheetPrice,
+        m3Price,
+        weightPct
+      });
+    }
+
+    coveredPct = +Math.min(100, coveredPct).toFixed(1);
+    const weightedM3Egp = coveredPct > 0 ? +(weightedSum / (coveredPct / 100)).toFixed(0) : 0;
+    const isFullyPriced = coveredPct >= 99.5;
+
+    const rowObj = {
+      thkId: t.id,
+      mm,
+      direction: dir,
+      dirLabel: dir === 'sada' ? 'سدا' : 'قص',
+      sheetsPerM3,
+      perGradeCells,
+      coveredPct,
+      isFullyPriced,
+      missingGrades,
+      weightedM3Egp
+    };
+    rows.push(rowObj);
+
+    if (weightedM3Egp > 0) {
+      sumAllPricedM3 += weightedM3Egp;
+      countAllPriced++;
+      if (isFullyPriced) {
+        sumFullM3 += weightedM3Egp;
+        countFull++;
+        if (!bestFullRow || weightedM3Egp > bestFullRow.weightedM3Egp) bestFullRow = rowObj;
+      }
+    }
+  }
+
+  const realizedShipmentAvgM3 = Number(prodStats?.totalVolumeM3 || 0) > 0
+    ? +(Number(prodStats.totalValue || 0) / Number(prodStats.totalVolumeM3)).toFixed(0)
+    : 0;
+  const avgFullPricedM3 = countFull > 0 ? +(sumFullM3 / countFull).toFixed(0) : 0;
+  const avgAllPricedM3 = countAllPriced > 0 ? +(sumAllPricedM3 / countAllPriced).toFixed(0) : 0;
+
+  return {
+    grades,
+    rows,
+    realizedShipmentAvgM3,
+    avgFullPricedM3,
+    countFull,
+    avgAllPricedM3,
+    countAllPriced,
+    bestFullRow
+  };
+}
+
+function renderWeightedM3PricingByThicknessHtml(prodStats, isPdf = false) {
+  if (!canSeeFinancialPrices()) return '';
+  const pm = computeWeightedM3PricingByThickness(prodStats);
+  if (!pm.grades.length || !pm.rows.length) return '';
+
+  const tblCls = isPdf ? 'class="pdf-report-table"' : '';
+  const hdrBg = isPdf ? '' : 'background:rgba(5,150,105,0.06);';
+
+  return `
+    <div style="margin-top:14px;${isPdf ? '' : 'background:var(--bg-card);padding:12px 14px;border-radius:12px;border:1.5px solid #059669;'}">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+        <div>
+          <div style="font-weight:900;color:#047857;font-size:${isPdf ? '0.96rem' : '0.95rem'};">
+            💰 سعر المتر المكعب (م³) في كل تخانة بناءً على نسب فرز هذه الرسالة وجدول أسعار القشرة:
+          </div>
+          <small style="color:#475569;font-weight:700;">
+            المعادلة لكل تخانة = مجموع (نسبة فرز كل جودة % × سعر الوش بجدول الأسعار × عدد الوشوش في الـ 1 م³) — التخانات غير المسعّرة بالكامل يُعاد توزيع نسبتها على الجودات المُسعَّرة فقط مع توضيح نسبة التغطية
+          </small>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(${isPdf ? 3 : 'auto-fit,minmax(220px,1fr)'});gap:8px;margin-bottom:10px;">
+        <div style="border:1.5px solid #059669;background:#ecfdf5;padding:8px 11px;border-radius:9px;text-align:center;">
+          <div style="font-size:0.74rem;color:#047857;font-weight:800;">📊 متوسط المتر المكعب الفعلي للرسالة</div>
+          <div style="font-size:1.15rem;font-weight:900;color:#065f46;">${fmtMoney(pm.realizedShipmentAvgM3)} / م³</div>
+          <small style="font-size:0.69rem;color:#047857;">إجمالي قيمة إنتاج الرسالة ÷ إجمالي الأمتار المكعبة الفعلية</small>
+        </div>
+        <div style="border:1.5px solid #0284c7;background:#f0f9ff;padding:8px 11px;border-radius:9px;text-align:center;">
+          <div style="font-size:0.74rem;color:#0369a1;font-weight:800;">📐 متوسط الـ م³ (التخانات المسعّرة 100% — ${pm.countFull} تخانات)</div>
+          <div style="font-size:1.15rem;font-weight:900;color:#0c4a6e;">${fmtMoney(pm.avgFullPricedM3 || pm.avgAllPricedM3)} / م³</div>
+          <small style="font-size:0.69rem;color:#0369a1;">متوسط كل التخانات المسعّرة (${pm.countAllPriced}): ${fmtMoney(pm.avgAllPricedM3)} / م³</small>
+        </div>
+        ${pm.bestFullRow ? `
+          <div style="border:1.5px solid #d97706;background:#fffbeb;padding:8px 11px;border-radius:9px;text-align:center;">
+            <div style="font-size:0.74rem;color:#b45309;font-weight:800;">🏆 أعلى تخانة عائداً للمتر المكعب (تسعير 100%)</div>
+            <div style="font-size:1.1rem;font-weight:900;color:#92400e;">${pm.bestFullRow.mm} مم ${pm.bestFullRow.dirLabel} — ${fmtMoney(pm.bestFullRow.weightedM3Egp)} / م³</div>
+            <small style="font-size:0.69rem;color:#b45309;">${fmtNum(pm.bestFullRow.sheetsPerM3, 1)} وش/م³</small>
+          </div>
+        ` : ''}
+      </div>
+
+      <div class="table-responsive">
+        <table ${tblCls}>
+          <thead>
+            <tr style="${hdrBg}">
+              <th>التخانة والاتجاه</th>
+              <th>وش / م³</th>
+              ${pm.grades.map(g => `<th>${g.gradeCode}<br/><small style="font-weight:700;opacity:0.85;">(${fmtNum(g.pctOfVolume, 1)}%)</small></th>`).join('')}
+              <th>تغطية التسعير</th>
+              <th style="background:rgba(5,150,105,0.14);color:#065f46;">💰 سعر الـ م³ المرجّح</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${pm.rows.map(r => `
+              <tr style="${r.isFullyPriced ? 'background:rgba(5,150,105,0.04);' : ''}">
+                <td style="white-space:nowrap;"><strong>${r.mm} مم ${r.dirLabel}</strong></td>
+                <td><strong>${fmtNum(r.sheetsPerM3, 1)}</strong></td>
+                ${r.perGradeCells.map(c => c.sheetPrice > 0
+                  ? `<td style="font-size:0.74rem;line-height:1.3;"><strong>${fmtNum(c.m3Price, 0)}</strong><br/><small style="color:#64748b;">(${fmtNum(c.sheetPrice, 1)} ج/وش)</small></td>`
+                  : `<td style="font-size:0.72rem;color:#94a3b8;">—</td>`
+                ).join('')}
+                <td style="font-size:0.75rem;">
+                  <strong style="color:${r.isFullyPriced ? '#15803d' : '#b45309'};">${fmtNum(r.coveredPct, 1)}%</strong>
+                  ${!r.isFullyPriced && r.missingGrades.length > 0 ? `<div style="font-size:0.64rem;color:#b45309;">غير مسعّر: ${r.missingGrades.map(x => x.split(' ')[0]).join('، ')}</div>` : ''}
+                </td>
+                <td style="background:rgba(5,150,105,0.08);white-space:nowrap;">
+                  <strong style="color:#047857;font-size:0.94rem;">${r.weightedM3Egp > 0 ? fmtMoney(r.weightedM3Egp) : '—'}</strong>
+                </td>
+              </tr>
+            `).join('')}
+            <tr style="background:rgba(15,23,42,0.06);font-weight:900;border-top:2px solid #0f172a;">
+              <td colspan="${pm.grades.length + 3}" style="text-align:right;">
+                📊 المتوسط المرجّح للتخانات المسعّرة بالكامل (${pm.countFull} تخانات) • والمتوسط الفعلي للرسالة: ${fmtMoney(pm.realizedShipmentAvgM3)} / م³
+              </td>
+              <td style="background:rgba(5,150,105,0.16);color:#065f46;font-size:0.96rem;">
+                <strong>${fmtMoney(pm.avgFullPricedM3 || pm.avgAllPricedM3)}</strong>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
 function buildShipmentGradeBreakdownPrintBodyHtml(ctx) {
   const showPrices = canSeeFinancialPrices();
   const prodStats = ctx.prodStats;
@@ -42692,6 +42877,7 @@ function buildShipmentGradeBreakdownPrintBodyHtml(ctx) {
         ` : ''}
       </tbody>
     </table>
+    ${renderWeightedM3PricingByThicknessHtml(prodStats, true)}
   `;
 }
 
@@ -42889,6 +43075,7 @@ function openShipmentGradeSortingModal(preselectedGroupKey = null) {
               </tbody>
             </table>
           </div>
+          ${renderWeightedM3PricingByThicknessHtml(prodStats, false)}
         `}
       </div>
     </div>
@@ -42999,6 +43186,7 @@ function renderShipmentGradeBreakdownInsideYieldModalHtml(m) {
             </tbody>
           </table>
         </div>
+        ${renderWeightedM3PricingByThicknessHtml(prodStats, false)}
       `}
     </div>
   `;
