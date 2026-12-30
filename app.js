@@ -4677,7 +4677,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 376;
+const CLIENT_APP_VERSION = 377;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -42548,39 +42548,71 @@ function deactivateActiveShipmentBatch() {
   saveState(`⏹️ إيقاف ربط الرسالة النشطة (${oldLbl})`);
 }
 
-// Item 2: Shipment Grade Breakdown inside Yield Modal + Standalone Partner Grade Sorting Screen + Print/WhatsApp Export
-let gradeSortSelectedGroupKey = '';
+// Item 2: Shipment Grade Breakdown inside Yield Modal + Standalone Partner Grade Sorting Screen (Multi-Shipment Select) + Print/WhatsApp Export
+let gradeSortSelectedGroupKeys = [];
 let gradeSortDateFrom = '';
 let gradeSortDateTo = '';
 
-function getGradeSortingContextData(groupKey = null, dateFrom = '', dateTo = '') {
+function toggleGradeSortGroupKey(key) {
+  const groups = getShipmentGroupsFromContainers();
+  if (key === '__all__') {
+    gradeSortSelectedGroupKeys = groups.map(g => g.key);
+    openShipmentGradeSortingModal();
+    return;
+  }
+  if (!Array.isArray(gradeSortSelectedGroupKeys) || gradeSortSelectedGroupKeys.length === 0) {
+    gradeSortSelectedGroupKeys = [key];
+  } else if (gradeSortSelectedGroupKeys.includes(key)) {
+    if (gradeSortSelectedGroupKeys.length > 1) {
+      gradeSortSelectedGroupKeys = gradeSortSelectedGroupKeys.filter(k => k !== key);
+    }
+  } else {
+    gradeSortSelectedGroupKeys = [...gradeSortSelectedGroupKeys, key];
+  }
+  openShipmentGradeSortingModal();
+}
+
+function getGradeSortingContextData(selectedKeysArg = null, dateFrom = '', dateTo = '') {
   const groups = getShipmentGroupsFromContainers();
   const containers = state?.logContainers || [];
-  let chosenKey = groupKey;
-  if (!chosenKey) {
-    // Prefer the shipment with the most processed wood (e.g. 13-container invoice 5559) so partners immediately see complete real sorting stats!
-    const bestGrp = [...groups].sort((a, b) => Number(b.processedVolumeM3 || 0) - Number(a.processedVolumeM3 || 0))[0];
-    chosenKey = bestGrp ? bestGrp.key : 'all';
+  let chosenKeys = [];
+  if (Array.isArray(selectedKeysArg) && selectedKeysArg.length > 0) {
+    chosenKeys = selectedKeysArg.filter(k => groups.some(g => g.key === k));
+  } else if (typeof selectedKeysArg === 'string' && selectedKeysArg) {
+    chosenKeys = selectedKeysArg === 'all' ? groups.map(g => g.key) : groups.filter(g => g.key === selectedKeysArg).map(g => g.key);
   }
-  let targetIds = [];
-  let label = 'جميع رسائل الجذوع';
+  if (chosenKeys.length === 0) {
+    const bestGrp = [...groups].sort((a, b) => Number(b.processedVolumeM3 || 0) - Number(a.processedVolumeM3 || 0))[0];
+    chosenKeys = bestGrp ? [bestGrp.key] : groups.map(g => g.key);
+  }
+
+  const chosenGroups = groups.filter(g => chosenKeys.includes(g.key));
+  const isAllSelected = groups.length > 0 && chosenGroups.length === groups.length;
+  const targetIdSet = new Set();
+  for (const g of chosenGroups) {
+    for (const cid of (g.containerIds || [])) targetIdSet.add(cid);
+  }
+  const targetIds = targetIdSet.size > 0 ? Array.from(targetIdSet) : containers.map(c => c.id);
+
   let activeBatchKey = '';
-  if (chosenKey === 'all') {
-    targetIds = containers.map(c => c.id);
-    label = `جميع رسائل الجذوع (${containers.length} حاوية)`;
-  } else {
-    const g = groups.find(x => x.key === chosenKey);
-    if (g) {
-      targetIds = [...g.containerIds];
-      label = `${g.supplierName} (${g.containerIds.length} حاوية)`;
-      const ab = state?.factoryInfo?.activeShipmentBatch;
-      if (ab && ab.active && JSON.stringify((ab.containerIds || []).slice().sort()) === JSON.stringify(targetIds.slice().sort())) {
-        activeBatchKey = ab.key || '';
-      }
-    } else {
-      targetIds = containers.map(c => c.id);
+  const ab = state?.factoryInfo?.activeShipmentBatch;
+  if (ab && ab.active && Array.isArray(ab.containerIds) && ab.containerIds.length > 0) {
+    if (ab.containerIds.every(cid => targetIdSet.has(cid))) {
+      activeBatchKey = ab.key || '';
     }
   }
+
+  let label = '';
+  if (isAllSelected) {
+    label = `جميع رسائل الجذوع (${targetIds.length} حاوية)`;
+  } else if (chosenGroups.length === 1) {
+    const g = chosenGroups[0];
+    label = `${g.supplierName} (${g.containerIds.length} حاوية)`;
+  } else {
+    const shortNames = chosenGroups.map(g => `${g.supplierName} (${g.containerIds.length} حاوية)`).join(' ＋ ');
+    label = `تقرير مجمّع (${chosenGroups.length} رسائل — ${targetIds.length} حاوية): ${shortNames}`;
+  }
+
   const selConts = containers.filter(c => targetIds.includes(c.id));
   let totalRawM3 = 0;
   let processedRawM3 = 0;
@@ -42602,7 +42634,9 @@ function getGradeSortingContextData(groupKey = null, dateFrom = '', dateTo = '')
 
   return {
     groups,
-    chosenKey,
+    chosenKeys,
+    chosenGroups,
+    isAllSelected,
     label,
     containersCount: selConts.length,
     totalLogs,
@@ -42884,7 +42918,7 @@ function buildShipmentGradeBreakdownPrintBodyHtml(ctx) {
 function printShipmentGradeBreakdownPdf(fromStandaloneModal = false) {
   let ctx;
   if (fromStandaloneModal) {
-    ctx = getGradeSortingContextData(gradeSortSelectedGroupKey || null, gradeSortDateFrom, gradeSortDateTo);
+    ctx = getGradeSortingContextData(gradeSortSelectedGroupKeys, gradeSortDateFrom, gradeSortDateTo);
   } else {
     const m = computeShipmentBatchYieldMetrics();
     const activeBatchKey = (state?.factoryInfo?.activeShipmentBatch?.active &&
@@ -42923,10 +42957,16 @@ function printShipmentGradeBreakdownPdf(fromStandaloneModal = false) {
 
 function openShipmentGradeSortingModal(preselectedGroupKey = null) {
   if (preselectedGroupKey !== null) {
-    gradeSortSelectedGroupKey = preselectedGroupKey;
+    if (Array.isArray(preselectedGroupKey)) {
+      gradeSortSelectedGroupKeys = [...preselectedGroupKey];
+    } else if (preselectedGroupKey === 'all') {
+      gradeSortSelectedGroupKeys = getShipmentGroupsFromContainers().map(g => g.key);
+    } else if (preselectedGroupKey) {
+      gradeSortSelectedGroupKeys = [preselectedGroupKey];
+    }
   }
-  const ctx = getGradeSortingContextData(gradeSortSelectedGroupKey || null, gradeSortDateFrom, gradeSortDateTo);
-  gradeSortSelectedGroupKey = ctx.chosenKey;
+  const ctx = getGradeSortingContextData(gradeSortSelectedGroupKeys, gradeSortDateFrom, gradeSortDateTo);
+  gradeSortSelectedGroupKeys = [...ctx.chosenKeys];
   const showPrices = canSeeFinancialPrices();
   const prodStats = ctx.prodStats;
   const rawDenom = ctx.rawDenomM3;
@@ -42965,10 +43005,13 @@ function openShipmentGradeSortingModal(preselectedGroupKey = null) {
           </div>
         </div>
 
-        <!-- Shipment Selector Pills -->
+        <!-- Multi-Select Shipment Selector Pills -->
         <div style="background:var(--bg-elevated);padding:10px 12px;border-radius:12px;border:1px solid var(--border-color);margin-bottom:14px;">
           <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
-            <strong style="font-size:0.84rem;color:#5b21b6;">🚢 اختر الرسالة المراد تقييم فرز جوداتها:</strong>
+            <div>
+              <strong style="font-size:0.84rem;color:#5b21b6;">🚢 اختر رسالة واحدة أو علّم على رسالتين أو أكثر لدمجهم معاً في تقرير واحد:</strong>
+              <span class="badge" style="background:#5b21b6;color:#fff;margin-right:6px;font-size:0.72rem;">المختار: ${ctx.chosenGroups.length} من ${ctx.groups.length} رسالة (${ctx.containersCount} حاوية)</span>
+            </div>
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               <span style="font-size:0.76rem;font-weight:800;">تصفية بالتاريخ (اختياري):</span>
               <input type="date" class="form-control" style="max-width:138px;padding:3px 6px;font-size:0.78rem;font-weight:700;" value="${gradeSortDateFrom}" onchange="gradeSortDateFrom=this.value; openShipmentGradeSortingModal();" />
@@ -42979,15 +43022,15 @@ function openShipmentGradeSortingModal(preselectedGroupKey = null) {
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             ${ctx.groups.map(g => {
-              const isAct = ctx.chosenKey === g.key;
+              const isAct = ctx.chosenKeys.includes(g.key);
               return `
-                <button type="button" class="btn btn-sm" style="background:${isAct ? 'linear-gradient(135deg,#7c3aed,#5b21b6)' : '#fff'};color:${isAct ? '#fff' : '#0f172a'};border:1.5px solid ${isAct ? '#5b21b6' : '#cbd5e1'};font-weight:900;" onclick="openShipmentGradeSortingModal('${escJsAttr(g.key)}')">
-                  🚢 ${g.supplierName} (${g.containerIds.length} حاوية — مُشغَّل ${fmtNum(g.processedVolumeM3, 1)} م³)
+                <button type="button" class="btn btn-sm" style="background:${isAct ? 'linear-gradient(135deg,#7c3aed,#5b21b6)' : '#fff'};color:${isAct ? '#fff' : '#0f172a'};border:1.5px solid ${isAct ? '#5b21b6' : '#cbd5e1'};font-weight:900;" onclick="toggleGradeSortGroupKey('${escJsAttr(g.key)}')" title="اضغط للتحديد أو إلغاء التحديد — يمكنك تحديد أكثر من رسالة لدمجهم">
+                  ${isAct ? '☑️' : '⬜'} 🚢 ${g.supplierName} (${g.containerIds.length} حاوية — مُشغَّل ${fmtNum(g.processedVolumeM3, 1)} م³)
                 </button>
               `;
             }).join('')}
-            <button type="button" class="btn btn-sm" style="background:${ctx.chosenKey === 'all' ? '#0f766e' : '#fff'};color:${ctx.chosenKey === 'all' ? '#fff' : '#0f172a'};border:1.5px solid ${ctx.chosenKey === 'all' ? '#0f766e' : '#cbd5e1'};font-weight:900;" onclick="openShipmentGradeSortingModal('all')">
-              📦 كل الرسائل معاً (${(state?.logContainers || []).length} حاوية)
+            <button type="button" class="btn btn-sm" style="background:${ctx.isAllSelected ? '#0f766e' : '#fff'};color:${ctx.isAllSelected ? '#fff' : '#0f172a'};border:1.5px solid ${ctx.isAllSelected ? '#0f766e' : '#cbd5e1'};font-weight:900;" onclick="toggleGradeSortGroupKey('__all__')">
+              📦 تحديد كل الرسائل معاً (${(state?.logContainers || []).length} حاوية)
             </button>
           </div>
         </div>
