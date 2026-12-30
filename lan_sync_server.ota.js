@@ -461,6 +461,14 @@ function mergeState(current, incoming) {
   for (const key of listKeys) {
     merged[key] = smartMergeList(current?.[key], incoming?.[key], delSet, key === 'users' ? 0 : minResetTs);
   }
+  if (Array.isArray(merged.auditLogs)) {
+    merged.auditLogs = [...merged.auditLogs].sort((a, b) => {
+      const ta = String(a?.timestamp || a?.createdAt || a?.date || '');
+      const tb = String(b?.timestamp || b?.createdAt || b?.date || '');
+      if (ta !== tb) return tb.localeCompare(ta);
+      return String(b?.id || '').localeCompare(String(a?.id || ''));
+    });
+  }
   if (Array.isArray(merged.undoHistory)) {
     merged.undoHistory = merged.undoHistory
       .sort((a, b) => Number(b.createdAtMs || 0) - Number(a.createdAtMs || 0))
@@ -581,7 +589,14 @@ async function tryOpportunisticDirectCloudSync() {
       const slimForCloud = {
         ...merged,
         undoHistory: Array.isArray(merged.undoHistory) ? merged.undoHistory.slice(0, 2) : [],
-        auditLogs: Array.isArray(merged.auditLogs) ? merged.auditLogs.slice(0, 500) : []
+        auditLogs: Array.isArray(merged.auditLogs)
+          ? [...merged.auditLogs].sort((a, b) => {
+              const ta = String(a?.timestamp || a?.createdAt || a?.date || '');
+              const tb = String(b?.timestamp || b?.createdAt || b?.date || '');
+              if (ta !== tb) return tb.localeCompare(ta);
+              return String(b?.id || '').localeCompare(String(a?.id || ''));
+            }).slice(0, 500)
+          : []
       };
       const putRes = await httpsJsonRequest(FIREBASE_URL, 'PUT', slimForCloud, {}, 60000);
       if (putRes.status >= 200 && putRes.status < 300) {
