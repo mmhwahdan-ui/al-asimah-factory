@@ -974,13 +974,25 @@ function formatCompactItemDimensionTag(lengthCm = 250, widthCm = 125) {
   return `(${w}×${l})`;
 }
 
+function computeOrderItemLineTotals(sheetsCount, unitPrice, discountPercent = 0) {
+  const sh = Math.max(0, Number(sheetsCount || 0));
+  const pr = Math.max(0, Number(unitPrice || 0));
+  const gross = +(sh * pr).toFixed(2);
+  const discPct = Math.min(100, Math.max(0, Number(discountPercent || 0)));
+  const discAmt = discPct > 0 ? +((gross * discPct) / 100).toFixed(2) : 0;
+  const net = Math.max(0, +(gross - discAmt).toFixed(2));
+  return { gross, discountPercent: discPct, discountAmount: discAmt, net };
+}
+
 function formatCompactOrderItemText(it, idx = 0, includePrice = false) {
   const thk = it?.thicknessMm ?? 1.5;
   const dir = it?.direction === 'sada' ? 'سدا' : 'قص';
   const gr = cleanGradeCodeShort(it);
   const dim = formatCompactItemDimensionTag(it?.lengthCm, it?.widthCm);
   const qty = Number(it?.sheetsCount || 0);
-  const pricePart = includePrice && Number(it?.unitPrice || 0) > 0 ? ` × ${fmtNum(it.unitPrice, 2)} ج` : '';
+  const itDiscPct = Math.max(0, Number(it?.discountPercent || 0));
+  const discTag = includePrice && itDiscPct > 0 ? ` (خصم ${fmtNum(itDiscPct, 2)}%)` : '';
+  const pricePart = includePrice && Number(it?.unitPrice || 0) > 0 ? ` × ${fmtNum(it.unitPrice, 2)} ج${discTag}` : '';
   return `${idx + 1}- ${thk} ${dir} ${gr}${dim ? ' ' + dim : ''} عدد ${qty}${pricePart}`;
 }
 
@@ -1003,8 +1015,10 @@ function formatCompactOrderItemsHtml(items = [], opts = {}) {
     const rSh = Math.max(0, qty - dSh);
     const itSt = stockCheck?.itemStatuses?.[idx];
 
+    const itDiscPct = Math.max(0, Number(it?.discountPercent || 0));
+    const itDiscTag = itDiscPct > 0 ? ` <span style="color:#dc2626;font-weight:900;">(خصم ${fmtNum(itDiscPct, 2)}%)</span>` : '';
     const priceHtml = includePrice && Number(it?.unitPrice || 0) > 0
-      ? ` <span style="color:#475569;font-size:0.72rem;">× ${fmtNum(it.unitPrice, 2)} ج${showTotalAmt ? ` = <strong>${fmtMoney(it.totalItemAmount || qty * Number(it.unitPrice || 0))}</strong>` : ''}</span>`
+      ? ` <span style="color:#475569;font-size:0.72rem;">× ${fmtNum(it.unitPrice, 2)} ج${itDiscTag}${showTotalAmt ? ` = <strong>${fmtMoney(it.totalItemAmount ?? computeOrderItemLineTotals(qty, it.unitPrice, itDiscPct).net)}</strong>` : ''}</span>`
       : '';
     const partialHtml = (dSh > 0 && orderStage && orderStage !== 'completed')
       ? ` <span style="color:#b45309;font-weight:800;font-size:0.68rem;">(محمّل ${fmtNum(dSh, 0)} / باقي ${fmtNum(rSh, 0)})</span>`
@@ -4663,7 +4677,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 372;
+const CLIENT_APP_VERSION = 373;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -11695,14 +11709,18 @@ function computeOrderBillableLoadedMetrics(ord) {
     const req = Math.max(0, Number(it.sheetsCount || 0));
     const disp = Math.min(req, Math.max(0, Number(it.dispatchedSheetsCount || 0)));
     const pr = Math.max(0, Number(it.unitPrice || 0));
-    fullItemsSubtotal += +(req * pr).toFixed(2);
+    const itDiscPct = Math.min(100, Math.max(0, Number(it.discountPercent || 0)));
+    fullItemsSubtotal += computeOrderItemLineTotals(req, pr, itDiscPct).net;
     if (disp > 0) {
-      const lineTot = +(disp * pr).toFixed(2);
-      loadedSubtotal += lineTot;
+      const dispTotals = computeOrderItemLineTotals(disp, pr, itDiscPct);
+      loadedSubtotal += dispTotals.net;
       billableItems.push({
         ...it,
         sheetsCount: disp,
-        totalItemAmount: lineTot
+        grossItemAmount: dispTotals.gross,
+        discountPercent: dispTotals.discountPercent,
+        discountAmount: dispTotals.discountAmount,
+        totalItemAmount: dispTotals.net
       });
     }
   }
@@ -17539,6 +17557,8 @@ function updateDraftItemNumeric(idx, field, val) {
     item.sheetsCount = Math.max(1, Number(val || 0));
   } else if (field === 'unitPrice') {
     item.unitPrice = Math.max(0, Number(val || 0));
+  } else if (field === 'discountPercent') {
+    item.discountPercent = Math.min(100, Math.max(0, Number(val || 0)));
   }
   recalcDraftOrderTotals();
 }
@@ -17564,6 +17584,7 @@ function renderDraftOrderItemsTable() {
           <th>المتاح</th>
           <th>الكمية (قطعة)</th>
           <th>💰 السعر</th>
+          <th style="width:74px;">📉 خصم %</th>
           <th>إجمالي البند</th>
           <th style="width:32px;">حذف</th>
         </tr>
@@ -17574,7 +17595,8 @@ function renderDraftOrderItemsTable() {
           const wid = Number(it.widthCm || 125);
           const avail = getAvailableSheetsInCell(it.thicknessId, it.thicknessMm, it.direction, it.gradeId, len, wid);
           const tablePrice = getCellUnitPrice(it.thicknessId, it.gradeId, it.thicknessMm, it.direction);
-          const itemTotal = +(Number(it.sheetsCount || 0) * Number(it.unitPrice || 0)).toFixed(2);
+          const lineCalc = computeOrderItemLineTotals(it.sheetsCount, it.unitPrice, it.discountPercent || 0);
+          const itemTotal = lineCalc.net;
           const dimKey = `${len}x${wid}`;
           const matchedPreset = presetDims.some(d => `${d.lengthCm}x${d.widthCm}` === dimKey);
           const descVal = it.itemDescription || it.woodTypeName || 'قشرة خشبية طبيعية';
@@ -17675,7 +17697,11 @@ function renderDraftOrderItemsTable() {
                 </div>
               </td>
               <td>
+                <input type="number" step="0.25" min="0" max="100" class="form-control" style="width:68px;padding:4px 5px;font-weight:900;text-align:center;border-color:${lineCalc.discountPercent > 0 ? '#dc2626' : 'var(--border-color)'};color:${lineCalc.discountPercent > 0 ? '#dc2626' : 'inherit'};" value="${lineCalc.discountPercent > 0 ? lineCalc.discountPercent : ''}" placeholder="0%" title="خصم % على هذا الصنف/الجودة فقط (مثال: 2.5)" oninput="updateDraftItemNumeric(${idx}, 'discountPercent', this.value)" />
+              </td>
+              <td>
                 <strong id="draft-item-total-${idx}" style="color:var(--primary);font-size:0.78rem;">${fmtMoney(itemTotal)}</strong>
+                <div id="draft-item-disc-hint-${idx}" style="font-size:0.65rem;color:#dc2626;font-weight:800;${lineCalc.discountAmount > 0 ? '' : 'display:none;'}">${lineCalc.discountAmount > 0 ? `خصم ${fmtNum(lineCalc.discountPercent, 2)}% (-${fmtMoney(lineCalc.discountAmount)})` : ''}</div>
               </td>
               <td>
                 <button type="button" class="btn btn-sm btn-danger" style="padding:2px 6px;" onclick="removeDraftOrderItemRow(${idx})">✕</button>
@@ -17692,6 +17718,7 @@ function renderDraftOrderItemsTable() {
 
 function recalcDraftOrderTotals(triggerSource = '') {
   let subtotal = 0;
+  let totalItemDiscounts = 0;
   let totalSheets = 0;
   let totalAreaM2 = 0;
   let totalVolumeM3 = 0;
@@ -17700,24 +17727,39 @@ function recalcDraftOrderTotals(triggerSource = '') {
     const len = Number(it.lengthCm || 250);
     const wid = Number(it.widthCm || 125);
     const m = calculateVeneerMetrics(len, wid, it.thicknessMm, it.sheetsCount);
-    const rowAmt = +(Number(it.sheetsCount || 0) * Number(it.unitPrice || 0)).toFixed(2);
+    const lineCalc = computeOrderItemLineTotals(it.sheetsCount, it.unitPrice, it.discountPercent || 0);
     it.lengthCm = len;
     it.widthCm = wid;
     it.areaM2 = m.totalAreaM2;
     it.volumeM3 = m.totalVolumeM3;
-    it.totalItemAmount = rowAmt;
+    it.grossItemAmount = lineCalc.gross;
+    it.discountPercent = lineCalc.discountPercent;
+    it.discountAmount = lineCalc.discountAmount;
+    it.totalItemAmount = lineCalc.net;
     if (!it.itemDescription) {
       it.itemDescription = it.woodTypeName || 'قشرة حور بلجيكي';
     }
 
-    subtotal += rowAmt;
+    subtotal += lineCalc.net;
+    totalItemDiscounts += lineCalc.discountAmount;
     totalSheets += Number(it.sheetsCount || 0);
     totalAreaM2 += m.totalAreaM2;
     totalVolumeM3 += m.totalVolumeM3;
 
     const rowTotalEl = document.getElementById(`draft-item-total-${idx}`);
-    if (rowTotalEl) rowTotalEl.textContent = fmtMoney(rowAmt);
+    if (rowTotalEl) rowTotalEl.textContent = fmtMoney(lineCalc.net);
+    const discHintEl = document.getElementById(`draft-item-disc-hint-${idx}`);
+    if (discHintEl) {
+      if (lineCalc.discountAmount > 0) {
+        discHintEl.style.display = 'block';
+        discHintEl.textContent = `خصم ${fmtNum(lineCalc.discountPercent, 2)}% (-${fmtMoney(lineCalc.discountAmount)})`;
+      } else {
+        discHintEl.style.display = 'none';
+        discHintEl.textContent = '';
+      }
+    }
   });
+  totalItemDiscounts = +totalItemDiscounts.toFixed(2);
 
   subtotal = +subtotal.toFixed(2);
   let discountAmount = 0;
@@ -17786,9 +17828,15 @@ function recalcDraftOrderTotals(triggerSource = '') {
   if (previewEl) {
     previewEl.innerHTML = `
       <div class="calc-preview-item">
-        <span>إجمالي قيمة الطلبية</span>
+        <span>إجمالي قيمة الطلبية${totalItemDiscounts > 0 ? ' (بعد خصم الأصناف)' : ''}</span>
         <strong>${fmtMoney(subtotal)} (${fmtNum(totalSheets, 0)} ق)</strong>
       </div>
+      ${totalItemDiscounts > 0 ? `
+      <div class="calc-preview-item">
+        <span>إجمالي خصم الأصناف المحددة</span>
+        <strong style="color:var(--danger);">-${fmtMoney(totalItemDiscounts)}</strong>
+      </div>
+      ` : ''}
       ${discountAmount > 0 ? `
       <div class="calc-preview-item">
         <span>الخصم (${fmtNum(discountPercent, 2)}%)</span>
@@ -18256,12 +18304,18 @@ function captureCurrentStmtItemsFromDOM(ord) {
     it.thicknessId = `th-${it.thicknessMm}-${it.direction || 'qas'}`;
     if (lenInput) it.lengthCm = Math.max(10, Number(lenInput.value || 250));
     if (widInput) it.widthCm = Math.max(10, Number(widInput.value || 125));
+    const discPctInput = document.getElementById(`stmt-disc-pct-${idx}`);
     if (shInput) it.sheetsCount = Math.max(Number(it.dispatchedSheetsCount || 0), Number(shInput.value ?? it.sheetsCount ?? 0));
     if (prInput) it.unitPrice = Math.max(0, Number(prInput.value ?? it.unitPrice ?? 0));
+    if (discPctInput) it.discountPercent = Math.min(100, Math.max(0, Number(discPctInput.value || 0)));
     const m = calculateVeneerMetrics(it.lengthCm || 250, it.widthCm || 125, it.thicknessMm || 1.5, it.sheetsCount || 0);
+    const lineCalc = computeOrderItemLineTotals(it.sheetsCount || 0, it.unitPrice || 0, it.discountPercent || 0);
     it.areaM2 = m.totalAreaM2;
     it.volumeM3 = m.totalVolumeM3;
-    it.totalItemAmount = +((it.sheetsCount || 0) * (it.unitPrice || 0)).toFixed(2);
+    it.grossItemAmount = lineCalc.gross;
+    it.discountPercent = lineCalc.discountPercent;
+    it.discountAmount = lineCalc.discountAmount;
+    it.totalItemAmount = lineCalc.net;
   });
   window._stmtWorkingItems = list;
   return list;
@@ -18489,7 +18543,7 @@ function renderClientOrderStatementModalDOM(orderId, preserveFormFields = false)
                   <th>الاتجاه والتخانة</th>
                   <th>الجودة</th>
                   <th>الكمية (قطعة)</th>
-                  ${canSeeFinancialPrices() ? '<th>💰 السعر</th><th>الإجمالي</th>' : ''}
+                  ${canSeeFinancialPrices() ? '<th>💰 السعر</th><th style="width:74px;">📉 خصم %</th><th>الإجمالي</th>' : ''}
                   ${canEditPricesAndTerms ? '<th style="width:45px;">حذف</th>' : ''}
                 </tr>
               </thead>
@@ -18558,9 +18612,13 @@ function renderClientOrderStatementModalDOM(orderId, preserveFormFields = false)
                       </div>
                     </td>
                     <td>
-                      <strong id="stmt-rowtotal-${idx}" style="color:var(--primary);font-size:0.8rem;">${fmtMoney(it.totalItemAmount)}</strong>
+                      <input id="stmt-disc-pct-${idx}" type="number" step="0.25" min="0" max="100" class="form-control" style="width:68px;padding:4px 5px;font-weight:900;text-align:center;border-color:${Number(it.discountPercent || 0) > 0 ? '#dc2626' : 'var(--border-color)'};color:${Number(it.discountPercent || 0) > 0 ? '#dc2626' : 'inherit'};" value="${Number(it.discountPercent || 0) > 0 ? Number(it.discountPercent) : ''}" placeholder="0%" title="خصم % على هذا الصنف فقط" oninput="recalcStatementModalLive('${ord.id}')" ${canEditPricesAndTerms ? '' : 'readonly disabled'} />
                     </td>
-                    ` : `<input id="stmt-price-${idx}" type="hidden" value="${it.unitPrice}" />`}
+                    <td>
+                      <strong id="stmt-rowtotal-${idx}" style="color:var(--primary);font-size:0.8rem;">${fmtMoney(it.totalItemAmount)}</strong>
+                      <div id="stmt-rowdisc-hint-${idx}" style="font-size:0.64rem;color:#dc2626;font-weight:800;${Number(it.discountAmount || 0) > 0 ? '' : 'display:none;'}">${Number(it.discountAmount || 0) > 0 ? `خصم ${fmtNum(it.discountPercent, 2)}% (-${fmtMoney(it.discountAmount)})` : ''}</div>
+                    </td>
+                    ` : `<input id="stmt-price-${idx}" type="hidden" value="${it.unitPrice}" /><input id="stmt-disc-pct-${idx}" type="hidden" value="${Number(it.discountPercent || 0)}" />`}
                     ${canEditPricesAndTerms ? `
                       <td style="text-align:center;">
                         ${items.length > 1 && minAllowedSheets === 0 ? `
@@ -18746,8 +18804,10 @@ function recalcStatementModalLive(orderId, changedRowIdx = null, triggerSource =
     const wid = Number(document.getElementById(`stmt-wid-${idx}`)?.value ?? it.widthCm ?? 125);
     const sh = Number(document.getElementById(`stmt-sheets-${idx}`)?.value ?? it.sheetsCount ?? 0);
     const pr = Number(document.getElementById(`stmt-price-${idx}`)?.value ?? it.unitPrice ?? 0);
+    const itDiscPct = Math.min(100, Math.max(0, Number(document.getElementById(`stmt-disc-pct-${idx}`)?.value ?? it.discountPercent ?? 0)));
     const m = calculateVeneerMetrics(len, wid, thkMm, sh);
-    const rowAmt = +(sh * pr).toFixed(2);
+    const lineCalc = computeOrderItemLineTotals(sh, pr, itDiscPct);
+    const rowAmt = lineCalc.net;
     subtotal += rowAmt;
     totalSheets += sh;
     totalVol += m.totalVolumeM3;
@@ -18756,6 +18816,16 @@ function recalcStatementModalLive(orderId, changedRowIdx = null, triggerSource =
     if (volEl) volEl.textContent = `${fmtNum(m.totalVolumeM3, 4)} م³`;
     const totEl = document.getElementById(`stmt-rowtotal-${idx}`);
     if (totEl) totEl.textContent = fmtMoney(rowAmt);
+    const rDiscEl = document.getElementById(`stmt-rowdisc-hint-${idx}`);
+    if (rDiscEl) {
+      if (lineCalc.discountAmount > 0) {
+        rDiscEl.style.display = 'block';
+        rDiscEl.textContent = `خصم ${fmtNum(lineCalc.discountPercent, 2)}% (-${fmtMoney(lineCalc.discountAmount)})`;
+      } else {
+        rDiscEl.style.display = 'none';
+        rDiscEl.textContent = '';
+      }
+    }
   });
 
   const discType = document.getElementById('stmt-disc-type')?.value || 'amount';
@@ -19017,10 +19087,15 @@ function saveClientOrderStatementChanges(e, orderId, alsoApproveExecutive = fals
         it.remainingUndispatchedSheets = Math.max(0, sh - it.dispatchedSheetsCount);
       }
     }
+    const itDiscPct = Math.min(100, Math.max(0, Number(document.getElementById(`stmt-disc-pct-${idx}`)?.value ?? it.discountPercent ?? 0)));
+    const lineCalc = computeOrderItemLineTotals(sh, pr, itDiscPct);
     it.unitPrice = pr;
     it.areaM2 = m.totalAreaM2;
     it.volumeM3 = m.totalVolumeM3;
-    it.totalItemAmount = +(sh * pr).toFixed(2);
+    it.grossItemAmount = lineCalc.gross;
+    it.discountPercent = lineCalc.discountPercent;
+    it.discountAmount = lineCalc.discountAmount;
+    it.totalItemAmount = lineCalc.net;
     if (sh > 0) {
       updatedItems.push(it);
       subtotal += it.totalItemAmount;
@@ -21058,9 +21133,13 @@ function submitEditLoadedVehicleDispatchModal(e, orderId, tripIndex = 0) {
     it.remainingUndispatchedSheets = Math.max(0, updatedOrderSheets - totalDispatchedForItem);
 
     const ordMetrics = calculateVeneerMetrics(len, wid, thkMm, updatedOrderSheets);
+    const ordLineCalc = computeOrderItemLineTotals(updatedOrderSheets, pr, it.discountPercent || 0);
     it.areaM2 = ordMetrics.totalAreaM2;
     it.volumeM3 = ordMetrics.totalVolumeM3;
-    it.totalItemAmount = +(updatedOrderSheets * pr).toFixed(2);
+    it.grossItemAmount = ordLineCalc.gross;
+    it.discountPercent = ordLineCalc.discountPercent;
+    it.discountAmount = ordLineCalc.discountAmount;
+    it.totalItemAmount = ordLineCalc.net;
 
     newOrderSubtotal += it.totalItemAmount;
     newOrderTotalSheets += updatedOrderSheets;
@@ -21351,9 +21430,13 @@ function cancelRemainingUnloadedOrderBalance(orderId) {
       it.dispatchedSheetsCount = disp;
       it.remainingUndispatchedSheets = 0;
       const m = calculateVeneerMetrics(it.lengthCm || 250, it.widthCm || 125, it.thicknessMm || 1.5, disp);
+      const dispCalc = computeOrderItemLineTotals(disp, Number(it.unitPrice || 0), it.discountPercent || 0);
       it.areaM2 = m.totalAreaM2;
       it.volumeM3 = m.totalVolumeM3;
-      it.totalItemAmount = +(disp * Number(it.unitPrice || 0)).toFixed(2);
+      it.grossItemAmount = dispCalc.gross;
+      it.discountPercent = dispCalc.discountPercent;
+      it.discountAmount = dispCalc.discountAmount;
+      it.totalItemAmount = dispCalc.net;
       updatedItems.push(it);
       finalSheets += disp;
       finalArea += m.totalAreaM2;
@@ -29362,22 +29445,24 @@ function buildOfficialOrderStatementPdfHtml(ord) {
     const cellPad = '6px 4px';
     const hasAdjustments = discAmt > 0 || (delivMode === 'paid_delivery' && delivCost > 0);
     const hasReturnedPalletsRow = returnedPalletsDeduction > 0 || returnedPalletsCount > 0;
-    const colSpanCount = showPrices ? 8 : 6;
+    const hasItemDiscounts = items.some(it => Number(it?.discountPercent || 0) > 0);
+    const colSpanCount = showPrices ? (hasItemDiscounts ? 9 : 8) : 6;
 
     return `
       <table style="width:100%;border-collapse:collapse;direction:rtl;font-size:14px;color:#000;margin-bottom:10px;letter-spacing:normal;">
         <thead>
           <tr style="background:#e59560;-webkit-print-color-adjust:exact;print-color-adjust:exact;">
             <th style="border:1.5px solid #000;padding:${cellPad};width:5%;text-align:center;font-weight:800;">م</th>
-            <th style="border:1.5px solid #000;padding:${cellPad};width:18%;text-align:center;font-weight:800;">البيان</th>
-            <th style="border:1.5px solid #000;padding:${cellPad};width:13%;text-align:center;font-weight:800;">المقاس</th>
-            <th style="border:1.5px solid #000;padding:${cellPad};width:9%;text-align:center;font-weight:800;">الاتجاه</th>
-            <th style="border:1.5px solid #000;padding:${cellPad};width:9%;text-align:center;font-weight:800;">التخانة</th>
+            <th style="border:1.5px solid #000;padding:${cellPad};width:${hasItemDiscounts ? '16%' : '18%'};text-align:center;font-weight:800;">البيان</th>
+            <th style="border:1.5px solid #000;padding:${cellPad};width:12%;text-align:center;font-weight:800;">المقاس</th>
+            <th style="border:1.5px solid #000;padding:${cellPad};width:8%;text-align:center;font-weight:800;">الاتجاه</th>
+            <th style="border:1.5px solid #000;padding:${cellPad};width:8%;text-align:center;font-weight:800;">التخانة</th>
             <th style="border:1.5px solid #000;padding:${cellPad};width:10%;text-align:center;font-weight:800;">الجودة</th>
-            <th style="border:1.5px solid #000;padding:${cellPad};width:10%;text-align:center;font-weight:800;">الكمية</th>
+            <th style="border:1.5px solid #000;padding:${cellPad};width:9%;text-align:center;font-weight:800;">الكمية</th>
             ${showPrices ? `
-              <th style="border:1.5px solid #000;padding:${cellPad};width:10%;text-align:center;font-weight:800;">السعر</th>
-              <th style="border:1.5px solid #000;padding:${cellPad};width:16%;text-align:center;font-weight:800;">الاجمالي</th>
+              <th style="border:1.5px solid #000;padding:${cellPad};width:9%;text-align:center;font-weight:800;">السعر</th>
+              ${hasItemDiscounts ? `<th style="border:1.5px solid #000;padding:${cellPad};width:8%;text-align:center;font-weight:800;">خصم %</th>` : ''}
+              <th style="border:1.5px solid #000;padding:${cellPad};width:15%;text-align:center;font-weight:800;">الاجمالي</th>
             ` : ''}
           </tr>
         </thead>
@@ -29392,6 +29477,8 @@ function buildOfficialOrderStatementPdfHtml(ord) {
             const shNum = Number(it.sheetsCount || 0);
             const prNum = Number(it.unitPrice || 0);
             const prDisplay = Number.isInteger(prNum) ? String(prNum) : fmtEnNum(prNum, 2);
+            const itDiscPct = Math.min(100, Math.max(0, Number(it.discountPercent || 0)));
+            const itDiscDisplay = itDiscPct > 0 ? `${fmtEnNum(itDiscPct, Number.isInteger(itDiscPct) ? 0 : 2)}%` : '—';
             const rawGrade = String(it.gradeCode || it.gradeName || '-').trim();
             const cleanGrade = rawGrade
               .replace(/^جودة\s*\(?/i, '')
@@ -29410,6 +29497,7 @@ function buildOfficialOrderStatementPdfHtml(ord) {
               <td style="border:1.5px solid #000;padding:${cellPad};text-align:center;font-weight:700;direction:ltr;">${shNum}</td>
               ${showPrices ? `
                 <td style="border:1.5px solid #000;padding:${cellPad};text-align:center;font-weight:700;direction:ltr;">${prDisplay}</td>
+                ${hasItemDiscounts ? `<td style="border:1.5px solid #000;padding:${cellPad};text-align:center;font-weight:800;color:${itDiscPct > 0 ? '#b91c1c' : '#64748b'};direction:ltr;">${itDiscDisplay}</td>` : ''}
                 <td style="border:1.5px solid #000;padding:${cellPad};text-align:center;font-weight:800;direction:ltr;">${fmtEnNum(it.totalItemAmount, 2)}</td>
               ` : ''}
             </tr>
@@ -33274,11 +33362,15 @@ function submitClientOrderPiecePricesBatch(e, clientId) {
       }
 
       const metrics = calculateVeneerMetrics(Number(it.lengthCm || 250), Number(it.widthCm || 125), Number(it.thicknessMm || 1.5), newSh);
+      const batchCalc = computeOrderItemLineTotals(newSh, newPr, it.discountPercent || 0);
       it.sheetsCount = newSh;
       it.unitPrice = newPr;
       it.areaM2 = metrics.totalAreaM2;
       it.volumeM3 = metrics.totalVolumeM3;
-      it.totalItemAmount = +(newSh * newPr).toFixed(2);
+      it.grossItemAmount = batchCalc.gross;
+      it.discountPercent = batchCalc.discountPercent;
+      it.discountAmount = batchCalc.discountAmount;
+      it.totalItemAmount = batchCalc.net;
 
       subtotal += it.totalItemAmount;
       totalSheets += newSh;
