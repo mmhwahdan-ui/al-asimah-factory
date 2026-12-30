@@ -1,18 +1,18 @@
 {
-  "version": 371,
-  "tag": "v371",
-  "generatedAt": "2026-12-29T13:15:46.521Z",
+  "version": 372,
+  "tag": "v372",
+  "generatedAt": "2026-12-30T10:02:08.505Z",
   "cloudBaseUrl": "https://mmhwahdan-ui.github.io/al-asimah-factory/",
   "files": [
     {
       "path": "index.html",
       "size": 7978,
-      "sha256": "ad2add2fc6eca851347748d1bd82c32d7bf3e90f4f41d02db9fdf1986ce33a6f"
+      "sha256": "efc87ab6d24b32775f63f48c8af921e138488b0e434feb33517c8082bba01799"
     },
     {
       "path": "sw.js",
       "size": 27446,
-      "sha256": "db5e6726a3d37b634465c4140994ea6edeceec1fb6c338e6309bd8526bd99d30"
+      "sha256": "cdbb73d477e3efc7cce2684a202fb0e8c1a769117bcf47bc8ca7eed8b7de4513"
     },
     {
       "path": "styles.css",
@@ -21,8 +21,8 @@
     },
     {
       "path": "app.js",
-      "size": 3142847,
-      "sha256": "66a565c5bf53e2c7857426ffbfc442219785fb65f719f76263ccedb42b70a4ce"
+      "size": 3145290,
+      "sha256": "30b14907724d25af1da6caf94271f6544b736eb5349ef4fc83cc696e06afe49c"
     },
     {
       "path": "treasury_settlements.js",
@@ -146,8 +146,8 @@
     },
     {
       "path": "windows_workspace.js",
-      "size": 84965,
-      "sha256": "923f04c94edf040b9d655fc94924fa85c05a0c2e905f5bdc2730ed28ceefb586"
+      "size": 86086,
+      "sha256": "31c559bfff02afd497c53c9b04bdfd4c2cbf0bd05e9b08ba60054b537aa943a1"
     },
     {
       "path": "arabic_spell_guard.js",
@@ -156,8 +156,8 @@
     },
     {
       "path": "lan_sync_server.ota.js",
-      "size": 52221,
-      "sha256": "a8773e44e7c89c27febbb6acb300a7afd15411ff6250daccd886171d9bc9e15b"
+      "size": 52951,
+      "sha256": "9189bdfb90763132ab7ebcb5161f2419ce156928fe0fc3388c4826a127aaae49"
     }
   ]
 }

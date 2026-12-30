@@ -3965,6 +3965,9 @@ function smartMergeClientState(current, incoming) {
   for (const key of listKeys) {
     merged[key] = smartMergeListClient(current[key], incoming[key], delSet, key === 'users' ? 0 : minResetTs);
   }
+  if (Array.isArray(merged.auditLogs)) {
+    merged.auditLogs = sortAuditLogsNewestFirst(merged.auditLogs);
+  }
   merged.deletedIds = Array.from(delSet).slice(-4000);
   if (typeof mergeWhatsAppBridgeStateClient === 'function') {
     merged.whatsappBridge = mergeWhatsAppBridgeStateClient(current.whatsappBridge, incoming.whatsappBridge);
@@ -4483,14 +4486,24 @@ async function pullLatestFromFactoryPcLan(manualTrigger = false) {
   }
 }
 
+function sortAuditLogsNewestFirst(logs) {
+  if (!Array.isArray(logs)) return [];
+  return [...logs].sort((a, b) => {
+    const ta = String(a?.timestamp || a?.createdAt || a?.date || '');
+    const tb = String(b?.timestamp || b?.createdAt || b?.date || '');
+    if (ta !== tb) return tb.localeCompare(ta);
+    return String(b?.id || '').localeCompare(String(a?.id || ''));
+  });
+}
+
 function buildCompactCloudUploadPayload(st) {
   if (!st || typeof st !== 'object') return st;
   // Keep undoHistory tiny in cloud sync (1.2MB of undo snapshots was causing 9-12s mobile hotspot timeouts!)
-  // Full undoHistory stays safely on local device; cloud keeps latest 2 lightweight entries & 500 auditLogs.
+  // Full undoHistory stays safely on local device; cloud keeps latest 2 lightweight entries & newest 500 auditLogs.
   return {
     ...st,
     undoHistory: Array.isArray(st.undoHistory) ? st.undoHistory.slice(0, 2) : [],
-    auditLogs: Array.isArray(st.auditLogs) ? st.auditLogs.slice(0, 500) : []
+    auditLogs: Array.isArray(st.auditLogs) ? sortAuditLogsNewestFirst(st.auditLogs).slice(0, 500) : []
   };
 }
 
@@ -4650,7 +4663,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 371;
+const CLIENT_APP_VERSION = 372;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -5410,7 +5423,7 @@ function safePersistStateToLocalStorage(stateObj, preSerializedJson = '') {
   const buildSlimCache = (maxLogs = 150) => ({
     ...stateObj,
     undoHistory: [],
-    auditLogs: Array.isArray(stateObj?.auditLogs) ? stateObj.auditLogs.slice(0, maxLogs) : [],
+    auditLogs: Array.isArray(stateObj?.auditLogs) ? sortAuditLogsNewestFirst(stateObj.auditLogs).slice(0, maxLogs) : [],
     whatsappBridge: stateObj?.whatsappBridge
       ? { ...stateObj.whatsappBridge, availableGroups: [] }
       : undefined
@@ -6403,6 +6416,17 @@ async function flushPendingOfflineQueueToCloud(manualTrigger = false) {
       isOnline = true;
       updateUndoBaselineSnapshot(state);
       updateSyncIndicator();
+      if (typeof isEmbeddedWindowPaneMode === 'function' && isEmbeddedWindowPaneMode()) {
+        try {
+          const pInfo = typeof getEmbeddedWindowPaneParams === 'function' ? getEmbeddedWindowPaneParams() : {};
+          if (window.parent && window.parent !== window) {
+            if (typeof window.parent.onEmbeddedPaneStateSaved === 'function') window.parent.onEmbeddedPaneStateSaved(pInfo.tabId || '');
+            if (typeof window.parent.refreshWindowsPendingSyncPill === 'function') window.parent.refreshWindowsPendingSyncPill();
+          }
+        } catch (_) {}
+      } else if (typeof window.refreshWindowsPendingSyncPill === 'function') {
+        try { window.refreshWindowsPendingSyncPill(); } catch (_) {}
+      }
       showLiveBannerAlert({
         id: `offline_flush_${Date.now()}`,
         userName: currentUser ? currentUser.name : 'النظام',
@@ -6650,6 +6674,17 @@ async function saveState(logMessage = '', hiddenFromRoles = [], forceReplaceMode
       isOnline = synced;
       window._lastSaveWasLanOnly = Boolean(lanSynced && !cloudSynced);
       updateSyncIndicator();
+      if (typeof isEmbeddedWindowPaneMode === 'function' && isEmbeddedWindowPaneMode()) {
+        try {
+          const pInfo = typeof getEmbeddedWindowPaneParams === 'function' ? getEmbeddedWindowPaneParams() : {};
+          if (window.parent && window.parent !== window) {
+            if (typeof window.parent.onEmbeddedPaneStateSaved === 'function') window.parent.onEmbeddedPaneStateSaved(pInfo.tabId || '');
+            if (typeof window.parent.refreshWindowsPendingSyncPill === 'function') window.parent.refreshWindowsPendingSyncPill();
+          }
+        } catch (_) {}
+      } else if (typeof window.refreshWindowsPendingSyncPill === 'function') {
+        try { window.refreshWindowsPendingSyncPill(); } catch (_) {}
+      }
       return { synced, lanSynced, cloudSynced };
     } finally {
       _activeCloudUploadCount = Math.max(0, _activeCloudUploadCount - 1);
@@ -6719,6 +6754,13 @@ function renderOfflineOutboxBannerHtml() {
 }
 
 function updateSyncIndicator() {
+  try {
+    if (typeof window.refreshWindowsPendingSyncPill === 'function') {
+      window.refreshWindowsPendingSyncPill();
+    } else if (typeof isEmbeddedWindowPaneMode === 'function' && isEmbeddedWindowPaneMode() && window.parent && window.parent !== window && typeof window.parent.refreshWindowsPendingSyncPill === 'function') {
+      window.parent.refreshWindowsPendingSyncPill();
+    }
+  } catch (_) {}
   const pill = document.getElementById('sync-status-pill');
   if (!pill) return;
   const pendingCount = getPendingOfflineQueue().length;
@@ -32332,7 +32374,7 @@ function submitEditFinancialTxModal(e, txId) {
   tx.updatedAt = now;
 
   // If this invoice is linked to a production order, keep the order's financialSettlement in sync
-  if (tx.orderId) {
+  if (tx.orderId && !isPaymentTx) {
     const ord = (state.productionOrders || []).find(o => o.id === tx.orderId);
     if (ord) {
       const calcSh = Math.max(0, Number(document.getElementById('eftx-calc-sheets')?.value || 0));

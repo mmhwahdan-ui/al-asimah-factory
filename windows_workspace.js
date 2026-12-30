@@ -1325,17 +1325,8 @@ function refreshWindowsWorkspaceChromeAndLayout() {
     miniEl.textContent = kpiData.miniBadgeText;
     miniEl.onclick = () => openWorkspaceWindow(kpiData.miniBadgeKind);
   }
-  const pendBtn = document.getElementById('win-pending-sync-pill');
-  if (pendBtn) {
-    const pCnt = typeof getPendingOfflineQueue === 'function' ? getPendingOfflineQueue().length : 0;
-    const lanUnc = Number((typeof _factoryLanRuntime !== 'undefined' && _factoryLanRuntime?.serverStatus?.unsyncedChangesCount) || 0);
-    const totalPend = Math.max(pCnt, lanUnc);
-    if (totalPend > 0) {
-      pendBtn.style.display = 'inline-flex';
-      pendBtn.textContent = `☁️ معلّق (${totalPend})`;
-    } else {
-      pendBtn.style.display = 'none';
-    }
+  if (typeof window.refreshWindowsPendingSyncPill === 'function') {
+    window.refreshWindowsPendingSyncPill();
   }
 
   // 6) Refresh Desktop Home HTML when visible
@@ -1446,6 +1437,40 @@ function unmountWindowsWorkspaceShell() {
   if (shell) shell.remove();
   document.body.classList.remove('win-workspace-active');
   _winOverlayMounted = false;
+}
+
+// Dedicated live updater for Windows topbar pending-sync pill (never freezes stale count & ignores <15s in-flight online saves!)
+window.refreshWindowsPendingSyncPill = function() {
+  try {
+    const pendBtn = document.getElementById('win-pending-sync-pill');
+    if (!pendBtn) return;
+    const rawQueue = typeof getPendingOfflineQueue === 'function' ? getPendingOfflineQueue() : [];
+    const nowMs = Date.now();
+    const onlineNow = (typeof navigator === 'undefined' || navigator.onLine !== false) && (typeof isOnline === 'undefined' || isOnline !== false);
+    const effectiveQueueCount = onlineNow
+      ? rawQueue.filter(op => {
+          const ts = op && op.timestamp ? Date.parse(op.timestamp) : 0;
+          return !ts || (nowMs - ts) >= 15000;
+        }).length
+      : rawQueue.length;
+    const lanUnc = Number((typeof _factoryLanRuntime !== 'undefined' && _factoryLanRuntime?.serverStatus?.unsyncedChangesCount) || 0);
+    const totalPend = Math.max(effectiveQueueCount, lanUnc);
+    if (totalPend > 0) {
+      pendBtn.style.display = 'inline-flex';
+      pendBtn.textContent = `☁️ معلّق (${totalPend})`;
+    } else {
+      pendBtn.style.display = 'none';
+    }
+  } catch (_) {}
+};
+
+if (typeof window !== 'undefined' && !window._winPendingPillStorageHooked) {
+  window._winPendingPillStorageHooked = true;
+  window.addEventListener('storage', (ev) => {
+    if (!ev || ev.key === 'al_asimah_offline_pending_queue_v1') {
+      if (typeof window.refreshWindowsPendingSyncPill === 'function') window.refreshWindowsPendingSyncPill();
+    }
+  });
 }
 
 // Called by embedded iframes right after saveState() so Desktop KPIs & sibling panes refresh instantly!
