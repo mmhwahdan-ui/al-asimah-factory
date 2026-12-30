@@ -4677,7 +4677,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 374;
+const CLIENT_APP_VERSION = 375;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -22639,7 +22639,13 @@ function openClientPaymentModal(clientId) {
             </div>
             <div class="form-group">
               <label>المبلغ بالجنيه (ج.م)</label>
-              <input id="cpay-amount" type="number" step="0.5" min="1" class="form-control" value="${m.netDebt > 0 ? m.netDebt : 10000}" required autofocus style="font-weight:800;border-color:var(--success);" />
+              <input id="cpay-amount" type="number" step="0.5" min="1" class="form-control" value="" placeholder="اكتب المبلغ الفعلي المدفوع بالجنيه..." required autofocus style="font-weight:800;border-color:var(--success);" />
+              ${m.netDebt > 0 ? `
+                <div style="margin-top:4px;font-size:0.74rem;color:var(--text-muted);display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <span>مديونية القشرة الحالية: <strong style="color:var(--danger);">${fmtMoney(m.netDebt)}</strong></span>
+                  <button type="button" class="btn btn-sm btn-outline" style="padding:1px 7px;font-size:0.7rem;font-weight:800;" onclick="const el=document.getElementById('cpay-amount'); if(el){ el.value=${m.netDebt}; el.focus(); }">تعبئة كامل المديونية</button>
+                </div>
+              ` : ''}
             </div>
             <div class="form-group">
               <label>طريقة الدفع / الخزينة (ربط تلقائي بالتسويات)</label>
@@ -38817,10 +38823,24 @@ function getShipmentGroupsFromContainers() {
         label: `🚢 رسالة (${sup}) — تاريخ الوصول: ${arr || 'غير محدد'}`,
         supplierName: sup,
         arrivalDate: arr,
-        containerIds: []
+        containerIds: [],
+        totalLogsCount: 0,
+        processedLogsCount: 0,
+        totalVolumeM3: 0,
+        processedVolumeM3: 0,
+        remainingVolumeM3: 0
       });
     }
-    groupsMap.get(key).containerIds.push(c.id);
+    const g = groupsMap.get(key);
+    g.containerIds.push(c.id);
+    if (typeof getContainerMetrics === 'function') {
+      const cm = getContainerMetrics(c);
+      g.totalLogsCount += Number(cm.totalLogsCount || 0);
+      g.processedLogsCount += Number(cm.processedLogsCount || 0);
+      g.totalVolumeM3 = +(g.totalVolumeM3 + Number(cm.totalVolumeM3 || 0)).toFixed(4);
+      g.processedVolumeM3 = +(g.processedVolumeM3 + Number(cm.processedVolumeM3 || 0)).toFixed(4);
+      g.remainingVolumeM3 = +(g.remainingVolumeM3 + Number(cm.remainingVolumeM3 || 0)).toFixed(4);
+    }
   }
   return Array.from(groupsMap.values());
 }
@@ -42192,6 +42212,7 @@ function computeProductionAndGradesForShipment(containerIds = [], fromDate = '',
     const gCode = det.gradeCode || 'عام';
     if (!gradesMap.has(gCode)) {
       gradesMap.set(gCode, {
+        gradeId: det.gradeId || '',
         gradeCode: gCode,
         gradeName: det.gradeName || gCode,
         sheets: 0,
@@ -42212,6 +42233,27 @@ function computeProductionAndGradesForShipment(containerIds = [], fromDate = '',
   totalVolumeM3 = +totalVolumeM3.toFixed(4);
   totalValue = +totalValue.toFixed(2);
 
+  const catalogGrades = Array.isArray(state?.catalog?.grades) ? state.catalog.grades : [];
+  const normGradeKey = (val) => {
+    const s = String(val || '').trim().toUpperCase().replace(/\s+/g, '');
+    if (s === '+ABC' || s === 'ABC+') return 'ABC+';
+    if (s === '+C' || s === 'C+') return 'C+';
+    if (s.includes('P-C') || s.includes('P-Cقطع') || s.includes('PC')) return 'P-C';
+    return s;
+  };
+  const getCatalogGradeIdx = (gItem) => {
+    if (gItem.gradeId) {
+      const byId = catalogGrades.findIndex(cg => cg && cg.id === gItem.gradeId);
+      if (byId >= 0) return byId;
+    }
+    const targetNorm = normGradeKey(gItem.gradeCode);
+    const byCode = catalogGrades.findIndex(cg => cg && normGradeKey(cg.code) === targetNorm);
+    if (byCode >= 0) return byCode;
+    const byName = catalogGrades.findIndex(cg => cg && (String(cg.name || '').trim() === String(gItem.gradeName || '').trim()));
+    if (byName >= 0) return byName;
+    return 9999;
+  };
+
   const gradeBreakdown = Array.from(gradesMap.values())
     .map(g => ({
       ...g,
@@ -42219,7 +42261,12 @@ function computeProductionAndGradesForShipment(containerIds = [], fromDate = '',
       pctOfVolume: totalVolumeM3 > 0 ? +((g.volumeM3 / totalVolumeM3) * 100).toFixed(1) : 0,
       thicknessSummary: Array.from(g.byThicknessMap.entries()).map(([k, v]) => `${k}: ${fmtNum(v, 0)} ق`).join(' | ')
     }))
-    .sort((a, b) => b.volumeM3 - a.volumeM3);
+    .sort((a, b) => {
+      const ia = getCatalogGradeIdx(a);
+      const ib = getCatalogGradeIdx(b);
+      if (ia !== ib) return ia - ib;
+      return b.volumeM3 - a.volumeM3;
+    });
 
   return {
     movementsCount: movs.length,
