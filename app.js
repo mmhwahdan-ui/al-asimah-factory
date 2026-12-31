@@ -4677,7 +4677,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 378;
+const CLIENT_APP_VERSION = 379;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -23763,7 +23763,7 @@ function openClientPalletAccountQuickModal(clientId) {
   modalRoot.innerHTML = `
     <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
       <div class="modal-box" style="max-width:960px;width:96vw;">
-        <div class="card-header" style="border-bottom:2.5px solid #d97706;padding-bottom:10px;margin-bottom:12px;">
+        <div class="card-header" style="border-bottom:2.5px solid #d97706;padding-bottom:10px;margin-bottom:10px;">
           <div>
             <div class="card-title" style="color:#b45309;font-size:1.1rem;">
               🌲 حساب طبالي وتأمين العميل: [${pt.code || 'CL'}] ${pt.name}
@@ -23772,22 +23772,23 @@ function openClientPalletAccountQuickModal(clientId) {
               مراجعة كاملة لكل حركات الطبالي وتأمينها مع إمكانية التعديل والضبط اليدوي المباشر
             </small>
           </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-            ${canEditPal ? `
-              <button type="button" class="btn btn-sm" style="background:#d97706;color:#fff;font-weight:900;" onclick="openClientPalletMovementModal('${pt.id}')">
-                ✏️ تعديل / ضبط رصيد الطبالي يدوياً
-              </button>
-              <button type="button" class="btn btn-sm" style="background:#7c3aed;color:#fff;font-weight:900;" onclick="openPalletDepositAccountModal('${pt.id}', 'pallet_deposit_payment')">
-                🛡️ تحصيل / رد تأمين طبالي
-              </button>
-            ` : ''}
-            ${isAdmin ? `
-              <button type="button" class="btn btn-sm btn-outline" style="font-weight:800;border-color:#b45309;color:#b45309;" onclick="openPartnerEditOpeningBalanceModal('${pt.id}', false)">
-                👑 رصيد افتتاحي
-              </button>
-            ` : ''}
-            <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕</button>
-          </div>
+          <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕</button>
+        </div>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
+          ${canEditPal ? `
+            <button type="button" class="btn btn-sm" style="background:#d97706;color:#fff;font-weight:900;" onclick="openClientPalletMovementModal('${pt.id}')">
+              ✏️ تعديل / ضبط رصيد الطبالي يدوياً
+            </button>
+            <button type="button" class="btn btn-sm" style="background:#7c3aed;color:#fff;font-weight:900;" onclick="openPalletDepositAccountModal('${pt.id}', 'pallet_deposit_payment')">
+              🛡️ تحصيل / رد تأمين طبالي
+            </button>
+          ` : ''}
+          ${isAdmin ? `
+            <button type="button" class="btn btn-sm btn-outline" style="font-weight:800;border-color:#b45309;color:#b45309;" onclick="openPartnerEditOpeningBalanceModal('${pt.id}', false)">
+              👑 تعديل الرصيد الافتتاحي للطبالي
+            </button>
+          ` : ''}
         </div>
 
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;margin-bottom:14px;">
