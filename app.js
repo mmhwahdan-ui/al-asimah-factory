@@ -4677,7 +4677,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 377;
+const CLIENT_APP_VERSION = 378;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -14285,17 +14285,22 @@ function updateClientsDirectoryFooterTotals() {
   const tfoot = document.getElementById('clients-directory-tfoot');
   if (!tbody || !tfoot) return;
   const rows = Array.from(tbody.querySelectorAll('tr[data-client-search]')).filter(tr => tr.style.display !== 'none');
-  let totOrders = 0, totDebit = 0, totCredit = 0, totFinalDebt = 0, totPallets = 0, totPalletsVal = 0;
+  let totOrders = 0, totDebit = 0, totCredit = 0, totFinalDebt = 0, totCombinedDebt = 0, totPallets = 0, totPalletsVal = 0;
   rows.forEach(tr => {
     totOrders += Number(tr.getAttribute('data-orders') || 0);
     totDebit += Number(tr.getAttribute('data-debit') || 0);
     totCredit += Number(tr.getAttribute('data-credit') || 0);
     totFinalDebt += Number(tr.getAttribute('data-final-debt') || 0);
+    totCombinedDebt += Number(tr.getAttribute('data-combined-debt') || 0);
     totPallets += Number(tr.getAttribute('data-pallets') || 0);
     totPalletsVal += Number(tr.getAttribute('data-pallets-val') || 0);
   });
+  totFinalDebt = +totFinalDebt.toFixed(2);
+  totCombinedDebt = +totCombinedDebt.toFixed(2);
   const debtColor = totFinalDebt > 0 ? 'var(--danger)' : totFinalDebt < 0 ? 'var(--success)' : 'var(--text-muted)';
   const debtLabel = totFinalDebt > 0 ? `عليه: ${fmtMoney(totFinalDebt)}` : totFinalDebt < 0 ? `له: ${fmtMoney(Math.abs(totFinalDebt))}` : 'خالص (0)';
+  const combColor = totCombinedDebt > 0 ? 'var(--danger)' : totCombinedDebt < 0 ? 'var(--success)' : 'var(--text-muted)';
+  const combLabel = totCombinedDebt > 0 ? `عليه: ${fmtMoney(totCombinedDebt)}` : totCombinedDebt < 0 ? `له: ${fmtMoney(Math.abs(totCombinedDebt))}` : 'خالص (0)';
   tfoot.innerHTML = `
     <tr class="table-total-row">
       <td colspan="2"><strong>📊 الإجمالي (${rows.length} عميل)</strong></td>
@@ -14303,7 +14308,10 @@ function updateClientsDirectoryFooterTotals() {
       <td><strong>${fmtMoney(totDebit)}</strong></td>
       <td style="color:var(--success);"><strong>${fmtMoney(totCredit)}</strong></td>
       <td style="color:${debtColor};"><strong>${debtLabel}</strong></td>
-      <td style="color:#b45309;"><strong>🌲 ${fmtNum(totPallets, 0)} بالتة (${fmtMoney(totPalletsVal)})</strong></td>
+      <td style="color:#b45309;">
+        <strong>🌲 ${fmtNum(totPallets, 0)} بالتة (${fmtMoney(totPalletsVal)})</strong>
+        <div style="font-size:0.72rem;color:${combColor};margin-top:2px;">شامل قشرة+طبالي: ${combLabel}</div>
+      </td>
       <td>—</td>
     </tr>
   `;
@@ -15372,8 +15380,8 @@ function renderAccounting() {
               <th>الطلبيات</th>
               <th>المسحوبات</th>
               <th>المدفوعات</th>
-              <th>المديونية النهائية</th>
-              <th>🌲 البالتات طرف العميل</th>
+              <th>المديونية النهائية (قشرة)</th>
+              <th>🌲 البالتات (والشامل مع القشرة)</th>
               <th>إجراءات العميل</th>
             </tr>
           </thead>
@@ -15384,14 +15392,15 @@ function renderAccounting() {
               </td>
             </tr>
             ${enrichedClients.map(({ partner: pt, metrics: m }) => {
-              const finalTotalDebt = +(m.netDebt + m.unpaidPalletDeposit).toFixed(2);
-              const isDebtor = finalTotalDebt > 0;
-              const isCreditor = finalTotalDebt < 0;
+              const veneerOnlyDebt = +Number(m.veneerNetDebt ?? m.netDebt ?? 0).toFixed(2);
+              const combinedWithPallets = +(veneerOnlyDebt + Number(m.unpaidPalletDeposit || 0)).toFixed(2);
+              const isDebtor = veneerOnlyDebt > 0;
+              const isCreditor = veneerOnlyDebt < 0;
               const aliasStr = [pt.contactPerson || '', ...(Array.isArray(pt.aliases) ? pt.aliases : [])].filter(Boolean).join(' / ');
               const isVisible = matchesClientSearchQuery(pt.code, pt.name, pt.phone, pt.city, aliasStr, clientSearchQuery);
 
               return `
-                <tr data-client-search="1" data-code="${pt.code || ''}" data-name="${pt.name || ''}" data-phone="${pt.phone || ''}" data-city="${pt.city || ''}" data-aliases="${String(aliasStr).replace(/"/g, '&quot;')}" data-orders="${m.orders.length}" data-debit="${m.totalDebit}" data-credit="${m.totalCredit}" data-final-debt="${finalTotalDebt}" data-pallets="${m.netPalletsAtClient}" data-pallets-val="${m.netPalletsValue}" style="${isVisible ? '' : 'display:none;'}">
+                <tr data-client-search="1" data-code="${pt.code || ''}" data-name="${pt.name || ''}" data-phone="${pt.phone || ''}" data-city="${pt.city || ''}" data-aliases="${String(aliasStr).replace(/"/g, '&quot;')}" data-orders="${m.orders.length}" data-debit="${m.totalDebit}" data-credit="${m.totalCredit}" data-final-debt="${veneerOnlyDebt}" data-combined-debt="${combinedWithPallets}" data-pallets="${m.netPalletsAtClient}" data-pallets-val="${m.netPalletsValue}" style="${isVisible ? '' : 'display:none;'}">
                   <td>
                     <span class="badge badge-info">${pt.code || 'CL-001'}</span>
                   </td>
@@ -15427,7 +15436,7 @@ function renderAccounting() {
                   <td>
                     ${isDebtor ? `
                       <span class="badge badge-danger">
-                        عليه: ${fmtMoney(finalTotalDebt)}
+                        عليه: ${fmtMoney(veneerOnlyDebt)}
                       </span>
                       ${(() => {
                         const daysSincePay = getClientDaysSinceLastPayment(pt.id);
@@ -15436,18 +15445,14 @@ function renderAccounting() {
                       })()}
                     ` : isCreditor ? `
                       <span class="badge badge-success">
-                        له: ${fmtMoney(Math.abs(finalTotalDebt))}
+                        له: ${fmtMoney(Math.abs(veneerOnlyDebt))}
                       </span>
                     ` : `
                       <span class="badge" style="background:#64748b;color:#fff;">خالص (0)</span>
                     `}
-                    ${m.unpaidPalletDeposit > 0 ? `
-                      <div style="font-size:0.67rem;margin-top:3px;color:var(--text-muted);font-weight:800;">
-                        القشرة: ${m.veneerNetDebt > 0 ? 'عليه ' + fmtMoney(m.veneerNetDebt) : m.veneerNetDebt < 0 ? 'له ' + fmtMoney(Math.abs(m.veneerNetDebt)) : '0'} + طبالي: <span style="color:#b45309;">${fmtMoney(m.unpaidPalletDeposit)}</span>
-                      </div>
-                    ` : ''}
+                    <div style="font-size:0.64rem;margin-top:2px;color:var(--text-muted);font-weight:700;">حساب القشرة الصافي فقط</div>
                   </td>
-                  <td>
+                  <td onclick="openClientPalletAccountQuickModal('${pt.id}')" style="cursor:pointer;transition:background 0.15s;" onmouseover="this.style.background='rgba(217,119,6,0.08)'" onmouseout="this.style.background=''" title="اضغط لعرض حساب طبالي العميل وتعديله يدوياً">
                     <div style="font-size:0.72rem;line-height:1.45;">
                       <span>مسلم: <strong>${m.palletsDelivered}</strong></span> |
                       <span>مستلم: <strong style="color:var(--success);">${m.palletsReceived}</strong></span><br/>
@@ -15456,6 +15461,13 @@ function renderAccounting() {
                       </span>
                       <div style="margin-top:3px;padding-top:2px;border-top:1px dashed var(--border-color);font-size:0.68rem;">
                         <div>قيمة البالتة: <strong>${fmtMoney(m.palletUnitPrice)}</strong> | القيمة: <strong style="color:#b45309;">${fmtMoney(m.netPalletsValue)}</strong></div>
+                        ${m.netPalletDepositPaid > 0 ? `
+                          <div style="color:#6d28d9;font-weight:800;">تأمين مسدد: ${fmtMoney(m.netPalletDepositPaid)}${m.unpaidPalletDeposit > 0 ? ` | متبقي: <span style="color:#dc2626;">${fmtMoney(m.unpaidPalletDeposit)}</span>` : m.refundablePalletDeposit > 0 ? ` | قابل للرد: <span style="color:#059669;">${fmtMoney(m.refundablePalletDeposit)}</span>` : ' ✅'}</div>
+                        ` : ''}
+                        <div style="margin-top:3px;padding:2px 6px;border-radius:6px;background:${combinedWithPallets > 0 ? 'rgba(220,38,38,0.09)' : combinedWithPallets < 0 ? 'rgba(22,163,74,0.10)' : 'rgba(100,116,139,0.10)'};font-weight:900;color:${combinedWithPallets > 0 ? '#b91c1c' : combinedWithPallets < 0 ? '#15803d' : '#475569'};">
+                          💰 شامل (قشرة + طبالي): ${combinedWithPallets > 0 ? 'عليه ' + fmtMoney(combinedWithPallets) : combinedWithPallets < 0 ? 'له ' + fmtMoney(Math.abs(combinedWithPallets)) : 'خالص (0)'}
+                        </div>
+                        <div style="font-size:0.63rem;color:#0284c7;font-weight:800;margin-top:2px;">✏️ اضغط لعرض/تعديل حساب الطبالي</div>
                       </div>
                     </div>
                   </td>
@@ -15484,11 +15496,14 @@ function renderAccounting() {
               const totOrders = vis.reduce((s, x) => s + x.metrics.orders.length, 0);
               const totDebit = +vis.reduce((s, x) => s + x.metrics.totalDebit, 0).toFixed(2);
               const totCredit = +vis.reduce((s, x) => s + x.metrics.totalCredit, 0).toFixed(2);
-              const totFinalDebt = +vis.reduce((s, x) => s + x.metrics.netDebt + x.metrics.unpaidPalletDeposit, 0).toFixed(2);
+              const totFinalDebt = +vis.reduce((s, x) => s + Number(x.metrics.veneerNetDebt ?? x.metrics.netDebt ?? 0), 0).toFixed(2);
+              const totCombinedDebt = +vis.reduce((s, x) => s + Number(x.metrics.veneerNetDebt ?? x.metrics.netDebt ?? 0) + Number(x.metrics.unpaidPalletDeposit || 0), 0).toFixed(2);
               const totPallets = vis.reduce((s, x) => s + x.metrics.netPalletsAtClient, 0);
               const totPalletsVal = +vis.reduce((s, x) => s + x.metrics.netPalletsValue, 0).toFixed(2);
               const debtColor = totFinalDebt > 0 ? 'var(--danger)' : totFinalDebt < 0 ? 'var(--success)' : 'var(--text-muted)';
               const debtLabel = totFinalDebt > 0 ? `عليه: ${fmtMoney(totFinalDebt)}` : totFinalDebt < 0 ? `له: ${fmtMoney(Math.abs(totFinalDebt))}` : 'خالص (0)';
+              const combColor = totCombinedDebt > 0 ? 'var(--danger)' : totCombinedDebt < 0 ? 'var(--success)' : 'var(--text-muted)';
+              const combLabel = totCombinedDebt > 0 ? `عليه: ${fmtMoney(totCombinedDebt)}` : totCombinedDebt < 0 ? `له: ${fmtMoney(Math.abs(totCombinedDebt))}` : 'خالص (0)';
               return `
                 <tr class="table-total-row">
                   <td colspan="2"><strong>📊 الإجمالي (${vis.length} عميل)</strong></td>
@@ -15496,7 +15511,10 @@ function renderAccounting() {
                   <td><strong>${fmtMoney(totDebit)}</strong></td>
                   <td style="color:var(--success);"><strong>${fmtMoney(totCredit)}</strong></td>
                   <td style="color:${debtColor};"><strong>${debtLabel}</strong></td>
-                  <td style="color:#b45309;"><strong>🌲 ${fmtNum(totPallets, 0)} بالتة (${fmtMoney(totPalletsVal)})</strong></td>
+                  <td style="color:#b45309;">
+                    <strong>🌲 ${fmtNum(totPallets, 0)} بالتة (${fmtMoney(totPalletsVal)})</strong>
+                    <div style="font-size:0.72rem;color:${combColor};margin-top:2px;">شامل قشرة+طبالي: ${combLabel}</div>
+                  </td>
                   <td>—</td>
                 </tr>
               `;
@@ -22227,13 +22245,13 @@ function openClientFullHistoryModal(clientId, activeSection = 'all') {
             <div style="font-weight:900;font-size:1.05rem;color:var(--success);">${fmtMoney(m.totalCredit)}</div>
           </div>
           ` : ''}
-          ${(m.netDebt + m.unpaidPalletDeposit) !== 0 ? `
-          <div style="background:var(--bg-elevated);padding:12px;border-radius:10px;border-right:4px solid ${(m.netDebt + m.unpaidPalletDeposit) > 0 ? 'var(--danger)' : 'var(--success)'};">
-            <small style="color:var(--text-muted);font-weight:800;">المديونية النهائية على العميل</small>
-            <div style="font-weight:900;font-size:1.05rem;color:${(m.netDebt + m.unpaidPalletDeposit) > 0 ? 'var(--danger)' : 'var(--success)'};">
-              ${(m.netDebt + m.unpaidPalletDeposit) > 0 ? 'مدين (عليه): ' + fmtMoney(m.netDebt + m.unpaidPalletDeposit) : 'دائن (له): ' + fmtMoney(Math.abs(m.netDebt + m.unpaidPalletDeposit))}
+          ${m.netDebt !== 0 ? `
+          <div style="background:var(--bg-elevated);padding:12px;border-radius:10px;border-right:4px solid ${m.netDebt > 0 ? 'var(--danger)' : 'var(--success)'};">
+            <small style="color:var(--text-muted);font-weight:800;">المديونية النهائية (حساب القشرة الصافي)</small>
+            <div style="font-weight:900;font-size:1.05rem;color:${m.netDebt > 0 ? 'var(--danger)' : 'var(--success)'};">
+              ${m.netDebt > 0 ? 'مدين (عليه): ' + fmtMoney(m.netDebt) : 'دائن (له): ' + fmtMoney(Math.abs(m.netDebt))}
             </div>
-            ${m.unpaidPalletDeposit > 0 ? `<small style="color:var(--text-muted);font-weight:700;">قشرة: ${fmtMoney(m.netDebt)} + طبالي: ${fmtMoney(m.unpaidPalletDeposit)}</small>` : ''}
+            <small style="color:var(--text-muted);font-weight:700;">مفصولة بالكامل عن تأمين البالتات</small>
           </div>
           ` : ''}
           ${m.pendingChecks.length > 0 || m.collectedChecks.length > 0 ? `
@@ -22245,12 +22263,16 @@ function openClientFullHistoryModal(clientId, activeSection = 'all') {
             </div>
           </div>
           ` : ''}
-          ${m.palletsDelivered > 0 || m.palletsReceived > 0 || m.netPalletsAtClient !== 0 ? `
-          <div style="background:var(--bg-elevated);padding:12px;border-radius:10px;border-right:4px solid #d97706;">
-            <small style="color:#b45309;font-weight:800;">🌲 رصيد البالتات الخشبية طرف العميل</small>
+          ${m.palletsDelivered > 0 || m.palletsReceived > 0 || m.netPalletsAtClient !== 0 || m.netPalletDepositPaid !== 0 ? `
+          <div onclick="openClientPalletAccountQuickModal('${pt.id}')" style="background:var(--bg-elevated);padding:12px;border-radius:10px;border-right:4px solid #d97706;cursor:pointer;" title="اضغط لفتح حساب الطبالي وتعديله يدوياً">
+            <small style="color:#b45309;font-weight:800;">🌲 رصيد البالتات الخشبية طرف العميل (اضغط للتعديل ✏️)</small>
             <div style="font-weight:900;font-size:0.88rem;line-height:1.45;">
               مسلم له: ${m.palletsDelivered} | مستلم منه: ${m.palletsReceived}<br/>
               <span style="color:#d97706;">طُرفه: ${m.netPalletsAtClient} بالتة × ${fmtMoney(m.palletUnitPrice)} = ${fmtMoney(m.netPalletsValue)}</span>
+              ${m.netPalletDepositPaid > 0 ? `<div style="font-size:0.76rem;color:#6d28d9;">تأمين مسدد: ${fmtMoney(m.netPalletDepositPaid)} | غير مسدد: ${fmtMoney(m.unpaidPalletDeposit)}</div>` : ''}
+              <div style="font-size:0.78rem;margin-top:3px;color:${(m.netDebt + m.unpaidPalletDeposit) > 0 ? 'var(--danger)' : 'var(--success)'};">
+                💰 صافي شامل (قشرة + طبالي): ${(m.netDebt + m.unpaidPalletDeposit) > 0 ? 'عليه ' + fmtMoney(m.netDebt + m.unpaidPalletDeposit) : (m.netDebt + m.unpaidPalletDeposit) < 0 ? 'له ' + fmtMoney(Math.abs(m.netDebt + m.unpaidPalletDeposit)) : 'خالص (0)'}
+              </div>
             </div>
           </div>
           ` : ''}
@@ -23723,6 +23745,164 @@ function printChecksUnderCollectionReportPdf() {
     </div>
   `;
   openUniversalPrintDocument(html, 'سجل الشيكات تحت التحصيل والمحصلة', false);
+}
+
+// CLICKABLE PALLET ACCOUNT QUICK MODAL (عرض وتعديل حساب طبالي وتأمين العميل يدوياً بضغطة على خلية الطبالي)
+function openClientPalletAccountQuickModal(clientId) {
+  const pt = (state?.partners || []).find(p => p && p.id === clientId);
+  if (!pt) return;
+  const m = computeClientMetrics(pt);
+  const canEditPal = typeof canEditClientPalletDeposit === 'function' ? canEditClientPalletDeposit(currentUser) : isFullAdmin(currentUser);
+  const isAdmin = isFullAdmin(currentUser);
+  const combinedDebt = +(Number(m.netDebt || 0) + Number(m.unpaidPalletDeposit || 0)).toFixed(2);
+  const pMoves = [...(m.palletMoves || [])].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  const pDepTxs = [...(m.palletDepositTxs || [])].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  const modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) return;
+
+  modalRoot.innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+      <div class="modal-box" style="max-width:960px;width:96vw;">
+        <div class="card-header" style="border-bottom:2.5px solid #d97706;padding-bottom:10px;margin-bottom:12px;">
+          <div>
+            <div class="card-title" style="color:#b45309;font-size:1.1rem;">
+              🌲 حساب طبالي وتأمين العميل: [${pt.code || 'CL'}] ${pt.name}
+            </div>
+            <small style="color:var(--text-muted);font-weight:700;">
+              مراجعة كاملة لكل حركات الطبالي وتأمينها مع إمكانية التعديل والضبط اليدوي المباشر
+            </small>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            ${canEditPal ? `
+              <button type="button" class="btn btn-sm" style="background:#d97706;color:#fff;font-weight:900;" onclick="openClientPalletMovementModal('${pt.id}')">
+                ✏️ تعديل / ضبط رصيد الطبالي يدوياً
+              </button>
+              <button type="button" class="btn btn-sm" style="background:#7c3aed;color:#fff;font-weight:900;" onclick="openPalletDepositAccountModal('${pt.id}', 'pallet_deposit_payment')">
+                🛡️ تحصيل / رد تأمين طبالي
+              </button>
+            ` : ''}
+            ${isAdmin ? `
+              <button type="button" class="btn btn-sm btn-outline" style="font-weight:800;border-color:#b45309;color:#b45309;" onclick="openPartnerEditOpeningBalanceModal('${pt.id}', false)">
+                👑 رصيد افتتاحي
+              </button>
+            ` : ''}
+            <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕</button>
+          </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;margin-bottom:14px;">
+          <div style="background:rgba(217,119,6,0.08);border:1.5px solid #d97706;border-radius:10px;padding:10px 12px;">
+            <div style="font-size:0.74rem;color:#b45309;font-weight:800;">🌲 صافي الطبالي طرف العميل</div>
+            <div style="font-size:1.15rem;font-weight:900;color:#92400e;">${fmtNum(m.netPalletsAtClient, 0)} بالتة (${fmtMoney(m.netPalletsValue)})</div>
+            <small style="color:var(--text-muted);font-weight:700;">مسلم: ${m.palletsDelivered} | مستلم: ${m.palletsReceived} | سعر: ${fmtMoney(m.palletUnitPrice)}</small>
+          </div>
+          <div style="background:rgba(124,58,237,0.08);border:1.5px solid #7c3aed;border-radius:10px;padding:10px 12px;">
+            <div style="font-size:0.74rem;color:#6d28d9;font-weight:800;">🛡️ تأمين الطبالي المسدّد</div>
+            <div style="font-size:1.15rem;font-weight:900;color:#5b21b6;">${fmtMoney(m.netPalletDepositPaid)}</div>
+            <small style="font-weight:800;color:${m.unpaidPalletDeposit > 0 ? '#dc2626' : m.refundablePalletDeposit > 0 ? '#059669' : '#64748b'};">
+              ${m.unpaidPalletDeposit > 0 ? 'غير مسدّد (عليه): ' + fmtMoney(m.unpaidPalletDeposit) : m.refundablePalletDeposit > 0 ? 'قابل للرد (له): ' + fmtMoney(m.refundablePalletDeposit) : 'مغطى بالكامل ✅'}
+            </small>
+          </div>
+          <div style="background:rgba(15,118,110,0.08);border:1.5px solid #0f766e;border-radius:10px;padding:10px 12px;">
+            <div style="font-size:0.74rem;color:#0f766e;font-weight:800;">📒 رصيد القشرة الصافي فقط</div>
+            <div style="font-size:1.15rem;font-weight:900;color:${m.netDebt > 0 ? '#dc2626' : m.netDebt < 0 ? '#15803d' : '#475569'};">
+              ${m.netDebt > 0 ? 'عليه: ' + fmtMoney(m.netDebt) : m.netDebt < 0 ? 'له: ' + fmtMoney(Math.abs(m.netDebt)) : 'خالص (0)'}
+            </div>
+            <small style="color:var(--text-muted);font-weight:700;">مفصول عن الطبالي</small>
+          </div>
+          <div style="background:${combinedDebt > 0 ? 'rgba(220,38,38,0.08)' : 'rgba(22,163,74,0.08)'};border:1.5px solid ${combinedDebt > 0 ? '#dc2626' : '#16a34a'};border-radius:10px;padding:10px 12px;">
+            <div style="font-size:0.74rem;color:${combinedDebt > 0 ? '#b91c1c' : '#15803d'};font-weight:800;">💰 صافي المديونية (شامل قشرة + طبالي)</div>
+            <div style="font-size:1.15rem;font-weight:900;color:${combinedDebt > 0 ? '#b91c1c' : '#15803d'};">
+              ${combinedDebt > 0 ? 'عليه: ' + fmtMoney(combinedDebt) : combinedDebt < 0 ? 'له: ' + fmtMoney(Math.abs(combinedDebt)) : 'خالص (0)'}
+            </div>
+            <small style="color:var(--text-muted);font-weight:700;">قشرة (${fmtMoney(m.netDebt)}) + طبالي غير مسدّدة (${fmtMoney(m.unpaidPalletDeposit)})</small>
+          </div>
+        </div>
+
+        <div style="margin-bottom:14px;">
+          <div style="font-weight:900;color:#b45309;font-size:0.9rem;margin-bottom:6px;">
+            1️⃣ حركات تسليم واسترجاع الطبالي (${pMoves.length} حركة • رصيد افتتاحي: مسلم ${Number(pt.openingPalletsDelivered || 0)} / مستلم ${Number(pt.openingPalletsReceived || 0)}):
+          </div>
+          ${pMoves.length === 0 ? `<div style="padding:10px;background:var(--bg-elevated);border-radius:8px;color:var(--text-muted);font-size:0.82rem;text-align:center;">لا توجد حركات طبالي تفصيلية مسجلة (الرصيد من الافتتاحي أو اضغط «تعديل / ضبط رصيد الطبالي يدوياً» أعلاه).</div>` : `
+            <div class="table-responsive">
+              <table>
+                <thead>
+                  <tr>
+                    <th>التاريخ</th>
+                    <th>السند / الطلبية</th>
+                    <th>مسلّم (+)</th>
+                    <th>مستلم (−)</th>
+                    <th>البيان والملاحظات</th>
+                    ${canEditPal ? '<th>إجراء</th>' : ''}
+                  </tr>
+                </thead>
+                <tbody>
+                  ${pMoves.map(pm => `
+                    <tr>
+                      <td>${pm.date || '-'}</td>
+                      <td><strong>${pm.voucherNo || pm.orderNumber || '-'}</strong></td>
+                      <td style="color:#b45309;font-weight:800;">${Number(pm.deliveredCount || 0) > 0 ? '+' + pm.deliveredCount : '—'}</td>
+                      <td style="color:var(--success);font-weight:800;">${Number(pm.receivedCount || 0) > 0 ? '-' + pm.receivedCount : '—'}</td>
+                      <td style="font-size:0.78rem;">${pm.notes || '-'}</td>
+                      ${canEditPal ? `
+                        <td style="white-space:nowrap;">
+                          <button type="button" class="btn btn-sm btn-outline" style="padding:2px 7px;font-size:0.72rem;" onclick="openEditPalletMovementModal('${pm.id}')">✏️ تعديل</button>
+                          ${isAdmin ? `<button type="button" class="btn btn-sm btn-danger" style="padding:2px 7px;font-size:0.72rem;" onclick="if(typeof deletePalletMovementWithSync==='function'){deletePalletMovementWithSync('${pm.id}'); openClientPalletAccountQuickModal('${pt.id}');}">🗑️</button>` : ''}
+                        </td>
+                      ` : ''}
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          `}
+        </div>
+
+        <div>
+          <div style="font-weight:900;color:#6d28d9;font-size:0.9rem;margin-bottom:6px;">
+            2️⃣ سندات تأمين الطبالي (خزنة تأمين الطبالي — ${pDepTxs.length} سند):
+          </div>
+          ${pDepTxs.length === 0 ? `<div style="padding:10px;background:var(--bg-elevated);border-radius:8px;color:var(--text-muted);font-size:0.82rem;text-align:center;">لا توجد مبالغ تأمين طبالي مدفوعة أو مردودة لهذا العميل.</div>` : `
+            <div class="table-responsive">
+              <table>
+                <thead>
+                  <tr>
+                    <th>التاريخ</th>
+                    <th>السند</th>
+                    <th>النوع</th>
+                    <th>المبلغ</th>
+                    <th>البيان</th>
+                    ${isAdmin ? '<th>إجراء</th>' : ''}
+                  </tr>
+                </thead>
+                <tbody>
+                  ${pDepTxs.map(tx => {
+                    const isRef = tx.type === 'pallet_deposit_refund';
+                    const amt = Number(tx.paidAmount || tx.totalAmount || 0);
+                    return `
+                      <tr>
+                        <td>${tx.date || '-'}</td>
+                        <td><strong>${tx.voucherNo || '-'}</strong></td>
+                        <td><span class="badge ${isRef ? 'badge-warning' : 'badge-success'}">${isRef ? '🔄 رد تأمين' : '🛡️ تحصيل تأمين'}</span></td>
+                        <td style="font-weight:900;color:${isRef ? '#b45309' : '#6d28d9'};">${isRef ? '-' : '+'}${fmtMoney(amt)}</td>
+                        <td style="font-size:0.78rem;">${tx.description || '-'}</td>
+                        ${isAdmin ? `
+                          <td style="white-space:nowrap;">
+                            <button type="button" class="btn btn-sm btn-outline" style="padding:2px 7px;font-size:0.72rem;" onclick="openEditFinancialTxModal('${tx.id}')">✏️ تعديل</button>
+                            <button type="button" class="btn btn-sm btn-danger" style="padding:2px 7px;font-size:0.72rem;" onclick="deleteFinancialTx('${tx.id}')">🗑️</button>
+                          </td>
+                        ` : ''}
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          `}
+        </div>
+      </div>
+    </div>
+  `;
 }
 
 // CLIENT WOODEN PALLETS MOVEMENT & BALANCE ADJUSTMENT MODAL (تسجيل تسليم / استلام بالتات أو ضبط الرصيد النهائي للعميل)
