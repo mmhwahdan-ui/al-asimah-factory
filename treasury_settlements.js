@@ -392,6 +392,69 @@ function canManageCompanyBankAccounts(user = currentUser) {
   return Boolean(isAccountsManagerRole(user) || user.roleKey === 'accountant' || user.id === 'u-4');
 }
 
+function openEditClientBankTransferDateModal(finTxId) {
+  const canEdit = (typeof isFullAdmin === 'function' && isFullAdmin(currentUser)) ||
+    (typeof canEditFinancialAndClientRecords === 'function' && canEditFinancialAndClientRecords(currentUser));
+  if (!canEdit) {
+    alert('⛔ تعديل تاريخ التحويل البنكي متاح للشركاء ومدير الحسابات والمحاسب فقط.');
+    return;
+  }
+  const tx = (state?.financialTransactions || []).find(t => t && t.id === finTxId);
+  if (!tx) return;
+  const curDate = String(tx.bankValueDate || tx.date || todayStr()).slice(0, 10);
+  const modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) return;
+
+  modalRoot.innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+      <div class="modal-box" style="max-width:500px;">
+        <div class="card-header" style="border-bottom:2px solid #0284c7;padding-bottom:10px;margin-bottom:12px;">
+          <div>
+            <div class="card-title" style="color:#0369a1;">📅 تعديل تاريخ التسميع البنكي لتحويل العميل</div>
+            <small style="color:var(--text-muted);font-weight:700;">
+              العميل: <strong>${tx.partnerName || '-'}</strong> • المستند: <strong>${tx.voucherNo || '-'}</strong> • المبلغ: <strong>${fmtMoney(tx.paidAmount || tx.totalAmount || 0)}</strong>
+            </small>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline" onclick="closeModal()">✕</button>
+        </div>
+        <form onsubmit="submitEditClientBankTransferDateModal(event, '${tx.id}')">
+          <div class="form-group">
+            <label style="font-weight:900;color:#0369a1;">📅 تاريخ التسميع الفعلي في كشف البنك (يسمّع في كشف البنك وكشف العميل والسنة المالية):</label>
+            <input id="ebtd-date" type="date" class="form-control" value="${curDate}" required style="font-weight:900;font-size:1rem;border:2px solid #0284c7;" />
+          </div>
+          <div class="form-group">
+            <label style="font-weight:800;">📝 ملاحظة / بيان السند (اختياري):</label>
+            <input id="ebtd-desc" type="text" class="form-control" value="${String(tx.description || '').replace(/"/g, '&quot;')}" />
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
+            <button type="button" class="btn btn-outline" onclick="closeModal()">إلغاء</button>
+            <button type="submit" class="btn btn-primary" style="font-weight:900;">💾 حفظ تاريخ التسميع الجديد</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  `;
+}
+
+function submitEditClientBankTransferDateModal(e, finTxId) {
+  if (e) e.preventDefault();
+  const tx = (state?.financialTransactions || []).find(t => t && t.id === finTxId);
+  if (!tx) return;
+  const newDate = (document.getElementById('ebtd-date')?.value || '').trim();
+  const newDesc = (document.getElementById('ebtd-desc')?.value || '').trim();
+  if (!newDate) return;
+  const oldDate = String(tx.bankValueDate || tx.date || '');
+  tx.date = newDate;
+  tx.bankValueDate = newDate;
+  if (newDesc) tx.description = newDesc;
+  tx.updatedAt = typeof getMonotonicIso === 'function' ? getMonotonicIso(tx.updatedAt) : new Date().toISOString();
+  closeModal();
+  saveState(`📅 تعديل تاريخ التسميع البنكي لتحويل العميل (${tx.partnerName || ''} — ${tx.voucherNo || ''} — ${fmtMoney(tx.paidAmount || tx.totalAmount || 0)}) من ${oldDate} إلى ${newDate} بواسطة ${currentUser?.name || ''}`);
+  if (typeof openAccountsManagerBreakEvenWindowModal === 'function') {
+    setTimeout(() => openAccountsManagerBreakEvenWindowModal('followup_ledgers'), 120);
+  }
+}
+
 function getCompanyBankAccountsList() {
   return (Array.isArray(state?.companyBankAccounts) ? state.companyBankAccounts : [])
     .filter(a => a && a.id && (a.bankName || a.accountNumber));
@@ -1590,7 +1653,8 @@ function computeIndependentFollowUpLedgers() {
     const isRefundOut = ft.type === 'pallet_deposit_refund';
     const matchedAcc = ft.bankAccountId ? getCompanyBankAccountById(ft.bankAccountId) : null;
     bankRows.push({
-      date: String(ft.date || '').slice(0, 10),
+      finTxId: ft.id,
+      date: String(ft.bankValueDate || ft.date || '').slice(0, 10),
       source: isRefundOut ? `رد بنكي للعميل (${ft.partnerName || ''})` : `تحويل بنكي من العميل (${ft.partnerName || ''})`,
       recipient: ft.partnerName || 'عميل',
       bankAccountId: matchedAcc ? matchedAcc.id : (ft.bankAccountId || ''),
@@ -6229,9 +6293,13 @@ function renderFollowUpLedgersTabHtml() {
                 const rSym = rCur === 'USD' ? '$' : rCur === 'EUR' ? '€' : 'ج.م';
                 const fmtRowAmt = (v) => rCur === 'EGP' ? fmtMoney(v) : `${fmtNum(v, 2)} ${rSym}`;
                 const rBr = getCompanyBankBrandTheme(r.bankName);
+                const canEditBankDate = Boolean(r.finTxId && (isPartnerDel || (typeof canEditFinancialAndClientRecords === 'function' && canEditFinancialAndClientRecords(currentUser))));
                 return `
                 <tr>
-                  <td style="white-space:nowrap;"><strong>${r.date}</strong></td>
+                  <td style="white-space:nowrap;">
+                    <strong>${r.date}</strong>
+                    ${canEditBankDate ? `<br/><button type="button" class="btn btn-sm btn-outline" style="padding:1px 6px;font-size:0.66rem;margin-top:2px;border-color:#0284c7;color:#0284c7;font-weight:800;" onclick="openEditClientBankTransferDateModal('${r.finTxId}')" title="تعديل تاريخ التسميع الفعلي للتحويل في البنك">📅 تغيير التاريخ</button>` : ''}
+                  </td>
                   <td><span class="badge badge-info">${r.source}</span>${r.recipient ? `<br/><small>👤 ${r.recipient}</small>` : ''}</td>
                   <td><div style="display:flex;align-items:center;gap:6px;justify-content:center;">${rBr.logoHtml(24)}<div style="text-align:right;"><strong style="color:${rBr.primary};">${r.bankName}</strong>${r.bankAccountNumber ? `<br/><small style="color:#1e3a8a;">🔢 ${r.bankAccountNumber} (${rCur})</small>` : ''}</div></div></td>
                   <td>${r.checkNumber ? `<span class="badge badge-warning" style="font-size:0.78rem;">📝 ${r.checkNumber}</span>` : '—'}</td>

@@ -4677,7 +4677,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 379;
+const CLIENT_APP_VERSION = 380;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -22703,11 +22703,15 @@ function openClientPaymentModal(clientId) {
                   </button>
                 ` : ''}
               </div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <select id="cpay-bank-account-id" class="form-control" style="flex:1;min-width:230px;font-weight:900;border-color:#0f766e;">
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
+                <select id="cpay-bank-account-id" class="form-control" style="flex:1;min-width:220px;font-weight:900;border-color:#0f766e;">
                   ${typeof renderCompanyBankAccountOptionsHtml === 'function' ? renderCompanyBankAccountOptionsHtml('', false) : '<option value="">-- اختر حساب البنك --</option>'}
                 </select>
-                <input id="cpay-transfer-ref" type="text" class="form-control" style="width:185px;font-weight:800;border-color:#0f766e;" placeholder="🔢 رقم التحويل / الشيك (اختياري)" />
+                <div style="min-width:170px;">
+                  <label style="display:block;font-size:0.72rem;font-weight:900;color:#0f766e;margin-bottom:2px;">📅 تاريخ التسميع بالبنك (قابل للتغيير)</label>
+                  <input id="cpay-bank-value-date" type="date" class="form-control" value="${todayStr()}" oninput="const dEl=document.getElementById('cpay-date'); if(dEl && this.value) dEl.value=this.value;" style="font-weight:900;border-color:#0f766e;" title="يمكنك تغيير تاريخ التحويل ليتطابق مع توقيت التسميع الفعلي في البنك أو بداية السنة المالية الجديدة" />
+                </div>
+                <input id="cpay-transfer-ref" type="text" class="form-control" style="width:175px;font-weight:800;border-color:#0f766e;" placeholder="🔢 رقم التحويل / الشيك (اختياري)" />
               </div>
             </div>
 
@@ -22838,6 +22842,8 @@ function submitClientPayment(e, clientId) {
     const selBankAccId = isDirectBankMethod ? (document.getElementById('cpay-bank-account-id')?.value || '').trim() : '';
     const bankAccObj = (selBankAccId && typeof getCompanyBankAccountById === 'function') ? getCompanyBankAccountById(selBankAccId) : null;
     const transferRef = isDirectBankMethod ? (document.getElementById('cpay-transfer-ref')?.value || '').trim() : '';
+    const bankValueDate = isDirectBankMethod ? (document.getElementById('cpay-bank-value-date')?.value || opDate).trim() : '';
+    const effectiveOpDate = (isDirectBankMethod && bankValueDate) ? bankValueDate : opDate;
     if (isDirectBankMethod && typeof getCompanyBankAccountsList === 'function' && getCompanyBankAccountsList().length > 0 && !bankAccObj) {
       alert('⚠️ يرجى اختيار حساب البنك الذي تم التحويل إليه من القائمة أولاً حتى يظهر بدقة في كشف البنوك.');
       return;
@@ -22849,7 +22855,8 @@ function submitClientPayment(e, clientId) {
     const newFinTx = {
       id: uid('fin'),
       voucherNo: vchNo,
-      date: opDate,
+      date: effectiveOpDate,
+      bankValueDate: isDirectBankMethod ? effectiveOpDate : '',
       type: finalType,
       accountType: isPalletDeposit ? 'pallet_deposit' : 'veneer',
       typeLabel: finalTypeLabel,
