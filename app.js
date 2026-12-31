@@ -4677,7 +4677,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 380;
+const CLIENT_APP_VERSION = 381;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -5246,8 +5246,8 @@ async function loadData() {
 
   if (!hasValidCache) {
     setBootSplashStatus(isPrivateLanHttpOrigin()
-      ? 'الإصدار v327 — جاري سحب البيانات من كمبيوتر المصنع...'
-      : 'الإصدار v327 — تم تحميل البرنامج، جاري سحب أحدث بيانات المصنع من السحابة...');
+      ? `الإصدار v${CLIENT_APP_VERSION} — جاري سحب البيانات من كمبيوتر المصنع...`
+      : `الإصدار v${CLIENT_APP_VERSION} — تم تحميل البرنامج، جاري سحب أحدث بيانات المصنع من السحابة...`);
   }
 
   // v324 Instant LAN-First Boot: On Factory Wi-Fi (http://192.168.x.x:8095), if localStorage is still empty,
