@@ -1,18 +1,18 @@
 {
-  "version": 382,
-  "tag": "v382",
-  "generatedAt": "2027-01-02T08:38:58.311Z",
+  "version": 383,
+  "tag": "v383",
+  "generatedAt": "2027-01-02T09:33:24.849Z",
   "cloudBaseUrl": "https://mmhwahdan-ui.github.io/al-asimah-factory/",
   "files": [
     {
       "path": "index.html",
       "size": 7978,
-      "sha256": "3f511fac434b3044484858dee3e023a1f5ef00c0d270f1487eb2fd4fb0a4123c"
+      "sha256": "f2915869a1f1d770ce5ee290a2864e69978b80d4f2ac7b3dd1b4f4d0c590f35a"
     },
     {
       "path": "sw.js",
       "size": 29119,
-      "sha256": "4a2ec7929051e0a7a964cfa26132e96e6f8b202f89b9468278073d94fbf11967"
+      "sha256": "2e5484c4e4d248f679fe45d3c45cec7c5cb07149fd28d5fc2349a0df2902b15a"
     },
     {
       "path": "styles.css",
@@ -21,8 +21,8 @@
     },
     {
       "path": "app.js",
-      "size": 3213741,
-      "sha256": "4cc7d1c97e6e2b16efe27249d747cea5b33fd3a2288ca511f3f234964dc49da8"
+      "size": 3219000,
+      "sha256": "c9224a1aeb69f5d27f348bfd7cd6dc91e46cdd155eb9d550402179ac7021e847"
     },
     {
       "path": "treasury_settlements.js",

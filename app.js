@@ -4729,7 +4729,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 382;
+const CLIENT_APP_VERSION = 383;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -8592,7 +8592,9 @@ function getMyDelayedApprovalsList() {
         actionLabel: '💳 اعتماد الحسابات والصرف',
         onClickJs: `closeModal(); openAccountantReleaseModal('${ord.id}');`,
         secondaryLabel: '📄 فتح البيان',
-        secondaryJs: `closeModal(); openClientOrderStatementModal('${ord.id}');`
+        secondaryJs: `closeModal(); openClientOrderStatementModal('${ord.id}');`,
+        extraActionLabel: isFullAdmin(currentUser) ? '📲 تذكير المحاسب واتساب' : '',
+        extraActionJs: isFullAdmin(currentUser) ? `sendAccountantDelayedApprovalWhatsAppAlert('${ord.id}');` : ''
       });
     } else if (st === 'ready_for_car_dispatch' && isWarehouseOrAdmin) {
       const loadSum = typeof getOrderLoadingSummary === 'function' ? getOrderLoadingSummary(ord) : null;
@@ -8875,6 +8877,11 @@ function openDelayedApprovalsWindowModal() {
                       ${item.secondaryLabel}
                     </button>
                   ` : ''}
+                  ${item.extraActionLabel ? `
+                    <button type="button" class="btn btn-sm" style="background:#16a34a;color:#fff;font-weight:900;" onclick="${item.extraActionJs}">
+                      ${item.extraActionLabel}
+                    </button>
+                  ` : ''}
                   ${item.dangerLabel ? `
                     <button type="button" class="btn btn-sm btn-danger" style="font-weight:900;" onclick="${item.dangerJs}">
                       ${item.dangerLabel}
@@ -8888,6 +8895,88 @@ function openDelayedApprovalsWindowModal() {
       </div>
     </div>
   `;
+}
+
+async function sendAccountantDelayedApprovalWhatsAppAlert(specificOrderId = '') {
+  if (!state) return;
+  const allPendingOrders = (state.productionOrders || []).filter(o =>
+    o && (o.stage || o.status) === 'pending_accountant_release' &&
+    (!specificOrderId || o.id === specificOrderId)
+  );
+  const rejectedSts = specificOrderId ? [] : (state.partnerCustodySettlements || []).filter(s =>
+    s && s.isRejectedForFix && !s.isPartnerApproved
+  );
+
+  const totalCount = allPendingOrders.length + rejectedSts.length;
+  if (totalCount === 0) {
+    if (typeof showToast === 'function') showToast('✅ لا توجد موافقات متأخرة بانتظار المحاسب حالياً.', 'info');
+    return;
+  }
+
+  const lines = [
+    '🚨 *تنبيه موافقة متأخرة مطلوب اعتمادها — المحاسب*',
+    `📅 التاريخ: ${todayStr()}`,
+    '',
+    `💳 يوجد (${totalCount}) موافقة بانتظار اعتمادك الآن على النظام:`
+  ];
+  let idx = 0;
+  for (const ord of allPendingOrders) {
+    idx++;
+    const statusTxt = ord.placedInNegativeStock
+      ? 'عجز بالمخزن (موضوعة بالسالب لحين الإضافة) وبانتظار عمل حسابات العميل واعتماد إذن الصرف'
+      : 'تم تجهيزها بالمخزن وبانتظار عمل حسابات العميل واعتماد إذن الصرف';
+    lines.push('');
+    lines.push(`${idx}) *طلبية (${ord.orderNumber}) — العميل: ${ord.clientName}*`);
+    lines.push(`⏮️ الموقف: ${statusTxt}`);
+    lines.push(`⏮️ الكمية: ${fmtNum(ord.totalSheetsCount || 0, 0)} قطعة | الصافي: ${fmtMoney(ord.netTotalAmount || 0)}`);
+  }
+  for (const st of rejectedSts) {
+    idx++;
+    lines.push('');
+    lines.push(`${idx}) *تسوية عهدة ${st.partnerName || 'الشريك'} (${st.code || 'PC'})*`);
+    lines.push(`⏮️ الموقف: تم إرجاعها للتصحيح بواسطة (${st.rejectedBy || 'أحد الشريكين'}) — مطلوب التعديل وإعادة الإرسال للاعتماد`);
+    if (st.rejectionNote) lines.push(`⏮️ الملاحظة: ${st.rejectionNote}`);
+  }
+  lines.push('');
+  lines.push('⚡ برجاء فتح النظام والدخول على «موافقات متأخرة / اعتماد أذون الصرف» للاعتماد فوراً.');
+
+  const msgText = lines.join('\n');
+  const nowIso = new Date().toISOString();
+  const sessions = state.whatsappBridge?.sessions || {};
+  const myConnected = currentUser && sessions[currentUser.id]?.status === 'connected';
+  const partnerSenderId = myConnected ? currentUser.id : (sessions['u-2']?.status === 'connected' ? 'u-2' : (sessions['u-1']?.status === 'connected' ? 'u-1' : (currentUser?.id || 'u-2')));
+  const senderUser = (state.users || []).find(u => u && u.id === partnerSenderId) || currentUser || { id: 'u-2', name: 'وهدان', roleTitle: 'الشريك' };
+
+  state.chatMessages = Array.isArray(state.chatMessages) ? state.chatMessages : [];
+  state.chatMessages.push({
+    id: uid('chat-acctrem'),
+    alertRecordKey: 'acct_delayed_approval_manual',
+    channel: 'dm_u-4',
+    channelLabel: 'رسالة خاصة — المحاسب',
+    isWhatsAppGroup: false,
+    senderId: senderUser.id,
+    senderName: senderUser.name,
+    senderRoleTitle: senderUser.roleTitle || '',
+    senderColor: senderUser.avatarColor || '#7c3aed',
+    recipientUserId: 'u-4',
+    assignedToUserId: 'u-4',
+    assignedToUserName: 'المحاسب',
+    msgType: 'urgent',
+    text: msgText,
+    linkedTab: 'approvals',
+    source: 'app',
+    waOutboundPending: true,
+    waSynced: false,
+    waSyncStatus: 'pending',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    readBy: [senderUser.id]
+  });
+
+  await saveState(`📲 إرسال تنبيه واتساب خاص للمحاسب بموقف (${totalCount}) موافقة مطلوب اعتمادها`);
+  if (typeof showToast === 'function') {
+    showToast(`📲✅ تم إرسال موقف (${totalCount}) موافقة على واتساب المحاسب الخاص بنجاح!`, 'success');
+  }
 }
 
 function openExecutiveToolsWindowModal() {
@@ -11205,9 +11294,16 @@ function renderDashboard() {
               💳 تنبيه للحسابات: يوجد (${accountantPendingOrders.length}) طلبية محولة من المخزن (${accountantPendingOrders.some(o => o.placedInNegativeStock) ? 'منها عجز بالمخزن موضوع بالسالب لحين الإضافة' : 'تم تجهيزها بالمخزن'}) وبانتظار عمل حسابات العميل واعتماد إذن الصرف!
             </div>
           </div>
-          <button class="btn btn-primary flash-approval-btn" style="background:#7c3aed;" onclick="setTab('approvals')">
-            💳 فتح اعتماد أذون الصرف الآن
-          </button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <button class="btn btn-primary flash-approval-btn" style="background:#7c3aed;" onclick="setTab('approvals')">
+              💳 فتح اعتماد أذون الصرف الآن
+            </button>
+            ${isFullAdmin(currentUser) ? `
+              <button type="button" class="btn btn-success" style="font-weight:900;" onclick="sendAccountantDelayedApprovalWhatsAppAlert()">
+                📲 تذكير المحاسب واتساب
+              </button>
+            ` : ''}
+          </div>
         </div>
       </div>
     ` : ''}`,
@@ -15062,6 +15158,9 @@ function renderApprovals() {
               💳 عمل حسابات العميل واعتماد الصرف (${waitingAccountantOrders[0].orderNumber})
             </button>
             ${isExec ? `
+              <button type="button" class="btn btn-success" style="font-weight:900;" onclick="sendAccountantDelayedApprovalWhatsAppAlert()">
+                📲 تذكير المحاسب واتساب
+              </button>
               <button type="button" class="btn btn-outline" style="border-color:var(--danger);color:var(--danger);font-weight:800;" onclick="revertOrderToWarehousePrep('${waitingAccountantOrders[0].id}')">
                 ↩️ إرجاعها لمرحلة التجهيز وإلغاء السالب
               </button>
