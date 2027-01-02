@@ -4393,9 +4393,32 @@ async function probeFactoryLanStatus() {
   return null;
 }
 
+function getLocalLanSyncEndpoint() {
+  // v382: Android Unified APK local bridge (127.0.0.1:18095) listens on /api/data; Factory PC LAN Relay accepts /api/sync & /api/data
+  return isAndroidUnifiedBridgeOrigin() ? '/api/data' : '/api/sync';
+}
+
 async function sendLanCloudAckToPc(ackedVersion = 0, stateToShare = null) {
   if (!isPrivateLanHttpOrigin()) return false;
   try {
+    if (isAndroidUnifiedBridgeOrigin()) {
+      const payloadObj = stateToShare || state || null;
+      if (!payloadObj || !Array.isArray(payloadObj.users) || payloadObj.users.length === 0) return false;
+      const res = await fetchWithTimeout('/api/data', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payloadObj)
+      }, 6000);
+      if (res.ok) {
+        const ackData = await res.json();
+        saveLanCarrierMeta({
+          pendingAckToPcVersion: 0,
+          lastSeenLanVersion: Number(ackData?.lanVersion || getLanCarrierMeta().lastSeenLanVersion || 0)
+        });
+        return true;
+      }
+      return false;
+    }
     const carrierName = currentUser ? `${currentUser.name} (${isPcLocalhostOrigin() ? 'كمبيوتر المصنع' : 'موبايل'})` : (isPcLocalhostOrigin() ? 'كمبيوتر المصنع' : 'موبايل المصنع');
     const res = await fetchWithTimeout('/api/lan-cloud-ack', {
       method: 'POST',
@@ -4632,6 +4655,35 @@ async function syncWithFactoryLanRelayTick() {
   const isPc = isPcLocalhostOrigin();
 
   if (lanStatus) {
+    // 0) v382 CRITICAL FIX: If mobile / Android APK has local offline edits in pendingOfflineQueue,
+    // immediately push them to Local Bridge (/api/data) or Factory PC (/api/sync) even with ZERO internet!
+    const pendingLocalOps = getPendingOfflineQueue();
+    if (!isPc && pendingLocalOps.length > 0 && state && Array.isArray(state.users) && state.users.length > 0) {
+      try {
+        const pushRes = await fetchWithTimeout(getLocalLanSyncEndpoint(), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(state)
+        }, 6500);
+        if (pushRes.ok) {
+          const pushData = await pushRes.json().catch(() => null);
+          if (pushData && Array.isArray(pushData.users) && pushData.users.length > 0) {
+            state = smartMergeClientState(state, pushData);
+            safePersistStateToLocalStorage(state);
+          }
+          const pushedVer = Number(pushData?.lanVersion || pushRes.headers.get('X-Lan-Version') || 0);
+          if (pushedVer > 0) {
+            saveLanCarrierMeta({
+              lastSeenLanVersion: Math.max(Number(meta.lastSeenLanVersion || 0), pushedVer),
+              pendingCarrierCloudUpload: true,
+              pendingCarrierLanVersion: Math.max(Number(meta.pendingCarrierLanVersion || 0), pushedVer),
+              pendingCarrierChangesCount: Math.max(Number(meta.pendingCarrierChangesCount || 0), pendingLocalOps.length)
+            });
+          }
+        }
+      } catch (_) {}
+    }
+
     // 1) If mobile previously uploaded to Cloud while outside on 4G, hand the fresh cloud state & ACK back to the PC!
     if (Number(meta.pendingAckToPcVersion || 0) > 0) {
       await sendLanCloudAckToPc(meta.pendingAckToPcVersion, state);
@@ -4677,7 +4729,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 381;
+const CLIENT_APP_VERSION = 382;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -6352,14 +6404,21 @@ async function flushPendingOfflineQueueToCloud(manualTrigger = false) {
     const inLanRelay = isFactoryLanRelayActive();
     if (isLocalHost) {
       try {
-        const res = await fetchWithTimeout('/api/sync', {
+        const res = await fetchWithTimeout(getLocalLanSyncEndpoint(), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(state)
         }, 12000);
         if (res.ok) {
-          state = await res.json();
-          safePersistStateToLocalStorage(state);
+          const respData = await res.json().catch(() => null);
+          if (respData && Array.isArray(respData.users) && respData.users.length > 0) {
+            state = respData;
+            safePersistStateToLocalStorage(state);
+          }
+          const lanVerResp = Number(respData?.lanVersion || res.headers.get('X-Lan-Version') || 0);
+          if (inLanRelay && lanVerResp > 0) {
+            saveLanCarrierMeta({ lastSeenLanVersion: lanVerResp });
+          }
           lanSynced = true;
           if (!inLanRelay) cloudSynced = true;
         }
@@ -6558,21 +6617,23 @@ async function saveState(logMessage = '', hiddenFromRoles = [], forceReplaceMode
       if (isLocalHost) {
         try {
           const payload = forceReplaceMode ? { ...state, _forceReplace: true } : state;
-          const res = await fetchWithTimeout('/api/sync', {
+          const res = await fetchWithTimeout(getLocalLanSyncEndpoint(), {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
               ...(logMessage ? { 'X-Action-Label': encodeURIComponent(String(logMessage).slice(0, 140)) } : {})
             },
             body: JSON.stringify(payload)
-          }, 4500);
+          }, 5500);
           if (res.ok) {
-            const merged = await res.json();
-            state = merged;
-            safePersistStateToLocalStorage(state);
+            const respData = await res.json().catch(() => null);
+            if (respData && Array.isArray(respData.users) && respData.users.length > 0) {
+              state = respData;
+              safePersistStateToLocalStorage(state);
+            }
             lanSynced = true;
             _factoryLanRuntime.lanReachable = true;
-            const lanVerHeader = Number(res.headers.get('X-Lan-Version') || 0);
+            const lanVerHeader = Number(respData?.lanVersion || res.headers.get('X-Lan-Version') || 0);
             if (inLanRelay && lanVerHeader > 0) {
               saveLanCarrierMeta({ lastSeenLanVersion: lanVerHeader });
             }
@@ -27103,9 +27164,15 @@ function buildCleanAsciiPdfFileName(rawTitle = '') {
   const ordMatch = t.match(/ORD-\d+-\d+/i);
   const clMatch = t.match(/CL-\d+/i);
   const carMatch = t.match(/CAR-[A-Za-z0-9-]+/i);
+  const pcCustMatch = t.match(/PC-[A-Z]+-\d+/i);
+  const atsMatch = t.match(/ATS-\d+/i);
 
   let base = 'Al_Asimah_Factory_Report';
-  if (t.includes('إذن صرف سيارة') || carMatch) {
+  if (t.includes('تسوية عهدة') || pcCustMatch) {
+    base = `Al_Asimah_Partner_Custody_${pcCustMatch ? pcCustMatch[0].toUpperCase() : 'Open'}_${dStr}`;
+  } else if (t.includes('تسوية حركة الخزنة') || t.includes('تسوية خزينة') || atsMatch) {
+    base = `Al_Asimah_Treasury_Settlement_${atsMatch ? atsMatch[0].toUpperCase() : 'Open'}_${dStr}`;
+  } else if (t.includes('إذن صرف سيارة') || carMatch) {
     base = `Al_Asimah_Car_Dispatch_${ordMatch ? ordMatch[0].toUpperCase() : (carMatch ? carMatch[0].toUpperCase() : dStr)}`;
   } else if (t.includes('بيان طلبية') || ordMatch) {
     base = `Al_Asimah_Order_Statement_${ordMatch ? ordMatch[0].toUpperCase() : dStr}`;
@@ -27745,7 +27812,25 @@ async function buildCenteredJsPdfFromElement(contentEl, isLandscape = false, saf
   const centeredCanvas = multiCanvases ? null : await captureReportElementToCenteredCanvas(contentEl, isLandscape);
   if (!multiCanvases && !centeredCanvas) return null;
 
-  const orientation = isLandscape ? 'landscape' : 'portrait';
+  const marginMm = 6;
+  let effectiveLandscape = Boolean(isLandscape);
+  let pageRanges = null;
+  if (!multiCanvases && centeredCanvas) {
+    pageRanges = computeSmartCanvasPageRanges(centeredCanvas, contentEl, effectiveLandscape, marginMm);
+    // v382 Smart Auto-Orientation: if a single-page report is naturally taller than wide (Portrait ratio),
+    // NEVER squeeze it into a Landscape A4 page (which leaves 50% empty sidebars and clips edges on A4 portrait printers)!
+    if (pageRanges.length === 1 && pageRanges[0].isSinglePage) {
+      const cW = centeredCanvas.width || 1;
+      const cH = centeredCanvas.height || 1;
+      if (effectiveLandscape && cH > cW * 1.12) {
+        effectiveLandscape = false;
+      } else if (!effectiveLandscape && cW > cH * 1.35) {
+        effectiveLandscape = true;
+      }
+    }
+  }
+
+  const orientation = effectiveLandscape ? 'landscape' : 'portrait';
   let pdfObj = null;
   const JsPdfCtor = await ensureJsPdfLoadedGlobal();
   if (typeof JsPdfCtor === 'function') {
@@ -27769,9 +27854,8 @@ async function buildCenteredJsPdfFromElement(contentEl, isLandscape = false, saf
   }
   if (!pdfObj) return null;
 
-  const pageW = isLandscape ? 297 : 210;
-  const pageH = isLandscape ? 210 : 297;
-  const marginMm = 6;
+  const pageW = effectiveLandscape ? 297 : 210;
+  const pageH = effectiveLandscape ? 210 : 297;
   const availW = pageW - marginMm * 2;
   const availH = pageH - marginMm * 2;
 
@@ -27804,7 +27888,7 @@ async function buildCenteredJsPdfFromElement(contentEl, isLandscape = false, saf
   const imgW = centeredCanvas.width;
   const imgH = centeredCanvas.height;
 
-  const pageRanges = computeSmartCanvasPageRanges(centeredCanvas, contentEl, isLandscape, marginMm);
+  if (!pageRanges) pageRanges = computeSmartCanvasPageRanges(centeredCanvas, contentEl, effectiveLandscape, marginMm);
   if (pageRanges.length === 1 && pageRanges[0].isSinglePage) {
     const imgRatio = imgW / imgH;
     let drawW = availW;

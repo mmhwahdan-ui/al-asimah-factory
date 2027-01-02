@@ -5407,7 +5407,15 @@ function printAccountsTreasurySettlementPdf(scopeFilter = 'unsettled') {
   const m = computeAccountsTreasurySettlementMetrics(safeScope);
   _lastActiveReportGeneratorFn = () => printAccountsTreasurySettlementPdf(safeScope);
   const titleText = m.selectedSettlement
-    ? `${m.selectedSettlement.title} (${m.selectedSettlement.code} — ${m.selectedSettlement.fromDate} ⬅ ${m.selectedSettlement.toDate})`
+    ? (() => {
+        const rawT = String(m.selectedSettlement.title || '').trim();
+        const fD = String(m.selectedSettlement.fromDate || '').trim();
+        const tD = String(m.selectedSettlement.toDate || '').trim();
+        const alreadyHasDates = Boolean(fD && rawT.includes(fD)) || Boolean(tD && rawT.includes(tD));
+        return alreadyHasDates
+          ? `${rawT} (${m.selectedSettlement.code})`
+          : `${rawT} (${m.selectedSettlement.code} — ${fD} ⬅ ${tD})`;
+      })()
     : 'تسوية حركة الخزنة الجارية المفتوحة — مدير الحسابات';
 
   const rowsHtml = m.rows.map(r => `
@@ -5476,13 +5484,14 @@ function printAccountsTreasurySettlementPdf(scopeFilter = 'unsettled') {
         </table>
       ` : ''}
 
-      <div style="display:flex;justify-content:space-between;margin-top:24px;font-weight:900;font-size:13px;padding:0 24px;">
-        <div>محاسب / ...............................</div>
-        <div>مدير الحسابات / ...............................</div>
-        <div>يعتمد / ...............................</div>
+      <div style="display:flex;justify-content:space-between;gap:12px;margin-top:18px;padding:8px 10px 0 10px;border-top:1px dashed #64748b;font-weight:900;font-size:12px;page-break-inside:avoid;break-inside:avoid;">
+        <div>محاسب / ........................</div>
+        <div>مدير الحسابات / ........................</div>
+        <div>يعتمد / ........................</div>
       </div>
     `,
-    true
+    true,
+    { hideFooterSignatures: true }
   );
 }
 
@@ -5983,7 +5992,15 @@ function printPartnerCustodySettlementPdf(partnerKey = 'abdelmonem', scopeFilter
   const m = computePartnerCustodyMetrics(partnerKey, safeScope);
   _lastActiveReportGeneratorFn = () => printPartnerCustodySettlementPdf(partnerKey, safeScope);
   const titleText = m.selectedSettlement
-    ? `${m.selectedSettlement.title} (${m.selectedSettlement.code} — ${m.selectedSettlement.fromDate} ⬅ ${m.selectedSettlement.toDate})`
+    ? (() => {
+        const rawT = String(m.selectedSettlement.title || '').trim();
+        const fD = String(m.selectedSettlement.fromDate || '').trim();
+        const tD = String(m.selectedSettlement.toDate || '').trim();
+        const alreadyHasDates = Boolean(fD && rawT.includes(fD)) || Boolean(tD && rawT.includes(tD));
+        return alreadyHasDates
+          ? `${rawT} (${m.selectedSettlement.code})`
+          : `${rawT} (${m.selectedSettlement.code} — ${fD} ⬅ ${tD})`;
+      })()
     : `كشف تسوية عهدة ${m.profile.title} (المفتوحة)`;
 
   const rowsHtml = m.rows.map(r => `
@@ -6028,13 +6045,14 @@ function printPartnerCustodySettlementPdf(partnerKey = 'abdelmonem', scopeFilter
         </tfoot>
       </table>
 
-      <div style="display:flex;justify-content:space-between;margin-top:24px;font-weight:900;font-size:13px;padding:0 24px;">
-        <div>إعداد المحاسب / ...............................</div>
-        <div>مراجعة مدير الحسابات / ...............................</div>
-        <div>اعتماد ${m.profile.name} / ...............................</div>
+      <div style="display:flex;justify-content:space-between;gap:12px;margin-top:18px;padding:8px 10px 0 10px;border-top:1px dashed #64748b;font-weight:900;font-size:12px;page-break-inside:avoid;break-inside:avoid;">
+        <div>إعداد المحاسب / ......................</div>
+        <div>مراجعة مدير الحسابات / ......................</div>
+        <div>اعتماد ${m.profile.name} / ......................</div>
       </div>
     `,
-    true
+    false,
+    { hideFooterSignatures: true }
   );
 }
 

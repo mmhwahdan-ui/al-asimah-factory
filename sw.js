@@ -1,4 +1,4 @@
-const CACHE_NAME = 'al-asimah-factory-v381';
+const CACHE_NAME = 'al-asimah-factory-v382';
 const META_CACHE_NAME = 'al-asimah-sw-meta-v1';
 const FIREBASE_DEFAULT_URL = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean.json';
 const FIREBASE_SYNC_STAMP_URL = 'https://elite-grand-8a6c3-default-rtdb.firebaseio.com/al_asimah_factory_clean/syncStamp.json';
@@ -9,7 +9,7 @@ const CRITICAL_ASSETS = [
   './version_manifest.json',
   './styles.css?v=366',
   './client_compensations.js?v=356',
-  './app.js?v=381',
+  './app.js?v=382',
   './ai_advisor_ui.js?v=359',
   './windows_workspace.js?v=374',
   './arabic_spell_guard.js?v=368',
@@ -23,7 +23,7 @@ const ASSETS = [
   './print.html?v=323',
   './styles.css?v=366',
   './ui_customizer.js?v=252',
-  './treasury_settlements.js?v=380',
+  './treasury_settlements.js?v=382',
   './bank_customs_ledger.js?v=252',
   './pallet_deposit_vault.js?v=317',
   './fx_currency_vault.js?v=252',
@@ -42,7 +42,7 @@ const ASSETS = [
   './factory_push_pwa.js?v=345',
   './whatsapp_chat_bridge.js?v=291',
   './client_compensations.js?v=356',
-  './app.js?v=381',
+  './app.js?v=382',
   './ai_advisor_ui.js?v=359',
   './windows_workspace.js?v=374',
   './arabic_spell_guard.js?v=368',
@@ -317,15 +317,33 @@ function smartMergeInServiceWorker(cloudState, localState) {
 
   const listKeys = [
     'users', 'pallets', 'rawMaterials', 'logContainers', 'logItems', 'scrapItems', 'spareParts',
-    'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns',
-    'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection',
+    'productionOrders', 'approvalRequests', 'warehouseMovements', 'salesReturns', 'clientCompensations',
+    'partners', 'palletMovements', 'financialTransactions', 'checksUnderCollection', 'clientCashHandovers',
     'adminCustodyTransactions', 'adminCustodySettlements', 'accountsManagerExpenses',
+    'accountsTreasuryTransactions', 'accountsTreasurySettlements', 'accountsTreasuryPendingAdvances',
+    'partnerCustodyTransactions', 'partnerCustodySettlements', 'deletedSettlementsArchive',
+    'customExpenseCategories', 'companyBankAccounts', 'companyBankDirectTransactions',
+    'fxVaultTransactions', 'customsAgencies', 'customsClearanceInvoices', 'priceQuotations',
     'workerRoster', 'managementStaffRoster', 'workerTimesheetEntries',
     'auditLogs', 'chatMessages', 'undoHistory'
   ];
 
+  const pickNewerSeq = (a, b) => {
+    if (!a) return b;
+    if (!b) return a;
+    return String(b.updatedAt || '') >= String(a.updatedAt || '') ? b : a;
+  };
+  const mergedFactoryInfo = { ...(cloudState.factoryInfo || {}) };
+  if (cloudState.factoryInfo?.warehouseReceiptSeq || localState.factoryInfo?.warehouseReceiptSeq) {
+    mergedFactoryInfo.warehouseReceiptSeq = pickNewerSeq(cloudState.factoryInfo?.warehouseReceiptSeq, localState.factoryInfo?.warehouseReceiptSeq);
+  }
+  if (cloudState.factoryInfo?.warehouseIssueSeq || localState.factoryInfo?.warehouseIssueSeq) {
+    mergedFactoryInfo.warehouseIssueSeq = pickNewerSeq(cloudState.factoryInfo?.warehouseIssueSeq, localState.factoryInfo?.warehouseIssueSeq);
+  }
+
   const merged = {
     ...cloudState,
+    factoryInfo: mergedFactoryInfo,
     forceSnapshotAt: Math.max(cSnap, lSnap),
     lastResetAt: Math.max(Number(cloudState.lastResetAt || 0), Number(localState.lastResetAt || 0)),
     restoredIds,
@@ -335,6 +353,17 @@ function smartMergeInServiceWorker(cloudState, localState) {
   };
   for (const k of listKeys) {
     merged[k] = mergeSwStateLists(cloudState[k], localState[k], k === 'users' ? new Set() : delSet);
+  }
+  if (Array.isArray(merged.auditLogs)) {
+    merged.auditLogs = [...merged.auditLogs].sort((a, b) => {
+      const ta = String(a?.timestamp || a?.createdAt || a?.date || '');
+      const tb = String(b?.timestamp || b?.createdAt || b?.date || '');
+      if (ta !== tb) return tb.localeCompare(ta);
+      return String(b?.id || '').localeCompare(String(a?.id || ''));
+    }).slice(0, 500);
+  }
+  if (Array.isArray(merged.undoHistory)) {
+    merged.undoHistory = merged.undoHistory.slice(0, 2);
   }
   return merged;
 }
