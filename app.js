@@ -4729,7 +4729,7 @@ async function syncWithFactoryLanRelayTick() {
 // - Mobile returns to Offline Factory Wi-Fi -> pushes update to Factory PC automatically
 // - Factory PC (or any other phone) detects newer version -> updates SW & reloads cleanly
 // ============================================================================
-const CLIENT_APP_VERSION = 383;
+const CLIENT_APP_VERSION = 384;
 const CLOUD_OTA_BASE_URL = 'https://mmhwahdan-ui.github.io/al-asimah-factory/';
 const OTA_IDB_NAME = 'al_asimah_ota_stash_db';
 const OTA_IDB_STORE = 'ota_kv';
@@ -46820,13 +46820,15 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                           ${(() => {
                             const moveBtn = `<button type="button" class="btn btn-sm btn-outline" style="padding:2px 6px;border-color:#d97706;color:#b45309;font-weight:900;" onclick="moveAdminCustodyTxToNextSettlement('${tx.id}')" title="نقل هذا البيان إلى العهدة/التسوية التالية">⏭️</button>`;
                           const canMod = canCurrentUserModifyAdminCustodyTx(tx);
+                          const waInqBtn = !isAdminManagerRole(currentUser) ? `<button type="button" class="btn btn-sm" style="padding:2px 6px;background:#16a34a;color:#fff;font-weight:900;" onclick="openAdminCustodyWhatsAppInquiryModal('${tx.id}')" title="استفسار أو اعتراض مباشر على واتساب المدير الإداري">💬</button>` : '';
                           return canMod
                             ? `<div style="display:inline-flex;gap:4px;align-items:center;">
                                  ${moveBtn}
                                  <button type="button" class="btn btn-sm btn-outline" style="padding:2px 6px;${isLocked ? 'border-color:#d97706;color:#b45309;font-weight:800;' : ''}" onclick="openEditAdminCustodyTxModal('${tx.id}')" title="تعديل الحركة">${isLocked ? '👑✏️' : '✏️'}</button>
                                  <button type="button" class="btn btn-sm btn-danger" style="padding:2px 6px;${isLocked ? 'font-weight:800;' : ''}" onclick="deleteAdminCustodyTransaction('${tx.id}')" title="حذف الحركة">${isLocked ? '👑🗑️' : '🗑️'}</button>
+                                 ${waInqBtn}
                                </div>`
-                            : `<span title="التسوية مقفلة/معتمدة — لا يجوز التعديل أو الحذف إلا بسماح أحد الشريكين" style="font-size:0.75rem;color:var(--text-muted);font-weight:800;">🔒 معتمد/مقفل</span>`;
+                            : `<div style="display:inline-flex;gap:4px;align-items:center;"><span title="التسوية مقفلة/معتمدة — لا يجوز التعديل أو الحذف إلا بسماح أحد الشريكين" style="font-size:0.75rem;color:var(--text-muted);font-weight:800;">🔒 معتمد/مقفل</span>${waInqBtn}</div>`;
                           })()}
                         </td>
                       ` : ''}
@@ -46965,9 +46967,9 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                     <td>${isLocked ? `<span class="badge" style="background:#475569;color:#fff;">🔒 مقفلة (${tx.settlementCode || ''})</span>` : `<span class="badge badge-warning">⏳ جارية</span>`}</td>
                     ${canEdit ? `<td>${isLocked
                       ? (isPartnerFullControl
-                        ? `<div style="display:inline-flex;gap:4px;"><button type="button" class="btn btn-sm btn-outline" style="padding:2px 6px;border-color:#d97706;color:#b45309;" onclick="openEditAdminCustodyTxModal('${tx.id}')" title="صلاحية الشركاء فقط: تعديل">👑✏️</button><button type="button" class="btn btn-sm btn-danger" style="padding:2px 6px;" onclick="deleteAdminCustodyTransaction('${tx.id}')" title="صلاحية الشركاء فقط: حذف">👑🗑️</button></div>`
-                        : '<span style="font-size:0.75rem;color:var(--text-muted);">🔒 مقفل</span>')
-                      : `<div style="display:inline-flex;gap:4px;"><button type="button" class="btn btn-sm btn-outline" style="padding:2px 6px;" onclick="openEditAdminCustodyTxModal('${tx.id}')">✏️</button><button type="button" class="btn btn-sm btn-danger" style="padding:2px 6px;" onclick="deleteAdminCustodyTransaction('${tx.id}')">🗑️</button></div>`}</td>` : ''}
+                        ? `<div style="display:inline-flex;gap:4px;"><button type="button" class="btn btn-sm btn-outline" style="padding:2px 6px;border-color:#d97706;color:#b45309;" onclick="openEditAdminCustodyTxModal('${tx.id}')" title="صلاحية الشركاء فقط: تعديل">👑✏️</button><button type="button" class="btn btn-sm btn-danger" style="padding:2px 6px;" onclick="deleteAdminCustodyTransaction('${tx.id}')" title="صلاحية الشركاء فقط: حذف">👑🗑️</button>${!isAdminManagerRole(currentUser) ? `<button type="button" class="btn btn-sm" style="padding:2px 6px;background:#16a34a;color:#fff;font-weight:900;" onclick="openAdminCustodyWhatsAppInquiryModal('${tx.id}')" title="استفسار أو اعتراض على واتساب المدير الإداري">💬</button>` : ''}</div>`
+                        : `<div style="display:inline-flex;gap:4px;align-items:center;"><span style="font-size:0.75rem;color:var(--text-muted);">🔒 مقفل</span>${!isAdminManagerRole(currentUser) ? `<button type="button" class="btn btn-sm" style="padding:2px 6px;background:#16a34a;color:#fff;font-weight:900;" onclick="openAdminCustodyWhatsAppInquiryModal('${tx.id}')" title="استفسار أو اعتراض على واتساب المدير الإداري">💬</button>` : ''}</div>`)
+                      : `<div style="display:inline-flex;gap:4px;"><button type="button" class="btn btn-sm btn-outline" style="padding:2px 6px;" onclick="openEditAdminCustodyTxModal('${tx.id}')">✏️</button><button type="button" class="btn btn-sm btn-danger" style="padding:2px 6px;" onclick="deleteAdminCustodyTransaction('${tx.id}')">🗑️</button>${!isAdminManagerRole(currentUser) ? `<button type="button" class="btn btn-sm" style="padding:2px 6px;background:#16a34a;color:#fff;font-weight:900;" onclick="openAdminCustodyWhatsAppInquiryModal('${tx.id}')" title="استفسار أو اعتراض على واتساب المدير الإداري">💬</button>` : ''}</div>`}</td>` : ''}
                   </tr>
                 `;}).join('') || `<tr><td colspan="9" style="text-align:center;padding:16px;color:var(--text-muted);">لا توجد عمليات بيع هوالك أو شراء خشب حريق مسجلة في هذه الفترة.</td></tr>`}
               </tbody>
@@ -47728,10 +47730,11 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                               <td style="white-space:nowrap;">
                                 ${(() => {
                                   const moveBtn = `<button type="button" class="btn btn-sm btn-outline" style="padding:1px 5px;border-color:#d97706;color:#b45309;font-weight:900;" onclick="moveAdminCustodyTxToNextSettlement('${tx.id}')" title="نقل هذا البيان إلى العهدة/التسوية التالية">⏭️</button> `;
+                                  const waInqBtn = !isAdminManagerRole(currentUser) ? ` <button type="button" class="btn btn-sm" style="padding:1px 6px;background:#16a34a;color:#fff;font-weight:900;" onclick="openAdminCustodyWhatsAppInquiryModal('${tx.id}')" title="استفسار أو اعتراض مباشر على واتساب المدير الإداري">💬</button>` : '';
                                   const canMod = canCurrentUserModifyAdminCustodyTx(tx);
                                   return canMod
-                                    ? `${moveBtn}<button type="button" class="btn btn-sm btn-outline" style="padding:1px 5px;${isTxLocked ? 'border-color:#d97706;color:#b45309;' : ''}" onclick="openEditAdminCustodyTxModal('${tx.id}')">${isTxLocked ? '👑✏️' : '✏️'}</button> <button type="button" class="btn btn-sm btn-danger" style="padding:1px 5px;" onclick="deleteAdminCustodyTransaction('${tx.id}')">${isTxLocked ? '👑🗑️' : '🗑️'}</button>`
-                                    : `<span style="font-size:0.72rem;color:var(--text-muted);">🔒 مقفل</span>`;
+                                    ? `${moveBtn}<button type="button" class="btn btn-sm btn-outline" style="padding:1px 5px;${isTxLocked ? 'border-color:#d97706;color:#b45309;' : ''}" onclick="openEditAdminCustodyTxModal('${tx.id}')">${isTxLocked ? '👑✏️' : '✏️'}</button> <button type="button" class="btn btn-sm btn-danger" style="padding:1px 5px;" onclick="deleteAdminCustodyTransaction('${tx.id}')">${isTxLocked ? '👑🗑️' : '🗑️'}</button>${waInqBtn}`
+                                    : `<span style="font-size:0.72rem;color:var(--text-muted);">🔒 مقفل</span>${waInqBtn}`;
                                 })()}
                               </td>
                             ` : ''}
@@ -47803,10 +47806,11 @@ function openAdminCustodyAndTimesheetWindowModal(subTab = '', monthOverride = ''
                                   ${(() => {
                                     const isCarryRow = Boolean(tx.isCarryover || tx.categoryKey === 'settlement_carryover' || tx.categoryKey === 'settlement_deficit_carryover' || tx.carriedFromSettlementId);
                                     const moveBtn = !isCarryRow ? `<button type="button" class="btn btn-sm btn-outline" style="padding:1px 6px;border-color:#d97706;color:#b45309;font-weight:900;" onclick="moveAdminCustodyTxToNextSettlement('${tx.id}')" title="نقل هذا البيان إلى العهدة/التسوية التالية">⏭️ نقل للتالية</button> ` : '';
+                                    const waInqBtn = !isAdminManagerRole(currentUser) ? ` <button type="button" class="btn btn-sm" style="padding:1px 7px;background:#16a34a;color:#fff;font-weight:900;" onclick="openAdminCustodyWhatsAppInquiryModal('${tx.id}')" title="إرسال استفسار أو اعتراض للمدير الإداري على الواتساب الخاص به">💬 واتساب</button>` : '';
                                     const canMod = canCurrentUserModifyAdminCustodyTx(tx);
                                     return canMod
-                                      ? `${moveBtn}<button type="button" class="btn btn-sm btn-outline" style="padding:1px 6px;${isTxLocked ? 'border-color:#d97706;color:#b45309;font-weight:800;' : ''}" onclick="openEditAdminCustodyTxModal('${tx.id}')">${isTxLocked ? '👑✏️ تعديل' : '✏️ تعديل'}</button> <button type="button" class="btn btn-sm btn-danger" style="padding:1px 6px;${isTxLocked ? 'font-weight:800;' : ''}" onclick="deleteAdminCustodyTransaction('${tx.id}')">${isTxLocked ? '👑🗑️ حذف' : '🗑️ حذف'}</button>`
-                                      : `<span title="التسوية مقفلة/معتمدة — لا يجوز التعديل أو الحذف إلا بسماح أحد الشريكين" style="font-size:0.74rem;color:var(--text-muted);font-weight:800;">🔒 معتمد/مقفل</span>`;
+                                      ? `${moveBtn}<button type="button" class="btn btn-sm btn-outline" style="padding:1px 6px;${isTxLocked ? 'border-color:#d97706;color:#b45309;font-weight:800;' : ''}" onclick="openEditAdminCustodyTxModal('${tx.id}')">${isTxLocked ? '👑✏️ تعديل' : '✏️ تعديل'}</button> <button type="button" class="btn btn-sm btn-danger" style="padding:1px 6px;${isTxLocked ? 'font-weight:800;' : ''}" onclick="deleteAdminCustodyTransaction('${tx.id}')">${isTxLocked ? '👑🗑️ حذف' : '🗑️ حذف'}</button>${waInqBtn}`
+                                      : `<span title="التسوية مقفلة/معتمدة — لا يجوز التعديل أو الحذف إلا بسماح أحد الشريكين" style="font-size:0.74rem;color:var(--text-muted);font-weight:800;">🔒 معتمد/مقفل</span>${waInqBtn}`;
                                   })()}
                                 </td>
                               ` : ''}
@@ -49001,6 +49005,169 @@ function toggleEditAdminCustodyCategoryOptions(presetKey = '') {
   if (!dirEl || !catEl) return;
   const list = dirEl.value === 'in' ? ADMIN_CUSTODY_INFLOW_CATEGORIES : getAdminCustodyExpenseCategories();
   catEl.innerHTML = list.map(c => `<option value="${c.key}" ${c.key === presetKey ? 'selected' : ''}>${c.label}</option>`).join('');
+}
+
+function openAdminCustodyWhatsAppInquiryModal(txId) {
+  const tx = (state?.adminCustodyTransactions || []).find(t => t && t.id === txId);
+  if (!tx) return;
+  const existing = document.getElementById('adm-custody-wa-inquiry-overlay');
+  if (existing) existing.remove();
+
+  const admUser = (state?.users || []).find(u => u && (u.id === 'u-5' || u.roleKey === 'admin_manager'));
+  const rawPhone = String(admUser?.phone || '201126167176').replace(/\D/g, '');
+  const dispPhone = rawPhone.startsWith('20') ? '0' + rawPhone.slice(2) : rawPhone;
+  const wInfo = typeof resolveScrapTxWeightKgAndTon === 'function' ? resolveScrapTxWeightKgAndTon(tx) : { kg: 0, ton: 0 };
+  const weightLine = wInfo.kg > 0 ? `${fmtNum(wInfo.kg, 0)} كجم (${fmtNum(wInfo.ton, 3)} طن)` : '';
+  const dirLabel = tx.direction === 'in' ? 'وارد / مبيعات (+)' : 'مصروف منصرف (−)';
+  const stlCode = tx.settlementCode ? `تسوية (${tx.settlementCode})` : 'التسوية الجارية المفتوحة';
+
+  const quickTemplates = [
+    'برجاء إرسال صورة الفاتورة أو الإيصال الخاص بهذا البند.',
+    'برجاء مراجعة السعر أو الوزن/الكمية المسجلة في هذا البند.',
+    'برجاء توضيح سبب وتفاصيل هذا البند.',
+    'يوجد اعتراض على هذا البند — برجاء المراجعة والتصحيح قبل الاعتماد.'
+  ];
+
+  const overlay = document.createElement('div');
+  overlay.id = 'adm-custody-wa-inquiry-overlay';
+  overlay.className = 'modal-backdrop';
+  overlay.style.zIndex = '10095';
+  overlay.onclick = (ev) => { if (ev.target === overlay) overlay.remove(); };
+  overlay.innerHTML = `
+    <div class="modal-box" style="max-width:580px;">
+      <div class="card-header" style="border-bottom:2px solid #16a34a;padding-bottom:10px;margin-bottom:12px;">
+        <div>
+          <div class="card-title" style="color:#15803d;font-size:1.05rem;">
+            💬 إرسال استفسار / اعتراض لواتساب المدير الإداري
+          </div>
+          <small style="color:var(--text-muted);font-weight:700;">
+            سيتم إرسال رسالة مباشرة على واتساب المدير الإداري (${dispPhone}) تحتوي على تفاصيل البند واستفسارك
+          </small>
+        </div>
+        <button type="button" class="btn btn-sm btn-outline" onclick="document.getElementById('adm-custody-wa-inquiry-overlay')?.remove()">✕</button>
+      </div>
+
+      <div style="background:#f8fafc;border:1.5px solid #cbd5e1;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:0.86rem;">
+        <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:4px;">
+          <span><strong>📅 التاريخ:</strong> ${tx.date || '—'}</span>
+          <span class="badge" style="background:${tx.direction === 'in' ? '#16a34a' : '#dc2626'};color:#fff;font-weight:900;">${tx.direction === 'in' ? '+' : '−'} ${fmtMoney(tx.amount)}</span>
+        </div>
+        <div style="margin-bottom:3px;"><strong>📌 البند:</strong> ${tx.categoryLabel || '—'} <small style="color:#64748b;">(${dirLabel} — ${stlCode})</small></div>
+        <div><strong>📝 البيان:</strong> ${tx.notes || 'بدون بيان'}${weightLine ? ` — <strong>الوزن:</strong> ${weightLine}` : ''}</div>
+      </div>
+
+      <div style="margin-bottom:8px;">
+        <div style="font-size:0.78rem;font-weight:800;color:#475569;margin-bottom:5px;">⚡ اختصارات سريعة (اضغط للإدراج):</div>
+        <div style="display:flex;flex-wrap:wrap;gap:5px;">
+          ${quickTemplates.map((tpl, idx) => `
+            <button type="button" class="btn btn-sm btn-outline" style="font-size:0.74rem;padding:3px 8px;border-color:#16a34a;color:#15803d;font-weight:800;" onclick="const el=document.getElementById('adm-wa-inq-note');if(el){el.value=this.dataset.tpl;el.focus();}" data-tpl="${tpl.replace(/"/g, '&quot;')}">
+              ${idx === 0 ? '📄 طلب فاتورة' : idx === 1 ? '🔎 مراجعة سعر/وزن' : idx === 2 ? '❓ توضيح البند' : '⛔ اعتراض ومراجعة'}
+            </button>
+          `).join('')}
+        </div>
+      </div>
+
+      <form onsubmit="submitAdminCustodyWhatsAppInquiry(event, '${tx.id}', false)">
+        <div class="form-group" style="margin-bottom:12px;">
+          <label style="font-weight:900;color:#0f172a;">✍️ اكتب استفسارك أو اعتراضك للمدير الإداري *</label>
+          <textarea id="adm-wa-inq-note" class="form-control" rows="3" required placeholder="مثال: برجاء توضيح سبب هذا البند أو إرسال صورة الفاتورة..." style="font-size:0.92rem;font-weight:700;"></textarea>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <button type="button" class="btn btn-sm btn-outline" style="border-color:#16a34a;color:#15803d;font-weight:800;" onclick="submitAdminCustodyWhatsAppInquiry(event, '${tx.id}', true)">
+            🌐 فتح في تطبيق الواتساب (wa.me)
+          </button>
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="btn btn-outline" onclick="document.getElementById('adm-custody-wa-inquiry-overlay')?.remove()">إلغاء</button>
+            <button type="submit" class="btn btn-success" style="font-weight:900;padding:8px 18px;">
+              📲 إرسال فوري على واتساب المدير الإداري
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+  setTimeout(() => { document.getElementById('adm-wa-inq-note')?.focus(); }, 60);
+}
+
+async function submitAdminCustodyWhatsAppInquiry(e, txId, openDirectWa = false) {
+  if (e && typeof e.preventDefault === 'function') e.preventDefault();
+  const tx = (state?.adminCustodyTransactions || []).find(t => t && t.id === txId);
+  if (!tx) return;
+  const noteEl = document.getElementById('adm-wa-inq-note');
+  const inquiryText = String(noteEl?.value || '').trim();
+  if (!inquiryText) {
+    alert('⚠️ برجاء كتابة الاستفسار أو الاعتراض أولاً.');
+    noteEl?.focus();
+    return;
+  }
+
+  const admUser = (state?.users || []).find(u => u && (u.id === 'u-5' || u.roleKey === 'admin_manager'));
+  const rawPhone = String(admUser?.phone || '201126167176').replace(/\D/g, '');
+  const intlPhone = rawPhone.startsWith('0') ? `2${rawPhone}` : (rawPhone.startsWith('20') ? rawPhone : `20${rawPhone}`);
+  const wInfo = typeof resolveScrapTxWeightKgAndTon === 'function' ? resolveScrapTxWeightKgAndTon(tx) : { kg: 0, ton: 0 };
+  const weightTxt = wInfo.kg > 0 ? ` — الوزن: ${fmtNum(wInfo.kg, 0)} كجم (${fmtNum(wInfo.ton, 3)} طن)` : '';
+  const stlLabel = tx.settlementCode ? `تسوية (${tx.settlementCode})` : 'التسوية الجارية';
+  const dirLabel = tx.direction === 'in' ? 'وارد / مبيعات' : 'مصروف عهدة';
+
+  const msgLines = [
+    `📌 *استفسار / ملاحظة من (${currentUser?.name || 'الإدارة'}) على بند في عهدة المدير الإداري*`,
+    `⏮️ التسوية: ${stlLabel} (${dirLabel})`,
+    `⏮️ التاريخ: ${tx.date || '—'}`,
+    `⏮️ البند: ${tx.categoryLabel || '—'}`,
+    `⏮️ البيان: ${tx.notes || 'بدون بيان'}${weightTxt}`,
+    `⏮️ المبلغ: ${fmtMoney(tx.amount)}`,
+    '',
+    `💬 *الاستفسار / الاعتراض:*`,
+    inquiryText
+  ];
+  const fullText = msgLines.join('\n');
+
+  if (openDirectWa) {
+    const waUrl = `https://wa.me/${intlPhone}?text=${encodeURIComponent(fullText)}`;
+    window.open(waUrl, '_blank');
+    document.getElementById('adm-custody-wa-inquiry-overlay')?.remove();
+    return;
+  }
+
+  const nowIso = new Date().toISOString();
+  const sessions = state.whatsappBridge?.sessions || {};
+  const myConnected = currentUser && sessions[currentUser.id]?.status === 'connected';
+  const senderId = myConnected ? currentUser.id : (sessions['u-2']?.status === 'connected' ? 'u-2' : (sessions['u-1']?.status === 'connected' ? 'u-1' : (currentUser?.id || 'u-2')));
+  const senderUser = (state.users || []).find(u => u && u.id === senderId) || currentUser || { id: 'u-2', name: 'وهدان', roleTitle: 'الشريك' };
+
+  state.chatMessages = Array.isArray(state.chatMessages) ? state.chatMessages : [];
+  state.chatMessages.push({
+    id: uid('chat-adminq'),
+    alertRecordKey: `adm_custody_inq_${tx.id}`,
+    channel: 'dm_u-5',
+    channelLabel: 'رسالة خاصة — المدير الإداري',
+    isWhatsAppGroup: false,
+    senderId: senderUser.id,
+    senderName: currentUser?.name || senderUser.name,
+    senderRoleTitle: currentUser?.roleTitle || senderUser.roleTitle || '',
+    senderColor: currentUser?.avatarColor || senderUser.avatarColor || '#16a34a',
+    recipientUserId: 'u-5',
+    assignedToUserId: 'u-5',
+    assignedToUserName: 'المدير الإداري',
+    msgType: 'urgent',
+    text: fullText,
+    linkedTab: 'dashboard',
+    source: 'app',
+    waOutboundPending: true,
+    waSynced: false,
+    waSyncStatus: 'pending',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    readBy: [senderUser.id]
+  });
+
+  document.getElementById('adm-custody-wa-inquiry-overlay')?.remove();
+  await saveState(`💬 إرسال استفسار/اعتراض على بند عهدة المدير الإداري (${tx.categoryLabel || ''} — ${fmtMoney(tx.amount)}) عبر الواتساب`);
+  if (typeof showToast === 'function') {
+    showToast('📲✅ تم إرسال الاستفسار مباشرة على واتساب المدير الإداري بنجاح!', 'success');
+  }
 }
 
 function openEditAdminCustodyTxModal(txId) {
